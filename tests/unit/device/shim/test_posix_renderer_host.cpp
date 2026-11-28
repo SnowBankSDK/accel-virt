@@ -18,9 +18,11 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 using av::DoorbellOffers;
@@ -169,6 +171,27 @@ void wait_once(void *context)
     waiter->woke = true;
 }
 
+struct TimedWaiter {
+    PosixRendererHost      *host;
+    void                   *event;
+    std::uint64_t           deadline;
+    std::atomic<pthread_t>  thread;
+    std::atomic<bool>       started;
+    std::atomic<bool>       woke;
+    std::atomic<uint64_t>   ended;
+};
+
+void wait_until_deadline(void *context)
+{
+    TimedWaiter *const waiter = static_cast<TimedWaiter *>(context);
+    waiter->thread = pthread_self();
+    waiter->started = true;
+    waiter->woke = waiter->host->wait_event_until(waiter->event, waiter->deadline);
+    waiter->ended = waiter->host->monotonic_nanoseconds();
+}
+
+void interrupted(int) {}
+
 struct Locker {
     PosixRendererHost *host;
     void              *mutex;
@@ -302,6 +325,62 @@ TEST(posix_renderer_host_event, wakes_on_the_doorbell_qemu_offered)
   host.wait_event(event);
   CHECK(readable(kvm_side));
   ::close(kvm_side);
+  host.destroy_event(event); }
+
+TEST(posix_renderer_host_event, a_timed_wait_wakes_on_the_doorbell_qemu_offered)
+{ Rig rig;
+  PosixRendererHost &host = rig.host();
+  void *event = nullptr;
+  CHECK_STATUS(host.create_event(event), Status::ok);
+  const int kvm_side = ::eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK);
+  const int offered = ::fcntl(kvm_side, F_DUPFD_CLOEXEC, 0);
+  CHECK_STATUS(rig.offers().offer(4u, offered), Status::ok);
+  host.connect_doorbell(event, 4u);
+  post_one(kvm_side);
+  const std::uint64_t started = host.monotonic_nanoseconds();
+  CHECK(host.wait_event_until(event, started + 5000000000u));
+  CHECK(host.monotonic_nanoseconds() - started < 1000000000u);
+  CHECK(!readable(kvm_side));
+  CHECK(!host.wait_event_until(event, host.monotonic_nanoseconds() + 20000000u));
+  post_one(kvm_side);
+  host.signal_event(event);
+  CHECK(host.wait_event_until(event, host.monotonic_nanoseconds() + 5000000000u));
+  CHECK(!readable(kvm_side));
+  CHECK(!readable(host.event_descriptor(event)));
+  host.signal_event(event);
+  CHECK(host.wait_event_until(event, host.monotonic_nanoseconds() + 5000000000u));
+  CHECK(!readable(host.event_descriptor(event)));
+  host.disconnect_doorbell(event, 4u);
+  host.signal_event(event);
+  CHECK(host.wait_event_until(event, host.monotonic_nanoseconds() + 5000000000u));
+  CHECK(!host.wait_event_until(event, host.monotonic_nanoseconds() + 20000000u));
+  ::close(kvm_side);
+  host.destroy_event(event); }
+
+TEST(posix_renderer_host_event, a_timed_wait_ends_at_its_deadline_when_a_signal_interrupts_it)
+{ Rig rig;
+  PosixRendererHost &host = rig.host();
+  void *event = nullptr;
+  CHECK_STATUS(host.create_event(event), Status::ok);
+  CHECK(!host.wait_event_until(event, 0u));
+  struct sigaction action = {};
+  action.sa_handler = &interrupted;
+  sigemptyset(&action.sa_mask);
+  struct sigaction previous = {};
+  CHECK(sigaction(SIGUSR2, &action, &previous) == 0);
+  const std::uint64_t started = host.monotonic_nanoseconds();
+  TimedWaiter waiter = {&host, event, started + 400000000u, {}, {false}, {false}, {0u}};
+  void *thread = nullptr;
+  CHECK_STATUS(host.start_thread(&wait_until_deadline, &waiter, thread), Status::ok);
+  while (!waiter.started.load()) {}
+  const timespec pause = {0, 200000000};
+  nanosleep(&pause, nullptr);
+  CHECK(pthread_kill(waiter.thread.load(), SIGUSR2) == 0);
+  host.join_thread(thread);
+  CHECK(!waiter.woke.load());
+  CHECK(waiter.ended.load() - started >= 400000000u);
+  CHECK(waiter.ended.load() - started < 550000000u);
+  CHECK(sigaction(SIGUSR2, &previous, nullptr) == 0);
   host.destroy_event(event); }
 
 TEST(posix_renderer_host_event, destroying_an_event_closes_its_doorbell)

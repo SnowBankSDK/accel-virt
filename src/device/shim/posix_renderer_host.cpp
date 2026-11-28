@@ -273,16 +273,22 @@ bool PosixRendererHost::wait_event_until(void *event, uint64_t deadline)
     AV_SCOPE("PosixRendererHost::wait_event_until");
     constexpr uint64_t   nanoseconds_per_second = 1000000000u;
     RendererEvent *const waited = static_cast<RendererEvent *>(event);
-    const uint64_t       now = monotonic_nanoseconds();
-    const uint64_t       left = deadline > now ? deadline - now : 0u;
-    const timespec       timeout = {static_cast<time_t>(left / nanoseconds_per_second),
-                                    static_cast<long>(left % nanoseconds_per_second)};
-    pollfd watched = {waited->own, POLLIN, 0};
-    int    ready = ppoll(&watched, 1u, &timeout, nullptr);
-    while (ready < 0 && errno == EINTR) ready = ppoll(&watched, 1u, &timeout, nullptr);
-    if (ready <= 0 || (watched.revents & POLLIN) == 0) return false;
-    drain(waited->own);
-    return true;
+    pollfd               watched[2] = {{waited->own, POLLIN, 0}, {waited->doorbell, POLLIN, 0}};
+    const nfds_t         count = waited->doorbell >= 0 ? 2u : 1u;
+    int                  ready = -1;
+    do {
+        const uint64_t now = monotonic_nanoseconds();
+        const uint64_t left = deadline > now ? deadline - now : 0u;
+        const timespec timeout = {static_cast<time_t>(left / nanoseconds_per_second),
+                                  static_cast<long>(left % nanoseconds_per_second)};
+        ready = ppoll(watched, count, &timeout, nullptr);
+    } while (ready < 0 && errno == EINTR);
+    if (ready <= 0) return false;
+    const bool own = (watched[0].revents & POLLIN) != 0;
+    const bool rang = count == 2u && (watched[1].revents & POLLIN) != 0;
+    if (own) drain(waited->own);
+    if (rang) drain(waited->doorbell);
+    return own || rang;
 }
 
 Status PosixRendererHost::create_mutex(void *&mutex)
