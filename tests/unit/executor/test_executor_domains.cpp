@@ -64,6 +64,23 @@ TEST(executor_domains, flags_agree_on_a_gpu_whose_open_domains_were_opened_with_
   CHECK(domains.close(other, gpu));
   CHECK(domains.agrees(2u, 1u)); }
 
+TEST(executor_domains, flags_other_than_the_guest_pat_setting_do_not_keep_a_domain_from_a_gpu)
+{ ExecutorDomains domains;
+  const std::uint32_t first = domains.open(1u, 0x3u);
+  CHECK(first != 0u);
+  CHECK(domains.agrees(1u, 0x1u));
+  CHECK(domains.agrees(1u, 0x5u));
+  CHECK(!domains.agrees(1u, 0x2u));
+  CHECK(!domains.agrees(1u, 0x0u));
+  std::uint32_t gpu = 0u;
+  CHECK(domains.close(first, gpu));
+  const std::uint32_t second = domains.open(1u, 0x4u);
+  CHECK(second != 0u);
+  CHECK(domains.agrees(1u, 0x0u));
+  CHECK(domains.agrees(1u, 0x2u));
+  CHECK(!domains.agrees(1u, 0x1u));
+  CHECK(!domains.agrees(1u, 0x5u)); }
+
 TEST(executor_domains, reports_each_open_domain_and_its_gpu)
 { ExecutorDomains domains;
   const std::uint32_t first = domains.open(1u, 0u);

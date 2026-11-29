@@ -1,6 +1,7 @@
 #include "executor/executor_domains.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "device/abi/av_executor.h"
 #include "core/trace/state_writer.hpp"
 
 namespace av {
@@ -51,7 +52,7 @@ bool ExecutorDomains::agrees(uint32_t gpu_index, uint32_t flags) const
     for (uint32_t entry = 0u; entry < max_domains; entry++) {
         if (__atomic_load_n(&ids_[entry], __ATOMIC_ACQUIRE) == 0u) continue;
         if (__atomic_load_n(&gpus_[entry], __ATOMIC_RELAXED) != gpu_index) continue;
-        if (__atomic_load_n(&flags_[entry], __ATOMIC_RELAXED) != flags) return false;
+        if (((__atomic_load_n(&flags_[entry], __ATOMIC_RELAXED) ^ flags) & AV_DOMAIN_GUEST_PAT_HONOURED) != 0u) return false;
     }
     return true;
 }
