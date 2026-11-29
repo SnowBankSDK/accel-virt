@@ -29,8 +29,8 @@ namespace av {
 RendererContextPlane::RendererContextPlane(Host &host, BlobTable &blobs, FenceInterrupts &interrupts)
     : host_(host), blobs_(blobs), interrupts_(interrupts), link_(host, *this), renderer_{}, executor_{},
       executor_length_(0u), gpu_uuid_(), capset_{}, capset_length_(0u), ready_(), configured_(false), alive_(false),
-      interrupts_on_(false), taking_(false), doomed_(false), epoch_(0u), losses_{}, loss_count_(0u), images_{},
-      posted_{}, asked_(host, Pool::paged), mirrored_(host, Pool::paged), slots_{}, extents_{}, body_{}
+      interrupts_on_(false), taking_(false), draining_(false), doomed_(false), epoch_(0u), losses_{}, loss_count_(0u),
+      images_{}, posted_{}, asked_(host, Pool::paged), mirrored_(host, Pool::paged), slots_{}, extents_{}, body_{}
 {
     AV_SCOPE("RendererContextPlane::RendererContextPlane");
     for (int &image : images_) image = -1;
@@ -517,6 +517,7 @@ Status RendererContextPlane::take(const RendererAnswer &answer)
     if (answer.kind() == RendererMessageHeader::Kind::exported_image) taken = take_export(answer);
     if (answer.kind() == RendererMessageHeader::Kind::allocated_memory) taken = take_memory(answer);
     taking_ = false;
+    if (!draining_) host_.renderer_deadline(host_.monotonic_nanoseconds());
     if (!doomed_) return taken;
     doomed_ = false;
     return Status::invalid_state;
@@ -576,7 +577,10 @@ void RendererContextPlane::take_answers()
     AV_SCOPE("RendererContextPlane::take_answers");
     host_.require_main_loop("RendererContextPlane::take_answers");
     if (!alive_) return;
-    if (link_.drain() != Status::ok || host_.monotonic_nanoseconds() >= earliest_deadline()) {
+    draining_ = true;
+    const Status drained = link_.drain();
+    draining_ = false;
+    if (drained != Status::ok || host_.monotonic_nanoseconds() >= earliest_deadline()) {
         give_up();
         return;
     }

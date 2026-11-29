@@ -1238,6 +1238,21 @@ TEST(renderer_context_plane_post_export, an_answer_arriving_while_a_request_wait
   CHECK_EQ(rig.qemu().renderer_kills(), 0u);
   CHECK(rig.plane().invariants_hold()); }
 
+TEST(renderer_context_plane_post_export, an_answer_taken_while_a_request_waits_makes_the_renderer_due_at_once)
+{ PostingPlane rig;
+  CHECK_STATUS(rig.start(), Status::ok);
+  const std::uint32_t sent = rig.peer().delivered();
+  CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + RendererContextPlane::answer_patience_ns);
+  rig.qemu().set_clock(started_at + 1000u);
+  rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
+  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_EQ(rig.qemu().images_shown(0u), 1u);
+  CHECK(!rig.plane().exporting(0u));
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  CHECK_EQ(rig.qemu().renderer_kills(), 0u);
+  CHECK(rig.plane().invariants_hold()); }
+
 TEST(renderer_context_plane_post_export, a_garbled_answer_ends_the_renderer_whether_a_request_waits_or_not)
 { { PostingPlane rig;
     CHECK_STATUS(rig.start(), Status::ok);
