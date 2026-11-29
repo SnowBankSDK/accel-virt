@@ -90,6 +90,7 @@ private:
     void     drop_oldest_placed(uint64_t owner);
 
     void          learn();
+    void          forget_types();
     uint32_t      choices(HostMemoryRequest request, uint32_t (&types)[most_choices]) const;
     bool          system_type(uint32_t type) const;
     uint32_t      first_type(uint32_t among, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags refused) const;

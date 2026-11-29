@@ -267,6 +267,30 @@ TEST(host_memory_source_types, a_gpu_whose_only_coherent_memory_is_write_combine
   rig.source.free_domain(domain);
   CHECK_EQ(rig.exporter.live(), 0u); }
 
+TEST(host_memory_source_types, honouring_the_guest_pat_after_the_types_were_learnt_maps_the_write_combined_ones)
+{ Rig rig;
+  rig.without_snooped_memory();
+  CHECK_EQ(rig.source.mappable_types(), 0u);
+  av::GuestMemoryTypes types;
+  CHECK(rig.source.vulkan_types(types));
+  CHECK_EQ(types.source_type(0u), av::GuestMemoryTypes::no_type);
+  rig.source.honour_guest_pat();
+  CHECK_EQ(rig.source.mappable_types(), 0x5u);
+  CHECK(rig.source.vulkan_types(types));
+  VkPhysicalDeviceMemoryProperties shown = {};
+  types.properties(shown);
+  std::uint32_t mapped = 0u;
+  for (std::uint32_t guest = 0u; guest < shown.memoryTypeCount; guest++)
+      if ((shown.memoryTypes[guest].propertyFlags & visible) != 0u) mapped++;
+  CHECK(mapped != 0u);
+  AvHostMemory memory = {};
+  CHECK_STATUS(rig.allocate(1u, upload, memory), Status::ok);
+  CHECK_EQ(rig.exporter.last_type(), 0u);
+  CHECK_EQ(memory.caching, std::uint32_t{AV_MEMORY_WRITE_COMBINED});
+  CHECK(rig.source.invariants_hold());
+  rig.source.free_domain(domain);
+  CHECK_EQ(rig.exporter.live(), 0u); }
+
 TEST(host_memory_source_choice, upload_prefers_the_bar_written_combined)
 { Rig rig;
   rig.discrete();

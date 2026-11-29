@@ -51,6 +51,16 @@ void HostMemorySource::learn()
     if (asked_ != before) vulkan_.learn(host_, mappable_);
 }
 
+void HostMemorySource::forget_types()
+{
+    AV_SCOPE("HostMemorySource::forget_types");
+    asked_ = 0u;
+    mappable_ = 0u;
+    visible_ = 0u;
+    alike_ = 0u;
+    vulkan_ = GuestMemoryTypes();
+}
+
 uint32_t HostMemorySource::mappable_types()
 {
     AV_SCOPE("HostMemorySource::mappable_types");
@@ -423,7 +433,9 @@ void HostMemorySource::honour_guest_pat()
 {
     AV_SCOPE("HostMemorySource::honour_guest_pat");
     const ThreadLockHold held(lock_);
+    if (guest_pat_honoured_) return;
     guest_pat_honoured_ = true;
+    forget_types();
 }
 
 void HostMemorySource::use_vram_ledger(ByteLedger *ledger)
