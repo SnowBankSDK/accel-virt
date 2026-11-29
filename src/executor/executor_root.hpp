@@ -137,6 +137,7 @@ private:
 
     HostGpuSet      gpus_;
     ExecutorDomains domains_;
+    PosixLock       domain_lock_;
     GpuClockHold   clocks_[HostGpuSet::max_gpus];
     GlMemoryGroup  memory_groups_[max_sessions];
     uint32_t       group_of_[max_sessions];

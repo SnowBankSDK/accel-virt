@@ -57,7 +57,7 @@ void *run_closing_watch(void *root)
 }
 
 ExecutorRoot::ExecutorRoot(ExecutorLog &log)
-    : gpus_(), domains_(), memory_groups_{}, group_of_{}, group_refs_{}, sessions_{}, vulkan_{}, opencl_{}, opengl_{}, d3d_{}, shares_{}, apis_of_{}, gpus_of_{},
+    : gpus_(), domains_(), domain_lock_(), memory_groups_{}, group_of_{}, group_refs_{}, sessions_{}, vulkan_{}, opencl_{}, opengl_{}, d3d_{}, shares_{}, apis_of_{}, gpus_of_{},
       wedged_{}, reaping_{}, closing_{}, wedged_since_{}, lock_(), wake_(lock_), watcher_{}, watching_(false), helpers_{}, helpers_running_(0u), prepared_{}, exhausted_(0u), exhaustion_logged_(false), stopping_(false), clock_(), apis_(nullptr), log_(log), lost_leak_after_(lost_leak_nanoseconds), refusals_(log.sessions())
 {
     AV_SCOPE("ExecutorRoot::ExecutorRoot");
@@ -135,6 +135,7 @@ uint32_t ExecutorRoot::open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserv
                                    uint64_t host_ram_floor_bytes, uint32_t flags)
 {
     AV_SCOPE("ExecutorRoot::open_domain");
+    const ThreadLockHold held(domain_lock_);
     const HostGpu *const gpu = apis_ != nullptr ? gpus_.find(gpu_uuid) : nullptr;
     if (gpu == nullptr || !domains_.agrees(gpu->index(), flags)) return 0u;
     HostMemorySource *const source = apis_->memory_source(gpu->index());
