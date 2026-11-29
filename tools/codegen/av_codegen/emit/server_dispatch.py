@@ -346,7 +346,11 @@ def _emit_case(reg: Registry, cmd: Command) -> list[str]:  # noqa: PLR0915
             decode_lines.append(
                 f"            const uint32_t av_n = static_cast<uint32_t>({sib}_storage[av_i].{member});")
             decode_lines.append("            if (av_n > r.remaining()) return false;")
-            decode_lines.append(f"            auto* av_inner = arena.allocate<{elem}>(av_n);")
+            decode_lines.append(f"            {elem}* av_inner = nullptr;")
+            decode_lines.append("            if (av_n != 0) {")
+            decode_lines.append(f"                av_inner = arena.allocate<{elem}>(av_n);")
+            decode_lines.append("                if (av_inner == nullptr) return false;")
+            decode_lines.append("            }")
             decode_lines.append("            for (uint32_t av_j = 0; av_j < av_n; ++av_j) {")
             if kind == "in_struct_array2":
                 decode_lines.append(

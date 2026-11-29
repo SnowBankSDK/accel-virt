@@ -4752,8 +4752,11 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
             for (uint32_t av_i = 0; av_i < av_n_outer; ++av_i) {
                 const uint32_t av_n = static_cast<uint32_t>(pInfos_storage[av_i].geometryCount);
                 if (av_n > r.remaining()) return false;
-                auto* av_inner = arena.allocate<VkAccelerationStructureBuildRangeInfoKHR>(av_n);
-                if (av_inner == nullptr) { return false; }
+                VkAccelerationStructureBuildRangeInfoKHR* av_inner = nullptr;
+                if (av_n != 0) {
+                    av_inner = arena.allocate<VkAccelerationStructureBuildRangeInfoKHR>(av_n);
+                    if (av_inner == nullptr) return false;
+                }
                 for (uint32_t av_j = 0; av_j < av_n; ++av_j) {
                     if (!deserialize_VkAccelerationStructureBuildRangeInfoKHR(r, &av_inner[av_j], arena)) return false;
                 }
@@ -4954,8 +4957,11 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
             for (uint32_t av_i = 0; av_i < av_n_outer; ++av_i) {
                 const uint32_t av_n = static_cast<uint32_t>(pInfos_storage[av_i].geometryCount);
                 if (av_n > r.remaining()) return false;
-                auto* av_inner = arena.allocate<uint32_t>(av_n);
-                if (av_inner == nullptr) { return false; }
+                uint32_t* av_inner = nullptr;
+                if (av_n != 0) {
+                    av_inner = arena.allocate<uint32_t>(av_n);
+                    if (av_inner == nullptr) return false;
+                }
                 for (uint32_t av_j = 0; av_j < av_n; ++av_j) {
                     if (!r.read_pod(av_inner[av_j])) return false;
                 }
@@ -4992,8 +4998,11 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
             for (uint32_t av_i = 0; av_i < av_n_outer; ++av_i) {
                 const uint32_t av_n = static_cast<uint32_t>(pInfos_storage[av_i].geometryCount);
                 if (av_n > r.remaining()) return false;
-                auto* av_inner = arena.allocate<VkAccelerationStructureBuildRangeInfoKHR>(av_n);
-                if (av_inner == nullptr) { return false; }
+                VkAccelerationStructureBuildRangeInfoKHR* av_inner = nullptr;
+                if (av_n != 0) {
+                    av_inner = arena.allocate<VkAccelerationStructureBuildRangeInfoKHR>(av_n);
+                    if (av_inner == nullptr) return false;
+                }
                 for (uint32_t av_j = 0; av_j < av_n; ++av_j) {
                     if (!deserialize_VkAccelerationStructureBuildRangeInfoKHR(r, &av_inner[av_j], arena)) return false;
                 }
