@@ -26,6 +26,7 @@ add_compile_options(
   -Wcast-qual -Wpointer-arith -Wvla -Wnon-virtual-dtor -Woverloaded-virtual
   -Wno-unused-command-line-argument
   -fno-exceptions -fno-rtti)
+add_compile_definitions(CL_TARGET_OPENCL_VERSION=300)
 
 set(AV_WINDOWS_KIT_DIR ${CMAKE_SOURCE_DIR}/third_party/windows-kit CACHE PATH
     "Windows kit subset written by tools/fetch_windows_kit.sh")
