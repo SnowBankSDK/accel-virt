@@ -127,6 +127,7 @@ void VramLedger::refresh()
         return;
     }
     const uint64_t mine = used();
+    // The budget is expected to shrink with free memory: a fixed one with no usage lets the cap grow with what is held.
     const uint64_t room = budget > usage ? budget - usage + mine : mine;
     const uint64_t followed = room < policy ? room : policy;
     set_cap(followed < mine ? mine : followed);

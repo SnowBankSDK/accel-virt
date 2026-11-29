@@ -26,6 +26,7 @@ add_compile_options(
   -Wcast-qual -Wpointer-arith -Wvla -Wnon-virtual-dtor -Woverloaded-virtual
   -Wno-unused-command-line-argument
   -fno-exceptions -fno-rtti)
+add_compile_definitions(CL_TARGET_OPENCL_VERSION=300)
 
 set(AV_WINDOWS_KIT_DIR ${CMAKE_SOURCE_DIR}/third_party/windows-kit CACHE PATH
     "Windows kit subset written by tools/fetch_windows_kit.sh")
@@ -217,6 +218,10 @@ add_library(av_echo_executor SHARED tests/qemu/echo_executor.cpp)
 target_include_directories(av_echo_executor PRIVATE src/device/abi)
 add_library(av_null_ops_executor SHARED tests/qemu/null_ops_executor.cpp)
 target_include_directories(av_null_ops_executor PRIVATE src/device/abi)
+add_library(av_device_module MODULE tests/qemu/device_module.cpp)
+target_include_directories(av_device_module PRIVATE src/device/abi)
+target_link_libraries(av_device_module PRIVATE av_device)
+target_link_options(av_device_module PRIVATE -nostdlib++ -Wl,-z,defs)
 
 if(AV_QEMU)
   enable_testing()
