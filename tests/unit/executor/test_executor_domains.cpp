@@ -10,8 +10,8 @@ using av::StateWriter;
 
 TEST(executor_domains, a_domain_names_the_gpu_it_was_opened_on)
 { ExecutorDomains domains;
-  const std::uint32_t first = domains.open(0u);
-  const std::uint32_t second = domains.open(3u);
+  const std::uint32_t first = domains.open(0u, 0u);
+  const std::uint32_t second = domains.open(3u, 0u);
   CHECK(first != 0u);
   CHECK(second != 0u);
   CHECK(first != second);
@@ -24,7 +24,7 @@ TEST(executor_domains, a_domain_names_the_gpu_it_was_opened_on)
 
 TEST(executor_domains, a_closed_domain_names_nothing_and_is_never_reused)
 { ExecutorDomains domains;
-  const std::uint32_t first = domains.open(2u);
+  const std::uint32_t first = domains.open(2u, 0u);
   std::uint32_t gpu = 9u;
   CHECK(domains.close(first, gpu));
   CHECK_EQ(gpu, 2u);
@@ -34,23 +34,40 @@ TEST(executor_domains, a_closed_domain_names_nothing_and_is_never_reused)
   CHECK(!domains.close(0u, gpu));
   CHECK(!domains.gpu_of(0u, gpu));
   CHECK(!domains.gpu_of(first + 100u, gpu));
-  const std::uint32_t again = domains.open(2u);
+  const std::uint32_t again = domains.open(2u, 0u);
   CHECK(again != first);
   CHECK_EQ(domains.live(), 1u); }
 
 TEST(executor_domains, every_entry_taken_is_a_refusal)
 { ExecutorDomains domains;
   std::uint32_t last = 0u;
-  for (std::uint32_t entry = 0u; entry < ExecutorDomains::max_domains; entry++) last = domains.open(entry);
-  CHECK_EQ(domains.open(0u), 0u);
+  for (std::uint32_t entry = 0u; entry < ExecutorDomains::max_domains; entry++) last = domains.open(entry, 0u);
+  CHECK_EQ(domains.open(0u, 0u), 0u);
   std::uint32_t gpu = 0u;
   CHECK(domains.close(last, gpu));
-  CHECK(domains.open(0u) != 0u); }
+  CHECK(domains.open(0u, 0u) != 0u); }
+
+TEST(executor_domains, flags_agree_on_a_gpu_whose_open_domains_were_opened_with_the_same_flags)
+{ ExecutorDomains domains;
+  CHECK(domains.agrees(1u, 0u));
+  CHECK(domains.agrees(1u, 1u));
+  const std::uint32_t first = domains.open(1u, 1u);
+  const std::uint32_t other = domains.open(2u, 0u);
+  CHECK(domains.agrees(1u, 1u));
+  CHECK(!domains.agrees(1u, 0u));
+  CHECK(domains.agrees(2u, 0u));
+  CHECK(!domains.agrees(2u, 1u));
+  CHECK(domains.agrees(3u, 0u));
+  std::uint32_t gpu = 0u;
+  CHECK(domains.close(first, gpu));
+  CHECK(domains.agrees(1u, 0u));
+  CHECK(domains.close(other, gpu));
+  CHECK(domains.agrees(2u, 1u)); }
 
 TEST(executor_domains, reports_each_open_domain_and_its_gpu)
 { ExecutorDomains domains;
-  const std::uint32_t first = domains.open(1u);
-  const std::uint32_t closed = domains.open(2u);
+  const std::uint32_t first = domains.open(1u, 0u);
+  const std::uint32_t closed = domains.open(2u, 0u);
   std::uint32_t gpu = 0u;
   CHECK(domains.close(closed, gpu));
   static char bytes[512];

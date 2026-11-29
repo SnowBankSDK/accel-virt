@@ -291,6 +291,25 @@ TEST(host_memory_source_types, honouring_the_guest_pat_after_the_types_were_lear
   rig.source.free_domain(domain);
   CHECK_EQ(rig.exporter.live(), 0u); }
 
+TEST(host_memory_source_types, ignoring_the_guest_pat_again_unmaps_the_write_combined_types)
+{ Rig rig;
+  rig.without_snooped_memory();
+  rig.source.honour_guest_pat();
+  CHECK_EQ(rig.source.mappable_types(), 0x5u);
+  rig.source.ignore_guest_pat();
+  CHECK_EQ(rig.source.mappable_types(), 0u);
+  av::GuestMemoryTypes types;
+  CHECK(rig.source.vulkan_types(types));
+  VkPhysicalDeviceMemoryProperties shown = {};
+  types.properties(shown);
+  for (std::uint32_t guest = 0u; guest < shown.memoryTypeCount; guest++)
+      CHECK_EQ(shown.memoryTypes[guest].propertyFlags & visible, 0u);
+  AvHostMemory memory = {};
+  CHECK_STATUS(rig.allocate(1u, upload, memory), Status::invalid_parameter);
+  CHECK_EQ(rig.exporter.attempts(), 0u);
+  rig.source.honour_guest_pat();
+  CHECK_EQ(rig.source.mappable_types(), 0x5u); }
+
 TEST(host_memory_source_choice, upload_prefers_the_bar_written_combined)
 { Rig rig;
   rig.discrete();

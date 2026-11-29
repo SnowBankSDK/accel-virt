@@ -56,6 +56,7 @@ public:
     uint32_t             live() const;
     void                 reserve_vram(uint32_t mib);
     void                 honour_guest_pat();
+    void                 ignore_guest_pat();
     void                 use_host_ram(ByteLedger *ledger);
     void                 use_vram_ledger(ByteLedger *ledger);
     uint64_t             host_ram_held() const;

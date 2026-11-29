@@ -232,6 +232,55 @@ TEST(executor_root, write_combined_memory_is_mapped_only_in_a_domain_opened_with
       root.close_domain(domain);
   } }
 
+TEST(executor_root, a_domain_opened_without_the_guest_pat_honoured_maps_no_write_combined_memory_after_one_with_it_closed)
+{ MockHostApis apis;
+  apis.add_gpu(intel, AV_EXECUTOR_SUB_API_VULKAN);
+  const std::uint32_t type = apis.exporter().add_type(
+      av::MockMemoryExporter::device_local | av::MockMemoryExporter::host_visible |
+          av::MockMemoryExporter::host_coherent,
+      true);
+  apis.exporter().map_incoherently(type);
+  apis.exporter().map_write_combined(type);
+  RootUnderTest held;
+  ExecutorRoot &root = *held;
+  CHECK_STATUS(root.initialize(apis), Status::ok);
+  const std::uint32_t honoured = root.open_domain(intel, 0u, 0u, 0u, AV_DOMAIN_GUEST_PAT_HONOURED);
+  CHECK(honoured != 0u);
+  CHECK_EQ(apis.source().mappable_types(), 1u);
+  root.close_domain(honoured);
+  const std::uint32_t ignored = root.open_domain(intel, 0u, 0u, 0u, 0u);
+  CHECK(ignored != 0u);
+  CHECK_EQ(apis.source().mappable_types(), 0u);
+  root.close_domain(ignored); }
+
+TEST(executor_root, a_domain_is_not_opened_on_a_gpu_whose_open_domains_were_opened_with_the_other_guest_pat_setting)
+{ MockHostApis apis;
+  apis.add_gpu(intel, AV_EXECUTOR_SUB_API_VULKAN);
+  const std::uint32_t type = apis.exporter().add_type(
+      av::MockMemoryExporter::device_local | av::MockMemoryExporter::host_visible |
+          av::MockMemoryExporter::host_coherent,
+      true);
+  apis.exporter().map_incoherently(type);
+  apis.exporter().map_write_combined(type);
+  RootUnderTest held;
+  ExecutorRoot &root = *held;
+  CHECK_STATUS(root.initialize(apis), Status::ok);
+  const std::uint32_t honoured = root.open_domain(intel, 0u, 0u, 0u, AV_DOMAIN_GUEST_PAT_HONOURED);
+  CHECK(honoured != 0u);
+  CHECK_EQ(root.open_domain(intel, 0u, 0u, 0u, 0u), 0u);
+  CHECK_EQ(apis.source().mappable_types(), 1u);
+  const std::uint32_t also = root.open_domain(intel, 0u, 0u, 0u, AV_DOMAIN_GUEST_PAT_HONOURED);
+  CHECK(also != 0u);
+  root.close_domain(honoured);
+  CHECK_EQ(root.open_domain(intel, 0u, 0u, 0u, 0u), 0u);
+  root.close_domain(also);
+  const std::uint32_t ignored = root.open_domain(intel, 0u, 0u, 0u, 0u);
+  CHECK(ignored != 0u);
+  CHECK_EQ(apis.source().mappable_types(), 0u);
+  CHECK_EQ(root.open_domain(intel, 0u, 0u, 0u, AV_DOMAIN_GUEST_PAT_HONOURED), 0u);
+  CHECK_EQ(apis.source().mappable_types(), 0u);
+  root.close_domain(ignored); }
+
 TEST(executor_root, the_host_ram_a_domain_opens_with_is_the_vms_budget_and_caps_the_memory_the_source_gives_out)
 { MockHostApis apis;
   apis.add_gpu(intel, AV_EXECUTOR_SUB_API_VULKAN);

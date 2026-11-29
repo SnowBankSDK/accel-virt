@@ -438,6 +438,15 @@ void HostMemorySource::honour_guest_pat()
     forget_types();
 }
 
+void HostMemorySource::ignore_guest_pat()
+{
+    AV_SCOPE("HostMemorySource::ignore_guest_pat");
+    const ThreadLockHold held(lock_);
+    if (!guest_pat_honoured_) return;
+    guest_pat_honoured_ = false;
+    forget_types();
+}
+
 void HostMemorySource::use_vram_ledger(ByteLedger *ledger)
 {
     AV_SCOPE("HostMemorySource::use_vram_ledger");

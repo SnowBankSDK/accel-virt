@@ -136,7 +136,7 @@ uint32_t ExecutorRoot::open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserv
 {
     AV_SCOPE("ExecutorRoot::open_domain");
     const HostGpu *const gpu = apis_ != nullptr ? gpus_.find(gpu_uuid) : nullptr;
-    if (gpu == nullptr) return 0u;
+    if (gpu == nullptr || !domains_.agrees(gpu->index(), flags)) return 0u;
     HostMemorySource *const source = apis_->memory_source(gpu->index());
     HostRamLedger *const host_ram = apis_->host_ram_ledger();
     if (host_ram != nullptr) {
@@ -147,13 +147,14 @@ uint32_t ExecutorRoot::open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserv
         source->reserve_vram(vram_reserve_mib);
         source->use_host_ram(host_ram);
         if ((flags & AV_DOMAIN_GUEST_PAT_HONOURED) != 0u) source->honour_guest_pat();
+        else source->ignore_guest_pat();
     }
     VramLedger *const ledger = apis_->vram_ledger(gpu->index());
     if (ledger != nullptr) ledger->reserve_vram(vram_reserve_mib);
     D3d11HostDevice *const device11 = apis_->d3d11_device(gpu->index());
     if (device11 != nullptr && ledger != nullptr) device11->advertise_video_memory(ledger->advertised());
     if (source != nullptr) source->use_vram_ledger(ledger);
-    return domains_.open(gpu->index());
+    return domains_.open(gpu->index(), flags);
 }
 
 void ExecutorRoot::close_domain(uint32_t domain)
