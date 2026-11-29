@@ -1560,6 +1560,52 @@ TEST(renderer_context_plane_memory, an_answer_arriving_while_a_request_waits_con
   CHECK(memory.table().contains(blob_id));
   CHECK_EQ(rig.qemu().renderer_kills(), 0u); }
 
+TEST(renderer_context_plane_memory, an_export_answer_taken_while_a_request_waits_keeps_the_renderer_due_when_memory_is_asked_after)
+{ PostingPlane rig;
+  CHECK_STATUS(rig.start(), Status::ok);
+  BlobMemory memory(rig.qemu(), rig.plane());
+  const std::uint32_t sent = rig.peer().delivered();
+  CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
+  rig.qemu().set_clock(started_at + 1000u);
+  rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
+  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_EQ(rig.qemu().images_shown(0u), 1u);
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  CHECK(rig.plane().post_export(uuid, 1u, 0x20u));
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  rig.peer().fall_silent();
+  av::MockRequest request(empty_request, sizeof empty_request);
+  CHECK_STATUS(memory.ask(request, blob_id, 0x1000u), Status::ok);
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  rig.plane().take_answers();
+  CHECK(!request.answered());
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u + RendererContextPlane::answer_patience_ns);
+  CHECK_EQ(rig.qemu().renderer_kills(), 0u);
+  CHECK(rig.plane().invariants_hold());
+  rig.plane().renderer_lost();
+  CHECK_STATUS(answer_of(request), Status::no_memory);
+  CHECK_EQ(memory.table().live(), 0u); }
+
+TEST(renderer_context_plane_post_export, an_early_wake_left_by_a_lost_renderer_fires_once_on_the_next_and_ends_nothing)
+{ PostingPlane rig;
+  CHECK_STATUS(rig.start(), Status::ok);
+  const std::uint32_t sent = rig.peer().delivered();
+  CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
+  rig.qemu().set_clock(started_at + 1000u);
+  rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
+  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  rig.plane().renderer_lost();
+  CHECK(rig.plane().alive());
+  rig.qemu().set_clock(started_at + 2000u);
+  CHECK(rig.plane().post_export(uuid, 1u, 0x20u));
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  rig.plane().take_answers();
+  CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 2000u + RendererContextPlane::answer_patience_ns);
+  CHECK_EQ(rig.qemu().renderer_kills(), 0u);
+  CHECK(rig.plane().exporting(1u));
+  CHECK(rig.plane().invariants_hold()); }
+
 TEST(renderer_context_plane_memory, a_blob_released_or_reset_while_its_memory_is_asked_gives_the_memory_back_when_it_comes)
 { { PostingPlane rig;
     CHECK_STATUS(rig.start(), Status::ok);
