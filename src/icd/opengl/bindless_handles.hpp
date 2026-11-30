@@ -23,7 +23,9 @@ public:
     [[nodiscard]] Status add(uint32_t group, uint64_t handle, Kind kind, uint32_t texture);
     bool                 valid(uint32_t group, uint64_t handle, Kind kind) const;
     bool                 known(uint32_t group, uint64_t handle) const;
+    bool                 holds_group(uint32_t group) const;
     void                 forget_textures(uint32_t group, int32_t count, const uint32_t *names);
+    void                 forget_group(uint32_t group);
     uint32_t             count() const;
 
     bool invariants_hold() const;

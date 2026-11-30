@@ -50,6 +50,7 @@ Status GlContextTable::join(uint64_t joiner, uint64_t target)
     GuestGlContext *const sharer = resolve(joiner);
     GuestGlContext *const lender = resolve(target);
     if (sharer == nullptr || lender == nullptr) return Status::invalid_parameter;
+    if (bindless_.holds_group(sharer->group_root())) return Status::invalid_state;
     const Status admitted = groups_.admit_join(sharer->slice_group());
     if (admitted != Status::ok) return admitted;
     const Status shared = sharer->share_after(target);
@@ -127,6 +128,7 @@ Status GlContextTable::destroy(uint64_t handle)
     GuestGlContext *gone = nullptr;
     if (!contexts_.take(handle, gone)) return Status::invalid_parameter;
     if (contexts_.count() == 0u) contexts_.clear();
+    if (!shares_live(*gone)) bindless_.forget_group(gone->group_root());
     Status status = Status::ok;
     uint32_t slot = 0u;
     if (retires(*gone) && retired_.insert(handle, gone, slot) == Status::ok) {

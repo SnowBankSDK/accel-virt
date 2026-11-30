@@ -77,6 +77,7 @@ struct GlContextTableProbe {
         KeyedSlotsProbe::corrupt_free_count(table.retired_, count);
     }
     static void zero_group_counter(GlContextTable &table) { SliceGroupsProbe::set_next(table.groups_, 0u); }
+    static std::uint32_t bindless_entries(const GlContextTable &table) { return table.bindless_.count(); }
 };
 
 }
@@ -403,7 +404,7 @@ TEST(gl_context_table, a_join_that_loses_the_race_to_a_placement_in_its_group_is
       CHECK_STATUS(av::glicd::GlContextTableProbe::groups(*race.table).insert(joiner->slice_group(), 5u, row),
                    Status::ok);
   };
-  slice_lock.placing_at = slice_lock.acquisitions + 2u;
+  slice_lock.placing_at = slice_lock.acquisitions + 3u;
   CHECK_STATUS(table.join(first, second), Status::invalid_state);
   slice_lock.place = nullptr;
   av::glicd::GlContextTableProbe::groups(table).drop_owner(&table.resolve(first)->slices()); }
@@ -573,3 +574,42 @@ TEST(gl_context_table, a_handle_list_is_known_only_when_every_handle_of_either_k
   CHECK(!table.knows_handles(group, 2, stranger_last));
   CHECK(!table.knows_handles(group + 1u, 1, both));
   CHECK(table.knows_handles(group, 0, nullptr)); }
+
+TEST(gl_context_table, a_share_groups_bindless_handles_are_forgotten_with_its_last_context)
+{ Table fixture;
+  GlContextTable &table = fixture.table;
+  std::uint64_t owner = 0u, sharer = 0u, stranger = 0u;
+  CHECK_STATUS(table.create(1, GlContextOptions(), owner), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), sharer), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), stranger), Status::ok);
+  CHECK_STATUS(table.join(sharer, owner), Status::ok);
+  const std::uint32_t group = root_of(table, owner);
+  const std::uint32_t other = root_of(table, stranger);
+  CHECK_STATUS(table.remember_handle(group, 0x40u, Kind::texture, 7u), Status::ok);
+  CHECK_STATUS(table.remember_handle(other, 0x50u, Kind::texture, 8u), Status::ok);
+  CHECK_STATUS(table.destroy(owner), Status::ok);
+  CHECK(table.knows_handle(group, 0x40u, Kind::texture));
+  CHECK_EQ(av::glicd::GlContextTableProbe::bindless_entries(table), 2u);
+  CHECK_STATUS(table.destroy(sharer), Status::ok);
+  CHECK(!table.knows_handle(group, 0x40u, Kind::texture));
+  CHECK(table.knows_handle(other, 0x50u, Kind::texture));
+  CHECK_EQ(av::glicd::GlContextTableProbe::bindless_entries(table), 1u);
+  CHECK_STATUS(table.destroy(stranger), Status::ok);
+  CHECK_EQ(av::glicd::GlContextTableProbe::bindless_entries(table), 0u);
+  CHECK(table.invariants_hold()); }
+
+TEST(gl_context_table, a_context_whose_group_holds_bindless_handles_cannot_join_another_but_may_be_joined)
+{ Table fixture;
+  GlContextTable &table = fixture.table;
+  std::uint64_t holder = 0u, other = 0u;
+  CHECK_STATUS(table.create(1, GlContextOptions(), holder), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), other), Status::ok);
+  const std::uint32_t group = root_of(table, holder);
+  CHECK_STATUS(table.remember_handle(group, 0x40u, Kind::texture, 7u), Status::ok);
+  CHECK_STATUS(table.join(holder, other), Status::invalid_state);
+  CHECK_EQ(root_of(table, holder), group);
+  CHECK(table.knows_handle(root_of(table, holder), 0x40u, Kind::texture));
+  CHECK_STATUS(table.join(other, holder), Status::ok);
+  CHECK_EQ(root_of(table, other), group);
+  CHECK(table.knows_handle(root_of(table, other), 0x40u, Kind::texture));
+  CHECK(table.invariants_hold()); }

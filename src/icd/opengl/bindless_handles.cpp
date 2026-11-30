@@ -54,6 +54,14 @@ bool BindlessHandles::known(uint32_t group, uint64_t handle) const
     return found != nullptr && found->handle_ == handle && found->group_ == group;
 }
 
+bool BindlessHandles::holds_group(uint32_t group) const
+{
+    AV_SCOPE("BindlessHandles::holds_group");
+    bool held = false;
+    entries_.for_each([&held, group](uint64_t, const Entry &entry) { held = held || entry.group_ == group; });
+    return held;
+}
+
 void BindlessHandles::forget_textures(uint32_t group, int32_t count, const uint32_t *names)
 {
     AV_SCOPE("BindlessHandles::forget_textures");
@@ -72,6 +80,13 @@ void BindlessHandles::forget_textures(uint32_t group, int32_t count, const uint3
         Entry gone{};
         static_cast<void>(entries_.take(doomed[at], gone));
     }
+}
+
+void BindlessHandles::forget_group(uint32_t group)
+{
+    AV_SCOPE("BindlessHandles::forget_group");
+    static_cast<void>(entries_.erase_if([group](uint64_t, const Entry &entry) { return entry.group_ == group; }));
+    if (entries_.count() == 0u) entries_.clear();
 }
 
 uint32_t BindlessHandles::count() const

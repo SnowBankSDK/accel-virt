@@ -70,3 +70,26 @@ TEST(bindless_handles, a_handle_is_known_whatever_its_kind_only_in_its_own_group
   const std::uint64_t same_slot_in_group_two = 0x40u ^ (2u * mix) ^ (3u * mix);
   CHECK(!handles.known(2u, same_slot_in_group_two));
   CHECK_STATUS(handles.add(2u, same_slot_in_group_two, Kind::texture, 1u), Status::conflict); }
+
+TEST(bindless_handles, forgetting_a_group_drops_its_handles_and_keeps_every_other_groups)
+{ av::FailingBlocks blocks;
+  BindlessHandles handles(blocks);
+  CHECK(!handles.holds_group(1u));
+  CHECK_STATUS(handles.add(1u, 10u, Kind::texture, 4u), Status::ok);
+  CHECK_STATUS(handles.add(1u, 11u, Kind::image, 5u), Status::ok);
+  CHECK_STATUS(handles.add(2u, 10u, Kind::texture, 4u), Status::ok);
+  CHECK(handles.holds_group(1u));
+  CHECK(!handles.holds_group(3u));
+  handles.forget_group(1u);
+  CHECK(handles.invariants_hold());
+  CHECK(!handles.holds_group(1u));
+  CHECK(!handles.known(1u, 10u));
+  CHECK(!handles.known(1u, 11u));
+  CHECK(handles.valid(2u, 10u, Kind::texture));
+  CHECK_EQ(handles.count(), 1u);
+  handles.forget_group(2u);
+  CHECK(handles.invariants_hold());
+  CHECK_EQ(handles.count(), 0u);
+  CHECK_EQ(blocks.live(), 0u);
+  CHECK_STATUS(handles.add(2u, 10u, Kind::texture, 4u), Status::ok);
+  CHECK(handles.valid(2u, 10u, Kind::texture)); }
