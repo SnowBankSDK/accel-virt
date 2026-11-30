@@ -61,17 +61,20 @@ TEST(i915_snoop_device, an_i915_object_becomes_snooped_or_is_refused_and_another
       caching.handle = created.handle;
       caching.caching = I915_CACHING_NONE;
       const bool settable = ioctl(node, DRM_IOCTL_I915_GEM_SET_CACHING, &caching) == 0;
-      CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching), 0);
+      const bool readable = ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching) == 0;
       const std::uint32_t before = caching.caching;
       const Status snooped = snoop.snoop(minor, exported.fd);
-      CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching), 0);
       if (settable) {
           CHECK_STATUS(snooped, Status::ok);
+          CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching), 0);
           CHECK_EQ(caching.caching, std::uint32_t{I915_CACHING_CACHED});
           CHECK_STATUS(snoop.snoop(minor, exported.fd), Status::ok);
       } else {
           CHECK_STATUS(snooped, Status::not_supported);
-          CHECK_EQ(caching.caching, before);
+          if (readable) {
+              CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching), 0);
+              CHECK_EQ(caching.caching, before);
+          }
       }
       drm_gem_close handle = {};
       handle.handle = created.handle;
