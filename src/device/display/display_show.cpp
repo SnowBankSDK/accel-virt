@@ -17,6 +17,7 @@ DisplayShow::~DisplayShow()
     AV_SCOPE("DisplayShow::~DisplayShow");
     stop();
     if (abandoned_) return;
+    forget();
     if (wake_ != nullptr) host_.destroy_event(wake_);
     if (exited_ != nullptr) host_.destroy_event(exited_);
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
@@ -69,7 +70,7 @@ void DisplayShow::forget()
     AV_SCOPE("DisplayShow::forget");
     if (lock_ == nullptr) return;
     host_.lock_mutex(lock_);
-    for (bool &held : held_) held = false;
+    for (uint32_t head = 0u; head < DisplayClock::heads; head++) release(head);
     for (bool &asked : asked_) asked = false;
     __atomic_store_n(&generation_, generation_ + 1u, __ATOMIC_RELEASE);
     host_.unlock_mutex(lock_);
@@ -115,16 +116,35 @@ void DisplayShow::run()
     host_.signal_event(exited_);
 }
 
-void DisplayShow::hold(uint32_t head, const AvExportedImage &image, uint32_t generation)
+Status DisplayShow::hold(uint32_t head, const AvExportedImage &image, uint32_t generation)
 {
     AV_SCOPE("DisplayShow::hold");
-    if (head >= DisplayClock::heads || lock_ == nullptr) return;
+    if (head >= DisplayClock::heads || lock_ == nullptr) return Status::invalid_parameter;
     host_.lock_mutex(lock_);
-    if (generation == generation_) {
-        images_[head] = image;
-        held_[head] = true;
-    }
+    const Status held = generation == generation_ ? keep(head, image) : Status::conflict;
     host_.unlock_mutex(lock_);
+    return held;
+}
+
+// The executor may retire the image and close its descriptor before the main loop shows it; a copy keeps the
+// number naming this file until the show is done.
+Status DisplayShow::keep(uint32_t head, const AvExportedImage &image)
+{
+    AV_SCOPE("DisplayShow::keep");
+    const int owned = image.fd >= 0 ? host_.duplicate_export(image.fd) : -1;
+    if (owned < 0) return Status::not_found;
+    release(head);
+    images_[head] = image;
+    images_[head].fd = owned;
+    held_[head] = true;
+    return Status::ok;
+}
+
+void DisplayShow::release(uint32_t head)
+{
+    AV_SCOPE("DisplayShow::release");
+    if (held_[head]) host_.close_export(images_[head].fd);
+    held_[head] = false;
 }
 
 bool DisplayShow::take(uint32_t head, AvExportedImage &image)

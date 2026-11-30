@@ -27,13 +27,16 @@ public:
     uint32_t             generation() const;
     void                 stop();
     void                 run();
-    void                 hold(uint32_t head, const AvExportedImage &image, uint32_t generation);
+    [[nodiscard]] Status hold(uint32_t head, const AvExportedImage &image, uint32_t generation);
     bool                 take(uint32_t head, AvExportedImage &image);
     bool                 running() const;
 
     bool invariants_hold() const;
 
 private:
+    Status keep(uint32_t head, const AvExportedImage &image);
+    void   release(uint32_t head);
+
     Host            &host_;
     HostRoutine      exporter_;
     void            *context_;

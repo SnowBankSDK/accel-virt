@@ -410,8 +410,7 @@ void VirtioGpuAv::export_latched_frames()
         AvExportedImage image = {};
         if (!shower_.take_asked(head, key) && !clock_.take_unshown(head, key)) continue;
         if (!export_head(head, key, image)) continue;
-        shower_.hold(head, image, generation);
-        exported = true;
+        exported = shower_.hold(head, image, generation) == Status::ok || exported;
     }
     if (exported) host_.run_on_main_loop(&AvDisplayImagesShow, this);
 }
@@ -422,7 +421,9 @@ void VirtioGpuAv::show_exported_images()
     host_.require_main_loop("VirtioGpuAv::show_exported_images");
     for (uint32_t head = 0u; head < DisplayClock::heads; head++) {
         AvExportedImage image = {};
-        if (shower_.take(head, image)) static_cast<void>(host_.show_image(head, image));
+        if (!shower_.take(head, image)) continue;
+        static_cast<void>(host_.show_image(head, image));
+        host_.close_export(image.fd);
     }
 }
 

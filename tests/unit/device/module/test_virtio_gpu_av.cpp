@@ -42,6 +42,7 @@
 #include <cstring>
 #include <time.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using av::DriverStatus;
@@ -1076,10 +1077,18 @@ TEST(virtio_gpu_av_modes, the_refresh_is_in_the_mode_list_and_survives_a_change_
 
 namespace {
 
+int clocked_image = -1;
+
+std::uint64_t file_of(int fd)
+{
+    struct stat identity = {};
+    return ::fstat(fd, &identity) == 0 ? identity.st_ino : 0u;
+}
+
 std::uint32_t export_key_51(void *, std::uint32_t, std::uint64_t key, AvExportedImage *image)
 {
     if (key != 0x51u) return AV_UNKNOWN;
-    image->fd = 12;
+    image->fd = clocked_image;
     image->slot = 1u;
     image->width = 640u;
     image->height = 480u;
@@ -1098,12 +1107,18 @@ struct ClockedDevice {
         host.add_guest_ram(0x400000u, 0x10000u);
         host.add_display_heads(2u);
         host.set_clock(1000u);
+        clocked_image = host.open_descriptor();
         executor.editable().export_image = export_key_51;
         char       bytes[96];
         TextBuffer message(bytes, sizeof bytes);
         static_cast<void>(device.realize("auto", false, &executor.table(), nullptr, nullptr, nullptr, 0u, 0u, message));
     }
-    ~ClockedDevice() { device.reset(); }
+    ~ClockedDevice()
+    {
+        device.reset();
+        if (host.descriptor_open(clocked_image)) host.close_descriptor(clocked_image);
+        clocked_image = -1;
+    }
 
     std::uint32_t register_page(std::uint64_t address)
     {
@@ -1139,7 +1154,7 @@ TEST(virtio_gpu_av_display_clock, the_frame_latched_at_a_blank_is_exported_and_s
   CHECK(rig.host.wait_for_main_loop_work(1u, 2000u));
   CHECK_EQ(rig.host.run_main_loop(), 1u);
   CHECK_EQ(rig.host.images_shown(0u), 1u);
-  CHECK_EQ(rig.host.last_image(0u).fd, 12);
+  CHECK_EQ(rig.host.last_image_file(0u), file_of(clocked_image));
   CHECK_EQ(rig.host.last_image(0u).width, 640u);
   CHECK_EQ(rig.host.images_shown(1u), 0u);
   rig.device.show_latched_frames();
@@ -1147,6 +1162,25 @@ TEST(virtio_gpu_av_display_clock, the_frame_latched_at_a_blank_is_exported_and_s
   CHECK_EQ(rig.host.images_shown(0u), 1u);
   rig.device.reset();
   CHECK(!rig.device.post_frame(0u, 7u, 0x51u));
+  CHECK(rig.device.invariants_hold()); }
+
+TEST(virtio_gpu_av_display_clock, an_exported_frame_is_shown_from_its_own_file_after_the_executor_closes_its_descriptor)
+{ ClockedDevice rig;
+  CHECK_EQ(rig.register_page(0x401000u), 0x1100u);
+  CHECK(rig.device.post_frame(0u, 5u, 0x51u));
+  rig.host.set_clock(1000u + 16666667u);
+  CHECK(rig.host.wait_for_main_loop_work(1u, 2000u));
+  CHECK_EQ(rig.host.run_main_loop(), 1u);
+  CHECK(rig.host.wait_for_main_loop_work(1u, 2000u));
+  const std::uint64_t exported = file_of(clocked_image);
+  rig.host.close_descriptor(clocked_image);
+  CHECK_EQ(rig.host.open_descriptor(), clocked_image);
+  const std::uint32_t closed = rig.host.exports_closed();
+  CHECK_EQ(rig.host.run_main_loop(), 1u);
+  CHECK_EQ(rig.host.images_shown(0u), 1u);
+  CHECK_EQ(rig.host.last_image_file(0u), exported);
+  CHECK(rig.host.last_image(0u).fd != clocked_image);
+  CHECK_EQ(rig.host.exports_closed(), closed + 1u);
   CHECK(rig.device.invariants_hold()); }
 
 TEST(virtio_gpu_av_display_clock, a_latched_frame_is_never_exported_on_the_main_loop_even_when_no_thread_can_export_it)
@@ -1285,7 +1319,7 @@ TEST(virtio_gpu_av_export_head, composes_a_head_only_when_it_shows_more_than_its
   AvExportedImage image = {};
   CHECK(!rig.device.export_head(0u, 0u, image));
   CHECK(rig.device.export_head(0u, 0x51u, image));
-  CHECK_EQ(image.fd, 12);
+  CHECK_EQ(image.fd, clocked_image);
   const auto send = [&](std::uint32_t layer, std::uint64_t key, std::uint32_t right) {
       GpuRequestBuilder request(av::ScanoutPlaneRequest::type);
       request.u32(0u).u32(layer).u32(av::ScanoutPlaneRequest::flag_shown).u32(0u).u64(key);
@@ -1297,7 +1331,7 @@ TEST(virtio_gpu_av_export_head, composes_a_head_only_when_it_shows_more_than_its
   };
   CHECK_EQ(send(0u, 0x51u, 1280u), 0x1100u);
   CHECK(rig.device.export_head(0u, 0x51u, image));
-  CHECK_EQ(image.fd, 12);
+  CHECK_EQ(image.fd, clocked_image);
   CHECK_EQ(send(1u, 0x77u, 640u), 0x1100u);
   CHECK(rig.device.export_head(0u, 0x51u, image));
   CHECK_EQ(image.fd, 13);

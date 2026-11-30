@@ -167,6 +167,7 @@ public:
     bool          wait_for_deadline_after(std::uint64_t after, std::uint32_t milliseconds);
     std::uint32_t    images_shown(std::uint32_t head) const;
     AvExportedImage last_image(std::uint32_t head) const;
+    std::uint64_t   last_image_file(std::uint32_t head) const;
     void empty_mapping_at(std::uint32_t nth);
     void fail_recording_create_at(std::uint32_t nth);
     void fail_recording_append_at(std::uint32_t nth);
@@ -442,6 +443,7 @@ private:
     Scanout         scanouts_[max_scanout_heads];
     std::uint32_t   images_shown_[max_scanout_heads];
     AvExportedImage last_images_[max_scanout_heads];
+    std::uint64_t   last_image_files_[max_scanout_heads];
     std::uint32_t   update_rects_[max_scanout_heads][4];
     RendererRegion  renderer_regions_[max_renderer_regions];
     std::uint32_t   renderer_region_count_;
