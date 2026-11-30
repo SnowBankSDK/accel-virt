@@ -15,7 +15,7 @@ constexpr uint64_t drm_format_mod_invalid = 0x00ffffffffffffffull;
 }
 
 VulkanDeviceTable::VulkanDeviceTable()
-    : physical_(VK_NULL_HANDLE), device_(VK_NULL_HANDLE), memory_{}, imports_(memory_), origin_(), integrated_(false), format_properties_(nullptr),
+    : physical_(VK_NULL_HANDLE), device_(VK_NULL_HANDLE), memory_{}, imports_(memory_), origin_(), integrated_(false), render_minor_(-1), format_properties_(nullptr),
       format_features_(nullptr), image_modifier_(nullptr),
       create_image_(nullptr), destroy_image_(nullptr), requirements_(nullptr), allocate_(nullptr), free_(nullptr), map_(nullptr),
       bind_(nullptr), layout_(nullptr), memory_fd_(nullptr), create_semaphore_(nullptr), destroy_semaphore_(nullptr),
@@ -92,10 +92,27 @@ bool VulkanDeviceTable::interoperates() const
            wait_semaphores_ != nullptr;
 }
 
+int64_t VulkanDeviceTable::render_minor() const
+{
+    AV_SCOPE("VulkanDeviceTable::render_minor");
+    return loaded() ? render_minor_ : -1;
+}
+
 bool VulkanDeviceTable::integrated() const
 {
     AV_SCOPE("VulkanDeviceTable::integrated");
     return loaded() && integrated_;
+}
+
+bool VulkanDeviceTable::snoops_host_memory() const
+{
+    AV_SCOPE("VulkanDeviceTable::snoops_host_memory");
+    constexpr VkMemoryPropertyFlags snooped =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    if (!loaded()) return false;
+    for (uint32_t type = 0u; type < memory_.memoryTypeCount; type++)
+        if ((memory_.memoryTypes[type].propertyFlags & snooped) == snooped) return true;
+    return false;
 }
 
 bool VulkanDeviceTable::imports_dma_bufs() const
@@ -110,19 +127,24 @@ void VulkanDeviceTable::learn_origin(VkInstance instance, VkPhysicalDevice physi
     auto described = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
         vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
     if (described == nullptr) return;
+    VkPhysicalDeviceDrmPropertiesEXT drm = {};
+    drm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT;
     VkPhysicalDeviceIDProperties identity = {};
     identity.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    identity.pNext = &drm;
     VkPhysicalDeviceProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     properties.pNext = &identity;
     described(physical, &properties);
     origin_.learn(identity.deviceUUID);
+    render_minor_ = drm.hasRender == VK_TRUE ? drm.renderMinor : -1;
 }
 
 void VulkanDeviceTable::forget()
 {
     AV_SCOPE("VulkanDeviceTable::forget");
     origin_.forget();
+    render_minor_ = -1;
     physical_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
 }

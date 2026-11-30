@@ -10,7 +10,7 @@
 namespace av {
 
 MockMemoryExporter::MockMemoryExporter()
-    : types_{}, type_count_(0u), heaps_{}, heap_count_(0u), allocations_{}, fail_allocation_(0u), failing_(0u), rounding_(0u), fill_(0u), claimed_(0u), attempts_(0u),
+    : types_{}, type_count_(0u), heaps_{}, heap_count_(0u), allocations_{}, fail_allocation_(0u), fail_snoop_(0u), refusing_snoops_(false), snoops_(0u), last_snooped_(-1), failing_(0u), rounding_(0u), fill_(0u), claimed_(0u), attempts_(0u),
       next_handle_(0x1000u), made_(0u), freed_(0u), last_type_(max_types), last_size_(0u), misuses_(0u)
 {
 }
@@ -29,7 +29,7 @@ MockMemoryExporter::~MockMemoryExporter()
 std::uint32_t MockMemoryExporter::add_type(std::uint32_t flags, bool exportable, std::uint32_t heap)
 {
     if (type_count_ >= max_types) return max_types;
-    types_[type_count_] = Type{flags, exportable, false, 0u, 0u, heap, false, false};
+    types_[type_count_] = Type{flags, exportable, false, 0u, 0u, heap, false, false, false};
     return type_count_++;
 }
 
@@ -42,6 +42,8 @@ std::uint32_t MockMemoryExporter::add_heap(VkMemoryHeapFlags flags, VkDeviceSize
 
 void MockMemoryExporter::fail_allocation_at(std::uint32_t nth) { fail_allocation_ = nth; }
 void MockMemoryExporter::fail_allocations(std::uint32_t count) { failing_ = count; }
+void MockMemoryExporter::fail_snoop_at(std::uint32_t nth) { fail_snoop_ = nth; }
+void MockMemoryExporter::refuse_snoops() { refusing_snoops_ = true; }
 void MockMemoryExporter::round_to(std::uint64_t bytes) { rounding_ = bytes; }
 void MockMemoryExporter::fill_new(std::uint8_t byte) { fill_ = byte; }
 void MockMemoryExporter::claim_types(std::uint32_t count) { claimed_ = count; }
@@ -59,6 +61,11 @@ void MockMemoryExporter::refuse_alike(std::uint32_t type)
 void MockMemoryExporter::map_incoherently(std::uint32_t type)
 {
     if (type < type_count_) types_[type].incoherent = true;
+}
+
+void MockMemoryExporter::map_write_combined(std::uint32_t type)
+{
+    if (type < type_count_) types_[type].write_combined = true;
 }
 
 bool MockMemoryExporter::fires(std::uint32_t &countdown)
@@ -115,6 +122,15 @@ bool MockMemoryExporter::maps_coherently(std::uint32_t type)
     return !types_[type].incoherent;
 }
 
+bool MockMemoryExporter::maps_coherently_write_combined(std::uint32_t type)
+{
+    if (type >= type_count_) {
+        misuses_++;
+        return false;
+    }
+    return types_[type].write_combined;
+}
+
 Status MockMemoryExporter::allocate(std::uint32_t type, std::uint64_t size, ExportedMemory &memory)
 {
     attempts_++;
@@ -154,6 +170,15 @@ MockMemoryExporter::Allocation *MockMemoryExporter::allocation_of(const Exported
     return nullptr;
 }
 
+Status MockMemoryExporter::snoop(int fd)
+{
+    if (fd < 0) misuses_++;
+    if (fires(fail_snoop_) || refusing_snoops_) return Status::not_supported;
+    snoops_++;
+    last_snooped_ = fd;
+    return Status::ok;
+}
+
 void MockMemoryExporter::free(const ExportedMemory &memory)
 {
     Allocation *const allocation = allocation_of(memory);
@@ -184,5 +209,7 @@ std::uint32_t MockMemoryExporter::live() const { return made_ - freed_; }
 std::uint32_t MockMemoryExporter::last_type() const { return last_type_; }
 std::uint64_t MockMemoryExporter::last_size() const { return last_size_; }
 std::uint32_t MockMemoryExporter::misuses() const { return misuses_; }
+std::uint32_t MockMemoryExporter::snoops() const { return snoops_; }
+int MockMemoryExporter::last_snooped() const { return last_snooped_; }
 
 }

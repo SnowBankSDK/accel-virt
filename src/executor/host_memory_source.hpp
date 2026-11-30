@@ -55,6 +55,8 @@ public:
     [[nodiscard]] bool   vulkan_types(GuestMemoryTypes &answer);
     uint32_t             live() const;
     void                 reserve_vram(uint32_t mib);
+    void                 honour_guest_pat();
+    void                 ignore_guest_pat();
     void                 use_host_ram(ByteLedger *ledger);
     void                 use_vram_ledger(ByteLedger *ledger);
     uint64_t             host_ram_held() const;
@@ -65,6 +67,7 @@ public:
 
 private:
     static constexpr uint64_t page_bytes = 4096u;
+    static constexpr uint64_t snoop_probe_bytes = 4096u;
 
     static constexpr uint32_t most_choices = 32u;
 
@@ -89,8 +92,11 @@ private:
     void     drop_oldest_placed(uint64_t owner);
 
     void          learn();
+    void          forget_types();
     uint32_t      choices(HostMemoryRequest request, uint32_t (&types)[most_choices]) const;
     bool          system_type(uint32_t type) const;
+    bool          make_snooped(uint32_t host_type, int fd) const;
+    bool          snoops(uint32_t type);
     uint32_t      first_type(uint32_t among, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags refused) const;
     SourceMemory *find(uint32_t domain, uint64_t key);
     SourceMemory *aliased(uint32_t domain, uint64_t key);
@@ -114,6 +120,8 @@ private:
     uint32_t                     mappable_;
     uint32_t                     visible_;
     uint32_t                     alike_;
+    uint32_t                     unsnooped_;
+    bool                         guest_pat_honoured_;
     GuestMemoryTypes             vulkan_;
     VramPolicy                   vram_;
     VramAccount                  host_ram_;

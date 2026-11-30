@@ -23,6 +23,8 @@ public:
     bool               interoperates() const;
     bool               imports_dma_bufs() const;
     bool               integrated() const;
+    bool               snoops_host_memory() const;
+    int64_t            render_minor() const;
     VkDevice           device() const;
     [[nodiscard]] bool lose() const;
 
@@ -94,6 +96,7 @@ private:
     DmaBufImportType                 imports_;
     DmaBufOrigin                     origin_;
     bool                             integrated_;
+    int64_t                          render_minor_;
     PFN_vkGetPhysicalDeviceImageFormatProperties2 format_properties_;
     PFN_vkGetPhysicalDeviceFormatProperties2      format_features_;
     PFN_vkGetImageDrmFormatModifierPropertiesEXT  image_modifier_;

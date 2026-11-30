@@ -14,7 +14,7 @@ static_assert(GuestMemoryTypes::no_type == HostMemoryRequest::memory_types);
 
 HostMemorySource::HostMemorySource(MemoryExporter &exporter, BlockSource &blocks)
     : exporter_(exporter), memories_(blocks), aliases_(blocks), placed_(blocks), placed_sequence_(0u), lock_(), host_(), asked_(0u), mappable_(0u),
-      visible_(0u), alike_(0u), vulkan_(), vram_(), host_ram_(), device_ram_(), reuse_()
+      visible_(0u), alike_(0u), unsnooped_(0u), guest_pat_honoured_(false), vulkan_(), vram_(), host_ram_(), device_ram_(), reuse_()
 {
     AV_SCOPE("HostMemorySource::HostMemorySource");
 }
@@ -40,12 +40,28 @@ void HostMemorySource::learn()
         asked_ |= bit;
         const VkMemoryPropertyFlags flags = host_.memoryTypes[type].propertyFlags;
         constexpr VkMemoryPropertyFlags shared = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if ((flags & shared) != shared || !exporter_.maps_coherently(type) || !exporter_.exportable(type)) continue;
+        if ((flags & shared) != shared) continue;
+        const bool write_combined_only = !exporter_.maps_coherently(type);
+        if (write_combined_only && !(guest_pat_honoured_ && exporter_.maps_coherently_write_combined(type))) continue;
+        if (!exporter_.exportable(type)) continue;
+        if (write_combined_only && !snoops(type)) continue;
         mappable_ |= bit;
+        if (write_combined_only) unsnooped_ |= bit;
         if (exporter_.imports_host_visible(type)) visible_ |= bit;
         if (exporter_.imports_alike(type)) alike_ |= bit;
     }
     if (asked_ != before) vulkan_.learn(host_, mappable_);
+}
+
+void HostMemorySource::forget_types()
+{
+    AV_SCOPE("HostMemorySource::forget_types");
+    asked_ = 0u;
+    mappable_ = 0u;
+    visible_ = 0u;
+    alike_ = 0u;
+    unsnooped_ = 0u;
+    vulkan_ = GuestMemoryTypes();
 }
 
 uint32_t HostMemorySource::mappable_types()
@@ -72,6 +88,24 @@ bool HostMemorySource::vulkan_types(GuestMemoryTypes &answer)
     if (asked_ == 0u) return false;
     answer = vulkan_;
     return true;
+}
+
+bool HostMemorySource::make_snooped(uint32_t host_type, int fd) const
+{
+    AV_SCOPE("HostMemorySource::make_snooped");
+    if (unsnooped_ == 0u) return true;
+    if (host_type < host_.memoryTypeCount && exporter_.maps_coherently(host_type)) return true;
+    return exporter_.snoop(fd) == Status::ok;
+}
+
+bool HostMemorySource::snoops(uint32_t type)
+{
+    AV_SCOPE("HostMemorySource::snoops");
+    ExportedMemory probe;
+    if (exporter_.allocate(type, snoop_probe_bytes, probe) != Status::ok) return false;
+    const bool snooped = exporter_.snoop(probe.fd()) == Status::ok;
+    exporter_.free(probe);
+    return snooped;
 }
 
 bool HostMemorySource::system_type(uint32_t type) const
@@ -169,7 +203,7 @@ Status HostMemorySource::allocate(uint32_t domain, uint64_t key, uint64_t size, 
     const uint32_t caching = (host_.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u
                                  ? AV_MEMORY_WRITE_BACK
                                  : AV_MEMORY_WRITE_COMBINED;
-    if (!shared.hold_copy(exported.fd()) ||
+    if (!make_snooped(type, exported.fd()) || !shared.hold_copy(exported.fd()) ||
         memories_.create(made, domain, key, type, caching, exported) != Status::ok) {
         exporter_.free(exported);
         if (charged_device) device_ram_.give(charged);
@@ -332,6 +366,9 @@ Status HostMemorySource::keep_placed(uint64_t owner, uint64_t handle, uint32_t t
     AV_SCOPE("HostMemorySource::keep_placed");
     if (owner == 0u || handle == 0u || size == 0u || fd < 0) return Status::invalid_parameter;
     const ThreadLockHold held(lock_);
+    learn();
+    if (!make_snooped(type == heap_type ? GuestMemoryTypes::no_type : vulkan_.host_type(type), fd))
+        return Status::no_memory;
     while (placed_of(owner) >= most_placed_per_owner) drop_oldest_placed(owner);
     Placed *made = nullptr;
     if (placed_.create(made, owner, handle, type, size, caching, placed_sequence_++) != Status::ok) return Status::no_memory;
@@ -414,6 +451,24 @@ void HostMemorySource::reserve_vram(uint32_t mib)
     AV_SCOPE("HostMemorySource::reserve_vram");
     const ThreadLockHold held(lock_);
     vram_ = VramPolicy(mib);
+}
+
+void HostMemorySource::honour_guest_pat()
+{
+    AV_SCOPE("HostMemorySource::honour_guest_pat");
+    const ThreadLockHold held(lock_);
+    if (guest_pat_honoured_) return;
+    guest_pat_honoured_ = true;
+    forget_types();
+}
+
+void HostMemorySource::ignore_guest_pat()
+{
+    AV_SCOPE("HostMemorySource::ignore_guest_pat");
+    const ThreadLockHold held(lock_);
+    if (!guest_pat_honoured_) return;
+    guest_pat_honoured_ = false;
+    forget_types();
 }
 
 void HostMemorySource::use_vram_ledger(ByteLedger *ledger)
