@@ -18,6 +18,8 @@ public:
     uint32_t pages() const;
     void    *mapping() const;
     void    *locked() const;
+    bool     stranded() const;
+    void     strand();
 
     bool invariants_hold() const;
 
@@ -28,6 +30,7 @@ private:
     uint32_t pages_;
     void    *mapping_;
     void    *locked_;
+    bool     stranded_;
 };
 
 }

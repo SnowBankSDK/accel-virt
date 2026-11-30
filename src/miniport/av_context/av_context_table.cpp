@@ -45,7 +45,7 @@ AvContextTable::AvContextTable(Platform &platform, DxgkrnlInterface &dxgkrnl, Al
                                  HostWindow &window)
     : platform_(platform), dxgkrnl_(dxgkrnl), allocations_(allocations), window_(window),
       lock_(platform, LockRank::av_context_slots),
-      reader_(platform), bindings_(), contexts_{}, names_{}, memories_(), chunks_(platform), ids_(platform, HostBlobId::most), held_chunks_{}, orders_{},
+      reader_(platform), bindings_(), contexts_{}, names_{}, memories_(), chunks_(platform), ids_(platform, HostBlobId::most), held_chunks_{}, stranded_chunks_(0u), orders_{},
       wakes_{}, raised_{}, told_lost_{}, generations_{}, live_{}, stranded_{}, stranded_count_(0u), lanes_{}, parents_{}, departed_{}, request_{}, requests_(platform, LockRank::av_control_requests), adapter_(0u)
       {
           AV_SCOPE("AvContextTable::AvContextTable");
@@ -60,6 +60,7 @@ AvContextTable::~AvContextTable()
         release_chunks(slot, nullptr, true);
         release(slot);
     }
+    settle_chunks(nullptr);
 }
 
 uint32_t AvContextTable::slot_of(const void *context) const
@@ -143,7 +144,7 @@ Status AvContextTable::bind(void *context, const AvContextRecord &record, Virtio
     WaitMutexGuard                  sequence(requests_);
     InvariantScope<AvContextTable> guard(platform_, *this, "bind");
     if (context == nullptr) return Status::invalid_state;
-    if (stranded_count_ != 0u) settle_stranded(device);
+    if (stranded_count_ != 0u || stranded_chunks_ != 0u) settle_stranded(device);
     bool           duplicate = false;
     const uint32_t slot = claim(context, duplicate);
     if (duplicate) return Status::invalid_state;
@@ -217,7 +218,7 @@ Status AvContextTable::unbind(void *context, VirtioGpuDevice *device)
     platform_.require_irql_at_most(Irql::passive, "AvContextTable::unbind");
     WaitMutexGuard                  sequence(requests_);
     InvariantScope<AvContextTable> guard(platform_, *this, "unbind");
-    if (stranded_count_ != 0u && device != nullptr) settle_stranded(*device);
+    if ((stranded_count_ != 0u || stranded_chunks_ != 0u) && device != nullptr) settle_stranded(*device);
     uint32_t slot = no_slot;
     {
         SpinLockGuard locked(lock_);
@@ -276,6 +277,40 @@ void AvContextTable::settle_stranded(VirtioGpuDevice &device)
         stranded_[slot] = false;
         stranded_count_--;
     }
+    settle_chunks(&device);
+}
+
+void AvContextTable::settle_chunks(VirtioGpuDevice *device)
+{
+    AV_SCOPE("AvContextTable::settle_chunks");
+    if (stranded_chunks_ == 0u) return;
+    chunks_.destroy_if([this, device](const ContextChunk &chunk) { return chunk.stranded() && let_go_of(chunk, device); });
+}
+
+bool AvContextTable::let_go_of(const ContextChunk &chunk, VirtioGpuDevice *device)
+{
+    AV_SCOPE("AvContextTable::let_go_of");
+    HostVisibleBlob blob(platform_, chunk.resource_id());
+    if (device != nullptr && blob.destroy(*device) != Status::ok) return false;
+    give_back(chunk);
+    stranded_chunks_--;
+    return true;
+}
+
+void AvContextTable::keep_stranded(uint32_t slot, uint32_t resource, uint32_t first, uint32_t pages)
+{
+    AV_SCOPE("AvContextTable::keep_stranded");
+    ContextChunk *chunk = nullptr;
+    if (chunks_.create(chunk, slot, resource, first, pages, nullptr) != Status::ok) return;
+    chunk->strand();
+    stranded_chunks_++;
+}
+
+void AvContextTable::give_back(const ContextChunk &chunk)
+{
+    AV_SCOPE("AvContextTable::give_back");
+    if (chunk.pages() != 0u) window_.give_back(chunk.first_page(), chunk.pages());
+    ids_.give_back(chunk.resource_id());
 }
 
 void AvContextTable::vacate(uint32_t slot)
@@ -306,7 +341,8 @@ void AvContextTable::release_chunks(uint32_t slot, VirtioGpuDevice *device, bool
 {
     AV_SCOPE("AvContextTable::release_chunks");
     for (ContextChunk *chunk = nullptr;
-         (chunk = chunks_.find_if([slot](const ContextChunk &held) { return held.slot() == slot; })) != nullptr;)
+         (chunk = chunks_.find_if([slot](const ContextChunk &held) { return !held.stranded() && held.slot() == slot; })) !=
+         nullptr;)
         take_down(*chunk, device, host_let_go);
 }
 
@@ -314,7 +350,7 @@ ContextChunk *AvContextTable::find_chunk(uint32_t slot, uint32_t resource_id)
 {
     AV_SCOPE("AvContextTable::find_chunk");
     return chunks_.find_if([slot, resource_id](const ContextChunk &held) {
-        return held.slot() == slot && held.resource_id() == resource_id;
+        return !held.stranded() && held.slot() == slot && held.resource_id() == resource_id;
     });
 }
 
@@ -407,10 +443,11 @@ Status AvContextTable::place_in_window(uint32_t slot, uint32_t resource, HostWin
     const Status   taken = window_.take(pages, first);
     if (taken != Status::ok) return taken;
     HostVisibleBlob blob(platform_);
-    ScopeExit       unwind([this, &blob, &device, &keep_id, first, pages] {
+    ScopeExit       unwind([this, &blob, &device, &keep_id, slot, resource, first, pages] {
         if (blob.created()) static_cast<void>(blob.destroy(device));
         keep_id = blob.created();
-        if (!keep_id) window_.give_back(first, pages);
+        if (keep_id) keep_stranded(slot, resource, first, pages);
+        else window_.give_back(first, pages);
     });
     uint64_t        view = 0u;
     void           *mapping = nullptr;
@@ -455,10 +492,11 @@ Status AvContextTable::adopt_locked(uint32_t slot, void *locked, HostWindowRecor
     if (taken != Status::ok) return taken;
     bool            keep_id = false;
     HostVisibleBlob blob(platform_);
-    ScopeExit       unwind([this, &blob, &device, &keep_id, resource] {
+    ScopeExit       unwind([this, &blob, &device, &keep_id, slot, resource] {
         if (blob.created()) static_cast<void>(blob.destroy(device));
         keep_id = blob.created();
-        if (!keep_id) ids_.give_back(resource);
+        if (keep_id) keep_stranded(slot, resource, 0u, 0u);
+        else ids_.give_back(resource);
     });
     const uint32_t context = bindings_[slot].object().context_id();
     Status status = blob.create_over(device, context, resource, record.memory(), locked, record.bytes());
@@ -491,13 +529,15 @@ void AvContextTable::take_down(ContextChunk &chunk, VirtioGpuDevice *device, boo
     HostVisibleBlob lent(platform_, chunk.resource_id());
     HostVisibleBlob &blob = chunk.locked() == nullptr ? placed : lent;
     const bool       released = device != nullptr ? blob.destroy(*device) == Status::ok : host_let_go;
-    if (released) {
-        if (chunk.locked() == nullptr) window_.give_back(chunk.first_page(), chunk.pages());
-        ids_.give_back(chunk.resource_id());
-    }
     if (chunk.locked() != nullptr) platform_.unlock_process_pages(chunk.locked());
     const uint32_t slot = chunk.slot();
-    static_cast<void>(chunks_.destroy(&chunk));
+    if (released) {
+        give_back(chunk);
+        static_cast<void>(chunks_.destroy(&chunk));
+    } else {
+        chunk.strand();
+        stranded_chunks_++;
+    }
     SpinLockGuard locked(lock_);
     held_chunks_[slot]--;
 }
@@ -650,6 +690,7 @@ void AvContextTable::abandon_all()
         bindings_[slot].destroy();
         memories_[slot].destroy();
     }
+    settle_chunks(nullptr);
 }
 
 void *AvContextTable::user_of(const Allocation *allocation)
@@ -789,10 +830,15 @@ bool AvContextTable::invariants_hold() const
             return false;
         if (memories_[slot].constructed() && !memories_[slot].object().invariants_hold()) return false;
         uint32_t held = 0u;
-        chunks_.for_each([slot, &held](const ContextChunk &chunk) { held += chunk.slot() == slot ? 1u : 0u; });
+        chunks_.for_each([slot, &held](const ContextChunk &chunk) {
+            held += !chunk.stranded() && chunk.slot() == slot ? 1u : 0u;
+        });
         if (held != held_chunks_[slot] || (held != 0u && !bound_slot)) return false;
     }
-    return chunks_.all_of([](const ContextChunk &chunk) { return chunk.invariants_hold(); }) &&
+    uint32_t stranded = 0u;
+    chunks_.for_each([&stranded](const ContextChunk &chunk) { stranded += chunk.stranded() ? 1u : 0u; });
+    return stranded == stranded_chunks_ &&
+           chunks_.all_of([](const ContextChunk &chunk) { return chunk.invariants_hold(); }) &&
            chunks_.live() <= ids_.taken();
 }
 

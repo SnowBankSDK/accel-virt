@@ -1346,8 +1346,109 @@ TEST(av_context_table_window_chunk, pages_and_ids_the_device_did_not_let_go_of_a
   CHECK(fixture.platform().maps_into_process(windowed.address(), window_base + 2u * page, page));
   CHECK(fixture.table().invariants_hold());
   CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(host.field(unref_type, 1u, 24u), chunk_base);
+  CHECK_EQ(host.field(unref_type, 2u, 24u), chunk_base + 1u);
+  CHECK_EQ(fixture.window().pages_in_use(), 0u);
+  CHECK_EQ(fixture.platform().owned_page_blocks(), 0u);
+  CHECK(fixture.table().invariants_hold()); }
+
+TEST(av_context_table_window_chunk, pages_and_an_id_the_device_kept_with_no_room_to_note_them_stay_out_of_use)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  fixture.platform().fail_process_map_at(1u);
+  fixture.platform().fail_allocation_at(2u);
+  host.refuse_next(unref_type);
+  HostWindowRecord answer;
+  CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::no_memory);
+  CHECK_EQ(host.count_of(unref_type), 1u);
+  CHECK_EQ(fixture.window().pages_in_use(), 1u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(host.count_of(unref_type), 1u + 3u);
+  CHECK_EQ(fixture.window().pages_in_use(), 1u);
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base + 1u);
+  CHECK(fixture.platform().maps_into_process(answer.address(), window_base + page, page));
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
+
+TEST(av_context_table_window_chunk, a_window_the_device_would_not_close_comes_back_once_it_lets_go)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  std::optional<ProcessAllocation> other;
+  other.emplace(fixture.platform(), fixture.allocations(), fixture.handles(), AllocationKind::context_ring, page);
+  const AvContextRecord second(SubApi::vulkan, 12u, other->handle(), page);
+  bind_with_window(fixture);
+  HostWindowRecord answer;
+  CHECK_STATUS(open_window(fixture, &first_context, 2u * page, answer), Status::ok);
+  host.refuse_next(unref_type);
+  CHECK_STATUS(close_window(fixture, &first_context, chunk_base), Status::ok);
+  CHECK_EQ(fixture.platform().process_mappings(), context_views);
   CHECK_EQ(fixture.window().pages_in_use(), 2u);
+  CHECK_STATUS(close_window(fixture, &first_context, chunk_base), Status::invalid_parameter);
+  CHECK(fixture.table().invariants_hold());
+  host.refuse_next(unref_type);
+  CHECK_STATUS(fixture.bind(&second_context, second), Status::ok);
+  CHECK_EQ(host.field(unref_type, 1u, 24u), chunk_base);
+  CHECK_EQ(fixture.window().pages_in_use(), 2u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(fixture.table().unbind(&second_context, &fixture.device()), Status::ok);
+  CHECK_EQ(host.field(unref_type, 2u, 24u), chunk_base);
+  CHECK_EQ(fixture.window().pages_in_use(), 0u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK(fixture.platform().maps_into_process(answer.address(), window_base, page));
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(fixture.window().pages_in_use(), 0u);
+  CHECK(fixture.table().invariants_hold()); }
+
+TEST(av_context_table_window_chunk, a_stranded_context_s_windows_come_back_once_the_device_lets_go)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  HostWindowRecord answer;
+  CHECK_STATUS(open_window(fixture, &first_context, 2u * page, answer), Status::ok);
+  CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::ok);
+  host.delay_next(ctx_destroy_type, ~std::uint64_t{0});
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK(fixture.platform().logged_line("keeps its doorbell and pages"));
+  CHECK_EQ(fixture.table().bound(), 0u);
+  CHECK_EQ(fixture.platform().process_mappings(), 0u);
+  CHECK_EQ(fixture.window().pages_in_use(), 3u);
+  CHECK(fixture.table().invariants_hold());
+  host.delay_next(0u, 0u);
+  CHECK_EQ(host.queue().respond_all(0x1100u), 1u);
+  CHECK_STATUS(fixture.bind(&second_context), Status::ok);
+  CHECK_EQ(fixture.window().pages_in_use(), 0u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(open_window(fixture, &second_context, page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK(fixture.platform().maps_into_process(answer.address(), window_base, page));
+  CHECK_STATUS(fixture.table().unbind(&second_context, &fixture.device()), Status::ok);
+  CHECK_EQ(fixture.window().pages_in_use(), 0u);
   CHECK_EQ(fixture.platform().owned_page_blocks(), 0u); }
+
+TEST(av_context_table_abandon_all, a_reset_device_gives_back_the_windows_it_would_not_close)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  HostWindowRecord answer;
+  CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::ok);
+  host.refuse_next(unref_type);
+  CHECK_STATUS(close_window(fixture, &first_context, chunk_base), Status::ok);
+  CHECK_EQ(fixture.window().pages_in_use(), 1u);
+  const std::uint32_t asked = host.queue().requests();
+  fixture.table().abandon_all();
+  CHECK_EQ(host.queue().requests(), asked);
+  CHECK_EQ(fixture.window().pages_in_use(), 0u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
 
 TEST(av_context_table_window_chunk, a_create_the_host_takes_long_over_is_waited_for)
 { Fixture fixture;

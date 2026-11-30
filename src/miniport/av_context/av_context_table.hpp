@@ -94,6 +94,10 @@ private:
     void                 vacate(uint32_t slot);
     void                 strand(uint32_t slot);
     void                 settle_stranded(VirtioGpuDevice &device);
+    void                 settle_chunks(VirtioGpuDevice *device);
+    bool                 let_go_of(const ContextChunk &chunk, VirtioGpuDevice *device);
+    void                 give_back(const ContextChunk &chunk);
+    void                 keep_stranded(uint32_t slot, uint32_t resource, uint32_t first, uint32_t pages);
     void                 lose(uint32_t slot, const char *why, const SubmissionDescriptor &batch);
     void                 release_chunks(uint32_t slot, VirtioGpuDevice *device, bool host_let_go);
     [[nodiscard]] Status open_window(uint32_t slot, HostWindowRecord &record, VirtioGpuDevice &device);
@@ -119,6 +123,7 @@ private:
     ObjectPool<ContextChunk>         chunks_;
     ChunkIds                         ids_;
     uint32_t                         held_chunks_[max_contexts];
+    uint32_t                         stranded_chunks_;
     uint8_t                          orders_[max_contexts];
     void                            *wakes_[max_contexts];
     uint64_t                         raised_[max_contexts];
