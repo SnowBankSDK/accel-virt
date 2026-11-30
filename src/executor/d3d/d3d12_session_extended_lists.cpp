@@ -293,7 +293,8 @@ bool D3d12Session::on_ExecuteBundle12(uint32_t id, uint32_t bundle)
     holds_.for_each_pinned(bundle, [&](IUnknown *object, D3d12BlockHeap *pin) {
         kept = retain(id, object, holds_.repinned(pin)) && kept;
     });
-    if (!kept) return false;
+    // vkd3d-proton replays a bundle onto the caller, so a root signature the bundle binds stays bound on it.
+    if (!kept || roots_.inherit(id, bundle) != Status::ok) return false;
     recorded->ExecuteBundle(played);
     return true;
 }

@@ -1,4 +1,5 @@
 #include "executor/d3d/d3d12_object_holds.hpp"
+#include "executor/d3d/d3d12_root_layout.hpp"
 #include "executor/monotonic_clock.hpp"
 #include "executor/teardown_budget.hpp"
 #include "harness/executor/d3d12_session_loopback.hpp"
@@ -8,6 +9,7 @@
 #include "harness/executor/fake_device.hpp"
 #include "harness/executor/fake_queue.hpp"
 #include "harness/executor/fake_resource.hpp"
+#include "harness/executor/private_data_object.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d12/d3d12_dispatch_client.h"
 
@@ -29,6 +31,7 @@ constexpr std::uint32_t heap = 8u;
 constexpr std::uint32_t tiled = 9u;
 constexpr std::uint32_t tiled_copy = 10u;
 constexpr std::uint32_t render_heap = 11u;
+constexpr std::uint32_t root = 12u;
 constexpr std::uint64_t buffer_bytes = 1024u;
 constexpr std::uint32_t device_hung = 0x887A0006u;
 constexpr std::uint64_t quick = 20000000u;
@@ -57,6 +60,8 @@ public:
         heap_object.desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         heap_object.desc.NumDescriptors = 8u;
         heap_object.desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        const RootParameter table = {};
+        CHECK(av::D3d12RootLayout(&table, 1u).attach(&root_signature));
         rtv_heap.desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtv_heap.desc.NumDescriptors = 4u;
         insert(list, D3dObjectKind::list12, &commands);
@@ -67,6 +72,7 @@ public:
         insert(queue_a, D3dObjectKind::queue12, &first_queue);
         insert(queue_b, D3dObjectKind::queue12, &second_queue);
         insert(heap, D3dObjectKind::descriptor_heap12, &heap_object);
+        insert(root, D3dObjectKind::root_signature12, &root_signature);
         insert(render_heap, D3dObjectKind::descriptor_heap12, &rtv_heap);
         insert(tiled, D3dObjectKind::resource12, &tiled_buffer);
         insert(tiled_copy, D3dObjectKind::resource12, &tiled_other);
@@ -98,6 +104,7 @@ public:
     av::FakeDescriptorHeap heap_object, rtv_heap;
     av::FakeQueue          first_queue, second_queue;
     av::FakeDevice         device;
+    av::PrivateDataObject<ID3D12RootSignature> root_signature;
     av::D3d12SessionLoopback rig;
 };
 
@@ -307,6 +314,7 @@ TEST(d3d12_session_execution, a_resource_a_view_names_outlives_the_guest_s_destr
   CHECK_EQ(scene.dst.references(), 1u);
   const std::uint32_t heaps[1] = {heap};
   CHECK(scene.session().on_SetDescriptorHeaps12(list, 1u, heaps));
+  CHECK(scene.session().on_SetRootSignature12(list, 1u, root));
   CHECK(scene.session().on_SetRootDescriptorTable12(list, 1u, 0u, DescriptorRef{heap, 1u}));
   CHECK_EQ(scene.dst.references(), 1u);
   ViewDesc other = {};

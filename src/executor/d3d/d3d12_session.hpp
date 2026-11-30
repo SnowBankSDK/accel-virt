@@ -19,6 +19,7 @@
 #include "executor/d3d/d3d12_queue_progress.hpp"
 #include "executor/d3d/d3d12_indirect_table.hpp"
 #include "executor/d3d/d3d12_retain_memo.hpp"
+#include "executor/d3d/d3d12_root_bindings.hpp"
 #include "executor/d3d/d3d12_state_object_builder.hpp"
 #include "executor/d3d/d3d12_tile_update.hpp"
 #include "executor/d3d/d3d12_view_writer.hpp"
@@ -288,6 +289,7 @@ private:
     D3d12ObjectHolds       holds_;
     D3d12DescriptorHolds   descriptors_;
     D3d12AllocatorMarks    allocators_;
+    D3d12RootBindings      roots_;
     D3d12QueryHeaps        queries_;
     D3dRefusedCreates    refused_creates_;
     D3d12ViewWriter        views_;

@@ -1,6 +1,7 @@
 #include "executor/d3d/d3d12_session.hpp"
 #include "executor/d3d/d3d12_layout_barrier.hpp"
 #include "executor/d3d/d3d12_list_cast.hpp"
+#include "executor/d3d/d3d12_root_layout.hpp"
 
 #include "core/log/log_line.hpp"
 #include "core/trace/function_scope.hpp"
@@ -27,6 +28,8 @@ constexpr uint32_t most_barriers = 128u;
 constexpr uint32_t view_constant = 0u;
 constexpr uint32_t view_shader_resource = 1u;
 constexpr uint32_t view_unordered = 2u;
+constexpr uint32_t root_table = 0u;
+constexpr uint32_t root_view_first = 2u;
 constexpr uint32_t copy_subresource = 0u;
 constexpr uint32_t copy_footprint = 1u;
 constexpr uint32_t most_topology = 64u;
@@ -150,9 +153,11 @@ bool D3d12Session::on_SetRootSignature12(uint32_t id, uint32_t compute, uint32_t
 {
     AV_SCOPE("D3d12Session::on_SetRootSignature12");
     ID3D12GraphicsCommandList *const recorded = list(id);
-    ID3D12RootSignature       *const signature = objects_.find_as<ID3D12RootSignature>(root, D3dObjectKind::root_signature12);
-    if (recorded == nullptr || (root != 0u && signature == nullptr) ||
-        (signature != nullptr && !retain(id, signature, nullptr)))
+    ID3D12RootSignature       *const signature =
+        root == 0u ? nullptr : objects_.find_as<ID3D12RootSignature>(root, D3dObjectKind::root_signature12);
+    D3d12RootLayout layout;
+    if (recorded == nullptr || signature == nullptr || !layout.read(signature) || !retain(id, signature, nullptr) ||
+        roots_.bind(id, compute, layout) != Status::ok)
         return false;
     if (compute != 0u) recorded->SetComputeRootSignature(signature);
     else recorded->SetGraphicsRootSignature(signature);
@@ -178,9 +183,10 @@ bool D3d12Session::on_SetRootDescriptorTable12(uint32_t id, uint32_t compute, ui
 {
     AV_SCOPE("D3d12Session::on_SetRootDescriptorTable12");
     ID3D12GraphicsCommandList *const recorded = list(id);
+    const D3d12RootLayout     *const layout = roots_.bound(id, compute);
     uint64_t                         handle = 0u;
-    if (recorded == nullptr || !gpu_handle(base, handle) ||
-        !retain_object(id, base.heap, D3dObjectKind::descriptor_heap12))
+    if (recorded == nullptr || layout == nullptr || !layout->has_descriptor(parameter, root_table) ||
+        !gpu_handle(base, handle) || !retain_object(id, base.heap, D3dObjectKind::descriptor_heap12))
         return false;
     if (compute != 0u) recorded->SetComputeRootDescriptorTable(parameter, D3D12_GPU_DESCRIPTOR_HANDLE{handle});
     else recorded->SetGraphicsRootDescriptorTable(parameter, D3D12_GPU_DESCRIPTOR_HANDLE{handle});
@@ -192,7 +198,9 @@ bool D3d12Session::on_SetRootConstants12(uint32_t id, uint32_t compute, uint32_t
 {
     AV_SCOPE("D3d12Session::on_SetRootConstants12");
     ID3D12GraphicsCommandList *const recorded = list(id);
+    const D3d12RootLayout     *const layout = roots_.bound(id, compute);
     if (recorded == nullptr || count == 0u) return recorded != nullptr;
+    if (layout == nullptr || !layout->has_constants(parameter, first, count)) return false;
     if (compute != 0u) recorded->SetComputeRoot32BitConstants(parameter, count, values, first);
     else recorded->SetGraphicsRoot32BitConstants(parameter, count, values, first);
     return true;
@@ -202,19 +210,21 @@ bool D3d12Session::on_SetRootView12(uint32_t id, uint32_t compute, uint32_t para
 {
     AV_SCOPE("D3d12Session::on_SetRootView12");
     ID3D12GraphicsCommandList *const recorded = list(id);
+    const D3d12RootLayout     *const layout = roots_.bound(id, compute);
+    if (recorded == nullptr || kind > view_unordered || layout == nullptr ||
+        !layout->has_descriptor(parameter, kind + root_view_first))
+        return false;
     const uint64_t host = address == 0u ? 0u : addresses_.translate(address, 0u);
-    if (recorded == nullptr || (address != 0u && host == 0u) || !retain_address(id, address)) return false;
+    if ((address != 0u && host == 0u) || !retain_address(id, address)) return false;
     if (kind == view_constant) {
         if (compute != 0u) recorded->SetComputeRootConstantBufferView(parameter, host);
         else recorded->SetGraphicsRootConstantBufferView(parameter, host);
     } else if (kind == view_shader_resource) {
         if (compute != 0u) recorded->SetComputeRootShaderResourceView(parameter, host);
         else recorded->SetGraphicsRootShaderResourceView(parameter, host);
-    } else if (kind == view_unordered) {
+    } else {
         if (compute != 0u) recorded->SetComputeRootUnorderedAccessView(parameter, host);
         else recorded->SetGraphicsRootUnorderedAccessView(parameter, host);
-    } else {
-        return false;
     }
     return true;
 }

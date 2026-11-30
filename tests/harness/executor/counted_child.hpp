@@ -12,7 +12,7 @@ namespace av {
 template <typename Interface>
 class CountedBase : public Interface {
 public:
-    static constexpr std::size_t capacity = 256u;
+    static constexpr std::size_t capacity = 1024u;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **object) override
     {

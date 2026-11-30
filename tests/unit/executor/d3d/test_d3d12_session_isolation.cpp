@@ -1,4 +1,5 @@
 #include "executor/d3d/d3d12_indirect_stride.hpp"
+#include "executor/d3d/d3d12_root_layout.hpp"
 #include "harness/executor/d3d12_answers.hpp"
 #include "harness/executor/d3d12_session_loopback.hpp"
 #include "harness/executor/fake_allocator.hpp"
@@ -107,6 +108,8 @@ public:
         heap.desc.NumDescriptors = 8u;
         heap.desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         CHECK(av::D3d12IndirectStride(stride).stamp(&command_signature));
+        const av::d3d12proto::RootParameter table = {};
+        CHECK(av::D3d12RootLayout(&table, 1u).attach(&root_signature));
         insert(list, D3dObjectKind::list12, &commands);
         insert(allocator, D3dObjectKind::allocator12, &alloc);
         insert(target, D3dObjectKind::resource12, &dst);
