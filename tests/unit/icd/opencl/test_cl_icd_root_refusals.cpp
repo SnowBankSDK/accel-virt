@@ -50,6 +50,22 @@ TEST(cl_icd_root_refusals, a_platform_this_driver_does_not_own_is_refused)
   CHECK(device == nullptr);
   CHECK(rig.root().invariants_hold()); }
 
+TEST(cl_icd_root_refusals, a_platform_query_names_this_platform_before_anything_is_answered)
+{ ClIcdRig rig;
+  CHECK(rig.loader().load() == FakeClLoader::Load::kept);
+  cl_platform_id stranger = reinterpret_cast<cl_platform_id>(std::uintptr_t{0x1234});
+  const cl_platform_info names[] = {CL_PLATFORM_EXTENSIONS, CL_PLATFORM_EXTENSIONS_WITH_VERSION, CL_PLATFORM_NAME,
+                                    CL_PLATFORM_VERSION};
+  for (const cl_platform_info name : names) {
+      char        value[256];
+      std::memset(value, 'x', sizeof value);
+      std::size_t bytes = 0xEEu;
+      CHECK_EQ(rig.root().platform_info(stranger, name, sizeof value, value, &bytes), CL_INVALID_PLATFORM);
+      CHECK_EQ(value[0], 'x');
+      CHECK_EQ(bytes, std::size_t{0xEEu});
+  }
+  CHECK(rig.root().invariants_hold()); }
+
 TEST(cl_icd_root_refusals, a_query_with_neither_an_array_nor_a_count_asks_for_nothing)
 { ClIcdRig rig;
   CHECK(rig.loader().load() == FakeClLoader::Load::kept);

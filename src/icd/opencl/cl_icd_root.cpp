@@ -118,6 +118,7 @@ cl_int ClIcdRoot::platform_info(cl_platform_id platform, cl_platform_info name, 
                                 void *value, size_t *size_ret)
 {
     AV_SCOPE("ClIcdRoot::platform_info");
+    if (!platform_.names_this(platform)) return CL_INVALID_PLATFORM;
     if (name == CL_PLATFORM_EXTENSIONS) {
         const ClExtensionPolicy platform_wide(reported_extensions, reported_extension_count);
         const ExtensionWords    no_host(memory_, Pool::paged);
@@ -130,7 +131,6 @@ cl_int ClIcdRoot::platform_info(cl_platform_id platform, cl_platform_info name, 
         return CL_SUCCESS;
     }
     if (name == CL_PLATFORM_EXTENSIONS_WITH_VERSION) {
-        if (!platform_.names_this(platform)) return CL_INVALID_PLATFORM;
         return platform_extension_versions(value_bytes, value, size_ret);
     }
     if (name == CL_PLATFORM_NAME) {
