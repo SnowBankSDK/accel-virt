@@ -338,11 +338,18 @@ static uint64_t av_hostmem_size(void *opaque)
     return r->hostmem_mmap ? VIRTIO_GPU_BASE(r)->conf.hostmem : 0;
 }
 
+static bool av_hostmem_holds(VirtIOGPUAv *r, uint64_t offset, uint64_t size)
+{
+    const uint64_t hostmem = VIRTIO_GPU_BASE(r)->conf.hostmem;
+
+    return r->hostmem_mmap && size <= hostmem && offset <= hostmem - size;
+}
+
 static int av_place_in_hostmem(void *opaque, int fd, uint64_t size, uint64_t offset)
 {
     VirtIOGPUAv *r = opaque;
 
-    if (!r->hostmem_mmap || fd < 0 || offset + size > VIRTIO_GPU_BASE(r)->conf.hostmem) {
+    if (fd < 0 || !av_hostmem_holds(r, offset, size)) {
         return 1;
     }
     return mmap((char *)r->hostmem_mmap + offset, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) ==
@@ -353,6 +360,10 @@ static void av_remove_from_hostmem(void *opaque, uint64_t offset, uint64_t size)
 {
     VirtIOGPUAv *r = opaque;
 
+    if (!av_hostmem_holds(r, offset, size)) {
+        warn_report("virtio-gpu-av: hostmem at 0x%" PRIx64 " size 0x%" PRIx64 " is outside the region", offset, size);
+        return;
+    }
     if (mmap((char *)r->hostmem_mmap + offset, size, PROT_READ | PROT_WRITE,
              MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
         warn_report("virtio-gpu-av: hostmem at 0x%" PRIx64 " could not be restored: %s", offset, strerror(errno));
