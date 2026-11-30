@@ -592,6 +592,7 @@ static int av_show_scanout(void *opaque, uint32_t head, const void *blob, const 
     }
     pixels = (uint8_t *)blob + frame->offset + (uint64_t)frame->y * frame->stride +
              (uint64_t)frame->x * (PIXMAN_FORMAT_BPP(format) / 8);
+    virtio_gpu_av_show_surface(r, head);
     surface = qemu_create_displaysurface_from(frame->width, frame->height, format, frame->stride, pixels);
     VIRTIO_GPU_BASE(r)->enable = 1;
     qemu_console_set_surface(con, surface);
@@ -674,6 +675,17 @@ void virtio_gpu_av_show_surface(VirtIOGPUAv *r, uint32_t head)
     r->showing[head] = -1;
 }
 
+void virtio_gpu_av_forget_images(VirtIOGPUAv *r)
+{
+    for (uint32_t head = 0; head < VIRTIO_GPU_MAX_SCANOUTS; head++) {
+        QemuConsole *con = av_head_console(r, head);
+
+        virtio_gpu_av_show_surface(r, head);
+        av_drop_exported(r, head, 0, con);
+        av_drop_exported(r, head, 1, con);
+    }
+}
+
 static void av_update_scanout(void *opaque, uint32_t head, uint32_t x, uint32_t y, uint32_t width,
                                uint32_t height)
 {
@@ -690,6 +702,7 @@ static void av_hide_scanout(void *opaque, uint32_t head)
     VirtIOGPUAv *r = opaque;
     QemuConsole *con = av_head_console(r, head);
 
+    virtio_gpu_av_show_surface(r, head);
     if (con && r->scanouts[head]) {
         qemu_console_set_surface(con, NULL);
         VIRTIO_GPU_BASE(r)->scanout[head].ds = NULL;

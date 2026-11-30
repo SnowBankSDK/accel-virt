@@ -238,6 +238,7 @@ static void virtio_gpu_av_unrealize(DeviceState *qdev)
     VirtIOGPUAv *r = VIRTIO_GPU_AV(qdev);
 
     av_device_reset(r->core);
+    virtio_gpu_av_forget_images(r);
     for (uint32_t i = 0; i < AV_DEVICE_INTERRUPT_LINES; i++) {
         virtio_del_queue(VIRTIO_DEVICE(qdev), AV_DEVICE_FENCE_QUEUE_FIRST + i);
     }
@@ -331,6 +332,7 @@ static void virtio_gpu_av_process_cmd(VirtIOGPU *g, struct virtio_gpu_ctrl_comma
                     virtio_gpu_ctrl_response_nodata(g, cmd, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID);
                     return;
                 }
+                virtio_gpu_av_show_surface(r, le32_to_cpu(scanout.scanout_id));
             }
         }
         if (header.type == VIRTIO_GPU_AV_CMD_SCANOUT_IMAGE) {
@@ -359,6 +361,7 @@ static void virtio_gpu_av_reset(VirtIODevice *vdev)
     VirtIOGPUAv *r = VIRTIO_GPU_AV(vdev);
 
     av_device_reset(r->core);
+    virtio_gpu_av_forget_images(r);
     virtio_gpu_reset(vdev);
 }
 

@@ -83,5 +83,6 @@ void virtio_gpu_av_export_finish(VirtIOGPUAv *r);
 
 bool virtio_gpu_av_show_image(VirtIOGPUAv *r, uint32_t head, const AvExportedImage *image);
 void virtio_gpu_av_show_surface(VirtIOGPUAv *r, uint32_t head);
+void virtio_gpu_av_forget_images(VirtIOGPUAv *r);
 
 #endif
