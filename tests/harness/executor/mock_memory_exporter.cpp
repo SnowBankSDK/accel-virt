@@ -10,7 +10,7 @@
 namespace av {
 
 MockMemoryExporter::MockMemoryExporter()
-    : types_{}, type_count_(0u), heaps_{}, heap_count_(0u), allocations_{}, fail_allocation_(0u), failing_(0u), rounding_(0u), fill_(0u), claimed_(0u), attempts_(0u),
+    : types_{}, type_count_(0u), heaps_{}, heap_count_(0u), allocations_{}, fail_allocation_(0u), fail_snoop_(0u), snoops_(0u), last_snooped_(-1), failing_(0u), rounding_(0u), fill_(0u), claimed_(0u), attempts_(0u),
       next_handle_(0x1000u), made_(0u), freed_(0u), last_type_(max_types), last_size_(0u), misuses_(0u)
 {
 }
@@ -42,6 +42,7 @@ std::uint32_t MockMemoryExporter::add_heap(VkMemoryHeapFlags flags, VkDeviceSize
 
 void MockMemoryExporter::fail_allocation_at(std::uint32_t nth) { fail_allocation_ = nth; }
 void MockMemoryExporter::fail_allocations(std::uint32_t count) { failing_ = count; }
+void MockMemoryExporter::fail_snoop_at(std::uint32_t nth) { fail_snoop_ = nth; }
 void MockMemoryExporter::round_to(std::uint64_t bytes) { rounding_ = bytes; }
 void MockMemoryExporter::fill_new(std::uint8_t byte) { fill_ = byte; }
 void MockMemoryExporter::claim_types(std::uint32_t count) { claimed_ = count; }
@@ -168,6 +169,15 @@ MockMemoryExporter::Allocation *MockMemoryExporter::allocation_of(const Exported
     return nullptr;
 }
 
+Status MockMemoryExporter::snoop(int fd)
+{
+    if (fd < 0) misuses_++;
+    if (fires(fail_snoop_)) return Status::not_supported;
+    snoops_++;
+    last_snooped_ = fd;
+    return Status::ok;
+}
+
 void MockMemoryExporter::free(const ExportedMemory &memory)
 {
     Allocation *const allocation = allocation_of(memory);
@@ -198,5 +208,7 @@ std::uint32_t MockMemoryExporter::live() const { return made_ - freed_; }
 std::uint32_t MockMemoryExporter::last_type() const { return last_type_; }
 std::uint64_t MockMemoryExporter::last_size() const { return last_size_; }
 std::uint32_t MockMemoryExporter::misuses() const { return misuses_; }
+std::uint32_t MockMemoryExporter::snoops() const { return snoops_; }
+int MockMemoryExporter::last_snooped() const { return last_snooped_; }
 
 }

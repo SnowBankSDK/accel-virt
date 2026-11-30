@@ -23,6 +23,7 @@ public:
     virtual bool     maps_coherently(uint32_t type) = 0;
     virtual bool     maps_coherently_write_combined(uint32_t type) = 0;
     [[nodiscard]] virtual Status allocate(uint32_t type, uint64_t size, ExportedMemory &memory) = 0;
+    [[nodiscard]] virtual Status snoop(int fd) = 0;
     virtual void                 free(const ExportedMemory &memory) = 0;
 
 protected:

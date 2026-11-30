@@ -267,6 +267,43 @@ TEST(host_memory_source_types, a_gpu_whose_only_coherent_memory_is_write_combine
   rig.source.free_domain(domain);
   CHECK_EQ(rig.exporter.live(), 0u); }
 
+TEST(host_memory_source_types, write_combined_memory_of_a_gpu_without_snooped_memory_is_made_snooped_before_it_is_answered)
+{ Rig rig;
+  rig.without_snooped_memory();
+  rig.source.honour_guest_pat();
+  AvHostMemory memory = {-1, 0u, 0u};
+  CHECK_STATUS(rig.source.allocate(domain, 1u, page, upload, memory), Status::ok);
+  CHECK_EQ(rig.exporter.last_type(), 0u);
+  CHECK_EQ(rig.exporter.snoops(), 1u);
+  CHECK(rig.exporter.last_snooped() >= 0);
+  CHECK(rig.exporter.last_snooped() != memory.fd);
+  CHECK_EQ(memory.caching, std::uint32_t{AV_MEMORY_WRITE_COMBINED});
+  ::close(memory.fd);
+  rig.exporter.fail_snoop_at(1u);
+  CHECK_STATUS(rig.source.allocate(domain, 2u, page, upload, memory), Status::no_memory);
+  CHECK_EQ(rig.exporter.snoops(), 1u);
+  CHECK_EQ(rig.exporter.live(), 1u);
+  CHECK_STATUS(rig.source.allocate(domain, 2u, page, upload, memory), Status::ok);
+  CHECK_EQ(rig.exporter.snoops(), 2u);
+  ::close(memory.fd);
+  CHECK_EQ(rig.exporter.misuses(), 0u);
+  CHECK(rig.source.invariants_hold());
+  rig.source.free_domain(domain);
+  CHECK_EQ(rig.exporter.live(), 0u); }
+
+TEST(host_memory_source_types, memory_of_a_gpu_with_snooped_memory_is_never_made_snooped)
+{ Rig rig;
+  rig.discrete();
+  rig.source.honour_guest_pat();
+  AvHostMemory memory = {-1, 0u, 0u};
+  CHECK_STATUS(rig.source.allocate(domain, 1u, page, upload, memory), Status::ok);
+  ::close(memory.fd);
+  CHECK_STATUS(rig.source.allocate(domain, 2u, page, readback, memory), Status::ok);
+  ::close(memory.fd);
+  CHECK_EQ(rig.exporter.snoops(), 0u);
+  rig.source.free_domain(domain);
+  CHECK_EQ(rig.exporter.live(), 0u); }
+
 TEST(host_memory_source_types, honouring_the_guest_pat_after_the_types_were_learnt_maps_the_write_combined_ones)
 { Rig rig;
   rig.without_snooped_memory();
@@ -1187,6 +1224,39 @@ TEST(host_memory_source_placed, an_owner_keeps_a_bounded_number_and_gives_all_up
   CHECK_STATUS(rig.source.place(7u, 1u, 2u, page, AV_MEMORY_WRITE_COMBINED, -1), Status::invalid_parameter);
   CHECK_EQ(rig.source.placed(), 1u);
   rig.source.drop_placed_of(8u);
+  ::close(fd); }
+
+TEST(host_memory_source_placed, write_combined_memory_placed_from_a_type_the_gpu_does_not_snoop_is_made_snooped_or_refused)
+{ Rig rig;
+  rig.without_snooped_memory();
+  rig.source.honour_guest_pat();
+  av::GuestMemoryTypes types;
+  CHECK(rig.source.vulkan_types(types));
+  VkPhysicalDeviceMemoryProperties shown = {};
+  types.properties(shown);
+  std::uint32_t unsnooped = av::GuestMemoryTypes::no_type;
+  std::uint32_t snooped = av::GuestMemoryTypes::no_type;
+  for (std::uint32_t guest = 0u; guest < shown.memoryTypeCount; guest++) {
+      const std::uint32_t host = types.host_type(guest);
+      if (host == 0u || host == 2u) unsnooped = guest;
+      if (host == 1u || host == 3u) snooped = guest;
+  }
+  CHECK(unsnooped != av::GuestMemoryTypes::no_type);
+  CHECK(snooped != av::GuestMemoryTypes::no_type);
+  const int fd = ::open("/dev/null", O_RDONLY);
+  CHECK_STATUS(rig.source.place(7u, 0x1u, unsnooped, page, AV_MEMORY_WRITE_COMBINED, fd), Status::ok);
+  CHECK_EQ(rig.exporter.snoops(), 1u);
+  CHECK_EQ(rig.exporter.last_snooped(), fd);
+  CHECK_STATUS(rig.source.place(7u, 0x2u, unsnooped, page, AV_MEMORY_WRITE_BACK, fd), Status::ok);
+  CHECK_STATUS(rig.source.place(7u, 0x3u, snooped, page, AV_MEMORY_WRITE_COMBINED, fd), Status::ok);
+  CHECK_STATUS(rig.source.place_heap(7u, 0x4u, page, AV_MEMORY_WRITE_COMBINED, fd), Status::ok);
+  CHECK_EQ(rig.exporter.snoops(), 1u);
+  CHECK_EQ(rig.source.placed(), 4u);
+  rig.exporter.fail_snoop_at(1u);
+  CHECK_STATUS(rig.source.place(7u, 0x5u, unsnooped, page, AV_MEMORY_WRITE_COMBINED, fd), Status::no_memory);
+  CHECK_EQ(rig.source.placed(), 4u);
+  rig.source.drop_placed_of(7u);
+  CHECK_EQ(rig.source.placed(), 0u);
   ::close(fd); }
 
 TEST(host_memory_source_placed, a_placed_heap_is_taken_as_a_heap_and_never_as_a_vulkan_type)

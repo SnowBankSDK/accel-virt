@@ -10,7 +10,7 @@
 
 namespace av {
 
-CompositorMemory::CompositorMemory(CompositorDevice &device) : device_(device)
+CompositorMemory::CompositorMemory(CompositorDevice &device) : device_(device), snoop_()
 {
     AV_SCOPE("CompositorMemory::CompositorMemory");
 }
@@ -108,6 +108,12 @@ Status CompositorMemory::allocate(uint32_t type, uint64_t size, ExportedMemory &
     }
     memory = ExportedMemory(reinterpret_cast<uint64_t>(made), descriptor.take(), static_cast<uint8_t *>(pointer), size);
     return Status::ok;
+}
+
+Status CompositorMemory::snoop(int fd)
+{
+    AV_SCOPE("CompositorMemory::snoop");
+    return snoop_.snoop(device_.table().render_minor(), fd);
 }
 
 void CompositorMemory::free(const ExportedMemory &memory)

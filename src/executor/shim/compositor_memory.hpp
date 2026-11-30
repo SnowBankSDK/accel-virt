@@ -2,6 +2,7 @@
 #define AV_COMPOSITOR_MEMORY_HPP
 
 #include "executor/memory_exporter.hpp"
+#include "executor/shim/i915_snoop.hpp"
 
 #include <stdint.h>
 
@@ -21,12 +22,14 @@ public:
     bool     maps_coherently(uint32_t type) override;
     bool     maps_coherently_write_combined(uint32_t type) override;
     [[nodiscard]] Status allocate(uint32_t type, uint64_t size, ExportedMemory &memory) override;
+    [[nodiscard]] Status snoop(int fd) override;
     void     free(const ExportedMemory &memory) override;
 
 private:
     static constexpr uint64_t probe_bytes = 0x10000u;
 
     CompositorDevice &device_;
+    I915Snoop         snoop_;
 };
 
 }

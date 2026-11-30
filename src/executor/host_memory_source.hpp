@@ -94,6 +94,7 @@ private:
     void          forget_types();
     uint32_t      choices(HostMemoryRequest request, uint32_t (&types)[most_choices]) const;
     bool          system_type(uint32_t type) const;
+    bool          make_snooped(uint32_t host_type, int fd) const;
     uint32_t      first_type(uint32_t among, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags refused) const;
     SourceMemory *find(uint32_t domain, uint64_t key);
     SourceMemory *aliased(uint32_t domain, uint64_t key);
