@@ -605,20 +605,20 @@ cl_int ClIcdRoot::svm_memcpy(cl_command_queue queue, cl_bool blocking, void *to,
     uint64_t     *listed = nullptr;
     const cl_int judged_list = wait_list(*held, waits.count(), waits.events(), listed_room, listed);
     if (judged_list != CL_SUCCESS) return judged_list;
-    const SvmAllocation *const into_shared = context->svm().covering(to);
-    const SvmAllocation *const from_shared = context->svm().covering(from);
-    if (into_shared != nullptr && context->svm().covering(static_cast<uint8_t *>(to) + bytes - 1u) != into_shared)
-        return CL_INVALID_VALUE;
-    if (from_shared != nullptr &&
-        context->svm().covering(static_cast<const uint8_t *>(from) + bytes - 1u) != from_shared)
-        return CL_INVALID_VALUE;
-    if (into_shared != nullptr) context->svm().covering(to)->note_device_write();
-    if (into_shared != nullptr && from_shared != nullptr) {
+    uint64_t              into_host = 0u;
+    uint64_t              from_host = 0u;
+    const SvmTable::Reach into = context->svm().reach(to, bytes, into_host);
+    const SvmTable::Reach out_of = context->svm().reach(from, bytes, from_host);
+    if (into == SvmTable::Reach::beyond || out_of == SvmTable::Reach::beyond) return CL_INVALID_VALUE;
+    const bool into_shared = into == SvmTable::Reach::inside;
+    const bool from_shared = out_of == SvmTable::Reach::inside;
+    if (into_shared) context->svm().note_device_write(to);
+    if (into_shared && from_shared) {
         held->busy();
         uint64_t     produced = 0u;
         const bool   wanted = event != nullptr || blocking == CL_TRUE;
         const cl_int copied = av::clproto::av_clEnqueueSVMMemcpy(
-            *wire, held->wire(), CL_FALSE, context->svm().host_address_of(to), context->svm().host_address_of(from),
+            *wire, held->wire(), CL_FALSE, into_host, from_host,
             bytes, waits.count(), waits.count() != 0u ? listed : nullptr, wanted ? &produced : nullptr);
         if (copied != CL_SUCCESS || !wanted) return copied;
         cl_int waited = CL_SUCCESS;
@@ -632,10 +632,10 @@ cl_int ClIcdRoot::svm_memcpy(cl_command_queue queue, cl_bool blocking, void *to,
     const cl_int settled = settle(*wire, *held, waits);
     if (settled != CL_SUCCESS) return settled;
     cl_int moved = CL_SUCCESS;
-    if (into_shared != nullptr) {
-        moved = svm_from_guest(*wire, *held, context->svm().host_address_of(to), from, bytes);
-    } else if (from_shared != nullptr) {
-        moved = svm_to_guest(*wire, *held, to, context->svm().host_address_of(from), bytes);
+    if (into_shared) {
+        moved = svm_from_guest(*wire, *held, into_host, from, bytes);
+    } else if (from_shared) {
+        moved = svm_to_guest(*wire, *held, to, from_host, bytes);
     } else {
         __builtin_memcpy(to, from, bytes);
     }
@@ -655,20 +655,19 @@ cl_int ClIcdRoot::svm_mem_fill(cl_command_queue queue, void *pointer, const void
     if (pattern == nullptr || !valid_pattern || bytes == 0u || bytes % pattern_bytes != 0u ||
         reinterpret_cast<uintptr_t>(pointer) % pattern_bytes != 0u)
         return CL_INVALID_VALUE;
-    const SvmAllocation *const filled = context->svm().covering(pointer);
-    if (filled == nullptr || context->svm().covering(static_cast<uint8_t *>(pointer) + bytes - 1u) != filled)
-        return CL_INVALID_VALUE;
+    uint64_t host = 0u;
+    if (context->svm().reach(pointer, bytes, host) != SvmTable::Reach::inside) return CL_INVALID_VALUE;
     ClientTransport *const wire = context->wire();
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     ClHostNumbers listed_room(memory_);
     uint64_t     *listed = nullptr;
     const cl_int judged_list = wait_list(*held, waits.count(), waits.events(), listed_room, listed);
     if (judged_list != CL_SUCCESS) return judged_list;
-    context->svm().covering(pointer)->note_device_write();
+    context->svm().note_device_write(pointer);
     uint64_t                 produced = 0u;
     icd::UnansweredTransport unanswered(*wire);
     const cl_int             done = av::clproto::av_clEnqueueSVMMemFill(
-        event != nullptr ? *wire : unanswered, held->wire(), context->svm().host_address_of(pointer), pattern,
+        event != nullptr ? *wire : unanswered, held->wire(), host, pattern,
         pattern_bytes, bytes, waits.count(), waits.count() != 0u ? listed : nullptr,
         event != nullptr ? &produced : nullptr);
     if (done == CL_SUCCESS && event != nullptr) hand_over(*wire, *held, produced, event);
@@ -710,7 +709,7 @@ cl_int ClIcdRoot::enqueue_svm_migrate(cl_command_queue queue, cl_uint count, con
     if (context == nullptr) return CL_INVALID_CONTEXT;
     if (count == 0u || pointers == nullptr) return CL_INVALID_VALUE;
     for (cl_uint index = 0u; index < count; ++index) {
-        if (context->svm().covering(pointers[index]) == nullptr) return CL_INVALID_VALUE;
+        if (context->svm().host_address_of(pointers[index]) == 0u) return CL_INVALID_VALUE;
     }
     return enqueue_marker(queue, waits.count(), waits.events(), event);
 }

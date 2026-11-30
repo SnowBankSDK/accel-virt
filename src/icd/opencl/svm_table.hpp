@@ -11,6 +11,7 @@
 namespace av {
 class BlockSource;
 class StateWriter;
+class ThreadLock;
 }
 
 namespace av::clicd {
@@ -19,7 +20,9 @@ struct SvmTableProbe;
 
 class SvmTable {
 public:
-    explicit SvmTable(BlockSource &memory);
+    enum class Reach : uint8_t { outside, inside, beyond };
+
+    SvmTable(BlockSource &memory, ThreadLock &lock);
     ~SvmTable();
     SvmTable(const SvmTable &) = delete;
     SvmTable &operator=(const SvmTable &) = delete;
@@ -31,8 +34,12 @@ public:
     void     give_back_all();
 
     uint64_t host_address_of(const void *address) const;
-    SvmAllocation       *covering(const void *address);
-    const SvmAllocation *covering(const void *address) const;
+    Reach    reach(const void *address, size_t bytes, uint64_t &host) const;
+    void     note_device_write(const void *address);
+    bool     take_device_write(const void *address);
+    void     note_mapped(const void *address, uint64_t bytes, bool writes);
+    bool     take_region(const void *address, uint64_t &bytes, bool &writes);
+    bool     unmapped(const void *address);
 
     uint32_t live() const;
     void     report(StateWriter &writer) const;
@@ -44,8 +51,13 @@ private:
 
     uint64_t key_of(const void *address) const;
     uint32_t row_below(uint64_t key) const;
+    SvmAllocation       *covering(const void *address);
+    const SvmAllocation *covering(const void *address) const;
+    uint64_t             offset_in(const SvmAllocation &allocation, const void *address) const;
+    void                 give_back_all_locked();
 
     BlockSource                         &memory_;
+    ThreadLock                          &lock_;
     KeyedSlots<uint64_t, SvmAllocation>  allocations_;
     GrowableArray<uint64_t>              bases_;
 };

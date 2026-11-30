@@ -23,7 +23,7 @@ GuestClContext::GuestClContext(icd::IcdConnection &connection, BlockSource &memo
                send_lock),
       blocks_(memory, blocks_lock), orphaned_work_(false), staging_(memory, blocks_lock),
       region_(), grown_(), growing_(false),
-      svm_(memory), external_(handles, memory, lines), d3d11_(memory), formats_(), mappings_(memory), properties_(), group_(nullptr), notify_(), state_(State::created)
+      svm_(memory, blocks_lock), external_(handles, memory, lines), d3d11_(memory), formats_(), mappings_(memory), properties_(), group_(nullptr), notify_(), state_(State::created)
 {
     AV_SCOPE("GuestClContext::GuestClContext");
 }

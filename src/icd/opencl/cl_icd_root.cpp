@@ -1595,9 +1595,8 @@ cl_int ClIcdRoot::svm_map(cl_command_queue queue, cl_bool blocking, cl_map_flags
     if (held == nullptr) return CL_INVALID_COMMAND_QUEUE;
     GuestClContext *const context = held->context();
     if (context == nullptr) return CL_INVALID_CONTEXT;
-    SvmAllocation *const allocation = context->svm().covering(pointer);
-    if (allocation == nullptr || bytes == 0u) return CL_INVALID_VALUE;
-    const uint64_t         host = context->svm().host_address_of(pointer);
+    const uint64_t host = context->svm().host_address_of(pointer);
+    if (host == 0u || bytes == 0u) return CL_INVALID_VALUE;
     ClientTransport *const wire = context->wire();
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     ClHostNumbers listed_room(memory_);
@@ -1615,17 +1614,14 @@ cl_int ClIcdRoot::svm_map(cl_command_queue queue, cl_bool blocking, cl_map_flags
         *wire, held->wire(), blocking, flags, host, bytes, host_waits, host_waits != 0u ? listed : nullptr,
         event != nullptr ? &produced : nullptr);
     if (mapped != CL_SUCCESS) return mapped;
-    const uint64_t offset = static_cast<uint64_t>(static_cast<const uint8_t *>(pointer) - allocation->mirror());
-    const bool     reads = (flags & CL_MAP_WRITE_INVALIDATE_REGION) == 0u;
-    if (reads && allocation->take_device_write()) {
+    const bool reads = (flags & CL_MAP_WRITE_INVALIDATE_REGION) == 0u;
+    if (reads && context->svm().take_device_write(pointer)) {
         const cl_int settled = settle(*wire, *held, ClWaitList());
         if (settled != CL_SUCCESS) return settled;
-        const cl_int copied =
-            svm_to_guest(*wire, *held, const_cast<void *>(pointer), context->svm().host_address_of(pointer), bytes);
+        const cl_int copied = svm_to_guest(*wire, *held, const_cast<void *>(pointer), host, bytes);
         if (copied != CL_SUCCESS) return copied;
     }
-    allocation->note_region(offset, bytes, (flags & (CL_MAP_WRITE | CL_MAP_WRITE_INVALIDATE_REGION)) != 0u);
-    allocation->mapped();
+    context->svm().note_mapped(pointer, bytes, (flags & (CL_MAP_WRITE | CL_MAP_WRITE_INVALIDATE_REGION)) != 0u);
     if (event != nullptr) {
         *event = static_cast<cl_event>(wrap(*wire, ClObject::Kind::event, produced, context, held, nullptr));
     }
@@ -1639,9 +1635,8 @@ cl_int ClIcdRoot::svm_unmap(cl_command_queue queue, void *pointer, cl_event *eve
     if (held == nullptr) return CL_INVALID_COMMAND_QUEUE;
     GuestClContext *const context = held->context();
     if (context == nullptr) return CL_INVALID_CONTEXT;
-    SvmAllocation *const allocation = context->svm().covering(pointer);
-    if (allocation == nullptr) return CL_INVALID_VALUE;
-    const uint64_t         host = context->svm().host_address_of(pointer);
+    const uint64_t host = context->svm().host_address_of(pointer);
+    if (host == 0u) return CL_INVALID_VALUE;
     ClientTransport *const wire = context->wire();
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     ClHostNumbers listed_room(memory_);
@@ -1649,10 +1644,9 @@ cl_int ClIcdRoot::svm_unmap(cl_command_queue queue, void *pointer, cl_event *eve
     const cl_int judged_list = wait_list(*held, waits.count(), waits.events(), listed_room, listed);
     if (judged_list != CL_SUCCESS) return judged_list;
     {
-        const uint64_t offset = static_cast<uint64_t>(static_cast<const uint8_t *>(pointer) - allocation->mirror());
-        uint64_t       bytes = 0u;
-        bool           writes = false;
-        if (allocation->take_region(offset, bytes, writes) && writes) {
+        uint64_t bytes = 0u;
+        bool     writes = false;
+        if (context->svm().take_region(pointer, bytes, writes) && writes) {
             const cl_int settled = settle(*wire, *held, ClWaitList());
             if (settled != CL_SUCCESS) return settled;
             const cl_int copied = svm_from_guest(*wire, *held, host, pointer, static_cast<size_t>(bytes));
@@ -1666,7 +1660,7 @@ cl_int ClIcdRoot::svm_unmap(cl_command_queue queue, void *pointer, cl_event *eve
         *wire, held->wire(), host, waits.count(), waits.count() != 0u ? listed : nullptr,
         event != nullptr ? &produced : nullptr);
     if (unmapped == CL_SUCCESS) {
-        static_cast<void>(allocation->unmapped());
+        static_cast<void>(context->svm().unmapped(pointer));
         if (event != nullptr) {
             *event = static_cast<cl_event>(
                 wrap(*wire, ClObject::Kind::event, produced, context, held, nullptr));
@@ -1688,7 +1682,7 @@ cl_int ClIcdRoot::set_kernel_svm_argument(cl_kernel kernel, cl_uint index, const
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     ClKernelShape *const shape = kernel_shape(*held, *wire);
     if (shape != nullptr && index >= shape->count()) return CL_INVALID_ARG_INDEX;
-    context->svm().covering(pointer)->note_device_write();
+    context->svm().note_device_write(pointer);
     const cl_int sent = av::clproto::av_clSetKernelArgSVMPointer(*wire, held->wire(), index, host);
     if (sent == CL_SUCCESS && shape != nullptr) shape->note_set_pointer(index);
     return sent;

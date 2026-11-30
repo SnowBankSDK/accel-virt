@@ -1,5 +1,7 @@
 #include "core/trace/state_writer.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "harness/icd/lock_trace.hpp"
+#include "harness/icd/recording_thread_lock.hpp"
 #include "harness/platform/mock_platform.hpp"
 #include "icd/opencl/svm_table.hpp"
 
@@ -67,18 +69,24 @@ constexpr std::uint64_t host_base = 0x0000'7F55'0000'1000ull;
 }
 
 TEST(svm_table, an_empty_table_translates_nothing)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   CHECK_EQ(table.live(), 0u);
   int elsewhere = 0;
   CHECK_EQ(table.host_address_of(&elsewhere), 0u);
   CHECK_EQ(table.host_address_of(nullptr), 0u);
-  CHECK(table.covering(&elsewhere) == nullptr);
+  std::uint64_t host = 1u;
+  CHECK(table.reach(&elsewhere, 1u, host) == SvmTable::Reach::outside);
+  CHECK_EQ(host, 0u);
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, an_allocation_translates_its_base_to_the_host_base)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   void *const mirror = table.take(host_base, 256u);
   CHECK(mirror != nullptr);
   CHECK_EQ(table.live(), 1u);
@@ -86,8 +94,10 @@ TEST(svm_table, an_allocation_translates_its_base_to_the_host_base)
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, a_pointer_inside_translates_to_the_same_byte_on_the_host)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 256u));
   CHECK(mirror != nullptr);
   CHECK_EQ(table.host_address_of(mirror + 1u), host_base + 1u);
@@ -95,15 +105,19 @@ TEST(svm_table, a_pointer_inside_translates_to_the_same_byte_on_the_host)
   CHECK_EQ(table.host_address_of(mirror + 255u), host_base + 255u); }
 
 TEST(svm_table, one_past_the_end_is_not_inside)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 256u));
   CHECK_EQ(table.host_address_of(mirror + 256u), 0u);
   CHECK_EQ(table.host_address_of(mirror - 1u), 0u); }
 
 TEST(svm_table, an_allocation_given_back_translates_no_longer)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 256u));
   CHECK_EQ(table.give_back(mirror), host_base);
   CHECK_EQ(table.live(), 0u);
@@ -111,8 +125,10 @@ TEST(svm_table, an_allocation_given_back_translates_no_longer)
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, freeing_takes_the_base_and_not_an_address_inside_it)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 256u));
   CHECK_EQ(table.give_back(mirror + 8u), 0u);
   CHECK_EQ(table.live(), 1u);
@@ -122,8 +138,10 @@ TEST(svm_table, freeing_takes_the_base_and_not_an_address_inside_it)
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, two_allocations_translate_independently)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const first = static_cast<std::uint8_t *>(table.take(host_base, 128u));
   std::uint8_t *const second = static_cast<std::uint8_t *>(table.take(host_base + 0x10000u, 128u));
   CHECK(first != nullptr);
@@ -136,31 +154,39 @@ TEST(svm_table, two_allocations_translate_independently)
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, an_allocation_of_nothing_or_at_nowhere_is_refused)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   CHECK(table.take(host_base, 0u) == nullptr);
   CHECK(table.take(0u, 256u) == nullptr);
   CHECK_EQ(table.live(), 0u);
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, a_pair_whose_translation_would_wrap_is_refused)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   CHECK(table.take(~std::uint64_t{0} - 15u, 64u) == nullptr);
   CHECK_EQ(table.live(), 0u);
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, a_table_with_no_memory_for_a_mirror_allocates_nothing)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   platform.fail_allocation_at(1u);
   CHECK(table.take(host_base, 256u) == nullptr);
   CHECK_EQ(table.live(), 0u);
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, a_table_grows_past_any_fixed_bound_and_stays_usable_when_memory_runs_out)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   constexpr std::uint32_t many = 1000u;
   void *first = nullptr;
   for (std::uint32_t index = 0u; index < many; ++index) {
@@ -180,8 +206,10 @@ TEST(svm_table, a_table_grows_past_any_fixed_bound_and_stays_usable_when_memory_
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, giving_everything_back_leaves_nothing_translating)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const first = static_cast<std::uint8_t *>(table.take(host_base, 64u));
   std::uint8_t *const second = static_cast<std::uint8_t *>(table.take(host_base + 0x1000u, 64u));
   table.give_back_all();
@@ -192,16 +220,54 @@ TEST(svm_table, giving_everything_back_leaves_nothing_translating)
   CHECK(table.take(host_base, 64u) != nullptr);
   CHECK(table.invariants_hold()); }
 
-TEST(svm_table, the_allocation_covering_a_pointer_is_what_a_map_needs)
+TEST(svm_table, a_range_reaches_inside_an_allocation_only_when_every_byte_is_in_it)
 { MockPlatform platform;
-  SvmTable table(platform);
+  av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  SvmTable table(platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 256u));
-  SvmAllocation *const holding = table.covering(mirror + 16u);
-  CHECK(holding != nullptr);
-  CHECK_EQ(holding->host_base(), host_base);
-  CHECK_EQ(holding->bytes(), 256u);
-  CHECK(holding->mirror() == mirror);
-  CHECK(table.covering(mirror + 256u) == nullptr); }
+  std::uint8_t *const next = static_cast<std::uint8_t *>(table.take(host_base + 0x10000u, 256u));
+  CHECK(mirror != nullptr && next != nullptr);
+  std::uint64_t host = 0u;
+  CHECK(table.reach(mirror + 16u, 240u, host) == SvmTable::Reach::inside);
+  CHECK_EQ(host, host_base + 16u);
+  CHECK(table.reach(mirror, 256u, host) == SvmTable::Reach::inside);
+  CHECK_EQ(host, host_base);
+  CHECK(table.reach(mirror + 16u, 241u, host) == SvmTable::Reach::beyond);
+  CHECK_EQ(host, 0u);
+  CHECK(table.reach(mirror + 255u, ~std::size_t{0}, host) == SvmTable::Reach::beyond);
+  CHECK(table.reach(mirror + 256u, 1u, host) == SvmTable::Reach::outside); }
+
+TEST(svm_table, every_operation_holds_the_lock_and_releases_it)
+{ MockPlatform platform;
+  av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  {
+      SvmTable table(platform, guard);
+      std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 256u));
+      CHECK(mirror != nullptr);
+      std::uint64_t host = 0u;
+      std::uint64_t bytes = 0u;
+      bool          writes = false;
+      char          dump[128];
+      StateWriter   writer(dump, sizeof dump);
+      CHECK_EQ(table.host_address_of(mirror), host_base);
+      CHECK(table.reach(mirror, 1u, host) == SvmTable::Reach::inside);
+      table.note_device_write(mirror);
+      CHECK(table.take_device_write(mirror));
+      table.note_mapped(mirror, 8u, true);
+      CHECK(table.take_region(mirror, bytes, writes));
+      CHECK(table.unmapped(mirror));
+      CHECK_EQ(table.live(), 1u);
+      table.report(writer);
+      CHECK(table.invariants_hold());
+      CHECK_EQ(table.give_back(mirror), host_base);
+      table.give_back_all();
+      CHECK_EQ(guard.acquisitions(), 13u);
+      CHECK(std::strcmp(trace.text(), "VvVvVvVvVvVvVvVvVvVvVvVvVv") == 0);
+  }
+  CHECK(!guard.held());
+  CHECK_EQ(guard.acquisitions(), 13u); }
 
 TEST(svm_allocation, maps_nest_as_the_api_says_they_do)
 { SvmAllocation allocation;
@@ -245,8 +311,10 @@ TEST(svm_allocation, one_covers_the_bytes_of_its_mirror_and_nothing_beside_them)
   CHECK_EQ(allocation.host_address_of(bytes + 9), host_base + 1u); }
 
 TEST(svm_table, the_dump_counts_what_is_live_and_what_is_mapped)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   char        bytes[256];
   StateWriter empty(bytes, sizeof bytes);
   table.report(empty);
@@ -256,9 +324,7 @@ TEST(svm_table, the_dump_counts_what_is_live_and_what_is_mapped)
   void *const first = table.take(host_base, 256u);
   void *const second = table.take(host_base + 0x10000u, 256u);
   CHECK(first != nullptr && second != nullptr);
-  SvmAllocation *const covering = table.covering(first);
-  CHECK(covering != nullptr);
-  covering->mapped();
+  table.note_mapped(first, 16u, false);
   StateWriter written(bytes, sizeof bytes);
   table.report(written);
   CHECK(std::strstr(written.dump(), "live=2") != nullptr);
@@ -266,9 +332,11 @@ TEST(svm_table, the_dump_counts_what_is_live_and_what_is_mapped)
   CHECK(table.invariants_hold()); }
 
 TEST(svm_table, a_platform_with_no_memory_answers_nothing_for_each_allocation_it_would_need)
-{ for (std::uint32_t refused = 1u; refused <= 3u; ++refused) {
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  for (std::uint32_t refused = 1u; refused <= 3u; ++refused) {
       MockPlatform starved;
-      SvmTable     hungry(starved);
+      SvmTable     hungry(starved, guard);
       starved.fail_allocation_at(refused);
       CHECK(hungry.take(host_base, 64u) == nullptr);
       CHECK_EQ(hungry.live(), 0u);
@@ -279,8 +347,10 @@ TEST(svm_table, a_platform_with_no_memory_answers_nothing_for_each_allocation_it
   } }
 
 TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   CHECK(table.take(host_base, 64u) != nullptr);
   CHECK(table.take(host_base + 0x10000u, 64u) != nullptr);
   CHECK(table.invariants_hold());
@@ -288,7 +358,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(!table.invariants_hold());
 
   MockPlatform beyond_platform;
-  SvmTable     beyond(beyond_platform);
+  SvmTable     beyond(beyond_platform, guard);
   CHECK(beyond.take(host_base, 64u) != nullptr);
   SvmTableProbe::shift_base(beyond, 1u);
   CHECK(!beyond.invariants_hold());
@@ -296,7 +366,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(beyond.invariants_hold());
 
   MockPlatform overlap_platform;
-  SvmTable     overlapping(overlap_platform);
+  SvmTable     overlapping(overlap_platform, guard);
   CHECK(overlapping.take(host_base, 64u) != nullptr);
   CHECK(overlapping.take(host_base + 0x10000u, 64u) != nullptr);
   SvmTableProbe::overlap_the_next(overlapping);
@@ -305,7 +375,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(overlapping.invariants_hold());
 
   MockPlatform rowless_platform;
-  SvmTable     rowless(rowless_platform);
+  SvmTable     rowless(rowless_platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(rowless.take(host_base, 64u));
   CHECK(mirror != nullptr);
   std::uint8_t *const rowless_raw = SvmTableProbe::raw_of(rowless);
@@ -315,7 +385,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(rowless.invariants_hold());
 
   MockPlatform half_platform;
-  SvmTable     half(half_platform);
+  SvmTable     half(half_platform, guard);
   CHECK(half.take(host_base, 64u) != nullptr);
   SvmTableProbe::a_row_that_is_half_there(half);
   CHECK(!half.invariants_hold());
@@ -323,7 +393,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(half.invariants_hold());
 
   MockPlatform moved_platform;
-  SvmTable     moved(moved_platform);
+  SvmTable     moved(moved_platform, guard);
   std::uint8_t *const own = static_cast<std::uint8_t *>(moved.take(host_base, 64u));
   CHECK(own != nullptr);
   static std::uint8_t elsewhere[64];
@@ -334,7 +404,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(moved.invariants_hold());
 
   MockPlatform slots_platform;
-  SvmTable     slots(slots_platform);
+  SvmTable     slots(slots_platform, guard);
   CHECK(slots.take(host_base, 64u) != nullptr);
   SvmTableProbe::miscount_the_slots(slots, 5u);
   CHECK(!slots.invariants_hold());
@@ -342,7 +412,7 @@ TEST(svm_table, the_invariant_catches_the_states_it_is_there_to_catch)
   CHECK(slots.invariants_hold());
 
   MockPlatform bases_platform;
-  SvmTable     bases(bases_platform);
+  SvmTable     bases(bases_platform, guard);
   CHECK(bases.take(host_base, 64u) != nullptr);
   SvmTableProbe::resize_the_bases(bases, 12u);
   CHECK(!bases.invariants_hold());
@@ -383,25 +453,35 @@ TEST(svm_table, a_map_depth_that_cannot_rise_any_further_stays_where_it_is)
   CHECK(row.invariants_hold()); }
 
 TEST(svm_table, an_allocation_remembers_its_maps_and_whether_the_device_wrote_it)
-{ MockPlatform platform;
-  SvmTable table(platform);
+{ av::LockTrace trace;
+  av::RecordingThreadLock guard(trace, 'V');
+  MockPlatform platform;
+  SvmTable table(platform, guard);
   std::uint8_t *const mirror = static_cast<std::uint8_t *>(table.take(host_base, 4096u, 1024u));
   CHECK(mirror != nullptr);
   CHECK_EQ(reinterpret_cast<std::uintptr_t>(mirror) % 1024u, 0u);
-  SvmAllocation *const row = table.covering(mirror);
-  CHECK(row != nullptr);
-  CHECK(!row->take_device_write());
-  row->note_device_write();
-  CHECK(row->take_device_write());
-  CHECK(!row->take_device_write());
+  std::uint8_t elsewhere = 0u;
+  CHECK(!table.take_device_write(mirror + 8u));
+  table.note_device_write(mirror + 8u);
+  table.note_device_write(&elsewhere);
+  CHECK(!table.take_device_write(&elsewhere));
+  CHECK(table.take_device_write(mirror));
+  CHECK(!table.take_device_write(mirror));
   std::uint64_t bytes = 0u;
   bool          writes = false;
-  row->note_region(128u, 64u, true);
-  row->note_region(512u, 32u, false);
-  CHECK(row->take_region(128u, bytes, writes));
+  table.note_mapped(mirror + 128u, 64u, true);
+  table.note_mapped(mirror + 512u, 32u, false);
+  table.note_mapped(&elsewhere, 32u, true);
+  CHECK(!table.take_region(&elsewhere, bytes, writes));
+  CHECK(table.take_region(mirror + 128u, bytes, writes));
   CHECK_EQ(bytes, 64u);
   CHECK(writes);
-  CHECK(!row->take_region(128u, bytes, writes));
-  CHECK(row->take_region(512u, bytes, writes));
+  CHECK(!table.take_region(mirror + 128u, bytes, writes));
+  CHECK(table.take_region(mirror + 512u, bytes, writes));
   CHECK(!writes);
+  CHECK(table.unmapped(mirror));
+  CHECK(table.unmapped(mirror + 1u));
+  CHECK(!table.unmapped(mirror));
+  CHECK(!table.unmapped(&elsewhere));
+  CHECK(table.invariants_hold());
   CHECK_EQ(table.give_back(mirror), host_base); }

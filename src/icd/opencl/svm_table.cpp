@@ -1,14 +1,15 @@
 #include "icd/opencl/svm_table.hpp"
 
 #include "core/platform/block_source.hpp"
+#include "core/platform/thread_lock_hold.hpp"
 #include "core/support/sorted_search.hpp"
 #include "core/trace/function_scope.hpp"
 #include "core/trace/state_writer.hpp"
 
 namespace av::clicd {
 
-SvmTable::SvmTable(BlockSource &memory)
-    : memory_(memory), allocations_(memory, Pool::paged), bases_(memory, Pool::paged)
+SvmTable::SvmTable(BlockSource &memory, ThreadLock &lock)
+    : memory_(memory), lock_(lock), allocations_(memory, Pool::paged), bases_(memory, Pool::paged)
 {
     AV_SCOPE("SvmTable::SvmTable");
 }
@@ -16,7 +17,7 @@ SvmTable::SvmTable(BlockSource &memory)
 SvmTable::~SvmTable()
 {
     AV_SCOPE("SvmTable::~SvmTable");
-    give_back_all();
+    give_back_all_locked();
 }
 
 uint64_t SvmTable::key_of(const void *address) const
@@ -38,6 +39,7 @@ void *SvmTable::take(uint64_t host_base, size_t bytes, size_t alignment)
     if (static_cast<uint64_t>(bytes) > ~uint64_t{0} - host_base) return nullptr;
     const size_t aligned = alignment > minimum_alignment ? alignment : minimum_alignment;
     if (bytes > ~size_t{0} - aligned) return nullptr;
+    const ThreadLockHold hold(lock_);
     if (allocations_.reserve(allocations_.count() + 1u) != Status::ok || bases_.reserve(bases_.size() + 1u) != Status::ok)
         return nullptr;
     uint8_t *const raw = static_cast<uint8_t *>(memory_.allocate(bytes + aligned, Pool::paged));
@@ -57,7 +59,8 @@ void *SvmTable::take(uint64_t host_base, size_t bytes, size_t alignment)
 uint64_t SvmTable::give_back(const void *mirror)
 {
     AV_SCOPE("SvmTable::give_back");
-    SvmAllocation allocation;
+    SvmAllocation        allocation;
+    const ThreadLockHold hold(lock_);
     if (mirror == nullptr || !allocations_.take(key_of(mirror), allocation)) return 0u;
     bases_.remove_at(row_below(key_of(mirror)));
     memory_.release(allocation.raw());
@@ -67,6 +70,13 @@ uint64_t SvmTable::give_back(const void *mirror)
 void SvmTable::give_back_all()
 {
     AV_SCOPE("SvmTable::give_back_all");
+    const ThreadLockHold hold(lock_);
+    give_back_all_locked();
+}
+
+void SvmTable::give_back_all_locked()
+{
+    AV_SCOPE("SvmTable::give_back_all_locked");
     allocations_.for_each([this](uint64_t, SvmAllocation &allocation) { memory_.release(allocation.raw()); });
     allocations_.clear();
     bases_.clear();
@@ -75,8 +85,69 @@ void SvmTable::give_back_all()
 uint64_t SvmTable::host_address_of(const void *address) const
 {
     AV_SCOPE("SvmTable::host_address_of");
+    const ThreadLockHold       hold(lock_);
     const SvmAllocation *const holding = covering(address);
     return holding != nullptr ? holding->host_address_of(address) : 0u;
+}
+
+uint64_t SvmTable::offset_in(const SvmAllocation &allocation, const void *address) const
+{
+    AV_SCOPE("SvmTable::offset_in");
+    return key_of(address) - key_of(allocation.mirror());
+}
+
+SvmTable::Reach SvmTable::reach(const void *address, size_t bytes, uint64_t &host) const
+{
+    AV_SCOPE("SvmTable::reach");
+    host = 0u;
+    const ThreadLockHold       hold(lock_);
+    const SvmAllocation *const holding = covering(address);
+    if (holding == nullptr) return Reach::outside;
+    if (static_cast<uint64_t>(bytes) > holding->bytes() - offset_in(*holding, address)) return Reach::beyond;
+    host = holding->host_address_of(address);
+    return Reach::inside;
+}
+
+void SvmTable::note_device_write(const void *address)
+{
+    AV_SCOPE("SvmTable::note_device_write");
+    const ThreadLockHold hold(lock_);
+    SvmAllocation *const holding = covering(address);
+    if (holding != nullptr) holding->note_device_write();
+}
+
+bool SvmTable::take_device_write(const void *address)
+{
+    AV_SCOPE("SvmTable::take_device_write");
+    const ThreadLockHold hold(lock_);
+    SvmAllocation *const holding = covering(address);
+    return holding != nullptr && holding->take_device_write();
+}
+
+void SvmTable::note_mapped(const void *address, uint64_t bytes, bool writes)
+{
+    AV_SCOPE("SvmTable::note_mapped");
+    const ThreadLockHold hold(lock_);
+    SvmAllocation *const holding = covering(address);
+    if (holding == nullptr) return;
+    holding->note_region(offset_in(*holding, address), bytes, writes);
+    holding->mapped();
+}
+
+bool SvmTable::take_region(const void *address, uint64_t &bytes, bool &writes)
+{
+    AV_SCOPE("SvmTable::take_region");
+    const ThreadLockHold hold(lock_);
+    SvmAllocation *const holding = covering(address);
+    return holding != nullptr && holding->take_region(offset_in(*holding, address), bytes, writes);
+}
+
+bool SvmTable::unmapped(const void *address)
+{
+    AV_SCOPE("SvmTable::unmapped");
+    const ThreadLockHold hold(lock_);
+    SvmAllocation *const holding = covering(address);
+    return holding != nullptr && holding->unmapped();
 }
 
 SvmAllocation *SvmTable::covering(const void *address)
@@ -98,12 +169,14 @@ const SvmAllocation *SvmTable::covering(const void *address) const
 uint32_t SvmTable::live() const
 {
     AV_SCOPE("SvmTable::live");
+    const ThreadLockHold hold(lock_);
     return allocations_.count();
 }
 
 void SvmTable::report(StateWriter &writer) const
 {
     AV_SCOPE("SvmTable::report");
+    const ThreadLockHold hold(lock_);
     writer.open("svm", 0u);
     writer.number("live", allocations_.count());
     uint32_t mapped = 0u;
@@ -117,6 +190,7 @@ void SvmTable::report(StateWriter &writer) const
 bool SvmTable::invariants_hold() const
 {
     AV_SCOPE("SvmTable::invariants_hold");
+    const ThreadLockHold hold(lock_);
     if (bases_.size() != allocations_.count() || !allocations_.invariants_hold() || !bases_.invariants_hold())
         return false;
     for (uint32_t row = 0u; row < bases_.size(); row++) {
