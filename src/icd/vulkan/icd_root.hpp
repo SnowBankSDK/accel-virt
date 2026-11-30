@@ -175,6 +175,8 @@ private:
                                                  VkPhysicalDeviceMemoryBudgetPropertiesEXT &hosted);
     LoaderHandle        *wrap_under(LoaderHandle::Kind kind, uint64_t host, Connection *connection,
                                     LoaderHandle *parent);
+    void                 free_unwrapped(Connection &connection, VkDevice device, VkCommandPool pool,
+                                        const uint64_t *hosts, uint32_t count, VkCommandBuffer *names);
     void                *wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &parent);
     LoaderHandle        *handle_of(void *handle, LoaderHandle::Kind kind);
     LoaderHandle        *child_of(const LoaderHandle &parent, LoaderHandle::Kind kind, uint32_t index);

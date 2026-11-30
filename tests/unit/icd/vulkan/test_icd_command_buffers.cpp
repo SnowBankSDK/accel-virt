@@ -357,7 +357,7 @@ TEST(icd_command_buffers, allocation_passes_on_the_hosts_refusal_and_refuses_mor
   CHECK_EQ(rig.kmt().calls(MockKmt::Call::submit), submitted);
   CHECK_EQ(rig.rig().log().holding("more command buffers at once than 1024"), 1u); }
 
-TEST(icd_command_buffers, no_memory_for_a_batch_frees_the_command_buffers_already_made)
+TEST(icd_command_buffers, no_memory_for_a_batch_frees_every_host_command_buffer_wrapped_or_not)
 { DeviceRig rig;
   Connection *const connection = av::icd::connection_of(rig.instance());
   const std::uint32_t fillers = av::ObjectPool<LoaderHandle>::chunk_slots - 1u;
@@ -369,14 +369,48 @@ TEST(icd_command_buffers, no_memory_for_a_batch_frees_the_command_buffers_alread
   CHECK_EQ(rig.allocate(2u, command_buffers), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK(command_buffers[0] == VK_NULL_HANDLE && command_buffers[1] == VK_NULL_HANDLE);
   CHECK_EQ(rig.rig().log().holding("no batch for host command buffer 30465"), 1u);
-  CHECK_EQ(rig.rig().log().holding("host command buffers left in their pool: 1"), 1u);
+  CHECK_EQ(rig.rig().log().holding("host command buffers freed without a wrapper: 1"), 1u);
+  const std::uint32_t last = rig.kmt().commands() - 1u;
+  CHECK_EQ(rig.kmt().command_id(last - 1u), static_cast<std::uint32_t>(kCmd_vkFreeCommandBuffers));
+  CHECK_EQ(rig.kmt().command_id(last), static_cast<std::uint32_t>(kCmd_vkFreeCommandBuffers));
+  WireReader wrapped(rig.kmt().command_bytes(last - 1u) + CommandHeader::encoded_size,
+                     MockKmt::journal_bytes - CommandHeader::encoded_size);
+  CHECK_EQ(wrapped.read_u64(), ScriptedHost::vk_device);
+  CHECK_EQ(wrapped.read_u64(), pool_host);
+  CHECK_EQ(wrapped.read_u32(), 1u);
+  CHECK_EQ(wrapped.read_u64(), command_buffer_host);
+  WireReader unwrapped = last_body(rig.kmt());
+  CHECK_EQ(unwrapped.read_u64(), ScriptedHost::vk_device);
+  CHECK_EQ(unwrapped.read_u64(), pool_host);
+  CHECK_EQ(unwrapped.read_u32(), 1u);
+  CHECK_EQ(unwrapped.read_u64(), command_buffer_host + 1u);
+  CHECK(command_buffers[0] == VK_NULL_HANDLE && command_buffers[1] == VK_NULL_HANDLE);
+  CHECK_EQ(rig.rig().platform().live_allocations(), before); }
+
+TEST(icd_command_buffers, no_memory_for_the_first_wrapper_frees_every_host_command_buffer_by_its_own_handle)
+{ DeviceRig rig;
+  Connection *const connection = av::icd::connection_of(rig.instance());
+  const std::uint32_t fillers = av::ObjectPool<LoaderHandle>::chunk_slots;
+  for (std::uint64_t host = 0u; host < fillers; host++)
+      CHECK(rig.rig().root().wrap(Kind::command_buffer, 0x90000u + host, connection) != nullptr);
+  const std::uint32_t commands = rig.kmt().commands();
+  rig.rig().platform().fail_allocation_at(1u);
+  VkCommandBuffer command_buffers[3] = {reinterpret_cast<VkCommandBuffer>(&rig), reinterpret_cast<VkCommandBuffer>(&rig),
+                                        reinterpret_cast<VkCommandBuffer>(&rig)};
+  CHECK_EQ(rig.allocate(3u, command_buffers), VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK(command_buffers[0] == VK_NULL_HANDLE && command_buffers[1] == VK_NULL_HANDLE &&
+        command_buffers[2] == VK_NULL_HANDLE);
+  CHECK_EQ(rig.rig().log().holding("host command buffers freed without a wrapper: 3"), 1u);
   CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), static_cast<std::uint32_t>(kCmd_vkFreeCommandBuffers));
+  CHECK(rig.kmt().commands() > commands);
   WireReader body = last_body(rig.kmt());
   CHECK_EQ(body.read_u64(), ScriptedHost::vk_device);
   CHECK_EQ(body.read_u64(), pool_host);
-  CHECK_EQ(body.read_u32(), 1u);
+  CHECK_EQ(body.read_u32(), 3u);
   CHECK_EQ(body.read_u64(), command_buffer_host);
-  CHECK_EQ(rig.rig().platform().live_allocations(), before); }
+  CHECK_EQ(body.read_u64(), command_buffer_host + 1u);
+  CHECK_EQ(body.read_u64(), command_buffer_host + 2u);
+  CHECK(rig.rig().root().invariants_hold()); }
 
 TEST(icd_command_buffers, a_command_buffer_wrapped_again_keeps_its_one_batch)
 { DeviceRig rig;

@@ -33,6 +33,7 @@
 #include "icd/vulkan/fence_wait_probe.hpp"
 #include "icd/vulkan/query_wait_probe.hpp"
 #include "icd/vulkan/semaphore_wait_probe.hpp"
+#include "icd/vulkan/unwrapped_command_buffers.hpp"
 #include "icd/common/sliced_wait.hpp"
 #include "proto/generated/vulkan/vk_dispatch_client.h"
 #include "proto/generated/vulkan/vk_serialize.h"
@@ -1524,11 +1525,22 @@ VkResult IcdRoot::allocate_command_buffers(VkDevice device, const VkCommandBuffe
             static_cast<VkCommandBuffer>(wrap_child(LoaderHandle::Kind::command_buffer, hosts[wrapped], *made));
         if (command_buffers[wrapped] != VK_NULL_HANDLE) continue;
         free_command_buffers(device, info->commandPool, wrapped, command_buffers);
-        lines_.note("vkAllocateCommandBuffers: host command buffers left in their pool:", count - wrapped);
+        free_unwrapped(*made->connection(), device, info->commandPool, hosts + wrapped, count - wrapped,
+                       command_buffers + wrapped);
         for (uint32_t cleared = 0u; cleared < count; cleared++) command_buffers[cleared] = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     return VK_SUCCESS;
+}
+
+void IcdRoot::free_unwrapped(Connection &connection, VkDevice device, VkCommandPool pool, const uint64_t *hosts,
+                             uint32_t count, VkCommandBuffer *names)
+{
+    AV_SCOPE("IcdRoot::free_unwrapped");
+    UnwrappedCommandBuffers unwrapped(translation_, hosts, count);
+    for (uint32_t index = 0u; index < count; index++) names[index] = unwrapped.name(index);
+    vkproto::av_vkFreeCommandBuffers(connection.transport(), unwrapped, device, pool, count, names);
+    lines_.note("vkAllocateCommandBuffers: host command buffers freed without a wrapper:", count);
 }
 
 void IcdRoot::free_command_buffers(VkDevice device, VkCommandPool pool, uint32_t count,
