@@ -2,6 +2,7 @@
 
 #include "miniport/virtio/virtio_gpu_device.hpp"
 
+#include "core/platform/log_budget.hpp"
 #include "core/support/text_buffer.hpp"
 
 #include "miniport/display/display_mode.hpp"
@@ -19,7 +20,7 @@ static_assert(DisplaySources::max_sources == 4u, "give each source its resource 
 }
 
 DisplayScanout::DisplayScanout(Platform &platform, LogBudget &budget, ObjectStorage<VirtioGpuDevice> &device)
-    : platform_(platform), lock_(platform, LockRank::scanout), resources_{ScanoutResource(platform, budget, device, 0u),
+    : platform_(platform), budget_(budget), lock_(platform, LockRank::scanout), resources_{ScanoutResource(platform, budget, device, 0u),
                                       ScanoutResource(platform, budget, device, 1u),
                                       ScanoutResource(platform, budget, device, 2u),
                                       ScanoutResource(platform, budget, device, 3u)},
@@ -100,26 +101,16 @@ Status DisplayScanout::refresh(DisplaySources &sources, bool presented, bool due
                 auto *const primary = static_cast<Allocation *>(sources.primary(source));
                 if (primary != nullptr) pages = primary->pages_at(address, blobs_[source].page_count());
             }
-            carried = blobs_[source].refresh(address, pages, presented);
+            const Status shown = blobs_[source].refresh(address, pages, presented);
+            if (carried == Status::ok) carried = shown;
             continue;
         }
         uint64_t key = 0u;
         if (resources_[source].needs_pages(address)) {
             auto *const primary = static_cast<Allocation *>(sources.primary(source));
             if (primary != nullptr) key = primary->host_key();
-            if (key == 0u && resources_[source].keyed()) {
-                char       bytes[160];
-                TextBuffer line(bytes, sizeof bytes);
-                line.append("avgpu: unkeyed scanout address 0x");
-                line.append_hex(address, 16u);
-                line.append(" primary 0x");
-                line.append_hex(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(primary)), 16u);
-                line.append(" kind ");
-                line.append_decimal(primary != nullptr ? static_cast<uint32_t>(primary->descriptor().kind()) : 0u);
-                line.append(" flip ");
-                line.append_decimal(static_cast<uint32_t>(sources.flip(source)));
-                platform_.log(line.text());
-            }
+            if (key == 0u && resources_[source].keyed() && budget_.allows())
+                log_unkeyed(sources, source, address, primary);
             if (primary != nullptr && (key == 0u || !resources_[source].scanning_out()))
                 pages = primary->pages_at(address, resources_[source].page_count());
         }
@@ -128,12 +119,28 @@ Status DisplayScanout::refresh(DisplaySources &sources, bool presented, bool due
             if (sources.flip(source) == DisplaySources::Flip::presented_plane) sources.planes(source, planes);
             const Status planed =
                 planes_.carry(source, planes, resources_[source].width(), resources_[source].height());
-            if (planed != Status::ok) carried = planed;
+            if (carried == Status::ok) carried = planed;
         }
         const Status refreshed = resources_[source].refresh(address, pages, presented, key, frame);
-        if (refreshed != Status::ok) carried = refreshed;
+        if (carried == Status::ok) carried = refreshed;
     }
     return carried;
+}
+
+void DisplayScanout::log_unkeyed(DisplaySources &sources, uint32_t source, uint64_t address, const Allocation *primary)
+{
+    AV_SCOPE("DisplayScanout::log_unkeyed");
+    char       bytes[160];
+    TextBuffer line(bytes, sizeof bytes);
+    line.append("avgpu: unkeyed scanout address 0x");
+    line.append_hex(address, 16u);
+    line.append(" primary 0x");
+    line.append_hex(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(primary)), 16u);
+    line.append(" kind ");
+    line.append_decimal(primary != nullptr ? static_cast<uint32_t>(primary->descriptor().kind()) : 0u);
+    line.append(" flip ");
+    line.append_decimal(static_cast<uint32_t>(sources.flip(source)));
+    platform_.log(line.text());
 }
 
 bool DisplayScanout::posts_frames(uint32_t source)

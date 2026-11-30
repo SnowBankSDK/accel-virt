@@ -66,8 +66,8 @@ public:
     void                *user_of(const Allocation *allocation);
     [[nodiscard]] Status window_chunk(void *context, HostWindowRecord &record, VirtioGpuDevice &device);
     uint32_t             bound() const;
-    bool                 holds(const void *context) const;
-    uint32_t             doorbell_of(const void *context) const;
+    bool                 holds(const void *context);
+    uint32_t             doorbell_of(const void *context);
     [[nodiscard]] Status user_mode_submits(const void *context, uint64_t *progress);
     [[nodiscard]] Status driver_submits(const void *context);
     bool                 forget_progress(const void *context, const uint64_t *progress);

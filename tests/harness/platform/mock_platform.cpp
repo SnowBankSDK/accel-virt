@@ -700,7 +700,23 @@ void MockPlatform::released_elsewhere() { holding_elsewhere_ = false; }
 
 std::uint64_t MockPlatform::interrupt_time() const { return now_; }
 
-void MockPlatform::store_atomic(std::uint64_t &target, std::uint64_t value) { target = value; }
+void MockPlatform::store_atomic(std::uint64_t &target, std::uint64_t value)
+{
+    if (store_callback_ != nullptr) store_callback_(store_context_);
+    target = value;
+}
+
+void MockPlatform::on_store(StallCallback callback, void *context)
+{
+    store_callback_ = callback;
+    store_context_ = context;
+}
+
+std::uint64_t MockPlatform::add_atomic(std::uint64_t &target, std::uint64_t value)
+{
+    target += value;
+    return target;
+}
 
 std::uint64_t MockPlatform::load_atomic(std::uint64_t &source)
 {

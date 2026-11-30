@@ -13,6 +13,7 @@
 
 namespace av {
 
+class Allocation;
 class CapsetInfo;
 class DisplayMode;
 class LogBudget;
@@ -41,8 +42,10 @@ public:
 
 private:
     bool numbered(uint32_t source) const;
+    void log_unkeyed(DisplaySources &sources, uint32_t source, uint64_t address, const Allocation *primary);
 
     Platform         &platform_;
+    LogBudget        &budget_;
     SpinLock          lock_;
     ScanoutResource   resources_[DisplaySources::max_sources];
     ScanoutBlobSource blobs_[DisplaySources::max_sources];

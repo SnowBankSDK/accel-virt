@@ -64,6 +64,7 @@ public:
     std::uint64_t performance_counter(std::uint64_t &frequency) const override;
     void          store_atomic(std::uint64_t &target, std::uint64_t value) override;
     std::uint64_t load_atomic(std::uint64_t &source) override;
+    std::uint64_t add_atomic(std::uint64_t &target, std::uint64_t value) override;
     void     stall(std::uint32_t microseconds) override;
     void     initialize_wake_event(void *storage) override;
     void     set_wake_event(void *storage) override;
@@ -121,6 +122,7 @@ public:
     void on_stall(StallCallback callback, void *context);
     void on_acquire(StallCallback callback, void *context);
     void on_load(StallCallback callback, void *context);
+    void on_store(StallCallback callback, void *context);
 
     void *attach_page_frames(const std::uint64_t *frames, std::uint32_t page_count);
 
@@ -301,6 +303,8 @@ private:
     void         *acquire_context_ = nullptr;
     StallCallback load_callback_ = nullptr;
     void         *load_context_ = nullptr;
+    StallCallback store_callback_ = nullptr;
+    void         *store_context_ = nullptr;
     bool          holding_elsewhere_ = false;
     LockRank      held_elsewhere_ = LockRank::log_budget;
     MockEvent     events_[max_events] = {};

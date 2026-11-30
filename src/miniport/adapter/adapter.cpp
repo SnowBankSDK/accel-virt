@@ -1541,7 +1541,7 @@ int32_t Adapter::present(void *context, DxgkargPresentRecord *request)
     platform_.require_irql_at_most(Irql::passive, "Adapter::present");
     if (request == nullptr || contexts_.find(context) == nullptr) return NtStatus(Status::invalid_parameter).value();
     PresentRequest writing(platform_, *request);
-    platform_.store_atomic(presents_made_, platform_.load_atomic(presents_made_) + 1u);
+    static_cast<void>(platform_.add_atomic(presents_made_, 1u));
     const uint32_t first = request->MultipassOffset;
     const int32_t  presented = writing.present().value();
     ScopeExit forget_points([&] {
@@ -1551,7 +1551,7 @@ int32_t Adapter::present(void *context, DxgkargPresentRecord *request)
     last_present_flags_ = request->Flags;
     last_present_status_ = presented;
     if (presented < 0 && presented != more_dma_buffer) {
-        presents_refused_++;
+        static_cast<void>(platform_.add_atomic(presents_refused_, 1u));
         log_refused_present(*request, writing.operation(named) == Status::ok);
     }
     const uint32_t end = presented == 0 ? request->SubRectCnt : request->MultipassOffset;
@@ -1590,7 +1590,7 @@ uint64_t Adapter::move_presented_pixels(const DxgkargPresentRecord &request, Pre
     PointView points;
     if (source != nullptr) static_cast<void>(devices_.peek_point(source_handle, points));
     if (point_missing(request, source, points)) {
-        presents_unpointed_++;
+        static_cast<void>(platform_.add_atomic(presents_unpointed_, 1u));
         if (points.first_starvation())
             platform_.log("avgpu: a present of a pointed surface has no point named: the window keeps its last frame");
         return 0u;
@@ -1617,7 +1617,7 @@ uint64_t Adapter::move_presented_pixels(const DxgkargPresentRecord &request, Pre
                                                                  : AllocationKind{},
                                 destination->allocation().descriptor().kind(), from, into);
     }
-    present_rows_ += blit.rows();
+    static_cast<void>(platform_.add_atomic(present_rows_, blit.rows()));
     return ticket.ticket();
 }
 
@@ -1684,13 +1684,13 @@ void Adapter::mark_present(DxgkargPresentRecord &request, uint64_t ticket)
     }
     request.pDmaBufferPrivateData = private_data + PresentTicketRecord::encoded_size;
     request.DmaBufferPrivateDataSize -= static_cast<uint32_t>(PresentTicketRecord::encoded_size);
-    presents_ticketed_++;
+    static_cast<void>(platform_.add_atomic(presents_ticketed_, 1u));
 }
 
 void Adapter::log_unticketed_present(const DxgkargPresentRecord &request)
 {
     AV_SCOPE("Adapter::log_unticketed_present");
-    presents_unticketed_++;
+    static_cast<void>(platform_.add_atomic(presents_unticketed_, 1u));
     if (!budget_.allows()) return;
     char       bytes[96];
     TextBuffer message(bytes, sizeof bytes);
@@ -1759,7 +1759,7 @@ void Adapter::log_unmoved_present(const char *why, const DxgkargPresentRecord &r
                                   uint32_t destinations)
 {
     AV_SCOPE("Adapter::log_unmoved_present");
-    presents_unmoved_++;
+    static_cast<void>(platform_.add_atomic(presents_unmoved_, 1u));
     if (!budget_.allows()) return;
     char       bytes[96];
     TextBuffer message(bytes, sizeof bytes);
@@ -2207,7 +2207,7 @@ bool Adapter::submit_present(const DxgkargSubmitCommandVirtualRecord &request, S
     owner = &presents_.object();
     awaited = record.ticket();
     status = node_.submit(request.SubmissionFenceId, owner, awaited);
-    presents_parked_++;
+    static_cast<void>(platform_.add_atomic(presents_parked_, 1u));
     return true;
 }
 
@@ -2454,14 +2454,14 @@ void Adapter::report(StateWriter &writer)
     writer.flag("present", present_);
     writer.flag("powering_down", transition_.held());
     writer.number("presented_fence", presented_fence_);
-    writer.number("present_rows", present_rows_);
-    writer.number("presents_unmoved", presents_unmoved_);
-    writer.number("presents_unticketed", presents_unticketed_);
-    writer.number("presents_ticketed", presents_ticketed_);
-    writer.number("presents_parked", presents_parked_);
+    writer.number("present_rows", platform_.load_atomic(present_rows_));
+    writer.number("presents_unmoved", platform_.load_atomic(presents_unmoved_));
+    writer.number("presents_unticketed", platform_.load_atomic(presents_unticketed_));
+    writer.number("presents_ticketed", platform_.load_atomic(presents_ticketed_));
+    writer.number("presents_parked", platform_.load_atomic(presents_parked_));
     writer.number("presents_made", platform_.load_atomic(presents_made_));
-    writer.number("presents_refused", presents_refused_);
-    writer.number("presents_unpointed", presents_unpointed_);
+    writer.number("presents_refused", platform_.load_atomic(presents_refused_));
+    writer.number("presents_unpointed", platform_.load_atomic(presents_unpointed_));
     writer.hex("last_present_flags", last_present_flags_);
     writer.hex("last_present_status", static_cast<uint32_t>(last_present_status_));
     writer.number("last_present_destination_kind", last_present_destination_kind_);

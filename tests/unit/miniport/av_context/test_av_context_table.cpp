@@ -389,6 +389,26 @@ std::uint8_t *at(std::uint64_t view)
 
 }
 
+TEST(av_context_table, holds_and_doorbell_of_read_the_slots_under_the_lock_that_bind_and_unbind_write_them_under)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  std::uint32_t taken = 0u;
+  fixture.platform().on_acquire(+[](void *context) { (*static_cast<std::uint32_t *>(context))++; }, &taken);
+  fixture.platform().set_irql(Irql::dispatch);
+  CHECK(fixture.table().holds(&first_context));
+  CHECK_EQ(taken, 1u);
+  CHECK(!fixture.table().holds(&second_context));
+  CHECK_EQ(taken, 2u);
+  CHECK_EQ(fixture.table().doorbell_of(&first_context), 0u);
+  CHECK_EQ(taken, 3u);
+  CHECK_EQ(fixture.table().doorbell_of(&second_context), av::AvContextTable::max_contexts);
+  CHECK_EQ(taken, 4u);
+  fixture.platform().set_irql(Irql::passive);
+  fixture.platform().on_acquire(nullptr, nullptr);
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+  CHECK_EQ(fixture.platform().unclaimed_violations(), 0u); }
+
 TEST(av_context_table_bind, sets_the_host_context_up_on_memory_the_driver_owns)
 { Fixture fixture;
   Host host(fixture.mapped());

@@ -239,6 +239,40 @@ TEST(mock_platform_atomic, a_load_hook_runs_before_each_load_reads_so_a_store_ca
   CHECK_EQ(platform.load_atomic(word), 7u);
   CHECK_EQ(landing.calls, 2u); }
 
+TEST(mock_platform_atomic, an_add_is_one_step_and_answers_the_sum)
+{ MockPlatform platform;
+  std::uint64_t word = 5u;
+  platform.set_irql(Irql::isr);
+  CHECK_EQ(platform.add_atomic(word, 3u), 8u);
+  CHECK_EQ(platform.add_atomic(word, 0u), 8u);
+  platform.set_irql(Irql::passive);
+  CHECK_EQ(word, 8u);
+  CHECK_EQ(platform.unclaimed_violations(), 0u); }
+
+TEST(mock_platform_atomic, a_store_hook_runs_before_each_store_writes_so_a_write_can_land_after_a_load)
+{ MockPlatform platform;
+  std::uint64_t word = 1u;
+  struct Landing {
+      std::uint64_t *word;
+      std::uint32_t  calls;
+  } landing{&word, 0u};
+  platform.on_store([](void *context) {
+                       auto *const hook = static_cast<Landing *>(context);
+                       hook->calls++;
+                       *hook->word = 7u;
+                   },
+                   &landing);
+  const std::uint64_t seen = platform.load_atomic(word);
+  platform.store_atomic(word, seen + 1u);
+  CHECK_EQ(word, 2u);
+  CHECK_EQ(landing.calls, 1u);
+  CHECK_EQ(platform.add_atomic(word, 1u), 3u);
+  CHECK_EQ(landing.calls, 1u);
+  platform.on_store(nullptr, nullptr);
+  platform.store_atomic(word, 9u);
+  CHECK_EQ(word, 9u);
+  CHECK_EQ(landing.calls, 1u); }
+
 TEST(mock_platform_time, saturates_instead_of_wrapping)
 { MockPlatform platform;
   platform.advance_time(~std::uint64_t{0});

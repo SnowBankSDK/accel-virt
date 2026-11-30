@@ -439,6 +439,13 @@ uint64_t KernelPlatform::load_atomic(uint64_t &source)
     return static_cast<uint64_t>(InterlockedExchangeAdd64(reinterpret_cast<LONG64 *>(&source), 0));
 }
 
+uint64_t KernelPlatform::add_atomic(uint64_t &target, uint64_t value)
+{
+    AV_SCOPE("KernelPlatform::add_atomic");
+    return static_cast<uint64_t>(InterlockedExchangeAdd64(reinterpret_cast<LONG64 *>(&target),
+                                                          static_cast<LONG64>(value))) + value;
+}
+
 uint64_t KernelPlatform::performance_counter(uint64_t &frequency) const
 {
     AV_SCOPE("KernelPlatform::performance_counter");

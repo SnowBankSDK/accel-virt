@@ -115,6 +115,7 @@ public:
     av::MappedVirtioFunction &mapped() { return mapped_; }
     DisplaySources           &sources() { return sources_; }
     DisplayScanout           &scanout() { return scanout_; }
+    av::LogBudget            &budget() { return budget_; }
 
     void live(std::uint32_t source, const DisplayMode &mode, std::uint64_t host_key = 0u)
     {
@@ -264,6 +265,23 @@ TEST(display_scanout, the_blob_path_answers_a_source_with_no_primary_and_one_tak
   CHECK_STATUS(fixture.scanout().disable(0u), Status::ok);
   CHECK(fixture.scanout().invariants_hold());
   CHECK_STATUS(fixture.scanout().disable(DisplaySources::max_sources), Status::invalid_parameter); }
+
+TEST(display_scanout_refresh, a_blob_source_that_fails_is_answered_even_when_a_later_one_is_shown)
+{ Fixture        fixture;
+  FakeVirtqueueDevice control = fixture.mapped().queue_device(0u);
+  av::CapsetInfo capset;
+  capset.announce(av::CapsetInfo::feature_dmabuf_scanout);
+  fixture.scanout().offer(capset);
+  CHECK_STATUS(fixture.sources().set_count(2u), Status::ok);
+  CHECK_STATUS(fixture.sources().commit(0u, &mode), Status::ok);
+  CHECK_STATUS(fixture.sources().set_visible(0u, true), Status::ok);
+  CHECK_STATUS(fixture.sources().set_scanout(0u, ApertureSegment::base_address, nullptr), Status::ok);
+  CHECK_STATUS(fixture.scanout().configure(0u, mode), Status::ok);
+  fixture.live(1u, mode);
+  CHECK_STATUS(fixture.scanout().refresh(fixture.sources(), true, true), Status::invalid_parameter);
+  CHECK_EQ(control.respond_all(ok_nodata), 3u);
+  CHECK_EQ(control.request_type(0u), create_blob);
+  CHECK(fixture.scanout().invariants_hold()); }
 
 TEST(display_scanout_invariants, a_blob_source_that_lost_its_own_are_the_collection_s)
 { Fixture fixture;
@@ -542,6 +560,23 @@ TEST(display_scanout_refresh, a_scanout_the_host_cannot_name_is_said_with_what_t
       static_cast<void>(control.respond_all(ok_nodata));
       CHECK(fixture.scanout().invariants_hold());
   } }
+
+TEST(display_scanout_refresh, an_unkeyed_scanout_is_said_only_while_the_log_budget_lasts)
+{ Fixture fixture;
+  FakeVirtqueueDevice control = fixture.mapped().queue_device(0u);
+  fixture.live(0u, mode, 0x51u);
+  CHECK_STATUS(fixture.scanout().refresh(fixture.sources(), false, true), Status::ok);
+  CHECK_EQ(control.respond_all(ok_nodata), 5u);
+  CHECK_STATUS(fixture.sources().set_scanout(0u, ApertureSegment::base_address + 0x1000000, nullptr), Status::ok);
+  while (fixture.budget().allows()) {}
+  const std::uint32_t logged = fixture.platform().logged();
+  fixture.platform().set_irql(Irql::dispatch);
+  const Status refreshed = fixture.scanout().refresh(fixture.sources(), false, true);
+  fixture.platform().set_irql(Irql::passive);
+  CHECK(refreshed != Status::ok);
+  CHECK_EQ(fixture.platform().logged(), logged);
+  static_cast<void>(control.respond_all(ok_nodata));
+  CHECK(fixture.scanout().invariants_hold()); }
 
 TEST(display_scanout_refresh, a_plane_the_host_queue_has_no_room_for_is_answered_and_the_frame_still_goes)
 { Fixture fixture;

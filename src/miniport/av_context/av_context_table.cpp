@@ -663,9 +663,11 @@ void *AvContextTable::user_of(const Allocation *allocation)
     return nullptr;
 }
 
-uint32_t AvContextTable::doorbell_of(const void *context) const
+uint32_t AvContextTable::doorbell_of(const void *context)
 {
     AV_SCOPE("AvContextTable::doorbell_of");
+    platform_.require_irql_at_most(Irql::dispatch, "AvContextTable::doorbell_of");
+    SpinLockGuard locked(lock_);
     return slot_of(context);
 }
 
@@ -708,10 +710,11 @@ uint32_t AvContextTable::bound() const
     return count;
 }
 
-bool AvContextTable::holds(const void *context) const
+bool AvContextTable::holds(const void *context)
 {
     AV_SCOPE("AvContextTable::holds");
     platform_.require_irql_at_most(Irql::dispatch, "AvContextTable::holds");
+    SpinLockGuard locked(lock_);
     return slot_of(context) != no_slot;
 }
 

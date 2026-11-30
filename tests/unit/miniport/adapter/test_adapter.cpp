@@ -2287,6 +2287,45 @@ TEST(adapter_present, a_reader_waits_a_few_frames_at_most_and_is_let_go_when_pow
   CHECK_EQ(nt(fixture.adapter().destroy_context(context.hContext)), success);
   CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success); }
 
+namespace {
+
+struct RacingPresent {
+    Fixture                  *fixture;
+    void                     *context;
+    av::DxgkargPresentRecord *present;
+    std::uint32_t             raced;
+};
+
+void present_from_another_cpu(void *context_of)
+{
+    auto *const race = static_cast<RacingPresent *>(context_of);
+    if (race->raced != 0u) return;
+    race->raced++;
+    static_cast<void>(race->fixture->adapter().present(race->context, race->present));
+}
+
+}
+
+TEST(adapter_present, two_presents_at_once_are_both_counted)
+{ Fixture fixture;
+  CHECK_EQ(fixture.start(), success);
+  av::DxgkargCreateDeviceRecord device = {};
+  CHECK_EQ(nt(fixture.adapter().create_device(&device)), success);
+  av::DxgkargCreateContextRecord context = {};
+  CHECK_EQ(nt(fixture.adapter().create_context(device.hDevice, &context)), success);
+  av::DxgkargPresentRecord first = {};
+  av::DxgkargPresentRecord second = {};
+  RacingPresent race = {&fixture, context.hContext, &second, 0u};
+  fixture.platform().on_store(&present_from_another_cpu, &race);
+  static_cast<void>(fixture.adapter().present(context.hContext, &first));
+  fixture.platform().on_store(nullptr, nullptr);
+  if (race.raced == 0u) static_cast<void>(fixture.adapter().present(context.hContext, &second));
+  const StateDump dump(fixture);
+  CHECK(dump.holds("presents_made=2"));
+  CHECK(dump.holds("presents_refused=2"));
+  CHECK_EQ(nt(fixture.adapter().destroy_context(context.hContext)), success);
+  CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success); }
+
 TEST(adapter_present, a_present_moved_in_place_leaves_its_reader_nothing_to_wait_for)
 { Fixture fixture;
   CHECK_EQ(fixture.start(), success);
