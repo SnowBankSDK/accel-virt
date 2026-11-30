@@ -11,26 +11,36 @@
 namespace av {
 
 PresentWaiters::PresentWaiters(Platform &platform)
-    : platform_(platform), lock_(platform, LockRank::present_waiters),
+    : platform_(platform), lock_(platform, LockRank::present_waiters), progress_(nullptr),
       events_{WakeEvent(platform), WakeEvent(platform), WakeEvent(platform), WakeEvent(platform)}, taken_{},
       waits_(0u), timeouts_(0u)
 {
     AV_SCOPE("PresentWaiters::PresentWaiters");
 }
 
-Status PresentWaiters::wait_for(PresentWrites &writes, const PresentPageView *progress, uint64_t ticks,
-                                uint64_t &sequence)
+void PresentWaiters::follow(const PresentPageView *progress)
+{
+    AV_SCOPE("PresentWaiters::follow");
+    platform_.require_irql_at_most(Irql::dispatch, "PresentWaiters::follow");
+    {
+        SpinLockGuard guard(lock_);
+        progress_ = progress;
+    }
+    wake();
+}
+
+Status PresentWaiters::wait_for(PresentWrites &writes, uint64_t ticks, uint64_t &sequence)
 {
     AV_SCOPE("PresentWaiters::wait_for");
     platform_.require_irql_at_most(Irql::passive, "PresentWaiters::wait_for");
-    if (settled(writes, progress, sequence)) return Status::ok;
+    if (settled(writes, sequence)) return Status::ok;
     const uint64_t begun = platform_.interrupt_time();
     const uint64_t deadline = ticks > ~uint64_t{0} - begun ? ~uint64_t{0} : begun + ticks;
     const uint32_t slot = take();
     if (slot == slots) return Status::no_space;
     bool timed_out = false;
     for (;;) {
-        if (settled(writes, progress, sequence)) break;
+        if (settled(writes, sequence)) break;
         const uint64_t now = platform_.interrupt_time();
         timed_out = now >= deadline;
         if (timed_out) break;
@@ -40,20 +50,26 @@ Status PresentWaiters::wait_for(PresentWrites &writes, const PresentPageView *pr
     return timed_out ? Status::not_found : Status::ok;
 }
 
-bool PresentWaiters::settled(PresentWrites &writes, const PresentPageView *progress, uint64_t &sequence)
+bool PresentWaiters::settled(PresentWrites &writes, uint64_t &sequence)
 {
     AV_SCOPE("PresentWaiters::settled");
     const uint64_t first = writes.sequence();
     if (writes.in_progress(first)) return false;
     const uint64_t ticket = writes.ticket();
     if (writes.sequence() != first) return false;
-    PresentProgress engine;
-    if (progress != nullptr && ticket != 0u) {
-        const uint64_t completed = progress->read(engine) == Status::ok ? engine.completed() : 0u;
-        if (completed < ticket) return false;
-    }
+    if (ticket != 0u && !moved(ticket)) return false;
     sequence = first;
     return true;
+}
+
+bool PresentWaiters::moved(uint64_t ticket)
+{
+    AV_SCOPE("PresentWaiters::moved");
+    // The page is read under lock_ because follow(nullptr) runs before power-down frees the engine that owns it.
+    SpinLockGuard   guard(lock_);
+    PresentProgress engine;
+    if (progress_ == nullptr) return true;
+    return progress_->read(engine) == Status::ok && engine.completed() >= ticket;
 }
 
 uint32_t PresentWaiters::take()

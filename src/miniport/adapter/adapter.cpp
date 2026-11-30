@@ -125,6 +125,9 @@ constexpr int32_t more_dma_buffer = static_cast<int32_t>(0xC01E0001u);
 
 constexpr uint64_t ticks_per_microsecond = 10u;
 
+// The D3D11 driver asks for 100 ms, a few frames; a longer wait only lets a caller pin an escape thread.
+constexpr uint32_t longest_pages_read_wait_microseconds = 100000u;
+
 enum : int32_t {
     type_video_output         = 1,
     output_technology_other   = -1,
@@ -279,6 +282,7 @@ Status Adapter::power_down()
     if (!device_.constructed()) return Status::ok;
     const Status fenced = gate_.close();
     if (fenced != Status::ok) log_status("avgpu: power down could not fence the interrupt", NtStatus(fenced).value());
+    present_waiters_.follow(nullptr);
     av_contexts_.abandon_all();
     presents_.destroy();
     copier_.destroy();
@@ -314,6 +318,7 @@ void Adapter::start_presents()
     static_cast<void>(presents_.construct(platform_, device_.object(), present_epochs_));
     const Status started = presents_.object().start();
     if (started == Status::ok) {
+        present_waiters_.follow(&presents_.object().progress());
         platform_.log("avgpu: presents are moved by the device's present engine");
         return;
     }
@@ -741,10 +746,10 @@ int32_t Adapter::pages_read(const DxgkargEscapeRecord &escape)
     uint64_t       sequence = writes.sequence();
     bool           complete = true;
     if (record.action() == PagesReadRecord::Action::begin) {
-        const PresentPageView *const engine = presents_.constructed() ? &presents_.object().progress() : nullptr;
-        const Status waited =
-            present_waiters_.wait_for(writes, engine, uint64_t{record.wait_microseconds()} * ticks_per_microsecond,
-                                      sequence);
+        const uint32_t wait = record.wait_microseconds() < longest_pages_read_wait_microseconds
+                                  ? record.wait_microseconds()
+                                  : longest_pages_read_wait_microseconds;
+        const Status   waited = present_waiters_.wait_for(writes, uint64_t{wait} * ticks_per_microsecond, sequence);
         complete = waited == Status::ok;
         if (waited == Status::not_found && budget_.allows())
             platform_.log("avgpu: a reader of presented pages waited out its time");

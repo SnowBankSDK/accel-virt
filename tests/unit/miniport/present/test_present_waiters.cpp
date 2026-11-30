@@ -94,17 +94,18 @@ TEST(present_waiters, settled_pages_are_read_at_once_without_a_slot_or_a_sleep)
   PresentWaiters waiters(platform);
   PresentWrites  writes(platform);
   std::uint64_t  sequence = 99u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 0u);
   writes.opening();
   writes.written(0u);
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   EnginePage engine(platform);
   writes.opening();
   writes.written(7u);
   engine.completed(7u);
-  CHECK_STATUS(waiters.wait_for(writes, &engine.view(), ample, sequence), Status::ok);
+  waiters.follow(&engine.view());
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 4u);
   CHECK_EQ(platform.slept_ticks(), 0u);
   CHECK_EQ(waiters.waits(), 0u);
@@ -120,7 +121,7 @@ TEST(present_waiters, a_device_without_an_engine_has_no_ticket_to_wait_for)
   writes.opening();
   writes.written(5u);
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(waiters.waits(), 0u); }
 
@@ -143,13 +144,66 @@ TEST(present_waiters, sleeps_until_the_engine_says_the_ticket_has_moved)
   script.count = 1u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, &engine.view(), ample, sequence), Status::ok);
+  waiters.follow(&engine.view());
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(script.ran, 1u);
   CHECK_EQ(platform.slept_ticks(), 0u);
   CHECK_EQ(waiters.waits(), 1u);
   CHECK_EQ(waiters.timeouts(), 0u);
   CHECK(waiters.invariants_hold());
+  CHECK_EQ(platform.unclaimed_violations(), 0u); }
+
+TEST(present_waiters, a_sleeper_is_woken_when_the_engine_goes_away_and_never_reads_its_page_again)
+{ MockPlatform   platform;
+  PresentWaiters waiters(platform);
+  PresentWrites  writes(platform);
+  EnginePage     engine(platform);
+  writes.opening();
+  writes.written(3u);
+  engine.completed(2u);
+  waiters.follow(&engine.view());
+  Script script;
+  script.platform = &platform;
+  script.waiters = &waiters;
+  script.engine = &engine;
+  script.steps[0] = [](Script &now) {
+      now.waiters->follow(nullptr);
+      now.engine->completed(1u);
+  };
+  script.count = 1u;
+  script.install();
+  std::uint64_t sequence = 0u;
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
+  CHECK_EQ(sequence, 2u);
+  CHECK_EQ(script.ran, 1u);
+  CHECK_EQ(platform.slept_ticks(), 0u);
+  CHECK_EQ(waiters.waits(), 1u);
+  CHECK_EQ(waiters.timeouts(), 0u);
+  CHECK(waiters.invariants_hold());
+  CHECK_EQ(platform.locks_held(), 0u);
+  CHECK_EQ(platform.unclaimed_violations(), 0u); }
+
+TEST(present_waiters, a_followed_engine_is_what_a_ticket_is_judged_by)
+{ MockPlatform   platform;
+  PresentWaiters waiters(platform);
+  PresentWrites  writes(platform);
+  EnginePage     engine(platform);
+  writes.opening();
+  writes.written(3u);
+  engine.completed(2u);
+  std::uint64_t sequence = 0u;
+  CHECK_STATUS(waiters.wait_for(writes, 0u, sequence), Status::ok);
+  platform.set_irql(Irql::dispatch);
+  waiters.follow(&engine.view());
+  platform.set_irql(Irql::passive);
+  CHECK_STATUS(waiters.wait_for(writes, 0u, sequence), Status::not_found);
+  engine.completed(3u);
+  CHECK_STATUS(waiters.wait_for(writes, 0u, sequence), Status::ok);
+  platform.set_irql(Irql::isr);
+  waiters.follow(nullptr);
+  platform.set_irql(Irql::passive);
+  CHECK(ceiling_broken(platform));
   CHECK_EQ(platform.unclaimed_violations(), 0u); }
 
 TEST(present_waiters, sleeps_while_a_present_is_being_written_and_begins_after_it)
@@ -170,7 +224,7 @@ TEST(present_waiters, sleeps_while_a_present_is_being_written_and_begins_after_i
   script.count = 1u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 4u);
   CHECK_EQ(waiters.waits(), 1u);
   CHECK(writes.invariants_hold()); }
@@ -197,7 +251,8 @@ TEST(present_waiters, a_wake_that_leaves_the_ticket_short_is_one_more_look_and_o
   script.count = 2u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, &engine.view(), ample, sequence), Status::ok);
+  waiters.follow(&engine.view());
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(script.ran, 2u);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(waiters.waits(), 1u);
@@ -228,7 +283,8 @@ TEST(present_waiters, a_wake_that_finds_a_present_open_again_is_one_more_look_to
   script.count = 2u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, &engine.view(), ample, sequence), Status::ok);
+  waiters.follow(&engine.view());
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 4u);
   CHECK_EQ(script.ran, 2u); }
 
@@ -261,7 +317,7 @@ TEST(present_waiters, a_present_opening_during_the_look_is_looked_at_again)
   script.count = 1u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(script.ran, 1u);
   CHECK_EQ(waiters.waits(), 1u);
@@ -284,7 +340,7 @@ TEST(present_waiters, the_last_look_is_taken_with_the_slot_held_so_a_present_fin
       },
       &landing);
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(platform.slept_ticks(), 0u);
   platform.on_acquire(nullptr, nullptr); }
@@ -297,7 +353,8 @@ TEST(present_waiters, a_page_that_says_nothing_valid_is_a_ticket_that_has_not_co
   writes.opening();
   writes.written(1u);
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, &engine.view(), 1000u, sequence), Status::not_found);
+  waiters.follow(&engine.view());
+  CHECK_STATUS(waiters.wait_for(writes, 1000u, sequence), Status::not_found);
   CHECK_EQ(waiters.timeouts(), 1u); }
 
 TEST(present_waiters, gives_up_when_the_time_runs_out_and_gives_its_slot_back)
@@ -306,7 +363,7 @@ TEST(present_waiters, gives_up_when_the_time_runs_out_and_gives_its_slot_back)
   PresentWrites  writes(platform);
   writes.opening();
   std::uint64_t sequence = 77u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, 5000u, sequence), Status::not_found);
+  CHECK_STATUS(waiters.wait_for(writes, 5000u, sequence), Status::not_found);
   CHECK_EQ(sequence, 77u);
   CHECK_EQ(platform.slept_ticks(), 5000u);
   CHECK_EQ(waiters.waits(), 1u);
@@ -317,10 +374,10 @@ TEST(present_waiters, gives_up_when_the_time_runs_out_and_gives_its_slot_back)
   waiters.report(writer);
   CHECK(std::strcmp(writer.dump(), "present_waiters/0 busy=false waiting=0 waits=1 timeouts=1") == 0);
   for (std::uint32_t again = 0u; again < PresentWaiters::slots + 1u; again++)
-      CHECK_STATUS(waiters.wait_for(writes, nullptr, 10u, sequence), Status::not_found);
+      CHECK_STATUS(waiters.wait_for(writes, 10u, sequence), Status::not_found);
   CHECK_EQ(waiters.timeouts(), 1u + PresentWaiters::slots + 1u);
   writes.written(0u);
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, 10u, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, 10u, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(platform.unclaimed_violations(), 0u); }
 
@@ -330,7 +387,7 @@ TEST(present_waiters, a_wait_of_no_time_refuses_unsettled_pages_without_sleeping
   PresentWrites  writes(platform);
   writes.opening();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, 0u, sequence), Status::not_found);
+  CHECK_STATUS(waiters.wait_for(writes, 0u, sequence), Status::not_found);
   CHECK_EQ(platform.slept_ticks(), 0u);
   CHECK_EQ(waiters.waits(), 1u);
   CHECK_EQ(waiters.timeouts(), 1u); }
@@ -352,7 +409,7 @@ TEST(present_waiters, a_wait_that_never_ends_is_bounded_by_the_clock_and_not_wra
   script.count = 1u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ~std::uint64_t{0}, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ~std::uint64_t{0}, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(platform.unclaimed_violations(), 0u); }
 
@@ -367,13 +424,13 @@ TEST(present_waiters, more_sleepers_than_slots_leaves_the_last_to_be_told_no_spa
   script.writes = &writes;
   const Script::Step sleeper = [](Script &now) {
       const std::uint32_t at = now.ran - 1u;
-      now.nested[at] = now.waiters->wait_for(*now.writes, nullptr, ample, now.nested_sequence[at]);
+      now.nested[at] = now.waiters->wait_for(*now.writes, ample, now.nested_sequence[at]);
   };
   script.steps[0] = sleeper;
   script.steps[1] = sleeper;
   script.steps[2] = sleeper;
   script.steps[3] = [](Script &now) {
-      now.nested[3] = now.waiters->wait_for(*now.writes, nullptr, ample, now.nested_sequence[3]);
+      now.nested[3] = now.waiters->wait_for(*now.writes, ample, now.nested_sequence[3]);
       char bytes[128];
       StateWriter writer(bytes, sizeof bytes);
       now.waiters->report(writer);
@@ -384,7 +441,7 @@ TEST(present_waiters, more_sleepers_than_slots_leaves_the_last_to_be_told_no_spa
   script.count = 4u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(script.ran, 4u);
   CHECK_STATUS(script.nested[0], Status::ok);
@@ -441,7 +498,7 @@ TEST(present_waiters, is_woken_from_dispatch_by_the_dpc_and_counts_and_reports_t
   script.count = 1u;
   script.install();
   std::uint64_t sequence = 0u;
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   platform.set_irql(Irql::dispatch);
   waiters.wake();
@@ -456,7 +513,7 @@ TEST(present_waiters, waiting_is_passive_only)
   PresentWrites  writes(platform);
   std::uint64_t  sequence = 0u;
   platform.set_irql(Irql::dispatch);
-  CHECK_STATUS(waiters.wait_for(writes, nullptr, ample, sequence), Status::ok);
+  CHECK_STATUS(waiters.wait_for(writes, ample, sequence), Status::ok);
   platform.set_irql(Irql::passive);
   CHECK(platform.claim(Violation::irql_ceiling));
   CHECK_EQ(platform.unclaimed_violations(), 0u); }

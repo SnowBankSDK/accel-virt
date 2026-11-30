@@ -23,8 +23,8 @@ public:
     PresentWaiters(const PresentWaiters &) = delete;
     PresentWaiters &operator=(const PresentWaiters &) = delete;
 
-    [[nodiscard]] Status wait_for(PresentWrites &writes, const PresentPageView *progress, uint64_t ticks,
-                                  uint64_t &sequence);
+    void                 follow(const PresentPageView *progress);
+    [[nodiscard]] Status wait_for(PresentWrites &writes, uint64_t ticks, uint64_t &sequence);
     void                 wake();
     uint64_t             waits();
     uint64_t             timeouts();
@@ -33,12 +33,14 @@ public:
     bool invariants_hold();
 
 private:
-    [[nodiscard]] bool settled(PresentWrites &writes, const PresentPageView *progress, uint64_t &sequence);
+    [[nodiscard]] bool settled(PresentWrites &writes, uint64_t &sequence);
+    [[nodiscard]] bool moved(uint64_t ticket);
     uint32_t           take();
     void               give(uint32_t slot, bool timed_out);
 
-    Platform  &platform_;
-    SpinLock   lock_;
+    Platform              &platform_;
+    SpinLock               lock_;
+    const PresentPageView *progress_;
     WakeEvent  events_[slots];
     bool       taken_[slots];
     uint64_t   waits_;

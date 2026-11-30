@@ -2221,6 +2221,72 @@ TEST(adapter_present, a_reader_asleep_in_a_begin_is_woken_by_the_dpc_that_sees_t
   CHECK_EQ(nt(fixture.adapter().destroy_context(context.hContext)), success);
   CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success); }
 
+namespace {
+
+struct PowerDownMidRead {
+    Fixture      *fixture;
+    std::uint32_t downs;
+};
+
+}
+
+TEST(adapter_present, a_reader_waits_a_few_frames_at_most_and_is_let_go_when_power_goes_down_under_it)
+{ Fixture fixture;
+  fixture.offer_present_engine();
+  CHECK_EQ(fixture.start(), success);
+  fixture.answer_asks();
+  av::DxgkargCreateDeviceRecord device = {};
+  CHECK_EQ(nt(fixture.adapter().create_device(&device)), success);
+  av::DxgkargCreateContextRecord context = {};
+  context.Flags = 0x4u;
+  CHECK_EQ(nt(fixture.adapter().create_context(device.hDevice, &context)), success);
+  av::FakeHandleTable handles;
+  MappedSurface source(fixture, handles, device.hDevice, av::AllocationKind::shadow);
+  MappedSurface destination(fixture, handles, device.hDevice, av::AllocationKind::shared_primary);
+  av::DxgkPresentAllocationInfoRecord info[3] = {};
+  info[1].hDeviceSpecificAllocation = source.open_handle();
+  info[2].hDeviceSpecificAllocation = destination.open_handle();
+  std::uint8_t             dma[512] = {};
+  av::DxgkargPresentRecord present = {};
+  present.pDmaBuffer = dma;
+  present.DmaSize = sizeof dma;
+  present.Flags = 1u;
+  present.pAllocationList = info;
+  const std::int32_t side = static_cast<std::int32_t>(MappedSurface::side);
+  present.SrcRect = {0, 0, side, side};
+  present.DstRect = {0, 0, side, side};
+  CHECK_EQ(nt(fixture.adapter().present(context.hContext, &present)), success);
+  fixture.platform().on_stall(nullptr, nullptr);
+  PagesReader reader(fixture, destination.kmt_handle());
+
+  constexpr std::uint64_t longest_wait_ticks = 100000u * 10u;
+  const std::uint64_t     before_forever = fixture.platform().slept_ticks();
+  CHECK_EQ(reader.begin(0xFFFFFFFFu), success);
+  CHECK(!reader.complete());
+  CHECK_EQ(fixture.platform().slept_ticks() - before_forever, longest_wait_ticks);
+
+  PowerDownMidRead down = {&fixture, 0u};
+  fixture.platform().on_stall(
+      [](void *context_of) {
+          auto *const powering = static_cast<PowerDownMidRead *>(context_of);
+          powering->downs++;
+          powering->fixture->platform().on_stall(nullptr, nullptr);
+          CHECK_EQ(nt(powering->fixture->adapter().set_power_state(adapter_uid, power_d3, 0)), success);
+      },
+      &down);
+  const std::uint64_t before_down = fixture.platform().slept_ticks();
+  CHECK_EQ(reader.begin(100000u), success);
+  fixture.platform().on_stall(nullptr, nullptr);
+  CHECK_EQ(down.downs, 1u);
+  CHECK(reader.complete());
+  CHECK_EQ(fixture.platform().slept_ticks(), before_down);
+  const StateDump dump(fixture);
+  CHECK(dump.holds("present_waiters/0 busy=false waiting=0 waits=2 timeouts=1"));
+  CHECK_EQ(fixture.platform().unclaimed_violations(), 0u);
+  fixture.stop_presents();
+  CHECK_EQ(nt(fixture.adapter().destroy_context(context.hContext)), success);
+  CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success); }
+
 TEST(adapter_present, a_present_moved_in_place_leaves_its_reader_nothing_to_wait_for)
 { Fixture fixture;
   CHECK_EQ(fixture.start(), success);
