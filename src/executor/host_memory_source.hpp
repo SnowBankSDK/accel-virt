@@ -67,6 +67,7 @@ public:
 
 private:
     static constexpr uint64_t page_bytes = 4096u;
+    static constexpr uint64_t snoop_probe_bytes = 4096u;
 
     static constexpr uint32_t most_choices = 32u;
 
@@ -95,6 +96,7 @@ private:
     uint32_t      choices(HostMemoryRequest request, uint32_t (&types)[most_choices]) const;
     bool          system_type(uint32_t type) const;
     bool          make_snooped(uint32_t host_type, int fd) const;
+    bool          snoops(uint32_t type);
     uint32_t      first_type(uint32_t among, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags refused) const;
     SourceMemory *find(uint32_t domain, uint64_t key);
     SourceMemory *aliased(uint32_t domain, uint64_t key);
@@ -118,6 +120,7 @@ private:
     uint32_t                     mappable_;
     uint32_t                     visible_;
     uint32_t                     alike_;
+    uint32_t                     unsnooped_;
     bool                         guest_pat_honoured_;
     GuestMemoryTypes             vulkan_;
     VramPolicy                   vram_;

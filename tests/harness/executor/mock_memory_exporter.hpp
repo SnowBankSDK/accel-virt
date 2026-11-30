@@ -26,6 +26,7 @@ public:
     void          fail_allocation_at(std::uint32_t nth);
     void          fail_allocations(std::uint32_t count);
     void          fail_snoop_at(std::uint32_t nth);
+    void          refuse_snoops();
     void          round_to(std::uint64_t bytes);
     void          fill_new(std::uint8_t byte);
     void          claim_types(std::uint32_t count);
@@ -88,6 +89,7 @@ private:
     Allocation    allocations_[max_allocations];
     std::uint32_t fail_allocation_;
     std::uint32_t fail_snoop_;
+    bool          refusing_snoops_;
     std::uint32_t snoops_;
     int           last_snooped_;
     std::uint32_t failing_;

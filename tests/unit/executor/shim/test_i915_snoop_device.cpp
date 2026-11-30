@@ -38,15 +38,15 @@ bool is_i915(int node)
 
 }
 
-TEST(i915_snoop_device, an_i915_object_becomes_snooped_and_another_driver_s_node_is_not_used)
+TEST(i915_snoop_device, an_i915_object_becomes_snooped_or_is_refused_and_another_driver_s_node_is_not_used)
 { for (int minor = first_render_minor; minor < first_render_minor + render_minors; minor++) {
       const int node = open_render(minor);
       if (node < 0) continue;
       I915Snoop snoop;
+      const int memory = memfd_create("not a dma-buf", MFD_CLOEXEC);
+      CHECK_STATUS(snoop.snoop(minor, memory), Status::not_supported);
+      close(memory);
       if (!is_i915(node)) {
-          const int fd = memfd_create("not i915", MFD_CLOEXEC);
-          CHECK_STATUS(snoop.snoop(minor, fd), Status::not_supported);
-          close(fd);
           close(node);
           continue;
       }
@@ -60,12 +60,19 @@ TEST(i915_snoop_device, an_i915_object_becomes_snooped_and_another_driver_s_node
       drm_i915_gem_caching caching = {};
       caching.handle = created.handle;
       caching.caching = I915_CACHING_NONE;
-      CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_SET_CACHING, &caching), 0);
-      CHECK_STATUS(snoop.snoop(minor, exported.fd), Status::ok);
-      caching.caching = I915_CACHING_NONE;
+      const bool settable = ioctl(node, DRM_IOCTL_I915_GEM_SET_CACHING, &caching) == 0;
       CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching), 0);
-      CHECK_EQ(caching.caching, std::uint32_t{I915_CACHING_CACHED});
-      CHECK_STATUS(snoop.snoop(minor, exported.fd), Status::ok);
+      const std::uint32_t before = caching.caching;
+      const Status snooped = snoop.snoop(minor, exported.fd);
+      CHECK_EQ(ioctl(node, DRM_IOCTL_I915_GEM_GET_CACHING, &caching), 0);
+      if (settable) {
+          CHECK_STATUS(snooped, Status::ok);
+          CHECK_EQ(caching.caching, std::uint32_t{I915_CACHING_CACHED});
+          CHECK_STATUS(snoop.snoop(minor, exported.fd), Status::ok);
+      } else {
+          CHECK_STATUS(snooped, Status::not_supported);
+          CHECK_EQ(caching.caching, before);
+      }
       drm_gem_close handle = {};
       handle.handle = created.handle;
       ioctl(node, DRM_IOCTL_GEM_CLOSE, &handle);

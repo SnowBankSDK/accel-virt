@@ -20,6 +20,7 @@ private:
     static constexpr uint32_t driver_name_bytes = 8u;
 
     [[nodiscard]] bool opened(int64_t render_minor);
+    [[nodiscard]] bool control(unsigned long request, void *argument) const;
     void               close_node();
 
     int     node_;
