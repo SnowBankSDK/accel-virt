@@ -88,6 +88,46 @@ TEST(execution_node_submit, refuses_a_fence_not_above_the_last_or_a_full_queue)
   CHECK_EQ(fixture.node().pending(), ExecutionNode::capacity);
   CHECK(fixture.node().invariants_hold()); }
 
+TEST(execution_node_submit, fences_that_wrap_past_the_top_of_the_counter_keep_their_order)
+{ Fixture fixture;
+  ExecutionNodeProbe probe(fixture.node());
+  probe.set_last_submitted(UINT32_MAX - 1u);
+  probe.set_last_completed(UINT32_MAX - 1u);
+  CHECK(fixture.node().invariants_hold());
+  CHECK_STATUS(fixture.node().submit(UINT32_MAX), Status::ok);
+  CHECK(fixture.node().invariants_hold());
+  CHECK_STATUS(fixture.node().submit(1u), Status::ok);
+  CHECK(fixture.node().invariants_hold());
+  CHECK_STATUS(fixture.node().submit(2u), Status::ok);
+  CHECK(fixture.node().invariants_hold());
+  CHECK_STATUS(fixture.node().submit(UINT32_MAX - 3u), Status::invalid_parameter);
+  CHECK_STATUS(fixture.node().submit(2u), Status::invalid_parameter);
+  CHECK_EQ(fixture.node().last_submitted(), 2u);
+  CHECK_STATUS(fixture.node().complete(fixture.notification()), Status::ok);
+  CHECK(fixture.node().invariants_hold());
+  CHECK_EQ(fixture.dxgkrnl().interrupts(), 3u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).FenceId, UINT32_MAX);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(1u).FenceId, 1u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(2u).FenceId, 2u);
+  CHECK_EQ(fixture.node().current_fence(), 2u);
+  CHECK_STATUS(fixture.node().submit(3u), Status::ok);
+  CHECK(fixture.node().invariants_hold()); }
+
+TEST(execution_node_invariants, a_queue_that_wrapped_is_ordered_and_one_that_ran_backwards_is_not)
+{ for (int knob = 0; knob < 3; knob++) {
+      Fixture fixture;
+      ExecutionNodeProbe probe(fixture.node());
+      probe.set_last_submitted(UINT32_MAX);
+      probe.set_last_completed(UINT32_MAX);
+      CHECK_STATUS(fixture.node().submit(1u), Status::ok);
+      CHECK_STATUS(fixture.node().submit(2u), Status::ok);
+      CHECK(fixture.node().invariants_hold());
+      if (knob == 0) probe.set_last_completed(3u);
+      if (knob == 1) probe.set_pending(1u, UINT32_MAX);
+      if (knob == 2) probe.set_pending(0u, UINT32_MAX);
+      CHECK(!fixture.node().invariants_hold());
+  } }
+
 TEST(execution_node_complete, reports_every_pending_fence_in_order_then_the_current_fence_moves)
 { Fixture fixture;
   CHECK_STATUS(fixture.node().submit(1u), Status::ok);

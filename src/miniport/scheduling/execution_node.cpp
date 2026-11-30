@@ -37,7 +37,8 @@ Status ExecutionNode::queue(uint32_t fence, void *owner, uint64_t awaited)
     SpinLockGuard lock(lock_);
     InvariantScope<ExecutionNode> guard(platform_, *this, "submit");
     if (stopped_) return Status::invalid_state;
-    if (fence <= last_submitted_ || count_ == capacity) return Status::invalid_parameter;
+    // SubmissionFenceId is 32 bits and wraps, so fences are ordered by their signed distance.
+    if (static_cast<int32_t>(fence - last_submitted_) <= 0 || count_ == capacity) return Status::invalid_parameter;
     const uint64_t now = platform_.interrupt_time();
     if (count_ == 0u) progress_time_ = now;
     const uint32_t tail = (head_ + count_) % capacity;
@@ -239,12 +240,14 @@ void ExecutionNode::report(StateWriter &writer)
 bool ExecutionNode::invariants_hold() const
 {
     AV_SCOPE("ExecutionNode::invariants_hold");
-    if (count_ > capacity || last_completed_ > last_submitted_ || (stopped_ && count_ != 0u)) return false;
+    if (count_ > capacity || static_cast<int32_t>(last_completed_ - last_submitted_) > 0 || (stopped_ && count_ != 0u))
+        return false;
     uint32_t previous = last_completed_;
     for (uint32_t index = 0u; index < count_; index++) {
         const uint32_t slot = (head_ + index) % capacity;
         const uint32_t fence = pending_[slot];
-        if (fence <= previous || (awaited_[slot] != 0u && owners_[slot] == nullptr)) return false;
+        if (static_cast<int32_t>(fence - previous) <= 0 || (awaited_[slot] != 0u && owners_[slot] == nullptr))
+            return false;
         previous = fence;
     }
     return count_ == 0u || previous == last_submitted_;
