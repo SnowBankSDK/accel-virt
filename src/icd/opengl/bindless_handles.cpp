@@ -47,6 +47,13 @@ bool BindlessHandles::valid(uint32_t group, uint64_t handle, Kind kind) const
     return found != nullptr && found->handle_ == handle && found->group_ == group && found->kind_ == kind;
 }
 
+bool BindlessHandles::known(uint32_t group, uint64_t handle) const
+{
+    AV_SCOPE("BindlessHandles::known");
+    const Entry *const found = entries_.find(key_of(group, handle));
+    return found != nullptr && found->handle_ == handle && found->group_ == group;
+}
+
 void BindlessHandles::forget_textures(uint32_t group, int32_t count, const uint32_t *names)
 {
     AV_SCOPE("BindlessHandles::forget_textures");

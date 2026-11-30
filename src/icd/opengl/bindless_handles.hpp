@@ -22,6 +22,7 @@ public:
 
     [[nodiscard]] Status add(uint32_t group, uint64_t handle, Kind kind, uint32_t texture);
     bool                 valid(uint32_t group, uint64_t handle, Kind kind) const;
+    bool                 known(uint32_t group, uint64_t handle) const;
     void                 forget_textures(uint32_t group, int32_t count, const uint32_t *names);
     uint32_t             count() const;
 

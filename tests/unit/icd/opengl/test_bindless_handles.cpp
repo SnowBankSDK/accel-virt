@@ -58,3 +58,15 @@ TEST(bindless_handles, a_handle_that_cannot_be_recorded_is_refused)
   blocks.fail_from(1u);
   CHECK(handles.add(1u, 3u, Kind::texture, 1u) != Status::ok);
   CHECK(!handles.valid(1u, 3u, Kind::texture)); }
+
+TEST(bindless_handles, a_handle_is_known_whatever_its_kind_only_in_its_own_group)
+{ av::FailingBlocks blocks;
+  BindlessHandles handles(blocks);
+  CHECK_STATUS(handles.add(1u, 0x40u, Kind::image, 7u), Status::ok);
+  CHECK(handles.known(1u, 0x40u));
+  CHECK(!handles.known(2u, 0x40u));
+  CHECK(!handles.known(1u, 0x41u));
+  const std::uint64_t mix = 0x9E3779B97F4A7C15ull;
+  const std::uint64_t same_slot_in_group_two = 0x40u ^ (2u * mix) ^ (3u * mix);
+  CHECK(!handles.known(2u, same_slot_in_group_two));
+  CHECK_STATUS(handles.add(2u, same_slot_in_group_two, Kind::texture, 1u), Status::conflict); }

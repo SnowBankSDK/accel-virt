@@ -43,6 +43,7 @@ uint32_t SliceGroups::root_of(uint32_t token) const
 uint32_t SliceGroups::root(uint32_t token) const
 {
     AV_SCOPE("SliceGroups::root");
+    const ThreadLockHold hold(lock_);
     return root_of(token);
 }
 

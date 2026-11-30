@@ -60,10 +60,34 @@ Status GlContextTable::join(uint64_t joiner, uint64_t target)
     return Status::ok;
 }
 
-BindlessHandles &GlContextTable::bindless()
+Status GlContextTable::remember_handle(uint32_t group, uint64_t handle, BindlessHandles::Kind kind, uint32_t texture)
 {
-    AV_SCOPE("GlContextTable::bindless");
-    return bindless_;
+    AV_SCOPE("GlContextTable::remember_handle");
+    const ThreadLockHold hold(lock_);
+    return bindless_.add(group, handle, kind, texture);
+}
+
+bool GlContextTable::knows_handle(uint32_t group, uint64_t handle, BindlessHandles::Kind kind) const
+{
+    AV_SCOPE("GlContextTable::knows_handle");
+    const ThreadLockHold hold(lock_);
+    return bindless_.valid(group, handle, kind);
+}
+
+bool GlContextTable::knows_handles(uint32_t group, int32_t count, const uint64_t *handles) const
+{
+    AV_SCOPE("GlContextTable::knows_handles");
+    const ThreadLockHold hold(lock_);
+    for (int32_t at = 0; at < count; at++)
+        if (!bindless_.known(group, handles[at])) return false;
+    return true;
+}
+
+void GlContextTable::forget_handles(uint32_t group, int32_t count, const uint32_t *textures)
+{
+    AV_SCOPE("GlContextTable::forget_handles");
+    const ThreadLockHold hold(lock_);
+    bindless_.forget_textures(group, count, textures);
 }
 
 GuestGlContext *GlContextTable::resolve(uint64_t handle) const

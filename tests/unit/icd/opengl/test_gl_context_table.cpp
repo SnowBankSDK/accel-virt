@@ -527,3 +527,49 @@ TEST(gl_context_table_invariants, fail_for_tables_that_lost_their_shape)
   Table groups;
   av::glicd::GlContextTableProbe::zero_group_counter(groups.table);
   CHECK(!groups.table.invariants_hold()); }
+
+namespace {
+
+using Kind = av::glicd::BindlessHandles::Kind;
+
+std::uint32_t root_of(GlContextTable &table, std::uint64_t handle)
+{
+    return table.resolve(handle)->group_root();
+}
+
+}
+
+TEST(gl_context_table, every_bindless_handle_access_holds_the_table_lock_and_releases_it)
+{ Table fixture;
+  GlContextTable &table = fixture.table;
+  std::uint64_t first = 0u;
+  CHECK_STATUS(table.create(1, GlContextOptions(), first), Status::ok);
+  const std::uint32_t group = root_of(table, first);
+  const std::uint64_t handles[] = {0x40u, 0x41u};
+  const std::uint32_t textures[] = {7u};
+  std::uint32_t taken = fixture.lock.acquisitions();
+  CHECK_STATUS(table.remember_handle(group, handles[0], Kind::texture, 7u), Status::ok);
+  CHECK_EQ(fixture.lock.acquisitions(), ++taken);
+  CHECK(table.knows_handle(group, handles[0], Kind::texture));
+  CHECK_EQ(fixture.lock.acquisitions(), ++taken);
+  CHECK(!table.knows_handles(group, 2, handles));
+  CHECK_EQ(fixture.lock.acquisitions(), ++taken);
+  table.forget_handles(group, 1, textures);
+  CHECK_EQ(fixture.lock.acquisitions(), ++taken);
+  CHECK(!fixture.lock.held());
+  CHECK(!table.knows_handle(group, handles[0], Kind::texture)); }
+
+TEST(gl_context_table, a_handle_list_is_known_only_when_every_handle_of_either_kind_is)
+{ Table fixture;
+  GlContextTable &table = fixture.table;
+  std::uint64_t first = 0u;
+  CHECK_STATUS(table.create(1, GlContextOptions(), first), Status::ok);
+  const std::uint32_t group = root_of(table, first);
+  CHECK_STATUS(table.remember_handle(group, 0x40u, Kind::texture, 7u), Status::ok);
+  CHECK_STATUS(table.remember_handle(group, 0x41u, Kind::image, 7u), Status::ok);
+  const std::uint64_t both[] = {0x40u, 0x41u};
+  const std::uint64_t stranger_last[] = {0x40u, 0x99u};
+  CHECK(table.knows_handles(group, 2, both));
+  CHECK(!table.knows_handles(group, 2, stranger_last));
+  CHECK(!table.knows_handles(group + 1u, 1, both));
+  CHECK(table.knows_handles(group, 0, nullptr)); }

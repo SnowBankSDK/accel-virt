@@ -1066,7 +1066,7 @@ uint64_t ManualCalls::texture_handle(uint32_t texture, uint32_t sampler, bool wi
     const uint64_t   handle = with_sampler ? glproto::av_glGetTextureSamplerHandleARB(wire, texture, sampler)
                                           : glproto::av_glGetTextureHandleARB(wire, texture);
     if (handle != 0u &&
-        contexts_.bindless().add(context->group_root(), handle, BindlessHandles::Kind::texture, texture) != Status::ok)
+        contexts_.remember_handle(context->group_root(), handle, BindlessHandles::Kind::texture, texture) != Status::ok)
         return 0u;
     return handle;
 }
@@ -1079,7 +1079,7 @@ uint64_t ManualCalls::image_handle(uint32_t texture, int32_t level, bool layered
     const uint64_t handle =
         glproto::av_glGetImageHandleARB(*context->wire(), texture, level, layered ? 1 : 0, layer, format);
     if (handle != 0u &&
-        contexts_.bindless().add(context->group_root(), handle, BindlessHandles::Kind::image, texture) != Status::ok)
+        contexts_.remember_handle(context->group_root(), handle, BindlessHandles::Kind::image, texture) != Status::ok)
         return 0u;
     return handle;
 }
@@ -1090,7 +1090,7 @@ void ManualCalls::make_handle_resident(uint64_t handle, bool image, bool residen
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     const BindlessHandles::Kind kind = image ? BindlessHandles::Kind::image : BindlessHandles::Kind::texture;
-    if (!contexts_.bindless().valid(context->group_root(), handle, kind)) return record(gl_invalid_operation);
+    if (!contexts_.knows_handle(context->group_root(), handle, kind)) return record(gl_invalid_operation);
     ClientTransport &wire = *context->wire();
     if (image && resident) glproto::av_glMakeImageHandleResidentARB(wire, handle, access);
     else if (image) glproto::av_glMakeImageHandleNonResidentARB(wire, handle);
@@ -1104,7 +1104,7 @@ bool ManualCalls::handle_resident(uint64_t handle, bool image)
     GuestGlContext *const context = sending();
     if (context == nullptr) return false;
     const BindlessHandles::Kind kind = image ? BindlessHandles::Kind::image : BindlessHandles::Kind::texture;
-    if (!contexts_.bindless().valid(context->group_root(), handle, kind)) {
+    if (!contexts_.knows_handle(context->group_root(), handle, kind)) {
         record(gl_invalid_operation);
         return false;
     }
@@ -1121,12 +1121,7 @@ void ManualCalls::uniform_handles(uint32_t program, bool with_program, int32_t l
     if (context == nullptr) return;
     if (count < 0) return record(gl_invalid_value);
     if (values == nullptr && count > 0) return record(gl_invalid_value);
-    const uint32_t group = context->group_root();
-    for (int32_t at = 0; at < count; at++) {
-        const bool known = contexts_.bindless().valid(group, values[at], BindlessHandles::Kind::texture) ||
-                           contexts_.bindless().valid(group, values[at], BindlessHandles::Kind::image);
-        if (!known) return record(gl_invalid_operation);
-    }
+    if (!contexts_.knows_handles(context->group_root(), count, values)) return record(gl_invalid_operation);
     ClientTransport &wire = *context->wire();
     if (with_program) glproto::av_glProgramUniformHandleui64vARB(wire, program, location, count, values);
     else glproto::av_glUniformHandleui64vARB(wire, location, count, values);
@@ -1138,7 +1133,7 @@ void ManualCalls::delete_textures(int32_t count, const uint32_t *textures)
     forget_bindings();
     GuestGlContext *const context = currents_.current();
     if (context == nullptr || context->wire() == nullptr) return;
-    contexts_.bindless().forget_textures(context->group_root(), count, textures);
+    contexts_.forget_handles(context->group_root(), count, textures);
     glproto::av_glDeleteTextures(*context->wire(), count, textures);
 }
 

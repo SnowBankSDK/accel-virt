@@ -34,7 +34,10 @@ public:
     [[nodiscard]] Status create(int32_t pixel_format, const GlContextOptions &options, uint64_t &handle);
     [[nodiscard]] Status join(uint64_t joiner, uint64_t target);
     GuestGlContext      *resolve(uint64_t handle) const;
-    BindlessHandles     &bindless();
+    [[nodiscard]] Status remember_handle(uint32_t group, uint64_t handle, BindlessHandles::Kind kind, uint32_t texture);
+    bool                 knows_handle(uint32_t group, uint64_t handle, BindlessHandles::Kind kind) const;
+    bool                 knows_handles(uint32_t group, int32_t count, const uint64_t *handles) const;
+    void                 forget_handles(uint32_t group, int32_t count, const uint32_t *textures);
     [[nodiscard]] Status destroy(uint64_t handle);
     void                 reap();
     void                 reap_held();
