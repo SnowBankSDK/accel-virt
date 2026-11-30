@@ -194,6 +194,7 @@ int32_t AvDdiUpdateOverlay(void *overlay, const void *request);
 int32_t AvDdiFlipOverlay(void *overlay, const void *request);
 int32_t AvDdiDestroyOverlay(void *overlay);
 uint8_t AvSynchronizedNotify(void *notification);
+uint8_t AvSynchronizedShut(void *gate);
 
 }
 

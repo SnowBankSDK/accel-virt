@@ -35,6 +35,7 @@
 #include "core/platform/platform.hpp"
 #include "miniport/scheduling/context_table.hpp"
 #include "miniport/scheduling/device_table.hpp"
+#include "miniport/adapter/power_gate.hpp"
 #include "miniport/adapter/power_transition.hpp"
 #include "miniport/adapter/device_identity.hpp"
 #include "miniport/av_context/av_context_table.hpp"
@@ -400,6 +401,7 @@ private:
     AdapterDescription             description_;
     InterruptNotification          notification_;
     SpinLock                       dpc_lock_;
+    PowerGate                      gate_;
     GpuClockOrigin                 clock_origin_;
     DeviceVblank                   vsync_;
     HardwareCursor                 cursor_;

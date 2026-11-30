@@ -146,7 +146,7 @@ Adapter::Adapter(Platform &platform, void *physical_device_object)
       render_km_(platform, devices_),
       av_contexts_(platform, dxgkrnl_, allocations_, window_),
       hw_queues_(platform, contexts_), hw_submissions_(platform), hw_queue_contexts_(platform),
-      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), node_(platform), present_waiters_(platform), progress_(platform, node_), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
+      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), node_(platform), present_waiters_(platform), progress_(platform, node_), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
       cursor_(platform, sources_, device_), scanout_(platform, budget_, device_), presented_fence_(0u), presents_made_(0u), presents_shown_(0u), refreshes_owed_(0u), refreshed_at_(0u), refresh_waiting_(false), present_rows_(0u), presents_unmoved_(0u), presents_unticketed_(0u), presents_ticketed_(0u), presents_parked_(0u), presents_refused_(0u), presents_unpointed_(0u), last_present_flags_(0u), last_present_status_(0), last_present_destination_kind_(0u),
       display_changed_(0u), display_announced_(0u), scanout_period_(DisplayMode().period()), started_(false), luid_(0u), present_(true)
       {
@@ -269,6 +269,7 @@ Status Adapter::power_up()
     if (status == Status::ok) announce_window();
     cursor_.forget_device();
     scanout_.forget_device();
+    if (status == Status::ok) gate_.open();
     return status;
 }
 
@@ -276,6 +277,8 @@ Status Adapter::power_down()
 {
     AV_SCOPE("Adapter::power_down");
     if (!device_.constructed()) return Status::ok;
+    const Status fenced = gate_.close();
+    if (fenced != Status::ok) log_status("avgpu: power down could not fence the interrupt", NtStatus(fenced).value());
     av_contexts_.abandon_all();
     presents_.destroy();
     copier_.destroy();
@@ -412,7 +415,7 @@ uint8_t Adapter::interrupt_routine(uint32_t message)
 {
     AV_SCOPE("Adapter::interrupt_routine");
     platform_.require_irql_at_most(Irql::isr, "Adapter::interrupt_routine");
-    if (!device_.constructed() || !present_ || !device_.object().running()) return 0u;
+    if (!gate_.admits() || !present_ || !device_.object().running()) return 0u;
     const bool    messages = resources_.message_interrupts() != 0u;
     const uint8_t isr = messages ? 0u : device_.object().read_isr();
     if (!messages && isr == 0u) return 0u;
@@ -431,7 +434,7 @@ void Adapter::dpc_routine()
     SpinLockGuard  serialized(dpc_lock_);
     const uint64_t now = platform_.interrupt_time();
     uint32_t       completed = 0u;
-    const bool     harvest = device_.constructed() && present_ && device_.object().running();
+    const bool     harvest = gate_.admits() && present_ && device_.object().running();
     if (harvest) vsync_.tick(now, scanout_.posts_frames(vsync_source));
     announce_display_change(harvest);
     if (harvest && device_.object().harvest_control(completed) != Status::ok && budget_.allows())

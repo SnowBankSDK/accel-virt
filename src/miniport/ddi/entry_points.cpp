@@ -337,4 +337,7 @@ int32_t AvDdiDestroyOverlay(void *)
 uint8_t AvSynchronizedNotify(void *notification)
 { return static_cast<av::InterruptNotification *>(notification)->notify(); }
 
+uint8_t AvSynchronizedShut(void *gate)
+{ return static_cast<av::PowerGate *>(gate)->shut(); }
+
 }

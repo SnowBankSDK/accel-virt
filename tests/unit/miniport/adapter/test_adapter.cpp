@@ -1007,6 +1007,85 @@ TEST(adapter_interrupt_routine, an_interrupt_before_start_is_not_claimed)
   fixture.platform().set_irql(Irql::passive);
   CHECK_EQ(fixture.dxgkrnl().dpcs_queued(), 0u); }
 
+namespace {
+
+struct PowerDownRace {
+    Fixture      *fixture;
+    bool          armed;
+    std::uint32_t raced;
+    std::uint32_t claimed;
+};
+
+void interrupt_mid_power_down(void *context)
+{
+    auto *const   race = static_cast<PowerDownRace *>(context);
+    MockPlatform &platform = race->fixture->platform();
+    if (!race->armed || !platform.holds(av::LockRank::av_control_requests)) return;
+    race->armed = false;
+    race->raced++;
+    race->fixture->function().isr().raise(0x1u);
+    const Irql power_down_irql = platform.current_irql();
+    platform.set_irql(Irql::isr);
+    race->claimed += race->fixture->adapter().interrupt_routine(0u);
+    platform.set_irql(Irql::dispatch);
+    race->fixture->adapter().dpc_routine();
+    platform.set_irql(power_down_irql);
+    // The ISR and DPC run on another processor; their lock stack is not power-down's, which holds a context lock here.
+    while (platform.claim(Violation::lock_order)) {}
+}
+
+}
+
+TEST(adapter_power_down, an_interrupt_or_dpc_racing_it_touches_neither_the_device_nor_the_present_engine)
+{ for (const bool timeout : {false, true}) {
+      Fixture fixture;
+      fixture.function().set_message_interrupts(0u);
+      fixture.offer_present_engine();
+      CHECK_EQ(fixture.start(), success);
+      const av::FakeCommonConfig::Queue &queue = fixture.function().common().queue(0u);
+      const auto used = static_cast<std::uint8_t *>(fixture.platform().translate_physical(queue.device, 4u));
+      used[2] = 9u;
+      PowerDownRace race = {&fixture, true, 0u, 0u};
+      fixture.platform().on_acquire(&interrupt_mid_power_down, &race);
+      if (timeout)
+          CHECK_EQ(nt(fixture.adapter().reset_from_timeout()), success);
+      else
+          CHECK_EQ(nt(fixture.adapter().set_power_state(adapter_uid, power_d3, 0)), success);
+      fixture.platform().on_acquire(nullptr, nullptr);
+      CHECK(race.raced >= 1u);
+      CHECK_EQ(race.claimed, 0u);
+      CHECK(!fixture.platform().logged_line("virtio-gpu: a queue returned a request it was never given"));
+      CHECK_EQ(fixture.function().common().status(), 0u);
+      CHECK_EQ(fixture.platform().unclaimed_violations(), 0u);
+      fixture.forget_control();
+      fixture.answer_asks();
+      if (timeout)
+          CHECK_EQ(nt(fixture.adapter().restart_from_timeout()), success);
+      else
+          CHECK_EQ(nt(fixture.adapter().set_power_state(adapter_uid, power_d0, 0)), success);
+      fixture.platform().on_stall(nullptr, nullptr);
+      fixture.function().isr().raise(0x1u);
+      fixture.platform().set_irql(Irql::isr);
+      CHECK_EQ(fixture.adapter().interrupt_routine(0u), 1u);
+      fixture.platform().set_irql(Irql::passive);
+      CHECK(fixture.adapter().invariants_hold());
+      fixture.stop_presents();
+  } }
+
+TEST(adapter_power_down, an_interrupt_lock_dxgkrnl_refuses_is_said_and_the_device_still_goes_down)
+{ Fixture fixture;
+  fixture.function().set_message_interrupts(0u);
+  CHECK_EQ(fixture.start(), success);
+  fixture.dxgkrnl().refuse_synchronize(0xC0000001u);
+  CHECK_EQ(nt(fixture.adapter().set_power_state(adapter_uid, power_d3, 0)), success);
+  CHECK(fixture.platform().logged_line("avgpu: power down could not fence the interrupt"));
+  CHECK_EQ(fixture.function().common().status(), 0u);
+  fixture.function().isr().raise(0x1u);
+  fixture.platform().set_irql(Irql::isr);
+  CHECK_EQ(fixture.adapter().interrupt_routine(0u), 0u);
+  fixture.platform().set_irql(Irql::passive);
+  fixture.dxgkrnl().refuse_synchronize(0u); }
+
 TEST(adapter_dpc_routine, harvests_the_control_queue_at_dispatch)
 { Fixture fixture;
   CHECK_EQ(fixture.start(), success);
