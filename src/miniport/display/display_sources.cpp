@@ -9,7 +9,7 @@
 namespace av {
 
 DisplaySources::DisplaySources(Platform &platform)
-    : platform_(platform), count_(1u), private_formats_{}, committed_{}, vsync_enabled_(false),
+    : platform_(platform), count_(1u), private_formats_{}, committed_(), scanning_{}, vsync_enabled_(false),
       scanout_addresses_{}, primaries_{}, visible_{}, flips_{}, frames_{}, immediate_frames_{}, numbered_frames_{}, numbered_flips_{},
       base_attributes_{}, planes_(), last_reported_(0u), programmed_(platform), reported_(platform)
 {
@@ -52,7 +52,9 @@ Status DisplaySources::commit(uint32_t source, const DisplayMode *mode)
     AV_SCOPE("DisplaySources::commit");
     platform_.require_irql_at_most(Irql::passive, "DisplaySources::commit");
     if (source >= count_) return Status::invalid_parameter;
-    committed_[source] = mode;
+    // The mode list is rewritten in place when the host's display changes, so the commit keeps its own copy.
+    scanning_[source] = mode != nullptr;
+    committed_[source] = mode != nullptr ? *mode : DisplayMode();
     return Status::ok;
 }
 
@@ -60,7 +62,7 @@ const DisplayMode *DisplaySources::committed_mode(uint32_t source) const
 {
     AV_SCOPE("DisplaySources::committed_mode");
     platform_.require_irql_at_most(Irql::apc, "DisplaySources::committed_mode");
-    return source < count_ ? committed_[source] : nullptr;
+    return source < count_ && scanning_[source] ? &committed_[source] : nullptr;
 }
 
 void DisplaySources::set_vsync(bool enabled)
@@ -257,8 +259,8 @@ void DisplaySources::report(StateWriter &writer)
     for (uint32_t source = 0u; source < count_; source++) {
         writer.open("source", source);
         writer.number("format", private_formats_[source]);
-        writer.number("width", committed_[source] != nullptr ? committed_[source]->width() : 0u);
-        writer.number("height", committed_[source] != nullptr ? committed_[source]->height() : 0u);
+        writer.number("width", scanning_[source] ? committed_[source].width() : 0u);
+        writer.number("height", scanning_[source] ? committed_[source].height() : 0u);
         writer.hex("scanout", platform_.load_atomic(scanout_addresses_[source]));
         writer.hex("primary", platform_.load_atomic(primaries_[source]));
         writer.number("flip", platform_.load_atomic(flips_[source]));

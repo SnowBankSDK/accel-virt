@@ -2,6 +2,7 @@
 #define AV_DISPLAY_SOURCES_HPP
 
 #include "miniport/ddi/dxgk_multiplane_overlay_plane_record.hpp"
+#include "miniport/display/display_mode.hpp"
 #include "miniport/display/flip_log.hpp"
 #include "miniport/display/flip_view.hpp"
 #include "core/platform/platform.hpp"
@@ -13,7 +14,6 @@ namespace av {
 
 class StateWriter;
 
-class DisplayMode;
 struct DisplaySourcesProbe;
 
 class DisplaySources {
@@ -60,7 +60,8 @@ private:
     Platform          &platform_;
     uint32_t           count_;
     uint32_t           private_formats_[max_sources];
-    const DisplayMode *committed_[max_sources];
+    DisplayMode        committed_[max_sources];
+    bool               scanning_[max_sources];
     bool               vsync_enabled_;
     uint64_t           scanout_addresses_[max_sources];
     uint64_t           primaries_[max_sources];

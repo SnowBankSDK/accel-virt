@@ -34,14 +34,30 @@ TEST(display_sources_set_private_format, a_source_the_adapter_does_not_have_is_i
 
 TEST(display_sources_commit, remembers_the_mode_until_another_or_none)
 { MockPlatform platform; DisplaySources sources(platform);
-  const av::DisplayMode first(640u, 480u), second(800u, 600u);
+  const av::DisplayMode first(640u, 480u), second(800u, 600u, 75000u);
   CHECK(sources.committed_mode(0u) == nullptr);
   CHECK_STATUS(sources.commit(0u, &first), Status::ok);
-  CHECK(sources.committed_mode(0u) == &first);
+  CHECK(sources.committed_mode(0u) != nullptr);
+  CHECK_EQ(sources.committed_mode(0u)->width(), 640u);
+  CHECK_EQ(sources.committed_mode(0u)->height(), 480u);
   CHECK_STATUS(sources.commit(0u, &second), Status::ok);
-  CHECK(sources.committed_mode(0u) == &second);
+  CHECK(sources.committed_mode(0u) != nullptr);
+  CHECK_EQ(sources.committed_mode(0u)->width(), 800u);
+  CHECK_EQ(sources.committed_mode(0u)->height(), 600u);
+  CHECK_EQ(sources.committed_mode(0u)->refresh_millihz(), 75000u);
   CHECK_STATUS(sources.commit(0u, nullptr), Status::ok);
   CHECK(sources.committed_mode(0u) == nullptr); }
+
+TEST(display_sources_commit, the_mode_stays_as_committed_when_the_list_it_came_from_is_rewritten)
+{ MockPlatform platform; DisplaySources sources(platform);
+  av::DisplayMode listed(1920u, 1080u, 60000u);
+  CHECK_STATUS(sources.commit(0u, &listed), Status::ok);
+  listed = av::DisplayMode(1024u, 768u, 30000u);
+  const av::DisplayMode *committed = sources.committed_mode(0u);
+  CHECK(committed != nullptr);
+  CHECK_EQ(committed->width(), 1920u);
+  CHECK_EQ(committed->height(), 1080u);
+  CHECK_EQ(committed->refresh_millihz(), 60000u); }
 
 TEST(display_sources_commit, a_source_the_adapter_does_not_have_is_invalid)
 { MockPlatform platform; DisplaySources sources(platform);

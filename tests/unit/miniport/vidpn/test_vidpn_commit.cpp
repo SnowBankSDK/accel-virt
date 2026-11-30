@@ -1,6 +1,7 @@
 #include "miniport/ddi/dxgkarg_commit_vidpn_record.hpp"
 #include "miniport/display/display_mode_list.hpp"
 #include "miniport/display/display_sources.hpp"
+#include "proto/virtio_gpu/display_mode_set.hpp"
 #include "core/support/nt_status.hpp"
 #include "miniport/vidpn/vidpn_commit.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -67,8 +68,28 @@ TEST(vidpn_commit_apply, records_the_pinned_source_mode)
   commit.vidpn().source_modes(0u).seed(source_mode(1024u, 768u), true);
   CHECK_EQ(commit.apply(), 0u);
   const DisplayMode *committed = commit.sources().committed_mode(0u);
-  CHECK(committed == &commit.modes().mode(2u));
+  CHECK(committed != nullptr);
+  CHECK_EQ(committed->width(), 1024u);
+  CHECK_EQ(committed->height(), 768u);
+  CHECK_EQ(committed->refresh_millihz(), commit.modes().mode(2u).refresh_millihz());
   CHECK_EQ(commit.vidpn().source_modes(0u).outstanding(), 0u); }
+
+TEST(vidpn_commit_apply, a_host_display_change_does_not_change_the_committed_mode_until_windows_commits_again)
+{ Commit commit;
+  commit.vidpn().source_modes(0u).seed(source_mode(1024u, 768u), true);
+  CHECK_EQ(commit.apply(), 0u);
+  const std::uint32_t refresh = commit.modes().mode(2u).refresh_millihz();
+  av::DisplayModeSet host;
+  CHECK_STATUS(host.add(2560u, 1440u), Status::ok);
+  CHECK_STATUS(host.set_refresh(144000u), Status::ok);
+  CHECK_STATUS(commit.modes().adopt(host), Status::ok);
+  const DisplayMode &rewritten = commit.modes().mode(2u);
+  CHECK(rewritten.width() != 1024u || rewritten.height() != 768u || rewritten.refresh_millihz() != refresh);
+  const DisplayMode *committed = commit.sources().committed_mode(0u);
+  CHECK(committed != nullptr);
+  CHECK_EQ(committed->width(), 1024u);
+  CHECK_EQ(committed->height(), 768u);
+  CHECK_EQ(committed->refresh_millihz(), refresh); }
 
 TEST(vidpn_commit_apply, a_mode_or_format_the_adapter_lacks_is_an_invalid_source_mode)
 { Commit size;
