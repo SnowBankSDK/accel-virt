@@ -20,6 +20,7 @@
 #include "proto/submission/ring_header.hpp"
 #include "proto/submission/ring_progress.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -945,13 +946,24 @@ TEST(d3d_ordering, an_ordering_never_initialized_or_an_unstamped_batch_waits_for
   started = now_ns();
   ordering.wait_before(waiting.consumer(), 900u);
   CHECK(now_ns() - started >= 20000000u);
-  std::uint64_t waited = 0u;
-  started = now_ns();
-  std::thread settling([&] { ordering.settle(); waited = now_ns() - started; });
-  usleep(5000);
-  waiting.host().set_clock(waiting.host().monotonic_nanoseconds() + 1000000000u);
+  std::atomic<bool> settled{false};
+  std::thread       settling([&] {
+      ordering.settle();
+      settled = true;
+  });
+  // settle counts its deadline from the clock it reads when it starts, so the clock moves only to the deadline
+  // it is seen sleeping on; moving it earlier left a late settle waiting for a time that never came.
+  std::uint64_t deadline = 0u;
+  bool          sleeping = false;
+  for (std::uint32_t pause = 0u; pause < 50000u && !sleeping && !settled.load(); pause++) {
+      sleeping = waiting.host().next_deadline(deadline);
+      if (!sleeping) usleep(100);
+  }
+  CHECK(sleeping);
+  CHECK(!settled.load());
+  waiting.host().set_clock(deadline);
   settling.join();
-  CHECK(waited >= 4000000u);
+  CHECK(settled.load());
   ordering.remove(other.consumer());
   ordering.remove(other.consumer());
   started = now_ns();
