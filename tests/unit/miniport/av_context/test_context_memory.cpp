@@ -263,3 +263,39 @@ TEST(context_memory_invariants, a_part_whose_own_book_is_wrong_is_detected)
       CHECK(memory.invariants_hold());
   }
   memory.release(); }
+
+TEST(context_memory_leave_process, takes_the_process_views_and_keeps_the_pages_the_device_still_holds)
+{ MockPlatform platform;
+  ContextMemory memory(platform);
+  memory.leave_process();
+  CHECK_EQ(platform.process_mappings(), 0u);
+  CHECK_STATUS(memory.allocate(12u, 4096u), Status::ok);
+  CHECK_STATUS(memory.map_into_process(), Status::ok);
+  CHECK_EQ(platform.process_mappings(), 3u);
+  const ContextPages held = memory.pages();
+  memory.leave_process();
+  CHECK_EQ(platform.process_mappings(), 0u);
+  CHECK_EQ(memory.ring_view(), 0u);
+  CHECK_EQ(memory.reply_view(), 0u);
+  CHECK_EQ(memory.fence_view(), 0u);
+  CHECK(memory.allocated());
+  CHECK_EQ(memory.order(), 12u);
+  CHECK(memory.pages().ring_view() != nullptr);
+  CHECK_EQ(memory.pages().ring().frame(0u), held.ring().frame(0u));
+  CHECK(memory.invariants_hold());
+  CHECK_STATUS(memory.map_into_process(), Status::ok);
+  CHECK_EQ(platform.process_mappings(), 3u);
+  memory.release();
+  CHECK_EQ(platform.owned_page_blocks(), 0u); }
+
+TEST(context_memory_leave_process, is_passive_only)
+{ MockPlatform platform;
+  ContextMemory memory(platform);
+  CHECK_STATUS(memory.allocate(12u, 4096u), Status::ok);
+  platform.set_irql(Irql::dispatch);
+  memory.leave_process();
+  platform.set_irql(Irql::passive);
+  CHECK(platform.claim(Violation::irql_ceiling));
+  while (platform.claim(Violation::irql_ceiling)) {
+  }
+  memory.release(); }

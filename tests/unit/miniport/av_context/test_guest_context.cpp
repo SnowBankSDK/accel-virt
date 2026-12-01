@@ -438,3 +438,33 @@ TEST(guest_context_fail, writes_the_reason_where_the_process_reads_its_ring_head
   fixture.platform().set_irql(Irql::passive);
   std::memcpy(&told, fixture.memory().pages().ring_view() + av::RingHeader::lost_at, sizeof told);
   CHECK_EQ(told, static_cast<std::uint32_t>(av::FaultCode::batch_order)); }
+
+TEST(guest_context_kick_if_behind, rings_an_established_context_only_while_the_device_has_not_consumed_what_the_ring_holds)
+{ Fixture fixture;
+  fixture.platform().set_irql(Irql::dispatch);
+  fixture.context().kick_if_behind();
+  fixture.platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.doorbells().rings(2u), 0u);
+  fixture.established();
+  std::uint8_t *const ring = fixture.memory().pages().ring_view();
+  const std::uint64_t tail = 48u;
+  std::uint64_t       head = 48u;
+  std::memcpy(ring + 8u, &tail, sizeof tail);
+  std::memcpy(ring + 16u, &head, sizeof head);
+  fixture.platform().set_irql(Irql::dispatch);
+  fixture.context().kick_if_behind();
+  fixture.platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.doorbells().rings(2u), 0u);
+  head = 24u;
+  std::memcpy(ring + 16u, &head, sizeof head);
+  fixture.platform().set_irql(Irql::dispatch);
+  fixture.context().kick_if_behind();
+  fixture.platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.doorbells().rings(2u), 1u);
+  CHECK_STATUS(fixture.at_dispatch(&GuestContext::tear_down), Status::ok);
+  fixture.platform().set_irql(Irql::dispatch);
+  fixture.context().kick_if_behind();
+  fixture.platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.doorbells().rings(2u), 1u);
+  CHECK_EQ(fixture.answer_all(), 4u);
+  CHECK(fixture.context().invariants_hold()); }

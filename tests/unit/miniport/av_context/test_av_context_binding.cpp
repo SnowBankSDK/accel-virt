@@ -76,6 +76,7 @@ public:
 
     void refuse_at(int index) { refuse_at_ = index; }
     void answer_nothing() { silent_ = true; }
+    void answer_again() { silent_ = false; }
     void answer_short() { short_ = true; }
     FakeVirtqueueDevice &queue() { return queue_; }
     std::uint32_t count_of(std::uint32_t type) const
@@ -379,4 +380,47 @@ TEST(av_context_binding, begins_its_next_batch_where_the_context_left_the_ring)
   CHECK_STATUS(binding.submit(SubmissionDescriptor(1u, 0u, 16u)), Status::ok);
   fixture.mapped().platform().set_irql(Irql::passive);
   CHECK_EQ(binding.next_begin(), 16u);
+  CHECK(binding.invariants_hold()); }
+
+TEST(av_context_binding_finish_tear_down, a_teardown_the_device_left_unanswered_is_finished_once_it_answers)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  AvContextBinding binding(fixture.mapped().platform(), fixture.doorbells(), record(), slot, 0u, lent, sizeof lent);
+  CHECK_STATUS(binding.finish_tear_down(fixture.device()), Status::ok);
+  CHECK_STATUS(binding.set_up(fixture.device(), capset(), fixture.pages()), Status::ok);
+  host.answer_nothing();
+  CHECK(binding.tear_down(fixture.device()) != Status::ok);
+  CHECK(binding.state() != GuestContext::State::idle);
+  CHECK(binding.finish_tear_down(fixture.device()) != Status::ok);
+  host.answer_again();
+  CHECK(host.queue().respond_all(GpuResponse::ok_nodata) >= 1u);
+  CHECK_STATUS(binding.finish_tear_down(fixture.device()), Status::ok);
+  CHECK(binding.state() == GuestContext::State::idle);
+  CHECK(host.count_of(ctx_destroy_type) >= 1u);
+  CHECK_STATUS(binding.finish_tear_down(fixture.device()), Status::ok);
+  CHECK(binding.invariants_hold()); }
+
+TEST(av_context_binding_kick_if_behind, rings_the_doorbell_only_for_work_the_device_has_not_reached)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  AvContextBinding binding(fixture.mapped().platform(), fixture.doorbells(), record(), slot, 0u, lent, sizeof lent);
+  CHECK_STATUS(binding.set_up(fixture.device(), capset(), fixture.pages()), Status::ok);
+  std::uint8_t *const ring = fixture.pages().ring_view();
+  const std::uint64_t tail = 32u;
+  std::uint64_t       head = 32u;
+  std::memcpy(ring + 8u, &tail, sizeof tail);
+  std::memcpy(ring + 16u, &head, sizeof head);
+  const std::uint32_t rings = fixture.doorbells().rings(slot);
+  fixture.mapped().platform().set_irql(Irql::dispatch);
+  binding.kick_if_behind();
+  fixture.mapped().platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.doorbells().rings(slot), rings);
+  head = 16u;
+  std::memcpy(ring + 16u, &head, sizeof head);
+  fixture.mapped().platform().set_irql(Irql::dispatch);
+  binding.kick_if_behind();
+  fixture.mapped().platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.doorbells().rings(slot), rings + 1u);
   CHECK(binding.invariants_hold()); }

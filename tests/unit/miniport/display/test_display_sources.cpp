@@ -437,3 +437,36 @@ TEST(display_sources_frames, a_remembered_flip_overwritten_while_it_is_read_is_t
   CHECK_EQ(sources.shown(0u, 11u).address(), 0xC000u);
   platform.on_load(nullptr, nullptr);
   platform.set_irql(Irql::passive); }
+
+TEST(display_sources_note_reported, logs_each_present_reported_shown_once_with_its_blank)
+{ MockPlatform platform; DisplaySources sources(platform);
+  const av::OverlayPlane first[] = {av::OverlayPlane(0u, 41u)};
+  const av::OverlayPlane second[] = {av::OverlayPlane(0u, 42u)};
+  platform.set_irql(Irql::isr);
+  CHECK_STATUS(sources.present_planes(0u, first, 1u), Status::ok);
+  platform.set_irql(Irql::dispatch);
+  const av::FlipView shown_first = sources.shown(0u, sources.frame(0u));
+  sources.note_reported(shown_first, 7u, 1000u);
+  sources.note_reported(shown_first, 8u, 2000u);
+  platform.set_irql(Irql::isr);
+  CHECK_STATUS(sources.present_planes(0u, second, 1u), Status::ok);
+  platform.set_irql(Irql::dispatch);
+  sources.note_reported(sources.shown(0u, sources.frame(0u)), 9u, 3000u);
+  platform.set_irql(Irql::passive);
+  char bytes[2048];
+  av::StateWriter writer(bytes, sizeof bytes);
+  sources.report(writer);
+  const char *const dump = writer.dump();
+  const char *const reported = std::strstr(dump, "reported/0 ");
+  CHECK(reported != nullptr);
+  CHECK(std::strstr(reported, " count=2") != nullptr);
+  CHECK(std::strstr(reported, " id=41 mark=7 extra=1000") != nullptr);
+  CHECK(std::strstr(reported, " id=42 mark=9 extra=3000") != nullptr);
+  CHECK(std::strstr(reported, "mark=8") == nullptr); }
+
+TEST(display_sources_note_reported, runs_at_dispatch_at_most)
+{ MockPlatform platform; DisplaySources sources(platform);
+  platform.set_irql(Irql::isr);
+  sources.note_reported(av::FlipView(), 1u, 1u);
+  platform.set_irql(Irql::passive);
+  CHECK(platform.claim(av::Violation::irql_ceiling)); }

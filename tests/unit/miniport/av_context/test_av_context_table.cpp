@@ -2539,3 +2539,18 @@ TEST(av_context_table_lane, a_lane_batch_out_of_its_own_order_loses_the_lane_at_
   CHECK_EQ(session_lost, 0u);
   CHECK_STATUS(fixture.table().unbind(&second_context, &fixture.device()), Status::ok);
   CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
+
+TEST(av_context_table_adapter_is, every_line_the_table_logs_names_the_adapter_it_was_told)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  fixture.table().adapter_is(0x00000001C0FFEE42ull);
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  host.delay_next(unref_type, ~std::uint64_t{0});
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK(fixture.platform().logged_line("keeps its doorbell and pages until it does: adapter 00000001C0FFEE42 at "));
+  host.delay_next(0u, 0u);
+  CHECK_EQ(host.queue().respond_all(0x1100u), 1u);
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(fixture.platform().owned_page_blocks(), 0u);
+  CHECK(fixture.table().invariants_hold()); }
