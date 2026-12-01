@@ -56,7 +56,6 @@ public:
     void                 teardown();
     bool                 lane() const;
     uint64_t             published_end() const;
-    [[nodiscard]] TransportResult flush_quietly();
     bool                 established() const;
     bool                 faulted() const;
     bool                 host_faulted() const;
@@ -122,6 +121,7 @@ private:
     static constexpr uint64_t ring_spin_us = 50000u;
     static constexpr uint64_t gpu_spin_us = 20000u;
 
+    [[nodiscard]] TransportResult flush_quietly();
     bool                 record_carries(const GlContextOptions &options) const;
     [[nodiscard]] Status open(const GlContextOptions &options, bool lane);
     [[nodiscard]] Status setup_allocation(uint32_t index, AllocationKind kind, uint64_t bytes, bool map_gpu,

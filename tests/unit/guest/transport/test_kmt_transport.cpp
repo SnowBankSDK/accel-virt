@@ -1893,6 +1893,58 @@ TEST(kmt_transport_holding, an_answered_command_goes_last_in_one_batch_with_what
   CHECK_EQ(fixture.kmt().command_id(1u), 0x30002u);
   CHECK_EQ(transport.held(), 0u); }
 
+TEST(kmt_transport_holding, a_restoring_command_tells_the_host_to_restore_the_context_whether_held_or_sent_at_once)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.open(), Status::ok);
+  av::MockPlatform memory;
+  std::uint8_t     block[4096] = {};
+  Holding          holding(fixture, memory, 16u, block, sizeof block);
+  KmtTransport    &transport = holding.transport();
+  WireWriter restoring = transport.request_writer();
+  restoring.write_u32(1u);
+  CHECK(transport.send_restoring(0x30001u, restoring) == TransportResult::ok);
+  CHECK(holding.send(0x30002u, 4u) == TransportResult::ok);
+  CHECK_EQ(transport.calls_sent(), 2u);
+  CHECK_EQ(fixture.kmt().commands(), 0u);
+  CHECK(transport.flush() == TransportResult::ok);
+  CHECK_EQ(fixture.kmt().commands(), 2u);
+  CommandHeader held;
+  CHECK_STATUS(held.decode(fixture.kmt().command_bytes(0u), CommandHeader::encoded_size), Status::ok);
+  CHECK_EQ(held.id(), 0x30001u);
+  CHECK(held.restores());
+  CHECK(!held.generates_reply());
+  CommandHeader plain;
+  CHECK_STATUS(plain.decode(fixture.kmt().command_bytes(1u), CommandHeader::encoded_size), Status::ok);
+  CHECK(!plain.restores());
+  Holding direct(fixture, memory, 16u, nullptr, 0u);
+  WireWriter at_once = direct.transport().request_writer();
+  at_once.write_u32(2u);
+  CHECK(direct.transport().send_restoring(0x30003u, at_once) == TransportResult::ok);
+  CHECK_EQ(fixture.kmt().commands(), 3u);
+  CommandHeader sent;
+  CHECK_STATUS(sent.decode(fixture.kmt().command_bytes(2u), CommandHeader::encoded_size), Status::ok);
+  CHECK_EQ(sent.id(), 0x30003u);
+  CHECK(sent.restores()); }
+
+TEST(kmt_transport, a_restoring_command_on_a_faulted_context_is_refused_and_not_counted)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.open(), Status::ok);
+  std::uint8_t transport_staging[staging_bytes] = {};
+  KmtTransport transport(fixture.connection(), SubApi::d3d, 12u, reply_bytes, transport_staging,
+                         sizeof transport_staging);
+  CHECK_STATUS(transport.initialize(), Status::ok);
+  fixture.kmt().fail_at(MockKmt::Call::submit, 1u, MockKmt::invalid_parameter);
+  WireWriter first = transport.request_writer();
+  first.write_u32(1u);
+  CHECK(transport.send_async(0x30004u, first) == TransportResult::failed);
+  CHECK(transport.faulted());
+  const std::uint64_t counted = transport.calls_sent();
+  WireWriter restoring = transport.request_writer();
+  restoring.write_u32(2u);
+  CHECK(transport.send_restoring(0x30005u, restoring) == TransportResult::failed);
+  CHECK_EQ(transport.calls_sent(), counted);
+  transport.teardown(); }
+
 TEST(kmt_transport_holding, a_command_of_the_transports_own_goes_behind_what_is_held)
 { Fixture fixture;
   CHECK_STATUS(fixture.open(), Status::ok);

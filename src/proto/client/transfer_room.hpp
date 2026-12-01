@@ -23,12 +23,13 @@ public:
     size_t inline_write() const;
     size_t inline_read() const;
     bool   inline_both(size_t bytes) const;
-    size_t lent_piece(ClientTransport &wire, uint64_t left) const;
     size_t upload_most(ClientTransport &wire, uint64_t total) const;
     size_t write_piece(ClientTransport &wire, uint64_t left) const;
     size_t read_piece(ClientTransport &wire) const;
 
 private:
+    size_t lent_piece(ClientTransport &wire, uint64_t left) const;
+
     size_t staging_bytes_;
     size_t reply_bytes_;
 };
