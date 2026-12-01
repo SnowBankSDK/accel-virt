@@ -2727,6 +2727,7 @@ void APIENTRY Wrap_glProgramBinary(GLuint program, GLenum binaryFormat, const vo
     AV_SCOPE("glProgramBinary");
     auto* av_t = ::av::glicd::wire();
     if (av_t == nullptr) return;
+    ::av::glicd::program_replaced(program);
     ::av::glproto::av_glProgramBinary(*av_t, program, binaryFormat, binary, length);
 }
 
@@ -8963,6 +8964,7 @@ void APIENTRY Wrap_glDeleteObjectARB(GLhandleARB obj) {
     AV_SCOPE("glDeleteObjectARB");
     auto* av_t = ::av::glicd::wire();
     if (av_t == nullptr) return;
+    ::av::glicd::program_replaced(obj);
     ::av::glproto::av_glDeleteObjectARB(*av_t, obj);
 }
 

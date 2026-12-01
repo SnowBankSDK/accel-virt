@@ -183,6 +183,7 @@ public:
     void     delete_textures(int32_t count, const uint32_t *textures);
     void link_program(uint32_t program);
     void delete_program(uint32_t program);
+    void program_replaced(uint32_t program);
     int32_t attrib_location(uint32_t program, const char *name);
     int32_t uniform_location(uint32_t program, const char *name);
     size_t level_bytes(uint32_t target, int32_t level, uint32_t format, uint32_t type);

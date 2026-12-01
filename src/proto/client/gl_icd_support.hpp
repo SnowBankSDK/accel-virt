@@ -42,6 +42,7 @@ void             bind_buffers_indexed(GLenum target) noexcept;
 void             shaders_write_buffers() noexcept;
 void             client_attributes_pushed(GLbitfield mask) noexcept;
 void             client_attributes_popped() noexcept;
+void             program_replaced(GLuint program) noexcept;
 void             client_attributes_reset(GLbitfield mask) noexcept;
 void             vertex_array_elements(GLuint array, GLuint buffer) noexcept;
 bool             stage_client_arrays(GLint first, GLsizei count) noexcept;

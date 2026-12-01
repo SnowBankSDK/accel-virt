@@ -233,6 +233,12 @@ void client_attributes_popped() noexcept
     if (gl_icd_binding.bound()) gl_icd_binding.root().manual().client_attributes_popped();
 }
 
+void program_replaced(GLuint program) noexcept
+{
+    AV_SCOPE("program_replaced");
+    if (gl_icd_binding.bound()) gl_icd_binding.root().manual().program_replaced(program);
+}
+
 void client_attributes_reset(GLbitfield mask) noexcept
 {
     AV_SCOPE("client_attributes_reset");

@@ -424,6 +424,80 @@ TEST(manual_calls, a_uniform_location_learns_its_shape)
   gen::Wrap_glDeleteProgram(5u);
   CHECK_EQ(current.context().uniforms().values(5u, 8), 0u); }
 
+TEST(manual_calls, a_uniform_location_asked_again_costs_no_round_trip_until_its_program_links_again)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  host.gl_varint(4u);
+  host.gl_varint(0u);
+  host.gl_resource_property(0x8B5C);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
+  std::uint32_t sent = current.sent();
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
+  CHECK_EQ(current.sent(), sent);
+  CHECK_EQ(current.context().uniforms().values(5u, 4), 16u);
+  gen::Wrap_glLinkProgram(5u);
+  CHECK_EQ(current.context().uniforms().values(5u, 4), 0u);
+  host.gl_varint(6u);
+  host.gl_varint(0u);
+  host.gl_resource_property(0x8B5C);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 6);
+  CHECK_EQ(current.context().uniforms().values(5u, 6), 16u);
+  CHECK_EQ(current.sent(), sent + 4u);
+  sent = current.sent();
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 6);
+  CHECK_EQ(current.sent(), sent);
+  gen::Wrap_glDeleteProgram(5u);
+  host.gl_varint(static_cast<std::uint64_t>(-1));
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), -1);
+  CHECK_EQ(current.sent(), sent + 2u); }
+
+TEST(manual_calls, a_program_given_a_binary_or_deleted_as_an_object_asks_for_its_locations_again)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  host.gl_varint(4u);
+  host.gl_varint(0xFFFFFFFFu);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
+  host.gl_varint(2u);
+  host.gl_varint(0u);
+  host.gl_resource_property(0x1406);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(6u, "scale"), 2);
+  const std::uint8_t binary[4] = {1u, 2u, 3u, 4u};
+  gen::Wrap_glProgramBinary(5u, 0x8741u, binary, 4);
+  std::uint32_t sent = current.sent();
+  host.gl_varint(9u);
+  host.gl_varint(0xFFFFFFFFu);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 9);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(6u, "scale"), 2);
+  CHECK_EQ(current.context().uniforms().values(6u, 2), 1u);
+  CHECK_EQ(current.sent(), sent + 2u);
+  gen::Wrap_glDeleteObjectARB(6u);
+  CHECK_EQ(current.context().uniforms().values(6u, 2), 0u);
+  sent = current.sent();
+  host.gl_varint(static_cast<std::uint64_t>(-1));
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(6u, "scale"), -1);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 9);
+  CHECK_EQ(current.sent(), sent + 1u); }
+
+TEST(manual_calls, an_absent_uniform_or_one_on_a_context_that_shares_its_names_is_asked_every_time)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  host.gl_varint(static_cast<std::uint64_t>(-1));
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "missing"), -1);
+  std::uint32_t sent = current.sent();
+  host.gl_varint(static_cast<std::uint64_t>(-1));
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "missing"), -1);
+  CHECK_EQ(current.sent(), sent + 1u);
+  host.gl_varint(4u);
+  host.gl_varint(0xFFFFFFFFu);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
+  current.context().lend();
+  sent = current.sent();
+  host.gl_varint(7u);
+  host.gl_varint(0xFFFFFFFFu);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 7);
+  CHECK_EQ(current.sent(), sent + 2u); }
+
 TEST(manual_calls, a_uniform_shape_with_no_memory_to_keep_it_is_out_of_memory)
 { Current current;
   current.rig().host().gl_varint(4u);
@@ -1051,9 +1125,10 @@ TEST(manual_calls, the_window_is_translated_on_the_way_to_the_host_and_back)
   av::glicd::entry::get_integerv(gl_draw_framebuffer_binding, &answer);
   CHECK_EQ(answer, 7);
   gen::Wrap_glBindFramebuffer(gl_framebuffer, 0u);
-  current.rig().host().gl_integer(100);
+  const std::uint32_t bound = current.sent();
   av::glicd::entry::get_integerv(gl_draw_framebuffer_binding, &answer);
   CHECK_EQ(answer, 0);
+  CHECK_EQ(current.sent(), bound);
   current.rig().host().gl_integer(static_cast<std::int32_t>(gl_color_attachment0));
   av::glicd::entry::get_integerv(gl_draw_buffer, &answer);
   CHECK_EQ(answer, static_cast<GLint>(gl_back));
@@ -1076,22 +1151,19 @@ TEST(manual_calls, a_level_download_is_sized_by_the_hosts_level)
   av::ScriptedHost &host = current.rig().host();
   host.gl_integer(3);
   host.gl_integer(2);
-  host.gl_integer(1);
   const std::uint32_t before = current.sent();
   std::uint8_t pixels[24] = {};
   host.gl_bytes(nullptr, 0u);
   gen::Wrap_glGetTexImage(0x0DE1u, 1, 0x1908u , 0x1401u, pixels);
-  CHECK_EQ(current.sent() - before, 4u);
+  CHECK_EQ(current.sent() - before, 3u);
   CHECK_EQ(current.sent_since(before), ids::kCmd_glGetTexLevelParameteriv);
   CHECK_EQ(current.argument_since(before, 1u), 1u);
   CHECK_EQ(current.argument_since(before, 2u), 0x1000u);
   CHECK_EQ(current.argument_since(before + 1u, 2u), 0x1001u);
-  CHECK_EQ(current.argument_since(before + 2u, 2u), 0x8071u);
-  CHECK_EQ(current.sent_since(before + 3u), ids::kCmd_glGetTexImage);
+  CHECK_EQ(current.sent_since(before + 2u), ids::kCmd_glGetTexImage);
   CHECK_EQ(current.context().arrays().pixel_bytes(0x1908u, 0x1401u, 3, 2, 1, true), 24u);
   host.gl_integer(4);
   host.gl_integer(-1);
-  host.gl_integer(1);
   CHECK_EQ(current.rig().root().manual().level_bytes(0x0DE1u, 0, 0x1908u, 0x1401u), 0u);
   host.gl_integer(77);
   CHECK_EQ(current.rig().root().manual().compressed_level_bytes(0x0DE1u, 2), 77u);
@@ -1102,6 +1174,93 @@ TEST(manual_calls, a_level_download_is_sized_by_the_hosts_level)
   gen::Wrap_glGetCompressedTexImage(0x0DE1u, 0, pixels);
   CHECK_EQ(current.sent_since(current.sent() - 1u), ids::kCmd_glGetCompressedTexImage);
   CHECK_EQ(current.error(), 0u); }
+
+TEST(manual_calls, a_level_is_asked_only_for_the_sizes_its_target_can_have)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  std::uint32_t sent = current.sent();
+  host.gl_integer(5);
+  CHECK_EQ(current.rig().root().manual().level_bytes(0x0DE0u, 0, 0x1908u, 0x1401u), 20u);
+  CHECK_EQ(current.sent(), sent + 1u);
+  const std::uint32_t faces[] = {0x84F5u, 0x8C18u, 0x8515u, 0x851Au};
+  for (const std::uint32_t target : faces) {
+      sent = current.sent();
+      host.gl_integer(2);
+      host.gl_integer(3);
+      CHECK_EQ(current.rig().root().manual().level_bytes(target, 0, 0x1908u, 0x1401u), 24u);
+      CHECK_EQ(current.sent(), sent + 2u);
+  }
+  const std::uint32_t volumes[] = {0x806Fu, 0x8C1Au, 0x9009u, 0x8513u};
+  for (const std::uint32_t target : volumes) {
+      sent = current.sent();
+      host.gl_integer(2);
+      host.gl_integer(2);
+      host.gl_integer(3);
+      CHECK_EQ(current.rig().root().manual().level_bytes(target, 0, 0x1908u, 0x1401u), 48u);
+      CHECK_EQ(current.sent(), sent + 3u);
+      CHECK_EQ(current.argument_since(sent + 2u, 2u), 0x8071u);
+  }
+  sent = current.sent();
+  host.gl_integer(0);
+  CHECK_EQ(current.rig().root().manual().level_bytes(0x0DE0u, 9, 0x1908u, 0x1401u), 0u);
+  CHECK_EQ(current.sent(), sent + 1u); }
+
+TEST(manual_calls, a_pixel_store_value_the_context_set_is_answered_without_the_host)
+{ Current current;
+  gen::Wrap_glPixelStorei(0x0CF5u, 2);
+  gen::Wrap_glPixelStorei(0x0CF5u, 3);
+  gen::Wrap_glPixelStorei(0x0D02u, 64);
+  const std::uint32_t sent = current.sent();
+  GLint value = 0;
+  av::glicd::entry::get_integerv(0x0CF5u, &value);
+  CHECK_EQ(value, 2);
+  av::glicd::entry::get_integerv(0x0D02u, &value);
+  CHECK_EQ(value, 64);
+  av::glicd::entry::get_integerv(0x0D05u, &value);
+  CHECK_EQ(value, 4);
+  av::glicd::entry::get_integerv(0x0CF2u, &value);
+  CHECK_EQ(value, 0);
+  CHECK_EQ(current.sent(), sent);
+  gen::Wrap_glPixelStoref(0x0D05u, 8.0f);
+  av::glicd::entry::get_integerv(0x0D05u, &value);
+  CHECK_EQ(value, 8);
+  CHECK_EQ(current.sent(), sent + 1u); }
+
+TEST(manual_calls, a_pixel_store_set_from_a_fraction_is_asked_of_the_host_from_then_on)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  gen::Wrap_glPixelStoref(0x0CF5u, 2.5f);
+  const std::uint32_t sent = current.sent();
+  GLint value = 0;
+  host.gl_integer(2);
+  av::glicd::entry::get_integerv(0x0CF5u, &value);
+  CHECK_EQ(value, 2);
+  host.gl_integer(0);
+  av::glicd::entry::get_integerv(0x0D02u, &value);
+  CHECK_EQ(value, 0);
+  CHECK_EQ(current.sent(), sent + 2u);
+  CHECK_EQ(current.sent_since(sent), ids::kCmd_glGetIntegerv); }
+
+TEST(manual_calls, the_window_framebuffer_binding_is_answered_without_the_host_while_the_window_is_bound)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  std::uint32_t sent = current.sent();
+  GLint value = -1;
+  av::glicd::entry::get_integerv(0x8CA6u, &value);
+  CHECK_EQ(value, 0);
+  value = -1;
+  av::glicd::entry::get_integerv(0x8CAAu, &value);
+  CHECK_EQ(value, 0);
+  CHECK_EQ(current.sent(), sent);
+  gen::Wrap_glBindFramebuffer(0x8CA9u, 7u);
+  sent = current.sent();
+  host.gl_integer(7);
+  av::glicd::entry::get_integerv(0x8CA6u, &value);
+  CHECK_EQ(value, 7);
+  value = -1;
+  av::glicd::entry::get_integerv(0x8CAAu, &value);
+  CHECK_EQ(value, 0);
+  CHECK_EQ(current.sent(), sent + 1u); }
 
 TEST(manual_calls, a_level_download_with_nothing_current_is_sized_nothing)
 { GlIcdRig rig;

@@ -242,6 +242,26 @@ TEST(window_framebuffers, a_query_answers_as_the_window_would)
   front.framebuffers.drop_gone(front.wire(), front.surface);
   CHECK_EQ(front.framebuffers.answer(Windows::gl_read_buffer, attachment), attachment); }
 
+TEST(window_framebuffers, a_binding_left_on_the_window_is_known_as_0_and_any_other_is_the_hosts)
+{ Rig          rig;
+  std::int32_t value = -7;
+  CHECK(!rig.framebuffers.known_binding(Windows::gl_draw_framebuffer_binding, value));
+  CHECK_STATUS(rig.current_on(0, 100u), Status::ok);
+  CHECK(rig.framebuffers.known_binding(Windows::gl_draw_framebuffer_binding, value));
+  CHECK_EQ(value, 0);
+  value = -7;
+  CHECK(rig.framebuffers.known_binding(Windows::gl_read_framebuffer_binding, value));
+  CHECK_EQ(value, 0);
+  value = -7;
+  CHECK(!rig.framebuffers.known_binding(Windows::gl_draw_buffer, value));
+  rig.framebuffers.bound(Windows::gl_draw_framebuffer, 9u);
+  CHECK(!rig.framebuffers.known_binding(Windows::gl_draw_framebuffer_binding, value));
+  CHECK(rig.framebuffers.known_binding(Windows::gl_read_framebuffer_binding, value));
+  rig.framebuffers.bound(Windows::gl_read_framebuffer, 9u);
+  value = -7;
+  CHECK(!rig.framebuffers.known_binding(Windows::gl_read_framebuffer_binding, value));
+  CHECK_EQ(value, -7); }
+
 TEST(window_framebuffers, a_swap_presents_the_window_and_a_resize_rebinds_what_was_left_on_it)
 { Rig rig;
   CHECK(!rig.framebuffers.present(rig.wire(), rig.state, &rig.dcs[0], nullptr, rig.surface, nullptr, 0u));

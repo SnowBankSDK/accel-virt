@@ -30,7 +30,7 @@ constexpr uint32_t texture_targets_kept[] = {
 }
 
 ClientArrayState::ClientArrayState(BlockSource &memory)
-    : buffers_{}, pushed_{}, depth_(0u), unsaved_(0u), host_depth_limit_(least_depth_limit), pack_(), unpack_(), vertex_array_(0u), default_elements_(0u),
+    : buffers_{}, pushed_{}, depth_(0u), unsaved_(0u), host_depth_limit_(least_depth_limit), pack_(), unpack_(), pixels_known_(true), vertex_array_(0u), default_elements_(0u),
       elements_(memory, Pool::paged), attribute_pointers_{}, active_unit_(unknown), textures_{}, samplers_{},
       offsets_(memory, Pool::paged), wide_{GrowableArray<int64_t>(memory, Pool::paged), GrowableArray<int64_t>(memory, Pool::paged)}, no_offsets_(0u)
 {
@@ -52,6 +52,23 @@ int32_t ClientArrayState::pixel_value(uint32_t pname) const
     PixelStore::Field       field = PixelStore::Field::alignment;
     const PixelStore *const store = store_for(pname, field);
     return store != nullptr ? store->get(field) : 0;
+}
+
+bool ClientArrayState::known_pixel_value(uint32_t pname, int32_t &value) const
+{
+    AV_SCOPE("ClientArrayState::known_pixel_value");
+    PixelStore::Field       field = PixelStore::Field::alignment;
+    const PixelStore *const store = store_for(pname, field);
+    if (store == nullptr || !pixels_known_) return false;
+    value = store->get(field);
+    return true;
+}
+
+// A value the host rounds by its own rule, or one restored from a push this state could not save, is the host's.
+void ClientArrayState::doubt_pixels()
+{
+    AV_SCOPE("ClientArrayState::doubt_pixels");
+    pixels_known_ = false;
 }
 
 size_t ClientArrayState::pixel_bytes(uint32_t format, uint32_t type, int32_t width, int32_t height, int32_t depth,
@@ -124,6 +141,7 @@ void ClientArrayState::pop_client()
     if (unsaved_ != 0u) {
         unsaved_--;
         forget_unsaved_bindings();
+        doubt_pixels();
         return;
     }
     if (depth_ == 0u) return;

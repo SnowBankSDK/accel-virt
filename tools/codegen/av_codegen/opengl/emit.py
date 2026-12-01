@@ -2035,6 +2035,8 @@ BUFFER_WRITES = {
                                     "::av::glicd::client_attributes_reset(mask)",
     "glClientAttribDefaultEXT": "::av::glicd::client_attributes_reset(mask)",
     "glVertexArrayElementBuffer": "::av::glicd::vertex_array_elements(vaobj, buffer)",
+    "glProgramBinary": "::av::glicd::program_replaced(program)",
+    "glDeleteObjectARB": "::av::glicd::program_replaced(obj)",
 }
 
 SLICED_PBO_REFUSED = {

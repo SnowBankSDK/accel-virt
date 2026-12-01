@@ -4,6 +4,7 @@
 
 #include "icd/common/host_completion_wait.hpp"
 #include "icd/opengl/gl_external_objects.hpp"
+#include "icd/opengl/texture_level_target.hpp"
 #include "icd/opengl/sync_wait_probe.hpp"
 #include "proto/resources/shared_object_kind.hpp"
 
@@ -562,8 +563,9 @@ void ManualCalls::pixel_store(uint32_t pname, float value)
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     const float rounded = value < 0.0f ? value - 0.5f : value + 0.5f;
-    if (rounded > -2147483648.0f && rounded < 2147483647.0f)
-        static_cast<void>(context->arrays().store_pixel(pname, static_cast<int32_t>(rounded)));
+    const bool  fits = rounded > -2147483648.0f && rounded < 2147483647.0f;
+    if (fits) static_cast<void>(context->arrays().store_pixel(pname, static_cast<int32_t>(rounded)));
+    if (!fits || static_cast<float>(static_cast<int32_t>(rounded)) != value) context->arrays().doubt_pixels();
     glproto::av_glPixelStoref(*context->wire(), pname, value);
 }
 
@@ -1143,6 +1145,7 @@ void ManualCalls::link_program(uint32_t program)
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     context->uniforms().forget(program);
+    context->locations().forget(program);
     glproto::av_glLinkProgram(*context->wire(), program);
 }
 
@@ -1152,7 +1155,17 @@ void ManualCalls::delete_program(uint32_t program)
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     context->uniforms().forget(program);
+    context->locations().forget(program);
     glproto::av_glDeleteProgram(*context->wire(), program);
+}
+
+void ManualCalls::program_replaced(uint32_t program)
+{
+    AV_SCOPE("ManualCalls::program_replaced");
+    GuestGlContext *const context = sending();
+    if (context == nullptr) return;
+    context->uniforms().forget(program);
+    context->locations().forget(program);
 }
 
 int32_t ManualCalls::attrib_location(uint32_t program, const char *name)
@@ -1167,17 +1180,23 @@ int32_t ManualCalls::uniform_location(uint32_t program, const char *name)
     AV_SCOPE("ManualCalls::uniform_location");
     GuestGlContext *const context = sending();
     if (context == nullptr) return -1;
+    int32_t known = -1;
+    if (context->locations().find(program, name, known)) return known;
     ClientTransport &wire = *context->wire();
     const int32_t    location = glproto::av_glGetUniformLocation(wire, program, name);
     if (location < 0) return location;
     const uint32_t index = glproto::av_glGetProgramResourceIndex(wire, program, gl_uniform, name);
-    if (index == gl_invalid_index) return location;
-    const uint32_t property = gl_type;
-    int32_t        written = 0;
-    int32_t        type = 0;
-    glproto::av_glGetProgramResourceiv(wire, program, gl_uniform, index, 1, &property, 1, &written, &type);
-    if (written == 1 && context->uniforms().remember(program, location, static_cast<uint32_t>(type)) != Status::ok)
-        context->record(GuestGlContext::gl_out_of_memory);
+    bool           shaped = true;
+    if (index != gl_invalid_index) {
+        const uint32_t property = gl_type;
+        int32_t        written = 0;
+        int32_t        type = 0;
+        glproto::av_glGetProgramResourceiv(wire, program, gl_uniform, index, 1, &property, 1, &written, &type);
+        shaped = written != 1 || context->uniforms().remember(program, location, static_cast<uint32_t>(type)) == Status::ok;
+        if (!shaped) context->record(GuestGlContext::gl_out_of_memory);
+    }
+    // Only a location whose shape is kept too is kept, and one the cache has no room for is asked again next time.
+    if (shaped) static_cast<void>(context->locations().remember(program, name, location));
     return location;
 }
 
@@ -1187,10 +1206,11 @@ size_t ManualCalls::level_bytes(uint32_t target, int32_t level, uint32_t format,
     GuestGlContext *const context = sending();
     if (context == nullptr) return 0u;
     ClientTransport &wire = *context->wire();
-    int32_t          width = 0, height = 0, depth = 0;
+    const uint32_t   dimensions = TextureLevelTarget(target).dimensions();
+    int32_t          width = 0, height = 1, depth = 1;
     glproto::av_glGetTexLevelParameteriv(wire, target, level, gl_texture_width, &width);
-    glproto::av_glGetTexLevelParameteriv(wire, target, level, gl_texture_height, &height);
-    glproto::av_glGetTexLevelParameteriv(wire, target, level, gl_texture_depth, &depth);
+    if (dimensions >= 2u) glproto::av_glGetTexLevelParameteriv(wire, target, level, gl_texture_height, &height);
+    if (dimensions >= 3u) glproto::av_glGetTexLevelParameteriv(wire, target, level, gl_texture_depth, &depth);
     return context->arrays().pixel_bytes(format, type, width, height, depth, true);
 }
 
@@ -1222,6 +1242,7 @@ void ManualCalls::integers(uint32_t pname, int32_t *data)
                                                                             : profile.minor());
         return;
     }
+    if (data != nullptr && context->known_integer(pname, *data)) return;
     glproto::av_glGetIntegerv(*context->wire(), pname, data);
     if (data != nullptr) *data = context->framebuffers().answer(pname, *data);
 }

@@ -62,6 +62,7 @@ public:
     void     resolved_read_done(ClientTransport &wire);
     void     resolved_through(uint64_t sent);
     int32_t  answer(uint32_t pname, int32_t host_value) const;
+    bool     known_binding(uint32_t pname, int32_t &value) const;
     bool     front_drawn(uint64_t sent) const;
     void     front_shown(uint64_t sent);
     bool     present(ClientTransport &wire, const ClientArrayState &state, void *dc, void *window,

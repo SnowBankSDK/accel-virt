@@ -161,6 +161,16 @@ int32_t WindowFramebuffers::answer(uint32_t pname, int32_t host_value) const
     return static_cast<int32_t>(doubled ? gl_back : gl_front);
 }
 
+// The window's own framebuffer is named 0 to the application whatever the host calls it.
+bool WindowFramebuffers::known_binding(uint32_t pname, int32_t &value) const
+{
+    AV_SCOPE("WindowFramebuffers::known_binding");
+    const bool known = (pname == gl_draw_framebuffer_binding && draws_window_) ||
+                       (pname == gl_read_framebuffer_binding && reads_window_);
+    if (known) value = 0;
+    return known;
+}
+
 bool WindowFramebuffers::front_drawn(uint64_t sent) const
 {
     AV_SCOPE("WindowFramebuffers::front_drawn");

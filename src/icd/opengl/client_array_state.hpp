@@ -39,6 +39,8 @@ public:
 
     bool   store_pixel(uint32_t pname, int32_t value);
     int32_t pixel_value(uint32_t pname) const;
+    bool   known_pixel_value(uint32_t pname, int32_t &value) const;
+    void   doubt_pixels();
     size_t pixel_bytes(uint32_t format, uint32_t type, int32_t width, int32_t height, int32_t depth,
                        bool packing) const;
     size_t compressed_bytes(int32_t image_size, bool packing) const;
@@ -106,6 +108,7 @@ private:
     uint32_t   host_depth_limit_;
     PixelStore pack_;
     PixelStore unpack_;
+    bool       pixels_known_;
     uint32_t   vertex_array_;
     uint32_t                       default_elements_;
     KeyedSlots<uint32_t, uint32_t> elements_;

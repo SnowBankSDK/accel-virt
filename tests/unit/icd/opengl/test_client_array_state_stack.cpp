@@ -198,6 +198,40 @@ TEST(client_array_state_stack, popping_past_the_shadow_forgets_every_binding_it_
   CHECK(!state.pixel_buffer_bound(true) || state.bound_buffer(pack) == unknown);
   CHECK(state.invariants_hold()); }
 
+TEST(client_array_state_stack, pixel_store_values_are_known_through_saved_pops_and_unknown_after_an_unsaved_one)
+{ MockPlatform     platform;
+  ClientArrayState state(platform);
+  std::int32_t     value = 0;
+  CHECK(!state.known_pixel_value(0x0BA2u, value));
+  CHECK(state.store_pixel(unpack_alignment, 2));
+  state.push_client(everything);
+  CHECK(state.store_pixel(unpack_alignment, 8));
+  state.pop_client();
+  CHECK(state.known_pixel_value(unpack_alignment, value));
+  CHECK_EQ(value, 2);
+  state.limit_client_depth(70);
+  push_levels(state, ClientArrayState::most_pushed);
+  state.push_client(everything);
+  CHECK(state.known_pixel_value(pack_alignment, value));
+  CHECK_EQ(value, 4);
+  state.pop_client();
+  value = -7;
+  CHECK(!state.known_pixel_value(pack_alignment, value));
+  CHECK(!state.known_pixel_value(unpack_alignment, value));
+  CHECK_EQ(value, -7);
+  CHECK(state.invariants_hold()); }
+
+TEST(client_array_state_stack, pixel_store_values_doubted_are_never_answered_again)
+{ MockPlatform     platform;
+  ClientArrayState state(platform);
+  CHECK(state.store_pixel(pack_alignment, 8));
+  state.doubt_pixels();
+  CHECK(state.store_pixel(pack_alignment, 1));
+  std::int32_t value = -7;
+  CHECK(!state.known_pixel_value(pack_alignment, value));
+  CHECK_EQ(value, -7);
+  CHECK_EQ(state.pixel_value(pack_alignment), 1); }
+
 TEST(client_array_state_stack, after_the_unsaved_pops_the_saved_levels_restore_as_before)
 { MockPlatform     platform;
   ClientArrayState state(platform);

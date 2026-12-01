@@ -480,6 +480,25 @@ TEST(gl_icd_root, the_line_names_whichever_profile_the_host_gave)
   CHECK(silent.opengl32().make_current(silent.dc(), quiet));
   CHECK_EQ(silent.log().holding("granted a silent context"), 1u); }
 
+TEST(gl_icd_root, a_host_older_than_gl_3_is_asked_for_the_framebuffer_binding_even_on_the_window)
+{ GlIcdRig old;
+  old.load_with_format();
+  void *const context = old.opengl32().create_context(old.dc());
+  CHECK(context != nullptr);
+  old.host().gl_make_profile("host gpu", "2.1 Mesa", 2, 1, 0);
+  old.host().gl_policy(0);
+  old.host().gl_window(1u, 1u);
+  CHECK(old.opengl32().make_current(old.dc(), context));
+  const std::uint32_t asked = sent(old, av::glproto::kCmd_glGetIntegerv);
+  old.host().gl_integer(0);
+  GLint value = -1;
+  av::glicd::entry::get_integerv(0x8CA6u, &value);
+  CHECK_EQ(value, 0);
+  CHECK_EQ(sent(old, av::glproto::kCmd_glGetIntegerv), asked + 1u);
+  av::glicd::entry::get_integerv(0x0CF5u, &value);
+  CHECK_EQ(value, 4);
+  CHECK_EQ(sent(old, av::glproto::kCmd_glGetIntegerv), asked + 1u); }
+
 TEST(gl_icd_root, the_profile_the_host_granted_is_logged_once)
 { GlIcdRig rig;
   rig.load_with_format();
