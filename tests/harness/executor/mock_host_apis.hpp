@@ -32,6 +32,7 @@ public:
     uint32_t ledger_questions() const;
     void             give_d3d11(uint32_t index);
     void             give_gl(const GlDisplay *display);
+    void             give_lifecycle_gate(uint32_t index, HostLifecycleGate *gate);
     D3d11HostDevice &d3d11();
     MockMemoryExporter &exporter();
     HostMemorySource   &source();
@@ -81,6 +82,7 @@ private:
     ClFreedMemory      freed_;
     HostRamLedger      host_ram_;
     HostLifecycleGate  lifecycle_;
+    HostLifecycleGate *given_lifecycle_[max_gpus];
     bool               memory_withheld_;
 };
 

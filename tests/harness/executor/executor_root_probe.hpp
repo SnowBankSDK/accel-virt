@@ -18,6 +18,7 @@ struct ExecutorRootProbe {
     void        forget_host();
     ContextSession &session_at(uint32_t slot);
     SessionShares  &shares_at(uint32_t slot);
+    VulkanBackend  &vulkan_of(const ContextSession &session);
     void            remember(uint32_t slot, uint32_t sub_api, uint32_t gpu);
     uint32_t        group_of(const ContextSession &session) const;
     uint32_t        group_refs(uint32_t group) const;

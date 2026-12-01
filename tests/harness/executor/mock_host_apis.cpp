@@ -3,7 +3,7 @@
 namespace av {
 
 MockHostApis::MockHostApis() : gpus_{}, count_(0u), questions_(0u), ledger_questions_(0u), log_(), lines_(log_, "shares: "), d3d11_(lines_), d3d11_index_(max_gpus), gl_(nullptr), heap_(), surfaces_(heap_),
-      shares_(heap_, lines_), exporter_(), source_(exporter_, heap_), ledger_(), host_ram_(), lifecycle_(),
+      shares_(heap_, lines_), exporter_(), source_(exporter_, heap_), ledger_(), host_ram_(), lifecycle_(), given_lifecycle_{},
       memory_withheld_(false) {}
 
 void MockHostApis::add_gpu(const uint8_t *uuid, uint32_t sub_apis)
@@ -20,6 +20,11 @@ uint32_t MockHostApis::questions() const { return __atomic_load_n(&questions_, _
 void MockHostApis::give_d3d11(uint32_t index) { d3d11_index_ = index; }
 
 void MockHostApis::give_gl(const GlDisplay *display) { gl_ = display; }
+
+void MockHostApis::give_lifecycle_gate(uint32_t index, HostLifecycleGate *gate)
+{
+    if (index < max_gpus) given_lifecycle_[index] = gate;
+}
 
 D3d11HostDevice &MockHostApis::d3d11() { return d3d11_; }
 
@@ -118,7 +123,10 @@ HostRamLedger *MockHostApis::host_ram_ledger() { return &host_ram_; }
 
 HostRamLedger &MockHostApis::host_ram() { return host_ram_; }
 
-HostLifecycleGate *MockHostApis::lifecycle_gate(uint32_t) { return &lifecycle_; }
+HostLifecycleGate *MockHostApis::lifecycle_gate(uint32_t index)
+{
+    return index < max_gpus && given_lifecycle_[index] != nullptr ? given_lifecycle_[index] : &lifecycle_;
+}
 
 HostMemorySource *MockHostApis::memory_source(uint32_t index)
 {

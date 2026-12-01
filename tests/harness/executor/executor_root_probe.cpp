@@ -14,6 +14,11 @@ ContextSession &ExecutorRootProbe::session_at(uint32_t slot) { return root.sessi
 
 SessionShares &ExecutorRootProbe::shares_at(uint32_t slot) { return root.shares_[slot]; }
 
+VulkanBackend &ExecutorRootProbe::vulkan_of(const ContextSession &session)
+{
+    return root.vulkan_[root.slot_of(&session)].object();
+}
+
 void ExecutorRootProbe::remember(uint32_t slot, uint32_t sub_api, uint32_t gpu)
 {
     root.apis_of_[slot] = sub_api;
