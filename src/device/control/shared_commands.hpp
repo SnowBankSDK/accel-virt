@@ -14,11 +14,14 @@ class ExportService;
 class HeldRequests;
 class Host;
 class ServiceThread;
+class SharedRelease;
+template <typename T>
+class ErrandPool;
 
 class SharedCommands {
 public:
     SharedCommands(Host &host, ContextPlane &contexts, ExportService &exports, const uint8_t *gpu_uuid,
-                   ServiceThread &service, HeldRequests &held);
+                   ServiceThread &service, ErrandPool<SharedRelease> &releases, HeldRequests &held);
     SharedCommands(const SharedCommands &) = delete;
     SharedCommands &operator=(const SharedCommands &) = delete;
 
@@ -30,6 +33,7 @@ private:
     ExportService &exports_;
     const uint8_t *gpu_uuid_;
     ServiceThread &service_;
+    ErrandPool<SharedRelease> &releases_;
     HeldRequests  &held_;
     StatusAnswers  release_answers_;
 };

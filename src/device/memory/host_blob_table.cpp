@@ -16,8 +16,8 @@ namespace av {
 
 HostBlobTable::HostBlobTable(Host &host)
     : host_(host), contexts_(nullptr), service_(nullptr), held_(nullptr), recorder_(nullptr), space_(host),
-      own_lendings_(host), lendings_(&own_lendings_), lock_(nullptr), blobs_(host), errands_(host), serial_(0u),
-      ids_(host, Pool::paged), placed_(host, Pool::paged)
+      own_lendings_(host), lendings_(&own_lendings_), lock_(nullptr), blobs_(host), errands_(host), frees_(host),
+      serial_(0u), ids_(host, Pool::paged), placed_(host, Pool::paged)
 {
     AV_SCOPE("HostBlobTable::HostBlobTable");
 }
@@ -102,7 +102,7 @@ void HostBlobTable::destroy(uint32_t id)
 void HostBlobTable::forget(uint32_t id)
 {
     AV_SCOPE("HostBlobTable::forget");
-    static_cast<void>(HostMemoryFree::hand_off(host_, *contexts_, *service_, id));
+    static_cast<void>(frees_.hand_off(*contexts_, *service_, id));
 }
 
 uint32_t HostBlobTable::next_serial()

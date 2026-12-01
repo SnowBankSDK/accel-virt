@@ -8,8 +8,10 @@
 #include "device/memory/host_blob.hpp"
 #include "device/memory/host_blob_errand.hpp"
 #include "device/memory/host_blob_owners.hpp"
+#include "device/memory/host_memory_free.hpp"
 #include "device/memory/hostmem_space.hpp"
 #include "device/memory/guest_ram_lendings.hpp"
+#include "device/threading/errand_pool.hpp"
 #include "proto/resources/host_blob_id.hpp"
 #include "proto/resources/host_memory_request.hpp"
 
@@ -91,6 +93,7 @@ private:
     void                            *lock_;
     ObjectPool<HostBlob>             blobs_;
     ObjectPool<HostBlobErrand>       errands_;
+    ErrandPool<HostMemoryFree>       frees_;
     uint32_t                         serial_;
     KeyedSlots<uint32_t, HostBlob *> ids_;
     GrowableArray<Placed>            placed_;

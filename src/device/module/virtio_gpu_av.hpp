@@ -3,6 +3,7 @@
 
 #include "core/support/status.hpp"
 #include "device/control/held_requests.hpp"
+#include "device/control/shared_release.hpp"
 #include "device/gpu/device_capset.hpp"
 #include "device/context/local_context_plane.hpp"
 #include "device/isolation/renderer_context_plane.hpp"
@@ -22,6 +23,7 @@
 #include "device/present/present_engine.hpp"
 #include "device/feasibility/host_feasibility.hpp"
 #include "device/recording/wire_recorder.hpp"
+#include "device/threading/errand_pool.hpp"
 #include "device/threading/service_thread.hpp"
 
 #include <stdint.h>
@@ -109,6 +111,7 @@ private:
     ContextPlane        *contexts_;
     ExportService        exports_;
     DisplayShow          shower_;
+    ErrandPool<SharedRelease> releases_;
     ServiceThread        service_;
 
     friend struct VirtioGpuAvProbe;

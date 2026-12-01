@@ -1,7 +1,6 @@
 #ifndef AV_SHARED_RELEASE_HPP
 #define AV_SHARED_RELEASE_HPP
 
-#include "core/support/status.hpp"
 #include "device/threading/errand.hpp"
 
 #include <stdint.h>
@@ -11,21 +10,19 @@ namespace av {
 class ContextPlane;
 class ExportService;
 class HeldRequests;
-class Host;
-class ServiceThread;
+template <typename T>
+class ErrandPool;
 
 class SharedRelease final : public Errand {
 public:
     struct Answer {
-        HeldRequests  *held;
-        ExportService *exports;
-        uint32_t       ticket;
+        HeldRequests  *held_;
+        ExportService *exports_;
+        uint32_t       ticket_;
     };
 
-    [[nodiscard]] static Status hand_off(Host &host, ContextPlane &plane, ServiceThread &service,
-                                         const uint8_t *gpu_uuid, uint64_t object_id, const Answer &answer);
-
-    SharedRelease(Host &host, ContextPlane &plane, const uint8_t *gpu_uuid, uint64_t object_id, const Answer &answer);
+    SharedRelease(ErrandPool<SharedRelease> &pool, ContextPlane &plane, const uint8_t *gpu_uuid, uint64_t object_id,
+                  const Answer &answer);
     ~SharedRelease() = default;
 
 protected:
@@ -33,11 +30,11 @@ protected:
     void finish(bool ran) override;
 
 private:
-    Host          &host_;
-    ContextPlane  &plane_;
-    const uint8_t *gpu_uuid_;
-    uint64_t       object_id_;
-    Answer         answer_;
+    ErrandPool<SharedRelease> &pool_;
+    ContextPlane              &plane_;
+    const uint8_t             *gpu_uuid_;
+    uint64_t                   object_id_;
+    Answer                     answer_;
 };
 
 }

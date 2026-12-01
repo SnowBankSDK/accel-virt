@@ -36,7 +36,7 @@ RendererService::RendererService(Host &host, RendererResources &resources, Guest
                                  DoorbellOffers &doorbells)
     : host_(host), resources_(resources), memory_(memory), doorbells_(doorbells), recorder_(host), blobs_(host),
       owners_(host), interrupts_(host), plane_(host, blobs_, owners_, interrupts_, recorder_), capset_(),
-      ready_(false), sent_{}, extents_{}, entries_{}, late_{}, export_thread_(host), memory_thread_(host),
+      ready_(false), sent_{}, extents_{}, entries_{}, late_{}, frees_(host), export_thread_(host), memory_thread_(host),
       exports_(host), allocations_(host)
 {
     AV_SCOPE("RendererService::RendererService");
@@ -225,7 +225,7 @@ Status RendererService::free_memory(const uint8_t *body, uint32_t length, uint32
     const auto asked = [&of_key](const MemoryAllocation &allocation) {
         return of_key(allocation) && !allocation.forsaken();
     };
-    const Status handed = HostMemoryFree::hand_off(host_, plane_, memory_thread_, message.key());
+    const Status handed = frees_.hand_off(plane_, memory_thread_, message.key());
     for (MemoryAllocation *allocation = allocations_.find_if(asked); allocation != nullptr;
          allocation = allocations_.find_if(asked)) {
         if (handed == Status::ok) allocation->forsake();

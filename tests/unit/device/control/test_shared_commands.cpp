@@ -2,6 +2,8 @@
 #include "device/control/control_request.hpp"
 #include "device/control/held_requests.hpp"
 #include "device/control/shared_commands.hpp"
+#include "device/control/shared_release.hpp"
+#include "device/threading/errand_pool.hpp"
 #include "device/threading/service_thread.hpp"
 #include "device/display/display_clock.hpp"
 #include "device/export/export_connection.hpp"
@@ -38,7 +40,7 @@ class Fixture {
 public:
     Fixture()
         : interrupts_(host_), clock_(host_, interrupts_, &unshown, nullptr), exports_(host_, clock_), held_(host_),
-          service_(host_), commands_(host_, plane_, exports_, gpu, service_, held_)
+          releases_(host_), service_(host_), commands_(host_, plane_, exports_, gpu, service_, releases_, held_)
     {
         exports_.attach(plane_, gpu, av::ExportGreeting(gpu), heads_);
         static_cast<void>(service_.start());
@@ -65,6 +67,7 @@ private:
     av::DisplayClock          clock_;
     av::ExportService         exports_;
     av::HeldRequests          held_;
+    av::ErrandPool<av::SharedRelease> releases_;
     av::ServiceThread         service_;
     SharedCommands            commands_;
 };

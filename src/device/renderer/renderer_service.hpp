@@ -6,10 +6,12 @@
 #include "device/context/local_context_plane.hpp"
 #include "device/fence/fence_interrupts.hpp"
 #include "device/memory/blob_table.hpp"
+#include "device/memory/host_memory_free.hpp"
 #include "device/renderer/image_export.hpp"
 #include "device/renderer/memory_allocation.hpp"
 #include "device/renderer/renderer_host_blobs.hpp"
 #include "device/recording/wire_recorder.hpp"
+#include "device/threading/errand_pool.hpp"
 #include "device/threading/service_thread.hpp"
 #include "proto/context/capset_info.hpp"
 #include "proto/renderer/exported_image_message.hpp"
@@ -85,6 +87,7 @@ private:
     RendererExtent     extents_[GuestBlobMessage::max_extents];
     uint8_t            entries_[GuestBlobMessage::max_extents * 16u];
     uint8_t            late_[answer_capacity];
+    ErrandPool<HostMemoryFree> frees_;
     ServiceThread      export_thread_;
     ServiceThread      memory_thread_;
     ObjectPool<ImageExport> exports_;

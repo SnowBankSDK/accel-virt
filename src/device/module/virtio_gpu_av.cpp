@@ -30,7 +30,7 @@ VirtioGpuAv::VirtioGpuAv(Host &host)
       host_blobs_(host), window_stats_(host), heads_(host, blobs_), display_modes_(host), interrupts_(host),
       clock_(host, interrupts_, &AvDisplayFramesShow, this), planes_(host), presents_(host, interrupts_, held_), status_(host, interrupts_), local_(host, blobs_, host_blobs_, interrupts_, recorder_),
       remote_(host, blobs_, interrupts_), contexts_(&local_), exports_(host, clock_), shower_(host, &AvDisplayFramesExport, this),
-      service_(host)
+      releases_(host), service_(host)
       {
           AV_SCOPE("VirtioGpuAv::VirtioGpuAv");
       }
@@ -155,8 +155,8 @@ void VirtioGpuAv::reset()
     planes_.clear();
     presents_.detach();
     contexts_->destroy_all();
-    static_cast<void>(SharedRelease::hand_off(host_, *contexts_, service_, capset_.info().gpu().uuid(), 0u,
-                                              SharedRelease::Answer{nullptr, nullptr, HeldRequests::no_ticket}));
+    static_cast<void>(releases_.hand_off(*contexts_, service_, capset_.info().gpu().uuid(), 0u,
+                                         SharedRelease::Answer{nullptr, nullptr, HeldRequests::no_ticket}));
     exports_.revoke(0u, ExportRevocation::reset);
     const bool connected = interrupts_.connected();
     status_.reset();
@@ -212,7 +212,7 @@ bool VirtioGpuAv::control(void *request, uint32_t type)
     return ContextCommands(host_, *contexts_, capset_).answer(control, type) ||
            BlobCommands(host_, blobs_, host_blobs_, held_, recorder_, *contexts_).answer(control, type) ||
            ScanoutCommands(host_, blobs_, heads_).answer(control, type) ||
-           SharedCommands(host_, *contexts_, exports_, capset_.info().gpu().uuid(), service_, held_)
+           SharedCommands(host_, *contexts_, exports_, capset_.info().gpu().uuid(), service_, releases_, held_)
                .answer(control, type) ||
            PresentCommands(host_).answer(control, type) ||
            DisplayModeCommands(host_, display_modes_).answer(control, type) ||

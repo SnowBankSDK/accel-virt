@@ -7,6 +7,7 @@
 #include "device/control/shared_release.hpp"
 #include "device/export/export_service.hpp"
 #include "device/host/host.hpp"
+#include "device/threading/errand_pool.hpp"
 #include "proto/virtio_gpu/gpu_response.hpp"
 #include "proto/virtio_gpu/shared_release_request.hpp"
 #include "proto/wire/wire_reader.hpp"
@@ -14,9 +15,9 @@
 namespace av {
 
 SharedCommands::SharedCommands(Host &host, ContextPlane &contexts, ExportService &exports, const uint8_t *gpu_uuid,
-                               ServiceThread &service, HeldRequests &held)
-    : host_(host), contexts_(contexts), exports_(exports), gpu_uuid_(gpu_uuid), service_(service), held_(held),
-      release_answers_(GpuResponse::err_out_of_memory)
+                               ServiceThread &service, ErrandPool<SharedRelease> &releases, HeldRequests &held)
+    : host_(host), contexts_(contexts), exports_(exports), gpu_uuid_(gpu_uuid), service_(service), releases_(releases),
+      held_(held), release_answers_(GpuResponse::err_out_of_memory)
 {
     AV_SCOPE("SharedCommands::SharedCommands");
     release_answers_.when(Status::ok, GpuResponse::ok_nodata);
@@ -38,8 +39,7 @@ bool SharedCommands::answer(ControlRequest &request, uint32_t type)
         response.set(GpuResponse::err_out_of_memory);
     } else {
         const SharedRelease::Answer answer = {&held_, &exports_, ticket};
-        const Status handed =
-            SharedRelease::hand_off(host_, contexts_, service_, gpu_uuid_, release.object_id(), answer);
+        const Status handed = releases_.hand_off(contexts_, service_, gpu_uuid_, release.object_id(), answer);
         if (handed != Status::ok) held_.conclude(ticket, handed);
     }
     request.respond(response);
