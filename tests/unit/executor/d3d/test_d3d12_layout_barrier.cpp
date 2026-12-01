@@ -8,6 +8,8 @@ using av::D3d12LayoutBarrier;
 using av::d3d12proto::LayoutBarrier;
 
 namespace {
+constexpr std::uint32_t one_plane = 28u, two_planes = 45u;
+
 LayoutBarrier texture()
 { LayoutBarrier barrier = {};
   barrier.type = 1u;
@@ -80,42 +82,43 @@ TEST(d3d12_layout_barrier, a_subresource_range_must_lie_inside_the_texture)
 { LayoutBarrier barrier = texture();
   barrier.mip_count = 3u;
   barrier.slice_count = 2u;
-  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, 1u));
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 2u, 2u, 1u));
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 3u, 1u));
+  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, one_plane));
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 2u, 2u, one_plane));
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 3u, one_plane));
   barrier.first_slice = 1u;
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, 1u));
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, one_plane));
   barrier = texture();
   barrier.first_plane = 1u;
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, 1u));
-  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, 2u));
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, one_plane));
+  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, two_planes));
   barrier = texture();
   barrier.slice_count = 0u;
   barrier.plane_count = 0u;
-  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, 1u));
+  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, one_plane));
   barrier.first_slice = 1u;
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, 1u));
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, one_plane));
   barrier = texture();
   barrier.first_mip = 0xFFFFFFFFu;
   barrier.mip_count = 2u;
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 4u, 1u)); }
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 4u, one_plane)); }
 
 TEST(d3d12_layout_barrier, a_subresource_index_with_no_mip_count_lies_inside_the_texture)
 { LayoutBarrier barrier = texture();
   barrier.mip_count = 0u;
   barrier.first_mip = 5u;
-  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, 1u));
+  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, one_plane));
   barrier.first_mip = 6u;
-  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, 1u));
+  CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, one_plane));
   barrier.first_mip = 0xFFFFFFFFu;
-  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, 1u)); }
+  CHECK(D3d12LayoutBarrier(barrier).fits(3u, 2u, 3u, one_plane)); }
 
 TEST(d3d12_layout_barrier, depth_stencil_and_planar_formats_have_two_planes)
-{ CHECK_EQ(D3d12LayoutBarrier::planes_of(45u), 2u);
-  CHECK_EQ(D3d12LayoutBarrier::planes_of(20u), 2u);
-  CHECK_EQ(D3d12LayoutBarrier::planes_of(103u), 2u);
-  CHECK_EQ(D3d12LayoutBarrier::planes_of(28u), 1u);
-  CHECK_EQ(D3d12LayoutBarrier::planes_of(40u), 1u); }
+{ LayoutBarrier barrier = texture();
+  barrier.first_plane = 1u;
+  for (const std::uint32_t format : {19u, 20u, 44u, 45u, 103u, 104u, 105u, 106u})
+      CHECK(D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, format));
+  for (const std::uint32_t format : {18u, 21u, 28u, 40u, 43u, 46u, 102u, 107u})
+      CHECK(!D3d12LayoutBarrier(barrier).fits(3u, 1u, 1u, format)); }
 
 TEST(d3d12_layout_barrier, the_layouts_the_runtime_makes_of_legacy_transitions_become_the_api_layouts_they_stand_for)
 { LayoutBarrier barrier = texture();
@@ -123,10 +126,15 @@ TEST(d3d12_layout_barrier, the_layouts_the_runtime_makes_of_legacy_transitions_b
       barrier.layout_before = legacy;
       CHECK(D3d12LayoutBarrier(barrier).holds());
   }
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(0x80000000u), 7u);
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(0x80000001u), 8u);
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(0x80000002u), 6u);
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(0x80000003u), 6u);
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(31u), 1u);
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(2u), 2u);
-  CHECK_EQ(D3d12LayoutBarrier::api_layout(0xFFFFFFFFu), 0xFFFFFFFFu); }
+  const std::uint32_t legacy[][2] = {{0x80000000u, 7u}, {0x80000001u, 8u}, {0x80000002u, 6u}, {0x80000003u, 6u},
+                                     {31u, 1u},          {2u, 2u},          {0xFFFFFFFFu, 0xFFFFFFFFu}};
+  for (const auto &pair : legacy) {
+      barrier.layout_before = pair[0];
+      barrier.layout_after = pair[0];
+      CHECK_EQ(D3d12LayoutBarrier(barrier).layout_before(), pair[1]);
+      CHECK_EQ(D3d12LayoutBarrier(barrier).layout_after(), pair[1]);
+  }
+  barrier.layout_before = 0x80000000u;
+  barrier.layout_after = 0x80000001u;
+  CHECK_EQ(D3d12LayoutBarrier(barrier).layout_before(), 7u);
+  CHECK_EQ(D3d12LayoutBarrier(barrier).layout_after(), 8u); }

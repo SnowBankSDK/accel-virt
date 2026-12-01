@@ -206,13 +206,14 @@ void EglEntryGate::reap_gone()
     for (Slot &other : slots_) {
         const uint32_t retirement = __atomic_load_n(&other.retired_, __ATOMIC_SEQ_CST);
         if (retirement == 0u) continue;
-        if (gone(__atomic_load_n(&other.retiree_, __ATOMIC_SEQ_CST))) release(other, retirement);
+        if (other.retiree_gone()) release(other, retirement);
     }
 }
 
-bool EglEntryGate::gone(uint32_t thread)
+bool EglEntryGate::Slot::retiree_gone() const
 {
-    AV_SCOPE("EglEntryGate::gone");
+    AV_SCOPE("EglEntryGate::Slot::retiree_gone");
+    const uint32_t thread = __atomic_load_n(&retiree_, __ATOMIC_SEQ_CST);
     return thread != 0u && syscall(SYS_tgkill, getpid(), static_cast<pid_t>(thread), 0) == -1 && errno == ESRCH;
 }
 

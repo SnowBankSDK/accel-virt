@@ -1,4 +1,4 @@
-#include "executor/d3d/d3d12_graphics_stream.hpp"
+#include "executor/shim/d3d12_graphics_stream.hpp"
 #include "harness/framework/test_registry.hpp"
 
 #include <cstddef>

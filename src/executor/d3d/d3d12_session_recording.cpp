@@ -64,7 +64,7 @@ bool D3d12Session::on_ResourceBarrier12(uint32_t id, uint32_t count, const d3d12
             const bool buffer = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
             if (buffer ? (barrier.subresource != 0u && barrier.subresource != 0xFFFFFFFFu)
                        : !D3d12LayoutBarrier(index_only).fits(desc.Dimension, desc.DepthOrArraySize, desc.MipLevels,
-                                                              D3d12LayoutBarrier::planes_of(static_cast<uint32_t>(desc.Format)))) {
+                                                              static_cast<uint32_t>(desc.Format))) {
                 LogLine(lines_).text("ResourceBarrier12 on list ").number(id).text(" names a subresource the resource does not have").write();
                 return false;
             }
@@ -116,14 +116,14 @@ bool D3d12Session::on_Barrier12(uint32_t id, uint32_t count, const d3d12proto::L
             entry = &buffers[index];
         } else {
             const D3D12_RESOURCE_DESC desc = resource->GetDesc();
-            const uint32_t planes = D3d12LayoutBarrier::planes_of(static_cast<uint32_t>(desc.Format));
             if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ||
-                !checked.fits(desc.Dimension, desc.DepthOrArraySize, desc.MipLevels, planes)) {
+                !checked.fits(desc.Dimension, desc.DepthOrArraySize, desc.MipLevels,
+                              static_cast<uint32_t>(desc.Format))) {
                 LogLine(lines_).text("Barrier12 on list ").number(id).text(" names a texture it cannot move by layout").write();
                 return false;
             }
-            textures[index] = {from.sync_before, from.sync_after, from.access_before, from.access_after, D3d12LayoutBarrier::api_layout(from.layout_before),
-                               D3d12LayoutBarrier::api_layout(from.layout_after), resource,
+            textures[index] = {from.sync_before, from.sync_after, from.access_before, from.access_after,
+                               checked.layout_before(), checked.layout_after(), resource,
                                {from.first_mip, from.mip_count, from.first_slice, from.slice_count, from.first_plane,
                                 from.plane_count},
                                from.flags};

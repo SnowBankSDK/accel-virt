@@ -1952,7 +1952,7 @@ bool D3dBackend::on_BltResource(uint32_t destination, uint32_t destination_subre
     return true;
 }
 
-uint64_t D3dBackend::copy_bytes(ID3D11Resource *resource, const D3D11_BOX *box)
+uint64_t D3dBackend::copy_bytes(ID3D11Resource *resource, const D3D11_BOX *box) const
 {
     AV_SCOPE("D3dBackend::copy_bytes");
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;

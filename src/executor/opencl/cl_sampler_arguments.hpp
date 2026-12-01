@@ -7,10 +7,18 @@ namespace av {
 
 class ClSamplerArguments {
 public:
-    ClSamplerArguments() = delete;
+    explicit ClSamplerArguments(const cl_sampler_properties *properties);
+    ClSamplerArguments(cl_bool normalized, cl_addressing_mode addressing, cl_filter_mode filter);
+    ClSamplerArguments(const ClSamplerArguments &) = delete;
+    ClSamplerArguments &operator=(const ClSamplerArguments &) = delete;
 
-    [[nodiscard]] static bool properties_valid(const cl_sampler_properties *properties);
-    [[nodiscard]] static bool modes_valid(cl_bool normalized, cl_addressing_mode addressing, cl_filter_mode filter);
+    [[nodiscard]] bool valid() const;
+
+private:
+    static constexpr unsigned mode_entries = 7u;
+
+    cl_sampler_properties        modes_[mode_entries];
+    const cl_sampler_properties *properties_;
 };
 
 }

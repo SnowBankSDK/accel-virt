@@ -238,7 +238,7 @@ private:
     void                     counted(ID3D11Resource *destination);
     void                     show_chain(uint64_t surface, ID3D11Texture2D *presented);
     void                     pace(uint64_t bytes);
-    static uint64_t          copy_bytes(ID3D11Resource *resource, const D3D11_BOX *box);
+    uint64_t                 copy_bytes(ID3D11Resource *resource, const D3D11_BOX *box) const;
     bool                     update_in_pieces(ID3D11Resource *resource, uint32_t subresource, const D3D11_BOX &whole,
                                               const DxgiFormatLayout &layout, uint32_t row_pitch, uint32_t depth_pitch,
                                               uint32_t copy_flags, const uint8_t *data);

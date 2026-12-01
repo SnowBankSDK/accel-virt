@@ -70,10 +70,11 @@ bool D3d12LayoutBarrier::holds() const
            b.plane_count <= most_planes;
 }
 
-bool D3d12LayoutBarrier::fits(uint32_t dimension, uint32_t array_size, uint32_t mips, uint32_t planes) const
+bool D3d12LayoutBarrier::fits(uint32_t dimension, uint32_t array_size, uint32_t mips, uint32_t format) const
 {
     AV_SCOPE("D3d12LayoutBarrier::fits");
     const d3d12proto::LayoutBarrier &b = barrier_;
+    const uint32_t                   planes = planes_of(format);
     const uint64_t slices = dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1u : array_size;
     if (b.mip_count == 0u) return b.first_mip == all_subresources || b.first_mip < uint64_t{mips} * slices * planes;
     const uint64_t slice_count = b.slice_count == 0u ? 1u : b.slice_count;
@@ -82,7 +83,19 @@ bool D3d12LayoutBarrier::fits(uint32_t dimension, uint32_t array_size, uint32_t 
            uint64_t{b.first_plane} + plane_count <= planes;
 }
 
-uint32_t D3d12LayoutBarrier::api_layout(uint32_t layout)
+uint32_t D3d12LayoutBarrier::layout_before() const
+{
+    AV_SCOPE("D3d12LayoutBarrier::layout_before");
+    return api_layout(barrier_.layout_before);
+}
+
+uint32_t D3d12LayoutBarrier::layout_after() const
+{
+    AV_SCOPE("D3d12LayoutBarrier::layout_after");
+    return api_layout(barrier_.layout_after);
+}
+
+uint32_t D3d12LayoutBarrier::api_layout(uint32_t layout) const
 {
     AV_SCOPE("D3d12LayoutBarrier::api_layout");
     switch (layout) {
@@ -95,7 +108,7 @@ uint32_t D3d12LayoutBarrier::api_layout(uint32_t layout)
     }
 }
 
-uint32_t D3d12LayoutBarrier::planes_of(uint32_t format)
+uint32_t D3d12LayoutBarrier::planes_of(uint32_t format) const
 {
     AV_SCOPE("D3d12LayoutBarrier::planes_of");
     constexpr uint32_t r32g8x24_typeless = 19u;

@@ -10,14 +10,15 @@ namespace av {
 
 class ClBufferBounds {
 public:
-    ClBufferBounds() = delete;
+    explicit ClBufferBounds(cl_mem buffer);
 
-    [[nodiscard]] static bool range_inside(cl_mem buffer, size_t offset, size_t size);
-    [[nodiscard]] static bool rect_inside(cl_mem buffer, const size_t *origin, const size_t *region, size_t row_pitch,
-                                          size_t slice_pitch);
+    [[nodiscard]] bool range_inside(size_t offset, size_t size) const;
+    [[nodiscard]] bool rect_inside(const size_t *origin, const size_t *region, size_t row_pitch,
+                                   size_t slice_pitch) const;
 
 private:
-    static bool size_of(cl_mem buffer, size_t &bytes);
+    size_t whole_;
+    bool   known_;
 };
 
 }

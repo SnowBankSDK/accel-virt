@@ -1,7 +1,7 @@
 #ifndef AV_D3D12_PIPELINE_JOB_HPP
 #define AV_D3D12_PIPELINE_JOB_HPP
 
-#include "executor/d3d/d3d12_graphics_stream.hpp"
+#include "executor/shim/d3d12_graphics_stream.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "proto/wire/wire_arena.hpp"
 

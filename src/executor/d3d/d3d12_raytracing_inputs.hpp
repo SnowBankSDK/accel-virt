@@ -20,13 +20,13 @@ public:
     static constexpr uint64_t structure_alignment = 256u;
 
     struct Shape {
-        uint32_t                              type;
-        uint32_t                              flags;
-        uint32_t                              count;
-        uint32_t                              layout;
-        uint64_t                              instances;
-        const d3d12proto::RaytracingGeometry *geometries;
-        uint32_t                              geometry_count;
+        uint32_t                              type_;
+        uint32_t                              flags_;
+        uint32_t                              count_;
+        uint32_t                              layout_;
+        uint64_t                              instances_;
+        const d3d12proto::RaytracingGeometry *geometries_;
+        uint32_t                              geometry_count_;
     };
 
     D3d12RaytracingInputs(BlockSource &blocks, const D3d12AddressMap &addresses);
@@ -40,7 +40,7 @@ public:
     bool                         updates() const;
     bool                         compacts() const;
 
-    static uint32_t vertex_bytes(uint32_t format);
+    uint32_t                     vertex_bytes(uint32_t format) const;
 
 private:
     [[nodiscard]] bool triangles(const d3d12proto::RaytracingGeometry &from, bool addressed,

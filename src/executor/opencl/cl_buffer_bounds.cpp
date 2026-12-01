@@ -4,27 +4,27 @@
 
 namespace av {
 
-bool ClBufferBounds::size_of(cl_mem buffer, size_t &bytes)
+ClBufferBounds::ClBufferBounds(cl_mem buffer) : whole_(0u), known_(false)
 {
-    AV_SCOPE("ClBufferBounds::size_of");
-    bytes = 0u;
-    return buffer != nullptr && ::clGetMemObjectInfo(buffer, CL_MEM_SIZE, sizeof bytes, &bytes, nullptr) == CL_SUCCESS;
+    AV_SCOPE("ClBufferBounds::ClBufferBounds");
+    known_ =
+        buffer != nullptr && ::clGetMemObjectInfo(buffer, CL_MEM_SIZE, sizeof whole_, &whole_, nullptr) == CL_SUCCESS;
 }
 
-bool ClBufferBounds::range_inside(cl_mem buffer, size_t offset, size_t size)
+bool ClBufferBounds::range_inside(size_t offset, size_t size) const
 {
     AV_SCOPE("ClBufferBounds::range_inside");
-    size_t whole = 0u;
-    if (!size_of(buffer, whole)) return true;
+    if (!known_) return true;
+    const size_t whole = whole_;
     return offset <= whole && size <= whole - offset;
 }
 
-bool ClBufferBounds::rect_inside(cl_mem buffer, const size_t *origin, const size_t *region, size_t row_pitch,
-                                 size_t slice_pitch)
+bool ClBufferBounds::rect_inside(const size_t *origin, const size_t *region, size_t row_pitch,
+                                 size_t slice_pitch) const
 {
     AV_SCOPE("ClBufferBounds::rect_inside");
-    size_t whole = 0u;
-    if (!size_of(buffer, whole)) return true;
+    if (!known_) return true;
+    const size_t whole = whole_;
     if (origin == nullptr || region == nullptr) return true;
     if (region[0] == 0u || region[1] == 0u || region[2] == 0u) return true;
     const size_t row = row_pitch != 0u ? row_pitch : region[0];

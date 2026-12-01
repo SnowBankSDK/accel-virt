@@ -125,10 +125,10 @@ TEST(d3d12_raytracing_inputs_bottom, refuses_a_geometry_count_that_is_not_the_de
 { Rig rig;
   RaytracingGeometry geometry = triangles();
   D3d12RaytracingInputs::Shape shape = bottom(&geometry, 1u);
-  shape.count = 2u;
+  shape.count_ = 2u;
   CHECK(!rig.inputs.read(shape, true));
   shape = bottom(&geometry, 1u);
-  shape.geometry_count = 0u;
+  shape.geometry_count_ = 0u;
   CHECK(!rig.inputs.read(shape, true));
   shape = bottom(&geometry, D3d12RaytracingInputs::most_geometries + 1u);
   CHECK(!rig.inputs.read(shape, true)); }
@@ -139,31 +139,31 @@ TEST(d3d12_raytracing_inputs_top, translates_the_instance_buffer_and_refuses_one
   CHECK(rig.inputs.read(shape, true));
   CHECK(rig.inputs.top_level());
   CHECK(rig.inputs.inputs().instances == 0xA00000u);
-  shape.instances = 0x200000u + 0x1000u - 192u;
+  shape.instances_ = 0x200000u + 0x1000u - 192u;
   CHECK(!rig.inputs.read(shape, true));
-  shape.instances = 0x200000u + 0x1000u - 256u;
+  shape.instances_ = 0x200000u + 0x1000u - 256u;
   CHECK(rig.inputs.read(shape, true));
-  shape.instances = 0x100008u;
+  shape.instances_ = 0x100008u;
   CHECK(!rig.inputs.read(shape, true));
-  shape.instances = 0x100000u;
-  shape.layout = 1u;
+  shape.instances_ = 0x100000u;
+  shape.layout_ = 1u;
   CHECK(!rig.inputs.read(shape, true));
-  shape.layout = 0u;
-  shape.geometry_count = 1u;
+  shape.layout_ = 0u;
+  shape.geometry_count_ = 1u;
   CHECK(!rig.inputs.read(shape, true)); }
 
 TEST(d3d12_raytracing_inputs_flags, only_the_build_flags_of_the_api_are_carried)
 { Rig rig;
   RaytracingGeometry geometry = triangles();
   D3d12RaytracingInputs::Shape shape = bottom(&geometry, 1u);
-  shape.flags = 0x22u;
+  shape.flags_ = 0x22u;
   CHECK(rig.inputs.read(shape, true));
   CHECK(rig.inputs.compacts());
   CHECK(rig.inputs.updates());
-  shape.flags = 0x40u;
+  shape.flags_ = 0x40u;
   CHECK(!rig.inputs.read(shape, true));
-  shape.flags = 0u;
-  shape.type = 2u;
+  shape.flags_ = 0u;
+  shape.type_ = 2u;
   CHECK(!rig.inputs.read(shape, true)); }
 
 TEST(d3d12_raytracing_inputs_shape, a_prebuild_reads_no_address_but_notes_which_are_set)
@@ -181,8 +181,9 @@ TEST(d3d12_raytracing_inputs_shape, a_prebuild_reads_no_address_but_notes_which_
   CHECK(!rig.inputs.read(bottom(&geometry, 1u), false)); }
 
 TEST(d3d12_raytracing_inputs_vertex_bytes, is_the_size_of_each_format_the_api_allows)
-{ CHECK_EQ(D3d12RaytracingInputs::vertex_bytes(format_r32g32b32), 12u);
-  CHECK_EQ(D3d12RaytracingInputs::vertex_bytes(16u), 8u);
-  CHECK_EQ(D3d12RaytracingInputs::vertex_bytes(10u), 8u);
-  CHECK_EQ(D3d12RaytracingInputs::vertex_bytes(34u), 4u);
-  CHECK_EQ(D3d12RaytracingInputs::vertex_bytes(87u), 0u); }
+{ Rig rig;
+  CHECK_EQ(rig.inputs.vertex_bytes(format_r32g32b32), 12u);
+  CHECK_EQ(rig.inputs.vertex_bytes(16u), 8u);
+  CHECK_EQ(rig.inputs.vertex_bytes(10u), 8u);
+  CHECK_EQ(rig.inputs.vertex_bytes(34u), 4u);
+  CHECK_EQ(rig.inputs.vertex_bytes(87u), 0u); }

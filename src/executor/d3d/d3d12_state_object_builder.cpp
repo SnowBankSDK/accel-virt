@@ -47,13 +47,13 @@ D3d12StateObjectBuilder::D3d12StateObjectBuilder(BlockSource &blocks, const D3dO
 bool D3d12StateObjectBuilder::copy_names(const Wire &wire)
 {
     AV_SCOPE("D3d12StateObjectBuilder::copy_names");
-    if (wire.names_size > most_name_bytes || wire.names_size % sizeof(char16_t) != 0u ||
-        (wire.names_size != 0u && wire.names == nullptr))
+    if (wire.names_size_ > most_name_bytes || wire.names_size_ % sizeof(char16_t) != 0u ||
+        (wire.names_size_ != 0u && wire.names_ == nullptr))
         return false;
-    const uint32_t units = static_cast<uint32_t>(wire.names_size / sizeof(char16_t));
+    const uint32_t units = static_cast<uint32_t>(wire.names_size_ / sizeof(char16_t));
     if (names_.resize(units, u'\0') != Status::ok) return false;
     if (units != 0u) {
-        __builtin_memcpy(names_.begin(), wire.names, wire.names_size);
+        __builtin_memcpy(names_.begin(), wire.names_, wire.names_size_);
         if (names_.at(units - 1u) != u'\0') return false;
     }
     return true;
@@ -69,10 +69,10 @@ const char16_t *D3d12StateObjectBuilder::name_at(uint32_t offset) const
 bool D3d12StateObjectBuilder::make_exports(const Wire &wire)
 {
     AV_SCOPE("D3d12StateObjectBuilder::make_exports");
-    if (wire.export_count > most_exports || (wire.export_count != 0u && wire.exports == nullptr)) return false;
-    if (exports_.resize(wire.export_count, d3d12new::ExportDesc{}) != Status::ok) return false;
-    for (uint32_t index = 0u; index < wire.export_count; index++) {
-        const d3d12proto::StateExport &from = wire.exports[index];
+    if (wire.export_count_ > most_exports || (wire.export_count_ != 0u && wire.exports_ == nullptr)) return false;
+    if (exports_.resize(wire.export_count_, d3d12new::ExportDesc{}) != Status::ok) return false;
+    for (uint32_t index = 0u; index < wire.export_count_; index++) {
+        const d3d12proto::StateExport &from = wire.exports_[index];
         const char16_t *const          name = name_at(from.name);
         const char16_t *const          rename = from.rename == no_name ? nullptr : name_at(from.rename);
         if (name == nullptr || (from.rename != no_name && rename == nullptr) || from.flags != 0u) return false;
@@ -87,7 +87,7 @@ bool D3d12StateObjectBuilder::export_range(const Wire &wire, const d3d12proto::S
     AV_SCOPE("D3d12StateObjectBuilder::export_range");
     count = from.count;
     first = nullptr;
-    if (from.first > wire.export_count || from.count > wire.export_count - from.first) return false;
+    if (from.first > wire.export_count_ || from.count > wire.export_count_ - from.first) return false;
     if (count != 0u) first = exports_.begin() + from.first;
     return true;
 }
@@ -96,10 +96,10 @@ bool D3d12StateObjectBuilder::reserve_wrapping(const Wire &wire)
 {
     AV_SCOPE("D3d12StateObjectBuilder::reserve_wrapping");
     uint64_t total = 0u;
-    for (uint32_t index = 0u; index < wire.subobject_count; index++) {
-        const d3d12proto::StateSubobject &from = wire.subobjects[index];
-        if (from.type != type_dxil_library || from.a > wire.libraries_size || from.b > wire.libraries_size - from.a ||
-            wire.libraries == nullptr || is_container(wire.libraries + from.a, from.b))
+    for (uint32_t index = 0u; index < wire.subobject_count_; index++) {
+        const d3d12proto::StateSubobject &from = wire.subobjects_[index];
+        if (from.type != type_dxil_library || from.a > wire.libraries_size_ || from.b > wire.libraries_size_ - from.a ||
+            wire.libraries_ == nullptr || is_container(wire.libraries_ + from.a, from.b))
             continue;
         total += uint64_t{from.b} + container_slack;
         if (total > most_library_bytes) return false;
@@ -112,7 +112,7 @@ bool D3d12StateObjectBuilder::library_code(const Wire &wire, const d3d12proto::S
                                            d3d12new::ShaderCode &code)
 {
     AV_SCOPE("D3d12StateObjectBuilder::library_code");
-    const uint8_t *const program = wire.libraries + from.a;
+    const uint8_t *const program = wire.libraries_ + from.a;
     if (is_container(program, from.b)) {
         code = {program, from.b};
         return true;
@@ -132,7 +132,7 @@ bool D3d12StateObjectBuilder::library_code(const Wire &wire, const d3d12proto::S
 bool D3d12StateObjectBuilder::make_subobject(const Wire &wire, uint32_t index)
 {
     AV_SCOPE("D3d12StateObjectBuilder::make_subobject");
-    const d3d12proto::StateSubobject &from = wire.subobjects[index];
+    const d3d12proto::StateSubobject &from = wire.subobjects_[index];
     Slot                             &slot = slots_.at(index);
     __builtin_memset(&slot, 0, sizeof slot);
     switch (from.type) {
@@ -150,8 +150,8 @@ bool D3d12StateObjectBuilder::make_subobject(const Wire &wire, uint32_t index)
         slot.node.mask = from.a;
         break;
     case type_dxil_library:
-        if (from.b < least_library_bytes || from.a > wire.libraries_size || from.b > wire.libraries_size - from.a ||
-            wire.libraries == nullptr || !export_range(wire, from, slot.library.export_count, slot.library.exports))
+        if (from.b < least_library_bytes || from.a > wire.libraries_size_ || from.b > wire.libraries_size_ - from.a ||
+            wire.libraries_ == nullptr || !export_range(wire, from, slot.library.export_count, slot.library.exports))
             return false;
         if (!library_code(wire, from, slot.library.code)) return false;
         break;
@@ -192,15 +192,15 @@ bool D3d12StateObjectBuilder::make_subobject(const Wire &wire, uint32_t index)
 bool D3d12StateObjectBuilder::make_associations(const Wire &wire)
 {
     AV_SCOPE("D3d12StateObjectBuilder::make_associations");
-    if (wire.association_count > most_associations ||
-        (wire.association_count != 0u && wire.associations == nullptr))
+    if (wire.association_count_ > most_associations ||
+        (wire.association_count_ != 0u && wire.associations_ == nullptr))
         return false;
-    if (association_names_.resize(wire.association_count, nullptr) != Status::ok) return false;
+    if (association_names_.resize(wire.association_count_, nullptr) != Status::ok) return false;
     uint32_t placed = 0u;
-    for (uint32_t owner = 0u; owner < wire.subobject_count; owner++) {
+    for (uint32_t owner = 0u; owner < wire.subobject_count_; owner++) {
         uint32_t first = placed;
-        for (uint32_t index = 0u; index < wire.association_count; index++) {
-            const d3d12proto::StateAssociation &from = wire.associations[index];
+        for (uint32_t index = 0u; index < wire.association_count_; index++) {
+            const d3d12proto::StateAssociation &from = wire.associations_[index];
             if (from.subobject != owner) continue;
             const char16_t *const name = name_at(from.name);
             if (name == nullptr) return false;
@@ -214,7 +214,7 @@ bool D3d12StateObjectBuilder::make_associations(const Wire &wire)
         if (slots_.append(association) != Status::ok) return false;
         subobjects_.at(at) = d3d12new::StateSubobject{api_association, nullptr};
     }
-    if (placed != wire.association_count) return false;
+    if (placed != wire.association_count_) return false;
     return true;
 }
 
@@ -227,23 +227,23 @@ bool D3d12StateObjectBuilder::read(const Wire &wire)
     slots_.clear();
     subobjects_.clear();
     association_names_.clear();
-    if ((wire.type != object_collection && wire.type != object_raytracing_pipeline) || wire.subobject_count == 0u ||
-        wire.subobject_count > most_subobjects || wire.subobjects == nullptr || wire.libraries_size > most_library_bytes)
+    if ((wire.type_ != object_collection && wire.type_ != object_raytracing_pipeline) || wire.subobject_count_ == 0u ||
+        wire.subobject_count_ > most_subobjects || wire.subobjects_ == nullptr || wire.libraries_size_ > most_library_bytes)
         return false;
     if (!copy_names(wire) || !make_exports(wire) || !reserve_wrapping(wire)) return false;
-    const uint32_t reserved = wire.subobject_count + (wire.association_count < wire.subobject_count
-                                                          ? wire.association_count
-                                                          : wire.subobject_count);
+    const uint32_t reserved = wire.subobject_count_ + (wire.association_count_ < wire.subobject_count_
+                                                          ? wire.association_count_
+                                                          : wire.subobject_count_);
     if (slots_.reserve(reserved) != Status::ok || subobjects_.reserve(reserved) != Status::ok) return false;
-    if (slots_.resize(wire.subobject_count, Slot{}) != Status::ok ||
-        subobjects_.resize(wire.subobject_count, d3d12new::StateSubobject{}) != Status::ok)
+    if (slots_.resize(wire.subobject_count_, Slot{}) != Status::ok ||
+        subobjects_.resize(wire.subobject_count_, d3d12new::StateSubobject{}) != Status::ok)
         return false;
-    for (uint32_t index = 0u; index < wire.subobject_count; index++)
+    for (uint32_t index = 0u; index < wire.subobject_count_; index++)
         if (!make_subobject(wire, index)) return false;
     if (!make_associations(wire)) return false;
-    for (uint32_t index = wire.subobject_count; index < subobjects_.size(); index++)
+    for (uint32_t index = wire.subobject_count_; index < subobjects_.size(); index++)
         subobjects_.at(index).desc = &slots_.at(index);
-    desc_ = d3d12new::StateObjectDesc{static_cast<int>(wire.type), subobjects_.size(), subobjects_.begin()};
+    desc_ = d3d12new::StateObjectDesc{static_cast<int>(wire.type_), subobjects_.size(), subobjects_.begin()};
     return true;
 }
 

@@ -14,11 +14,14 @@ public:
     explicit D3d12LayoutBarrier(const d3d12proto::LayoutBarrier &barrier);
 
     bool        holds() const;
-    bool        fits(uint32_t dimension, uint32_t array_size, uint32_t mips, uint32_t planes) const;
-    static uint32_t api_layout(uint32_t layout);
-    static uint32_t planes_of(uint32_t format);
+    bool        fits(uint32_t dimension, uint32_t array_size, uint32_t mips, uint32_t format) const;
+    uint32_t    layout_before() const;
+    uint32_t    layout_after() const;
 
 private:
+    uint32_t api_layout(uint32_t layout) const;
+    uint32_t planes_of(uint32_t format) const;
+
     const d3d12proto::LayoutBarrier &barrier_;
 };
 

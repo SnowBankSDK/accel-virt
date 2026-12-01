@@ -22,17 +22,17 @@ public:
     static constexpr uint32_t no_name = 0xFFFFFFFFu;
 
     struct Wire {
-        uint32_t                          type;
-        uint32_t                          subobject_count;
-        const d3d12proto::StateSubobject *subobjects;
-        uint32_t                          export_count;
-        const d3d12proto::StateExport    *exports;
-        uint32_t                          association_count;
-        const d3d12proto::StateAssociation *associations;
-        const uint8_t                    *names;
-        uint64_t                          names_size;
-        const uint8_t                    *libraries;
-        uint64_t                          libraries_size;
+        uint32_t                          type_;
+        uint32_t                          subobject_count_;
+        const d3d12proto::StateSubobject *subobjects_;
+        uint32_t                          export_count_;
+        const d3d12proto::StateExport    *exports_;
+        uint32_t                          association_count_;
+        const d3d12proto::StateAssociation *associations_;
+        const uint8_t                    *names_;
+        uint64_t                          names_size_;
+        const uint8_t                    *libraries_;
+        uint64_t                          libraries_size_;
     };
 
     D3d12StateObjectBuilder(BlockSource &blocks, const D3dObjectTable &objects);

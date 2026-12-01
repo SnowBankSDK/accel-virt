@@ -33,6 +33,8 @@ public:
 
 private:
     struct alignas(64) Slot {
+        bool retiree_gone() const;
+
         uint32_t inside_;
         uint32_t claimed_;
         uint32_t retiree_;
@@ -48,7 +50,6 @@ private:
     void  wait_out();
     void  release(Slot &kept, uint32_t retirement);
     void  reap_gone();
-    static bool gone(uint32_t thread);
 
     Slot            slots_[threads];
     Slot            overflow_;

@@ -53,7 +53,7 @@ D3d12RaytracingInputs::D3d12RaytracingInputs(BlockSource &blocks, const D3d12Add
     AV_SCOPE("D3d12RaytracingInputs::D3d12RaytracingInputs");
 }
 
-uint32_t D3d12RaytracingInputs::vertex_bytes(uint32_t format)
+uint32_t D3d12RaytracingInputs::vertex_bytes(uint32_t format) const
 {
     AV_SCOPE("D3d12RaytracingInputs::vertex_bytes");
     switch (format) {
@@ -133,23 +133,23 @@ bool D3d12RaytracingInputs::read(const Shape &shape, bool addressed)
     AV_SCOPE("D3d12RaytracingInputs::read");
     inputs_ = d3d12new::BuildInputs{};
     geometries_.clear();
-    if ((shape.type != type_top && shape.type != type_bottom) || (shape.flags & ~known_build_flags) != 0u) return false;
-    inputs_.type = static_cast<int>(shape.type);
-    inputs_.flags = shape.flags;
-    inputs_.count = shape.count;
+    if ((shape.type_ != type_top && shape.type_ != type_bottom) || (shape.flags_ & ~known_build_flags) != 0u) return false;
+    inputs_.type = static_cast<int>(shape.type_);
+    inputs_.flags = shape.flags_;
+    inputs_.count = shape.count_;
     inputs_.layout = static_cast<int>(layout_array);
-    if (shape.type == type_top) {
-        if (shape.geometry_count != 0u || shape.count > most_instances || shape.layout != layout_array) return false;
-        if (shape.count == 0u) return true;
+    if (shape.type_ == type_top) {
+        if (shape.geometry_count_ != 0u || shape.count_ > most_instances || shape.layout_ != layout_array) return false;
+        if (shape.count_ == 0u) return true;
         uint64_t host = 0u;
-        if (!mapped(shape.instances, uint64_t{shape.count} * instance_bytes, 16u, addressed, host)) return false;
+        if (!mapped(shape.instances_, uint64_t{shape.count_} * instance_bytes, 16u, addressed, host)) return false;
         inputs_.instances = host;
         return true;
     }
-    if (shape.geometry_count != shape.count || shape.count > most_geometries || shape.geometries == nullptr) return false;
-    if (geometries_.resize(shape.count, d3d12new::GeometryDesc{}) != Status::ok) return false;
-    for (uint32_t index = 0u; index < shape.count; index++) {
-        const d3d12proto::RaytracingGeometry &from = shape.geometries[index];
+    if (shape.geometry_count_ != shape.count_ || shape.count_ > most_geometries || shape.geometries_ == nullptr) return false;
+    if (geometries_.resize(shape.count_, d3d12new::GeometryDesc{}) != Status::ok) return false;
+    for (uint32_t index = 0u; index < shape.count_; index++) {
+        const d3d12proto::RaytracingGeometry &from = shape.geometries_[index];
         d3d12new::GeometryDesc               &made = geometries_.at(index);
         made = d3d12new::GeometryDesc{};
         if ((from.type != geometry_triangles && from.type != geometry_boxes) || (from.flags & ~known_geometry_flags) != 0u)
@@ -159,7 +159,7 @@ bool D3d12RaytracingInputs::read(const Shape &shape, bool addressed)
         if (!(from.type == geometry_triangles ? triangles(from, addressed, made) : boxes(from, addressed, made)))
             return false;
     }
-    inputs_.geometries = shape.count == 0u ? nullptr : geometries_.begin();
+    inputs_.geometries = shape.count_ == 0u ? nullptr : geometries_.begin();
     return true;
 }
 
