@@ -27,6 +27,11 @@ public:
                               Status &outcome);
     void                 unbind();
     void                 lose();
+    void                 retire(uint64_t sequence, uint64_t deadline);
+    bool                 retiring() const;
+    bool                 awaits(uint64_t sequence) const;
+    void                 earlier(uint64_t &deadline) const;
+    bool                 pins(uint32_t resource) const;
 
     uint32_t id() const;
     const char *label() const;
@@ -48,6 +53,9 @@ private:
     ContextLabel     label_;
     void            *doorbell_event_;
     bool             lost_;
+    bool             retiring_;
+    uint64_t         sequence_;
+    uint64_t         deadline_;
 
     friend struct RemoteContextProbe;
 };

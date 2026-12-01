@@ -1699,6 +1699,7 @@ Status MockHost::receive_renderer(std::uint8_t *buffer, std::size_t capacity, st
     {
         StateLock lock(state_);
         receive_timeout_ = timeout_ms;
+        if (timeout_ms != 0u) renderer_waits_++;
         if (!renderer_running_) return Status::not_found;
         peer = renderer_peer_;
     }
@@ -1865,5 +1866,6 @@ const char *MockHost::started_renderer() { StateLock lock(state_); return starte
 std::uint32_t MockHost::renderer_datagrams() { StateLock lock(state_); return renderer_datagrams_; }
 std::uint64_t MockHost::armed_renderer_deadline() { StateLock lock(state_); return renderer_deadline_; }
 std::uint32_t MockHost::last_receive_timeout() { StateLock lock(state_); return receive_timeout_; }
+std::uint32_t MockHost::renderer_waits() { StateLock lock(state_); return renderer_waits_; }
 
 }

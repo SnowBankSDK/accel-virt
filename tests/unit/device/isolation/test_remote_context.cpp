@@ -28,6 +28,7 @@ namespace av {
 struct RemoteContextProbe {
     static void set_lost(RemoteContext &context, bool lost) { context.lost_ = lost; }
     static void unbind_binding(RemoteContext &context) { context.binding_.unbind(); }
+    static void set_retiring(RemoteContext &context, bool retiring) { context.retiring_ = retiring; }
 };
 
 }
@@ -336,3 +337,38 @@ TEST(remote_context_invariants, a_doorbell_held_by_a_context_that_is_lost_or_unb
   CHECK(!fixture.context().invariants_hold());
   fixture.context().unbind();
   CHECK(fixture.context().invariants_hold()); }
+
+TEST(remote_context_retire, keeps_its_pins_without_its_doorbell_until_destroyed_and_awaits_one_answer)
+{ Fixture fixture;
+  Status outcome = Status::invalid_state;
+  CHECK_STATUS(fixture.bind(outcome), Status::ok);
+  CHECK_STATUS(outcome, Status::ok);
+  CHECK(!fixture.context().retiring());
+  CHECK(!fixture.context().awaits(41u));
+  RemoteContextProbe::set_retiring(fixture.context(), true);
+  CHECK(!fixture.context().invariants_hold());
+  RemoteContextProbe::set_retiring(fixture.context(), false);
+  std::uint64_t deadline = 1000u;
+  fixture.context().earlier(deadline);
+  CHECK_EQ(deadline, 1000u);
+  CHECK(fixture.context().pins(ring));
+  CHECK(fixture.context().pins(fence));
+  CHECK(!fixture.context().pins(77u));
+  fixture.context().retire(41u, 500u);
+  CHECK(fixture.context().retiring());
+  CHECK(fixture.context().awaits(41u));
+  CHECK(!fixture.context().awaits(42u));
+  CHECK(fixture.context().bound());
+  CHECK(fixture.context().pins(ring));
+  CHECK(fixture.pinned(ring));
+  CHECK_EQ(fixture.host().live_doorbells(), 0u);
+  CHECK_EQ(fixture.host().live_events(), fixture.events());
+  fixture.context().earlier(deadline);
+  CHECK_EQ(deadline, 500u);
+  deadline = 400u;
+  fixture.context().earlier(deadline);
+  CHECK_EQ(deadline, 400u);
+  CHECK(fixture.context().invariants_hold());
+  fixture.context().unbind();
+  CHECK(!fixture.context().pins(ring));
+  CHECK(!fixture.pinned(ring)); }

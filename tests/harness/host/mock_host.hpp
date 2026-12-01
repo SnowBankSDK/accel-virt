@@ -201,6 +201,7 @@ public:
     std::uint32_t renderer_datagrams();
     std::uint64_t armed_renderer_deadline();
     std::uint32_t last_receive_timeout();
+    std::uint32_t renderer_waits();
 
     void          add_display_heads(std::uint32_t heads);
     void          refuse_scanout_at(std::uint32_t nth);
@@ -453,6 +454,7 @@ private:
     std::uint32_t   renderer_datagrams_;
     std::uint64_t   renderer_deadline_;
     std::uint32_t   receive_timeout_;
+    std::uint32_t   renderer_waits_ = 0u;
     bool            forward_requests_;
     std::uint32_t   fail_event_descriptor_;
     char            started_renderer_[max_path];

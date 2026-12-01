@@ -14,7 +14,8 @@
 namespace av {
 
 RemoteContext::RemoteContext(Host &host, BlobTable &blobs, FenceInterrupts &interrupts, uint32_t id, const char *name)
-    : host_(host), interrupts_(interrupts), binding_(host, blobs), id_(id), label_(name), doorbell_event_(nullptr), lost_(false)
+    : host_(host), interrupts_(interrupts), binding_(host, blobs), id_(id), label_(name), doorbell_event_(nullptr), lost_(false),
+      retiring_(false), sequence_(0u), deadline_(0u)
 {
     AV_SCOPE("RemoteContext::RemoteContext");
 }
@@ -100,6 +101,40 @@ void RemoteContext::lose()
     interrupts_.raise(binding_.doorbell());
 }
 
+void RemoteContext::retire(uint64_t sequence, uint64_t deadline)
+{
+    AV_SCOPE("RemoteContext::retire");
+    host_.require_main_loop("RemoteContext::retire");
+    disconnect_doorbell();
+    retiring_ = true;
+    sequence_ = sequence;
+    deadline_ = deadline;
+}
+
+bool RemoteContext::retiring() const
+{
+    AV_SCOPE("RemoteContext::retiring");
+    return retiring_;
+}
+
+bool RemoteContext::awaits(uint64_t sequence) const
+{
+    AV_SCOPE("RemoteContext::awaits");
+    return retiring_ && sequence_ == sequence;
+}
+
+void RemoteContext::earlier(uint64_t &deadline) const
+{
+    AV_SCOPE("RemoteContext::earlier");
+    if (retiring_ && deadline_ < deadline) deadline = deadline_;
+}
+
+bool RemoteContext::pins(uint32_t resource) const
+{
+    AV_SCOPE("RemoteContext::pins");
+    return binding_.pins(resource);
+}
+
 uint32_t RemoteContext::id() const
 {
     AV_SCOPE("RemoteContext::id");
@@ -139,7 +174,7 @@ uint32_t RemoteContext::doorbell() const
 bool RemoteContext::invariants_hold() const
 {
     AV_SCOPE("RemoteContext::invariants_hold");
-    return doorbell_event_ == nullptr || (binding_.bound() && !lost_);
+    return doorbell_event_ == nullptr || (binding_.bound() && !lost_ && !retiring_);
 }
 
 }

@@ -38,6 +38,7 @@ public:
     static constexpr uint64_t loss_window_ns = 60000000000u;
     static constexpr uint32_t max_heads = 16u;
     static constexpr uint64_t answer_patience_ns = uint64_t{GpuResponse::patience_ms} * 1000000u;
+    static constexpr uint64_t greeting_patience_ns = uint64_t{RendererLink::hello_timeout_ms} * 1000000u;
     static constexpr uint64_t unwatched = UINT64_MAX;
 
     RendererContextPlane(Host &host, BlobTable &blobs, FenceInterrupts &interrupts);
@@ -106,6 +107,9 @@ public:
 
 private:
     [[nodiscard]] Status launch();
+    void                 relaunch();
+    uint32_t             next_hello();
+    [[nodiscard]] Status introduce();
     [[nodiscard]] Status send_regions();
     [[nodiscard]] Status mirror(uint32_t id);
     [[nodiscard]] Status mirror_guest(uint32_t id, const BlobWindow &pages);
@@ -117,6 +121,8 @@ private:
     [[nodiscard]] Status take(const RendererAnswer &answer) override;
     [[nodiscard]] Status take_export(const RendererAnswer &answer);
     [[nodiscard]] Status take_memory(const RendererAnswer &answer);
+    [[nodiscard]] Status take_ready(const RendererAnswer &answer);
+    [[nodiscard]] Status take_reply(const RendererAnswer &answer);
     void                 fail_asked_memory();
     bool                 adopt_export(const ExportedImageMessage &exported, int received, AvExportedImage &image);
     uint64_t             earliest_deadline() const;
@@ -179,6 +185,8 @@ private:
     bool             doomed_;
     uint64_t         wake_at_;
     uint32_t         epoch_;
+    uint64_t         greeting_;
+    uint64_t         greeting_deadline_;
     uint64_t         losses_[max_losses];
     uint32_t         loss_count_;
     int              images_[ExportedImageMessage::slots];

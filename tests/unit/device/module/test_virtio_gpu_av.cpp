@@ -972,9 +972,13 @@ TEST(virtio_gpu_av_renderer_lost, with_a_renderer_it_is_started_again)
   rig.device().status(DriverStatus::driver_ok);
   CHECK_STATUS(rig.device().create_context(1u, "test"), Status::ok);
   rig.host().renderer_gone();
+  const std::uint32_t waits = rig.host().renderer_waits();
   rig.device().renderer_lost();
   CHECK_EQ(rig.host().renderer_starts(), 2u);
   CHECK_EQ(rig.peer().generation(), 2u);
+  CHECK_EQ(rig.peer().resources().interrupt_lines(), 0u);
+  rig.device().renderer_due();
+  CHECK_EQ(rig.host().renderer_waits(), waits);
   CHECK_EQ(rig.peer().resources().interrupt_lines(), 64u);
   CHECK_EQ(rig.device().contexts(), 1u);
   rig.device().reset();
