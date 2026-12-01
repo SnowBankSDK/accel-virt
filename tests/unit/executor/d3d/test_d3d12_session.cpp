@@ -335,3 +335,13 @@ TEST(d3d12_session_objects, are_its_own_kinds_in_the_shared_table)
   CHECK(objects.find(41u, av::D3dObjectKind::resource) == &eleven);
   objects.remove(41u);
   CHECK_EQ(eleven.references, 0u); }
+
+TEST(d3d12_session_leave_lost_device, a_session_whose_device_is_not_lost_stays_on_it_and_is_not_marked_lost)
+{ FreshSession fresh;
+  D3d12Session &session = fresh.session();
+  session.leave_lost_device();
+  CHECK(!session.lost());
+  std::uint32_t hresult = 5u;
+  CHECK(session.on_Finish12(hresult));
+  CHECK_EQ(hresult, 0u);
+  CHECK(session.invariants_hold()); }

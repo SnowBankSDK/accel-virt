@@ -73,7 +73,6 @@ public:
     void               shut_down() override;
     void               let_go_of_thread() override;
     void               leave_device() override;
-    void               leave_lost_device();
 
     bool knows(uint32_t command_id) const override;
     [[nodiscard]] bool run(uint32_t command_id, WireReader &payload, WireWriter &reply,
@@ -249,6 +248,7 @@ private:
     bool                     ready() const;
     bool                     has_device() const;
     bool                     drain_queue(TeardownBudget &budget);
+    void                     leave_lost_device();
     [[nodiscard]] Status     remake_views(IUnknown *const *textures, uint32_t count);
     void rebind_remade();
     bool swap_remade(IUnknown **bound, uint32_t count) const;

@@ -11,7 +11,8 @@ class FakeCommandList final : public CountedChild<ID3D12GraphicsCommandList8> {
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override
     {
-        const bool known = (iid == __uuidof(ID3D12GraphicsCommandList8)) || (iid == __uuidof(ID3D12GraphicsCommandList2)) ||
+        const bool known = (iid == __uuidof(ID3D12GraphicsCommandList8)) || (iid == __uuidof(ID3D12GraphicsCommandList4)) ||
+                           (iid == __uuidof(ID3D12GraphicsCommandList2)) ||
                            (iid == __uuidof(ID3D12GraphicsCommandList1)) ||
                            (iid == __uuidof(ID3D12GraphicsCommandList)) || (iid == __uuidof(IUnknown));
         if (!known || !extended) {
@@ -173,8 +174,17 @@ public:
     void STDMETHODCALLTYPE BuildRaytracingAccelerationStructure(const av::d3d12new::BuildDesc *, UINT, const av::d3d12new::PostbuildDesc *) override { recorded++; }
     void STDMETHODCALLTYPE EmitRaytracingAccelerationStructurePostbuildInfo(const av::d3d12new::PostbuildDesc *, UINT, const UINT64 *) override { recorded++; }
     void STDMETHODCALLTYPE CopyRaytracingAccelerationStructure(UINT64, UINT64, int) override { recorded++; }
-    void STDMETHODCALLTYPE SetPipelineState1(ID3D12StateObject *) override { recorded++; }
-    void STDMETHODCALLTYPE DispatchRays(const av::d3d12new::DispatchRaysDesc *) override { recorded++; }
+    void STDMETHODCALLTYPE SetPipelineState1(ID3D12StateObject *state) override
+    {
+        recorded++;
+        state_object = state;
+    }
+    void STDMETHODCALLTYPE DispatchRays(const av::d3d12new::DispatchRaysDesc *desc) override
+    {
+        recorded++;
+        ray_dispatches++;
+        last_rays = *desc;
+    }
     void STDMETHODCALLTYPE RSSetShadingRate(UINT, const UINT *) override { recorded++; }
     void STDMETHODCALLTYPE RSSetShadingRateImage(ID3D12Resource *) override { recorded++; }
     void STDMETHODCALLTYPE DispatchMesh(UINT, UINT, UINT) override { recorded++; }
@@ -188,6 +198,9 @@ public:
     }
 
     bool                       extended = true;
+    ID3D12StateObject         *state_object = nullptr;
+    std::uint32_t              ray_dispatches = 0u;
+    av::d3d12new::DispatchRaysDesc last_rays = {};
     std::uint32_t recorded = 0u;
     std::uint32_t sample_positions = 0u;
     std::uint32_t sample_samples = 0u;

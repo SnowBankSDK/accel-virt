@@ -42,6 +42,7 @@ public:
     ImportTable    &imports();
     uint32_t        refused() const;
     void            place(FakeDevice &device);
+    void            trace_rays(uint32_t tier);
     D3d12QueryHeaps &queries();
     D3d12ObjectHolds &holds();
     void             hurry(uint64_t nanoseconds);

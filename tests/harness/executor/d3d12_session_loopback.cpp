@@ -16,6 +16,7 @@ struct D3d12HostDeviceProbe {
         host.capabilities_.caps_.descriptor_sizes[2] = 32u;
         host.capabilities_.caps_.descriptor_sizes[3] = 32u;
     }
+    static void trace_rays(D3d12HostDevice &host, uint32_t tier) { host.capabilities_.caps_.raytracing_tier = tier; }
 };
 
 struct D3d12SessionProbe {
@@ -30,6 +31,11 @@ void D3d12SessionLoopback::place(FakeDevice &device)
     placed_ = &device;
     D3d12HostDeviceProbe::place(host_, &device);
     storage_.object().initialize(imports_, &host_);
+}
+
+void D3d12SessionLoopback::trace_rays(uint32_t tier)
+{
+    D3d12HostDeviceProbe::trace_rays(host_, tier);
 }
 
 D3d12ObjectHolds &D3d12SessionLoopback::holds()

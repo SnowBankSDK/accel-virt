@@ -360,3 +360,16 @@ TEST(d3d9_session_queries, a_session_that_shuts_down_forgets_the_refused_queries
     session.shut_down();
     CHECK_EQ(av::D3d9SessionProbe::refused(session), 0u);
 }
+
+TEST(d3d9_session_lent, a_copy_into_lent_memory_nobody_named_issues_nothing_and_leaves_the_session_unpolled)
+{
+    FreshSession fresh;
+    D3d9Session &session = fresh.session();
+    CHECK(session.lent_issued() == 0u);
+    CHECK(session.lent_reached() == 0u);
+    const av::d3d9proto::Rect area = {0, 0, 4, 4};
+    CHECK(!session.on_CopyToLent9(1u, 0u, area, 0x51u, 64u, 0u, 0u));
+    CHECK(session.lent_issued() == 0u);
+    CHECK(session.lent_reached() == session.lent_issued());
+    CHECK(!session.polled());
+}
