@@ -14,7 +14,7 @@
 
 #include <cstdint>
 
-using av::ContextCapacity;
+namespace context_capacity = av::context_capacity;
 using av::ContextSignal;
 using av::HostViolation;
 using av::MockHost;
@@ -137,13 +137,13 @@ TEST(session_gate_attend, every_lane_has_a_place_to_wait_and_a_departed_lane_giv
 { MockHost    host;
   SessionGate gate(host);
   CHECK_STATUS(gate.initialize(), Status::ok);
-  void *wakes[ContextCapacity::lanes + 1u] = {};
+  void *wakes[context_capacity::lanes + 1u] = {};
   for (void *&wake : wakes) CHECK_STATUS(host.create_event(wake), Status::ok);
-  for (std::uint32_t lane = 0u; lane < ContextCapacity::lanes; lane++) CHECK_STATUS(gate.attend(wakes[lane]), Status::ok);
-  CHECK_STATUS(gate.attend(wakes[ContextCapacity::lanes]), Status::no_space);
+  for (std::uint32_t lane = 0u; lane < context_capacity::lanes; lane++) CHECK_STATUS(gate.attend(wakes[lane]), Status::ok);
+  CHECK_STATUS(gate.attend(wakes[context_capacity::lanes]), Status::no_space);
   CHECK_STATUS(gate.attend(nullptr), Status::invalid_state);
   gate.depart(wakes[3]);
-  CHECK_STATUS(gate.attend(wakes[ContextCapacity::lanes]), Status::ok);
+  CHECK_STATUS(gate.attend(wakes[context_capacity::lanes]), Status::ok);
   for (void *wake : wakes) host.destroy_event(wake); }
 
 TEST(session_gate_listen, every_listener_is_raised_with_the_session_until_it_is_forgotten)

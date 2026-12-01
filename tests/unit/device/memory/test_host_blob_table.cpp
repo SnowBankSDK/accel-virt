@@ -1,5 +1,6 @@
 #include "core/support/status.hpp"
 #include "core/trace/state_writer.hpp"
+#include "device/control/status_answers.hpp"
 #include "device/abi/av_executor.h"
 #include "device/memory/host_blob_owners.hpp"
 #include "device/memory/guest_ram_lendings.hpp"
@@ -54,7 +55,13 @@ constexpr std::uint32_t context = 3u;
 
 HostMemoryRequest upload() { return HostMemoryRequest(HostMemoryRequest::Kind::upload, 0u); }
 
-std::uint32_t status_answer(Status status) { return static_cast<std::uint32_t>(status); }
+av::StatusAnswers status_answer()
+{
+    av::StatusAnswers answers;
+    for (unsigned status = 0u; status <= static_cast<unsigned>(av::Status::malformed); status++)
+        answers.when(static_cast<av::Status>(status), status);
+    return answers;
+}
 
 const std::uint8_t empty_request[24] = {};
 
@@ -828,7 +835,7 @@ TEST(host_blob_table_release, a_blob_released_while_its_memory_is_being_made_goe
   av::MockRequest     mock(empty_request, sizeof empty_request);
   av::ControlRequest  control(fixture.host(), &mock);
   std::uint32_t       ticket = av::HeldRequests::no_ticket;
-  CHECK_STATUS(fixture.maker().held().hold(control, &status_answer, ticket), Status::ok);
+  CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
   CHECK_STATUS(fixture.table().create(first, context, upload(), page, ticket), Status::ok);
   CHECK_STATUS(fixture.table().release(first), Status::ok);
   CHECK(fixture.table().contains(first));
@@ -848,7 +855,7 @@ TEST(host_blob_table_errand_finished, a_stale_errand_answers_its_ticket_out_of_m
   av::MockRequest    mock(empty_request, sizeof empty_request);
   av::ControlRequest control(fixture.host(), &mock);
   std::uint32_t      ticket = av::HeldRequests::no_ticket;
-  CHECK_STATUS(fixture.maker().held().hold(control, &status_answer, ticket), Status::ok);
+  CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
   av::HostBlobErrand stale(fixture.table(), fixture.plane(), av::HostBlobErrand::Kind::create, first, 0xFFFFu);
   stale.ask(context, upload(), page, ticket);
   fixture.table().errand_finished(stale, false);

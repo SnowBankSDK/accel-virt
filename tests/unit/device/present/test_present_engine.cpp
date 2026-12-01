@@ -1,3 +1,4 @@
+#include "device/control/status_answers.hpp"
 #include "device/abi/entry_points.hpp"
 #include "device/control/control_request.hpp"
 #include "device/fence/fence_interrupts.hpp"
@@ -476,7 +477,13 @@ TEST(present_engine, a_thread_left_in_the_host_driver_completes_and_raises_nothi
 
 namespace {
 
-std::uint32_t status_answer(Status status) { return static_cast<std::uint32_t>(status); }
+av::StatusAnswers status_answer()
+{
+    av::StatusAnswers answers;
+    for (unsigned status = 0u; status <= static_cast<unsigned>(av::Status::malformed); status++)
+        answers.when(static_cast<av::Status>(status), status);
+    return answers;
+}
 
 const std::uint8_t empty_request[24] = {};
 
@@ -487,7 +494,7 @@ TEST(present_engine_attach_when_released, an_engine_with_nothing_in_flight_attac
   MockRequest    mock(empty_request, sizeof empty_request);
   ControlRequest request(rig.host, &mock);
   std::uint32_t  ticket = av::HeldRequests::no_ticket;
-  CHECK_STATUS(rig.held.hold(request, &status_answer, ticket), Status::ok);
+  CHECK_STATUS(rig.held.hold(request, status_answer(), ticket), Status::ok);
   CHECK(!rig.engine.releasing());
   rig.engine.attach_when_released(ticket, PresentScene::engine_page, rig.snapshots);
   CHECK(mock.answered());
@@ -515,8 +522,8 @@ TEST(present_engine_attach_when_released, waits_for_a_present_still_in_flight_an
   ControlRequest second_request(rig.host, &second);
   std::uint32_t  first_ticket = av::HeldRequests::no_ticket;
   std::uint32_t  second_ticket = av::HeldRequests::no_ticket;
-  CHECK_STATUS(rig.held.hold(first_request, &status_answer, first_ticket), Status::ok);
-  CHECK_STATUS(rig.held.hold(second_request, &status_answer, second_ticket), Status::ok);
+  CHECK_STATUS(rig.held.hold(first_request, status_answer(), first_ticket), Status::ok);
+  CHECK_STATUS(rig.held.hold(second_request, status_answer(), second_ticket), Status::ok);
   rig.engine.attach_when_released(first_ticket, PresentScene::engine_page, rig.snapshots);
   CHECK(!first.answered());
   rig.engine.attach_when_released(second_ticket, PresentScene::engine_page, rig.snapshots);
