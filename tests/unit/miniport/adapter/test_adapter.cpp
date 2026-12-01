@@ -2114,7 +2114,9 @@ TEST(adapter_present, a_reader_of_presented_pages_waits_for_the_present_moving_i
 
   fixture.serve();
   const timespec pause = {0, 100000};
-  for (std::uint32_t waited_for = 0u; waited_for < 20000u && destination.count(MappedSurface::colour) == 0u;
+  // The engine's thread moves the rows one at a time, so the first pixel to land does not mean the move is done.
+  for (std::uint32_t waited_for = 0u;
+       waited_for < 20000u && destination.count(MappedSurface::colour) != MappedSurface::side * MappedSurface::side;
        waited_for++)
       nanosleep(&pause, nullptr);
   CHECK_EQ(destination.count(MappedSurface::colour), MappedSurface::side * MappedSurface::side);
@@ -2197,7 +2199,9 @@ TEST(adapter_present, a_reader_asleep_in_a_begin_is_woken_by_the_dpc_that_sees_t
           running->fixture->serve();
           const timespec pause = {0, 100000};
           for (std::uint32_t waited = 0u;
-               waited < 20000u && running->destination->count(MappedSurface::colour) == 0u; waited++)
+               waited < 20000u &&
+               running->destination->count(MappedSurface::colour) != MappedSurface::side * MappedSurface::side;
+               waited++)
               nanosleep(&pause, nullptr);
           const timespec counted = {0, 20000000};
           nanosleep(&counted, nullptr);
