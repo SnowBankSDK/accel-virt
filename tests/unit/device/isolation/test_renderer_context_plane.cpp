@@ -1650,11 +1650,13 @@ TEST(renderer_context_plane_post_export, an_early_wake_left_by_a_lost_renderer_f
   CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
   rig.plane().renderer_lost();
-  CHECK(rig.plane().alive());
-  rig.qemu().set_clock(started_at + 2000u);
-  CHECK(rig.plane().post_export(uuid, 1u, 0x20u));
+  CHECK(!rig.plane().alive());
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
+  rig.qemu().set_clock(started_at + 2000u);
   rig.plane().take_answers();
+  CHECK(rig.plane().alive());
+  CHECK_EQ(rig.qemu().renderer_kills(), 0u);
+  CHECK(rig.plane().post_export(uuid, 1u, 0x20u));
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 2000u + RendererContextPlane::answer_patience_ns);
   CHECK_EQ(rig.qemu().renderer_kills(), 0u);
   CHECK(rig.plane().exporting(1u));
