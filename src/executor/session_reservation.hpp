@@ -26,13 +26,14 @@ public:
     uint64_t           admissible() const;
 
 private:
+    static constexpr uint64_t closed_bit = uint64_t{1} << 63u;
+
     uint64_t claim(uint64_t bytes);
-    void     keep(uint64_t bytes);
+    bool     keep(uint64_t bytes);
     bool     reserve(uint64_t bytes);
 
     ByteLedger *ledger_;
-    uint64_t    idle_;
-    bool        open_;
+    uint64_t    state_;
 };
 
 }
