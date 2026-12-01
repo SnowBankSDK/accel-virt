@@ -175,7 +175,9 @@ private:
     bool             alive_;
     bool             interrupts_on_;
     bool             taking_;
+    bool             draining_;
     bool             doomed_;
+    uint64_t         wake_at_;
     uint32_t         epoch_;
     uint64_t         losses_[max_losses];
     uint32_t         loss_count_;
