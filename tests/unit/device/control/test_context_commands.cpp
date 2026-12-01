@@ -5,6 +5,7 @@
 #include "device/control/context_commands.hpp"
 #include "device/recording/wire_recorder.hpp"
 #include "device/control/control_request.hpp"
+#include "device/control/held_requests.hpp"
 #include "device/execution/executor_library.hpp"
 #include "device/fence/fence_interrupts.hpp"
 #include "device/abi/av_executor.h"
@@ -106,7 +107,7 @@ public:
     explicit Fixture(std::uint32_t sub_apis = vulkan_only, std::uint32_t abi_version = AV_EXECUTOR_ABI_VERSION)
         : blobs_(host_), maker_(host_, blobs_), owners_(host_), interrupts_(host_), ops_(sub_apis), recorder_(host_),
           plane_(host_, blobs_, owners_, interrupts_, recorder_),
-          capset_(host_), commands_(host_, plane_, capset_)
+          capset_(host_), held_(host_), commands_(host_, plane_, capset_, held_)
     {
         static_cast<void>(blobs_.initialize());
         static_cast<void>(plane_.initialize());
@@ -164,6 +165,7 @@ private:
     av::WireRecorder      recorder_;
     av::LocalContextPlane plane_;
     DeviceCapset       capset_;
+    av::HeldRequests   held_;
     ContextCommands    commands_;
     std::uint8_t       last_[256] = {};
     std::size_t        last_size_ = 0u;
@@ -324,7 +326,8 @@ TEST(context_commands, a_device_without_a_capset_refuses_capset_queries_and_cont
   const GpuRequestBuilder requests[] = {capset_info(0u), capset(0x72u, ProtocolVersion::current_major), create(1u)};
   DeviceCapset undescribed(host);
   undescribed.describe(0u, 0u, 0u);
-  ContextCommands commands(host, contexts, undescribed);
+  av::HeldRequests held(host);
+  ContextCommands commands(host, contexts, undescribed, held);
   for (const GpuRequestBuilder &builder : requests) {
       MockRequest mock(builder.bytes(), builder.size());
       ControlRequest request(host, &mock);
@@ -347,7 +350,8 @@ TEST(context_commands, answer_is_main_loop_only)
       ContextCommands *commands;
   };
   DeviceCapset capset(fixture.host());
-  ContextCommands commands(fixture.host(), fixture.plane(), capset);
+  av::HeldRequests held(fixture.host());
+  ContextCommands commands(fixture.host(), fixture.plane(), capset, held);
   Call call = {&fixture.host(), &commands};
   void *thread = nullptr;
   CHECK_STATUS(fixture.host().start_thread(

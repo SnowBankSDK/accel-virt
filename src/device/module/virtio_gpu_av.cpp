@@ -6,6 +6,7 @@
 #include "device/control/scanout_plane_commands.hpp"
 #include "device/control/display_mode_commands.hpp"
 #include "device/control/blob_commands.hpp"
+#include "device/context/context_reply.hpp"
 #include "device/control/context_commands.hpp"
 #include "device/control/scanout_commands.hpp"
 #include "device/control/present_commands.hpp"
@@ -209,7 +210,7 @@ bool VirtioGpuAv::control(void *request, uint32_t type)
     if (!capset_.display_resolved()) capset_.resolve_display(false);
     ControlRequest         control(host_, request);
     const PresentFrames snapshots(*contexts_, capset_.info().gpu().uuid());
-    return ContextCommands(host_, *contexts_, capset_).answer(control, type) ||
+    return ContextCommands(host_, *contexts_, capset_, held_).answer(control, type) ||
            BlobCommands(host_, blobs_, host_blobs_, held_, recorder_, *contexts_).answer(control, type) ||
            ScanoutCommands(host_, blobs_, heads_).answer(control, type) ||
            SharedCommands(host_, *contexts_, exports_, capset_.info().gpu().uuid(), service_, releases_, held_)
@@ -307,7 +308,8 @@ Status VirtioGpuAv::create_context(uint32_t id, const char *name)
     AV_SCOPE("VirtioGpuAv::create_context");
     host_.require_main_loop("VirtioGpuAv::create_context");
     if (!binding_.bound() || !interrupts_.connected()) return Status::invalid_state;
-    return contexts_->create(id, name);
+    ContextReply unheld;
+    return contexts_->create(id, name, unheld);
 }
 
 Status VirtioGpuAv::destroy_context(uint32_t id)

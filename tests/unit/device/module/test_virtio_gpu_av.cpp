@@ -7,6 +7,7 @@
 #include "device/present/present_engine.hpp"
 #include "harness/export/export_connection_probe.hpp"
 #include "harness/memory/host_blob_table_probe.hpp"
+#include "device/context/context_reply.hpp"
 #include "device/context/device_context_table.hpp"
 #include "device/memory/blob_resource.hpp"
 #include "device/memory/blob_table.hpp"
@@ -120,11 +121,13 @@ struct VirtioGpuAvProbe {
     static void orphan_blob(VirtioGpuAv &device, std::uint32_t id) { BlobTableProbe::place(device.blobs_, id); }
     static void orphan_context(VirtioGpuAv &device, std::uint32_t id)
     {
-        static_cast<void>(device.contexts_->create(id, "test"));
+        av::ContextReply unheld;
+        static_cast<void>(device.contexts_->create(id, "test", unheld));
     }
     static void duplicate_context(VirtioGpuAv &device, std::uint32_t id)
     {
-        static_cast<void>(device.contexts_->create(id, "test"));
+        av::ContextReply unheld;
+        static_cast<void>(device.contexts_->create(id, "test", unheld));
         DeviceContextTableProbe::place(LocalContextPlaneProbe::table(device.local_), id);
     }
 };

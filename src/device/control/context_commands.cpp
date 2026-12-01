@@ -4,6 +4,7 @@
 #include "device/gpu/device_capset.hpp"
 #include "device/context/device_context.hpp"
 #include "device/context/context_plane.hpp"
+#include "device/context/context_reply.hpp"
 #include "device/control/control_request.hpp"
 #include "device/host/host.hpp"
 #include "proto/context/capset_info.hpp"
@@ -15,11 +16,14 @@
 
 namespace av {
 
-ContextCommands::ContextCommands(Host &host, ContextPlane &contexts, const DeviceCapset &capset)
-    : host_(host), contexts_(contexts), capset_(capset)
-    {
-        AV_SCOPE("ContextCommands::ContextCommands");
-    }
+ContextCommands::ContextCommands(Host &host, ContextPlane &contexts, const DeviceCapset &capset, HeldRequests &held)
+    : host_(host), contexts_(contexts), capset_(capset), held_(held), create_answers_(GpuResponse::err_out_of_memory)
+{
+    AV_SCOPE("ContextCommands::ContextCommands");
+    create_answers_.when(Status::ok, GpuResponse::ok_nodata)
+        .when(Status::invalid_parameter, GpuResponse::err_invalid_context_id)
+        .when(Status::conflict, GpuResponse::err_invalid_context_id);
+}
 
 bool ContextCommands::answer(ControlRequest &request, uint32_t type)
 {
@@ -76,12 +80,9 @@ uint32_t ContextCommands::create(ControlRequest &request)
         create.context_init() != CapsetInfo::capset_id ||
         create.name_length() > ContextRequest::name_capacity)
         return GpuResponse::err_invalid_parameter;
-    switch (contexts_.create(create.context_id(), create.name())) {
-    case Status::ok: return GpuResponse::ok_nodata;
-    case Status::invalid_parameter:
-    case Status::conflict: return GpuResponse::err_invalid_context_id;
-    default: return GpuResponse::err_out_of_memory;
-    }
+    ContextReply reply(held_, request, create_answers_);
+    const Status created = contexts_.create(create.context_id(), create.name(), reply);
+    return reply.held() ? GpuResponse::ok_nodata : create_answers_.answer(created);
 }
 
 uint32_t ContextCommands::destroy(ControlRequest &request)

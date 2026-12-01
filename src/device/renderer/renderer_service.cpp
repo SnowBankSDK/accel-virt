@@ -1,6 +1,7 @@
 #include "device/renderer/renderer_service.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "device/context/context_reply.hpp"
 #include "device/control/control_request.hpp"
 #include "device/host/host.hpp"
 #include "device/memory/host_memory_free.hpp"
@@ -258,7 +259,8 @@ Status RendererService::context(RendererMessageHeader::Kind kind, const uint8_t 
     AV_SCOPE("RendererService::context");
     ContextMessage message;
     if (message.decode(body, length, count) != Status::ok) return Status::malformed;
-    outcome = kind == RendererMessageHeader::Kind::create_context ? plane_.create(message.context(), message.name())
+    ContextReply unheld;
+    outcome = kind == RendererMessageHeader::Kind::create_context ? plane_.create(message.context(), message.name(), unheld)
                                                                   : plane_.destroy(message.context());
     return Status::ok;
 }

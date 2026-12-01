@@ -3,7 +3,9 @@
 
 #include "core/support/growable_array.hpp"
 #include "core/support/object_storage.hpp"
+#include "device/context/context_label.hpp"
 #include "device/context/context_plane.hpp"
+#include "device/context/context_reply.hpp"
 #include "device/isolation/late_answers.hpp"
 #include "device/isolation/remote_context.hpp"
 #include "proto/context/context_capacity.hpp"
@@ -59,7 +61,7 @@ public:
                                       AvHostMemory &memory) override;
     uint32_t             memory_domain() const override;
 
-    [[nodiscard]] Status create(uint32_t id, const char *name) override;
+    [[nodiscard]] Status create(uint32_t id, const char *name, ContextReply &reply) override;
     [[nodiscard]] Status destroy(uint32_t id) override;
     void                 destroy_all() override;
     bool                 holds(uint32_t id) override;
@@ -123,6 +125,11 @@ private:
     [[nodiscard]] Status take_memory(const RendererAnswer &answer);
     [[nodiscard]] Status take_ready(const RendererAnswer &answer);
     [[nodiscard]] Status take_reply(const RendererAnswer &answer);
+    [[nodiscard]] Status create_now(uint32_t id, const char *name);
+    [[nodiscard]] Status hold_create(uint32_t id, const char *name, ContextReply &reply);
+    bool                 holds_create(uint32_t id) const;
+    void                 create_held();
+    void                 fail_held_creates();
     void                 fail_asked_memory();
     bool                 adopt_export(const ExportedImageMessage &exported, int received, AvExportedImage &image);
     uint64_t             earliest_deadline() const;
@@ -151,6 +158,19 @@ private:
         uint64_t queued_key_;
 
         friend struct RendererContextPlaneProbe;
+    };
+    class HeldCreate {
+    public:
+        HeldCreate(uint32_t id, const char *name, const ContextReply &reply);
+
+        uint32_t    id() const;
+        const char *name() const;
+        void        conclude(Status status);
+
+    private:
+        uint32_t     id_;
+        ContextLabel label_;
+        ContextReply reply_;
     };
     class AskedMemory {
     public:
@@ -192,6 +212,7 @@ private:
     int              images_[ExportedImageMessage::slots];
     PostedExport     posted_[max_heads];
     GrowableArray<AskedMemory> asked_;
+    GrowableArray<HeldCreate> held_creates_;
     GrowableArray<uint32_t> mirrored_;
     ObjectStorage<RemoteContext> slots_[max_contexts];
     RendererExtent   extents_[GuestBlobMessage::max_extents];

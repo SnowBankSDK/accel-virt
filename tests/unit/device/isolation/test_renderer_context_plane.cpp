@@ -1,11 +1,14 @@
 #include "core/support/status.hpp"
+#include "device/context/context_reply.hpp"
 #include "core/trace/state_writer.hpp"
 #include "device/abi/av_executor.h"
 #include "device/context/local_context_plane.hpp"
+#include "device/control/context_commands.hpp"
 #include "device/control/control_request.hpp"
 #include "device/control/held_requests.hpp"
 #include "device/control/status_answers.hpp"
 #include "device/fence/fence_interrupts.hpp"
+#include "device/gpu/device_capset.hpp"
 #include "device/isolation/renderer_context_plane.hpp"
 #include "device/memory/blob_table.hpp"
 #include "device/memory/host_blob_errand.hpp"
@@ -88,6 +91,20 @@ struct RendererContextPlaneProbe {
         plane.alive_ = false;
     }
     static void greet_while_alive(RendererContextPlane &plane) { plane.greeting_ = 1u; }
+    static void fill_held_creates(RendererContextPlane &plane, std::uint32_t count)
+    {
+        for (std::uint32_t id = 1000u; id < 1000u + count; id++)
+            static_cast<void>(plane.held_creates_.append(RendererContextPlane::HeldCreate(id, "full", ContextReply())));
+    }
+    static void hold_while_dead(RendererContextPlane &plane)
+    {
+        fill_held_creates(plane, 1u);
+        plane.alive_ = false;
+    }
+    static void corrupt_held_creates(RendererContextPlane &plane, std::uint32_t capacity)
+    {
+        GrowableArrayProbe::corrupt_capacity(plane.held_creates_, capacity);
+    }
     static void corrupt_asked(RendererContextPlane &plane, std::uint32_t capacity)
     {
         GrowableArrayProbe::corrupt_capacity(plane.asked_, capacity);
@@ -135,6 +152,12 @@ std::uint32_t export_published(void *, std::uint32_t, std::uint64_t key, AvExpor
     return AV_EXECUTED;
 }
 
+Status create_unheld(av::ContextPlane &plane, std::uint32_t id, const char *name)
+{
+    av::ContextReply unheld;
+    return plane.create(id, name, unheld);
+}
+
 int fresh_descriptor()
 {
     int ends[2] = {-1, -1};
@@ -154,6 +177,38 @@ av::ContextSetup setup(std::uint32_t doorbell, av::SubApi api = av::SubApi::vulk
                        std::uint32_t fence_id = fence)
 {
     return av::ContextSetup(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), api, ring_id, 12u, fence_id, doorbell, 0u);
+}
+
+constexpr std::uint32_t ok_nodata = 0x1100u, err_out_of_memory = 0x1201u, err_invalid_context_id = 0x1204u;
+
+class GuestCreates {
+public:
+    GuestCreates(MockHost &qemu, av::ContextPlane &plane)
+        : qemu_(qemu), held_(qemu), capset_(qemu), commands_(qemu, plane, capset_, held_)
+    {
+        qemu_.add_gpu(uuid);
+        capset_.describe(0u, both, 0u);
+    }
+
+    void create(av::MockRequest &mock)
+    {
+        av::ControlRequest request(qemu_, &mock);
+        CHECK(commands_.answer(request, av::ContextCommands::ctx_create));
+    }
+    std::uint32_t held() const { return held_.held(); }
+
+private:
+    MockHost            &qemu_;
+    av::HeldRequests     held_;
+    av::DeviceCapset     capset_;
+    av::ContextCommands  commands_;
+};
+
+av::GpuRequestBuilder ctx_create(std::uint32_t id)
+{
+    av::GpuRequestBuilder request(av::ContextCommands::ctx_create);
+    request.context(id).u32(4u).u32(av::CapsetInfo::capset_id).zeros(64u);
+    return request;
 }
 
 class Fixture {
@@ -325,9 +380,9 @@ TEST(renderer_context_plane, a_context_is_created_bound_and_run_in_the_renderer)
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.connect_interrupts();
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(0u, "test"), Status::invalid_parameter);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::conflict);
+  CHECK_STATUS(create_unheld(fixture.plane(), 0u, "test"), Status::invalid_parameter);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::conflict);
   CHECK(fixture.plane().holds(3u));
   CHECK(!fixture.plane().holds(4u));
   CHECK_EQ(fixture.plane().live(), 1u);
@@ -353,7 +408,7 @@ TEST(renderer_context_plane_bind, a_guests_refused_bind_ends_nothing)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u, av::SubApi::vulkan, 77u), capset()), Status::not_found);
   const av::ContextSetup too_many(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), av::SubApi::vulkan, ring, 12u, fence, 64u, 0u);
   CHECK_STATUS(fixture.plane().bind(3u, too_many, capset()), Status::not_supported);
@@ -370,7 +425,7 @@ TEST(renderer_context_plane_bind, the_renderers_refusal_is_the_answer_and_unbind
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   fixture.peer().host().fail_allocation_at(1u);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::no_memory);
   CHECK(!fixture.plane().holds_doorbell(5u));
@@ -382,7 +437,7 @@ TEST(renderer_context_plane_bind, a_silent_renderer_at_bind_is_given_up_on)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   fixture.peer().fall_silent();
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::invalid_state);
   CHECK_EQ(fixture.qemu().renderer_kills(), 1u);
@@ -397,23 +452,23 @@ TEST(renderer_context_plane_bind, a_silent_renderer_at_bind_is_given_up_on)
 
 TEST(renderer_context_plane_create, a_silent_renderer_or_none_makes_no_context)
 { Fixture fixture;
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::invalid_state);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::invalid_state);
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.peer().fall_silent();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::invalid_state);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::invalid_state);
   CHECK(!fixture.plane().holds(3u));
   CHECK_EQ(fixture.qemu().renderer_kills(), 1u);
   CHECK_EQ(fixture.plane().epoch(), 2u);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::invalid_state);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::invalid_state);
   fixture.plane().take_answers();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK(fixture.renderer_plane().holds(3u)); }
 
 TEST(renderer_context_plane_create, the_renderers_refusal_leaves_no_slot)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.peer().host().fail_thread_start_at(1u);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::no_memory);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::no_memory);
   CHECK(!fixture.plane().holds(3u));
   CHECK_EQ(fixture.plane().live(), 0u);
   CHECK_EQ(fixture.qemu().renderer_kills(), 0u); }
@@ -422,15 +477,15 @@ TEST(renderer_context_plane_create, a_full_plane_has_no_space)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   for (std::uint32_t id = 1u; id <= RendererContextPlane::max_contexts; id++)
-      CHECK_STATUS(fixture.plane().create(id, "test"), Status::ok);
+      CHECK_STATUS(create_unheld(fixture.plane(), id, "test"), Status::ok);
   const std::uint32_t sent = fixture.peer().delivered();
-  CHECK_STATUS(fixture.plane().create(RendererContextPlane::max_contexts + 1u, "test"), Status::no_space);
+  CHECK_STATUS(create_unheld(fixture.plane(), RendererContextPlane::max_contexts + 1u, "test"), Status::no_space);
   CHECK_EQ(fixture.peer().delivered(), sent);
   CHECK_EQ(fixture.plane().live(), RendererContextPlane::max_contexts);
   CHECK_STATUS(fixture.plane().destroy(1u), Status::ok);
   CHECK_EQ(fixture.plane().live(), RendererContextPlane::max_contexts - 1u);
   CHECK_EQ(fixture.plane().reaping(), 1u);
-  CHECK_STATUS(fixture.plane().create(RendererContextPlane::max_contexts + 1u, "test"), Status::no_space);
+  CHECK_STATUS(create_unheld(fixture.plane(), RendererContextPlane::max_contexts + 1u, "test"), Status::no_space);
   fixture.plane().take_answers();
   CHECK_EQ(fixture.plane().reaping(), 0u);
   for (std::uint32_t id = 2u; id <= RendererContextPlane::max_contexts; id++) {
@@ -445,8 +500,8 @@ TEST(renderer_context_plane_destroy, tells_the_renderer_unless_the_context_was_l
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
   CHECK_STATUS(fixture.plane().destroy(3u), Status::not_found);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(4u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 4u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
   CHECK(!fixture.plane().holds(3u));
@@ -465,7 +520,7 @@ TEST(renderer_context_plane_destroy, tells_the_renderer_unless_the_context_was_l
   CHECK_EQ(fixture.plane().epoch(), 2u);
   CHECK_EQ(fixture.plane().reaping(), 0u);
   fixture.plane().take_answers();
-  CHECK_STATUS(fixture.plane().create(6u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 6u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(6u, setup(7u), capset()), Status::ok);
   fixture.qemu().renderer_gone();
   fixture.plane().renderer_lost();
@@ -478,9 +533,9 @@ TEST(renderer_context_plane_can_share, only_a_bound_living_opengl_context)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(4u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(8u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 4u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 8u, "test"), Status::ok);
   CHECK(!fixture.plane().can_share(8u, 3u));
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u, av::SubApi::opengl), capset()), Status::ok);
   CHECK_STATUS(fixture.plane().bind(4u, setup(6u, av::SubApi::vulkan, other_ring, other_fence), capset()), Status::ok);
@@ -498,9 +553,9 @@ TEST(renderer_context_plane_renderer_lost, reports_every_bound_context_lost_and_
   fixture.connect_interrupts();
   fixture.rings();
   CHECK_STATUS(fixture.guest_blob(9u, 0x8000u, 0x1000u), Status::ok);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(4u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(8u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 4u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 8u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK_STATUS(fixture.plane().bind(4u, setup(6u, av::SubApi::vulkan, other_ring, other_fence), capset()), Status::ok);
   av::GuestRing guest(fixture.qemu().guest_ram(ram), 12u);
@@ -550,7 +605,7 @@ TEST(renderer_context_plane_renderer_lost, reports_every_bound_context_lost_and_
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
   CHECK(!fixture.plane().holds_doorbell(5u));
   av::GuestRing(fixture.qemu().guest_ram(ram), 12u);
-  CHECK_STATUS(fixture.plane().create(10u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 10u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(10u, setup(5u), capset()), Status::ok);
   CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
   fixture.qemu().fail_renderer_start_at(1u);
@@ -561,7 +616,7 @@ TEST(renderer_context_plane_renderer_lost, reports_every_bound_context_lost_and_
   CHECK_EQ(fixture.qemu().raised(5u), 2u);
   fixture.plane().renderer_lost();
   CHECK_EQ(fixture.qemu().raised(5u), 2u);
-  CHECK_STATUS(fixture.plane().create(11u, "test"), Status::invalid_state);
+  CHECK_STATUS(create_unheld(fixture.plane(), 11u, "test"), Status::invalid_state);
   CHECK_STATUS(fixture.plane().bind(10u, setup(5u), capset()), Status::invalid_state); }
 
 TEST(renderer_context_plane_renderer_lost, stops_restarting_a_renderer_that_keeps_dying)
@@ -583,7 +638,7 @@ TEST(renderer_context_plane_renderer_lost, stops_restarting_a_renderer_that_keep
   fixture.wait(RendererContextPlane::loss_window_ns);
   fixture.plane().renderer_lost();
   CHECK(!fixture.plane().alive());
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::invalid_state); }
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::invalid_state); }
 
 TEST(renderer_context_plane_renderer_lost, a_death_a_whole_window_after_the_others_is_restarted)
 { Fixture fixture;
@@ -909,14 +964,14 @@ TEST(renderer_context_plane, reports_its_renderer_and_what_it_holds)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   CHECK_STATUS(fixture.guest_blob(20u, 0x8000u, 0x1000u), Status::ok);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   fixture.qemu().renderer_gone();
   fixture.plane().renderer_lost();
   fixture.plane().take_answers();
   char            bytes[256];
   av::StateWriter writer(bytes, sizeof bytes);
   fixture.plane().report(writer);
-  CHECK(std::strcmp(writer.dump(), "renderer/0 alive=true epoch=2 losses=1 blobs=1 contexts=1\n"
+  CHECK(std::strcmp(writer.dump(), "renderer/0 alive=true epoch=2 losses=1 blobs=1 held_creates=0 contexts=1\n"
                                   "contexts/0 live=1\n"
                                   "contexts/0/context/3 name=test") == 0); }
 
@@ -1033,7 +1088,7 @@ TEST(renderer_context_plane_invariants, a_broken_blob_list_or_context_is_seen)
   RendererContextPlaneProbe::corrupt_mirrored(fixture.plane(), 8u);
   CHECK(fixture.plane().invariants_hold());
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK(fixture.plane().invariants_hold());
   RendererContextPlaneProbe::lose_context(fixture.plane(), 3u);
@@ -1275,7 +1330,7 @@ TEST(renderer_context_plane_post_export, an_answer_arriving_while_a_request_wait
   CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
   CHECK(rig.plane().post_export(uuid, 0u, 0x12u));
   rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
-  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_STATUS(create_unheld(rig.plane(), 3u, "waiting"), Status::ok);
   CHECK(rig.plane().holds(3u));
   CHECK_EQ(rig.qemu().images_shown(0u), 1u);
   CHECK(rig.peer().kind_at(sent + 1u) == av::RendererMessageHeader::Kind::create_context);
@@ -1291,7 +1346,7 @@ TEST(renderer_context_plane_post_export, an_answer_taken_while_a_request_waits_m
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + RendererContextPlane::answer_patience_ns);
   rig.qemu().set_clock(started_at + 1000u);
   rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
-  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_STATUS(create_unheld(rig.plane(), 3u, "waiting"), Status::ok);
   CHECK_EQ(rig.qemu().images_shown(0u), 1u);
   CHECK(!rig.plane().exporting(0u));
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
@@ -1313,7 +1368,7 @@ TEST(renderer_context_plane_post_export, a_garbled_answer_ends_the_renderer_whet
   const std::uint32_t sent = rig.peer().delivered();
   CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
   rig.answer_export(rig.peer().sequence_at(sent), false, 0u, 64u, 2u);
-  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::invalid_state);
+  CHECK_STATUS(create_unheld(rig.plane(), 3u, "waiting"), Status::invalid_state);
   CHECK_EQ(rig.qemu().renderer_kills(), 1u);
   CHECK_EQ(rig.qemu().live_descriptors(), 0u); }
 
@@ -1608,7 +1663,7 @@ TEST(renderer_context_plane_memory, an_answer_arriving_while_a_request_waits_con
   av::MockRequest request(empty_request, sizeof empty_request);
   CHECK_STATUS(memory.ask(request, blob_id, 0x1000u), Status::ok);
   CHECK(!request.answered());
-  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_STATUS(create_unheld(rig.plane(), 3u, "waiting"), Status::ok);
   CHECK_STATUS(answer_of(request), Status::ok);
   CHECK(rig.plane().holds(3u));
   CHECK(memory.table().contains(blob_id));
@@ -1622,7 +1677,7 @@ TEST(renderer_context_plane_memory, an_export_answer_taken_while_a_request_waits
   CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
   rig.qemu().set_clock(started_at + 1000u);
   rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
-  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_STATUS(create_unheld(rig.plane(), 3u, "waiting"), Status::ok);
   CHECK_EQ(rig.qemu().images_shown(0u), 1u);
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
   CHECK(rig.plane().post_export(uuid, 1u, 0x20u));
@@ -1647,7 +1702,7 @@ TEST(renderer_context_plane_post_export, an_early_wake_left_by_a_lost_renderer_f
   CHECK(rig.plane().post_export(uuid, 0u, 0x10u));
   rig.qemu().set_clock(started_at + 1000u);
   rig.answer_export(rig.peer().sequence_at(sent), true, 0u, 64u, 1u);
-  CHECK_STATUS(rig.plane().create(3u, "waiting"), Status::ok);
+  CHECK_STATUS(create_unheld(rig.plane(), 3u, "waiting"), Status::ok);
   CHECK_EQ(rig.qemu().armed_renderer_deadline(), started_at + 1000u);
   rig.plane().renderer_lost();
   CHECK(!rig.plane().alive());
@@ -1858,7 +1913,7 @@ TEST(renderer_context_plane_destroy, is_told_without_waiting_and_keeps_what_the_
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   const std::uint32_t waits = fixture.qemu().renderer_waits();
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
@@ -1887,14 +1942,14 @@ TEST(renderer_context_plane_destroy, a_context_named_again_while_its_old_self_re
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
   CHECK_EQ(fixture.plane().reaping(), 1u);
   fixture.plane().blob_released(ring);
   CHECK_STATUS(fixture.blobs().retire(ring), Status::ok);
   CHECK(fixture.blobs().contains(ring) || fixture.plane().retiring_pins(ring));
-  CHECK_STATUS(fixture.plane().create(3u, "again"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "again"), Status::ok);
   CHECK(fixture.plane().holds(3u));
   CHECK_EQ(fixture.plane().reaping(), 0u);
   CHECK(fixture.renderer_plane().holds(3u));
@@ -1905,9 +1960,9 @@ TEST(renderer_context_plane_destroy, a_reset_tells_every_context_without_waiting
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(4u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(8u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 4u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 8u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK_STATUS(fixture.plane().bind(4u, setup(6u, av::SubApi::vulkan, other_ring, other_fence), capset()), Status::ok);
   const std::uint32_t waits = fixture.qemu().renderer_waits();
@@ -1932,7 +1987,7 @@ TEST(renderer_context_plane_destroy, a_destroy_still_out_when_the_renderer_is_lo
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
   CHECK_EQ(fixture.plane().reaping(), 1u);
@@ -1947,7 +2002,7 @@ TEST(renderer_context_plane_destroy, a_destroy_the_renderer_cannot_be_sent_ends_
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   fixture.qemu().fail_renderer_send_at(1u);
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
@@ -1959,7 +2014,7 @@ TEST(renderer_context_plane_destroy, a_destroy_the_renderer_cannot_be_sent_ends_
 TEST(renderer_context_plane_destroy, a_garbled_reply_to_a_destroy_ends_the_renderer)
 { ScriptedPlane scripted(1u);
   CHECK_STATUS(scripted.start(), Status::ok);
-  CHECK_STATUS(scripted.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(scripted.plane(), 3u, "test"), Status::ok);
   scripted.peer().fall_silent();
   CHECK_STATUS(scripted.plane().destroy(3u), Status::ok);
   CHECK_EQ(scripted.plane().reaping(), 1u);
@@ -1988,7 +2043,7 @@ TEST(renderer_context_plane_renderer_lost, the_new_renderer_is_greeted_without_w
   CHECK_EQ(fixture.qemu().renderer_starts(), 2u);
   CHECK(fixture.qemu().armed_renderer_deadline() != 0u);
   CHECK(fixture.plane().invariants_hold());
-  CHECK_STATUS(fixture.plane().create(3u, "early"), Status::invalid_state);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "early"), Status::invalid_state);
   fixture.plane().take_answers();
   CHECK(fixture.plane().alive());
   CHECK_EQ(fixture.qemu().renderer_waits(), waits);
@@ -1996,7 +2051,7 @@ TEST(renderer_context_plane_renderer_lost, the_new_renderer_is_greeted_without_w
   CHECK(fixture.renderer_blobs().contains(other_fence));
   CHECK_EQ(fixture.peer().resources().interrupt_lines(), lines);
   CHECK_EQ(fixture.plane().sub_apis(), both);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK(fixture.plane().invariants_hold()); }
 
@@ -2024,7 +2079,7 @@ TEST(renderer_context_plane_renderer_lost, a_new_renderer_that_never_answers_the
   scripted.plane().take_answers();
   scripted.plane().renderer_lost();
   CHECK_EQ(scripted.qemu().renderer_starts(), 2u);
-  CHECK_STATUS(scripted.plane().create(3u, "test"), Status::invalid_state); }
+  CHECK_STATUS(create_unheld(scripted.plane(), 3u, "test"), Status::invalid_state); }
 
 TEST(renderer_context_plane_renderer_lost, a_new_renderer_that_dies_or_cannot_be_greeted_is_not_started_again)
 { { Fixture fixture;
@@ -2089,7 +2144,7 @@ TEST(renderer_context_plane_renderer_lost, a_garbled_greeting_or_memory_the_new_
 TEST(renderer_context_plane_invariants, a_context_retiring_or_a_greeting_out_beside_the_wrong_renderer_is_seen)
 { { Fixture fixture;
     CHECK_STATUS(fixture.start(), Status::ok);
-    CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+    CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
     CHECK(fixture.plane().invariants_hold());
     RendererContextPlaneProbe::retire_while_lost(fixture.plane(), 3u);
     CHECK(!fixture.plane().invariants_hold()); }
@@ -2121,7 +2176,7 @@ TEST(renderer_context_plane_renderer_lost, a_greeting_answer_nobody_waits_for_is
 TEST(renderer_context_plane_destroy, a_reply_to_a_destroy_with_a_garbled_body_ends_the_renderer)
 { ScriptedPlane scripted(1u);
   CHECK_STATUS(scripted.start(), Status::ok);
-  CHECK_STATUS(scripted.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(scripted.plane(), 3u, "test"), Status::ok);
   scripted.peer().fall_silent();
   CHECK_STATUS(scripted.plane().destroy(3u), Status::ok);
   const std::uint64_t sequence = scripted.peer().sequence_at(scripted.peer().delivered() - 1u);
@@ -2169,3 +2224,152 @@ TEST(renderer_context_plane_hand_off, runs_and_concludes_an_errand_where_it_stan
   CHECK(errand.ran_here);
   CHECK_EQ(service.outstanding(), 0u);
   CHECK_EQ(fixture.qemu().run_main_loop(), 0u); }
+
+TEST(renderer_context_plane_renderer_lost, a_context_created_while_the_new_renderer_is_greeted_is_answered_when_it_comes_alive)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  CHECK(!fixture.plane().alive());
+  GuestCreates guest(fixture.qemu(), fixture.plane());
+  const std::uint32_t waits = fixture.qemu().renderer_waits();
+  const av::GpuRequestBuilder first = ctx_create(3u);
+  av::MockRequest held(first.bytes(), first.size());
+  guest.create(held);
+  CHECK(!held.answered());
+  CHECK_EQ(guest.held(), 1u);
+  av::MockRequest again(first.bytes(), first.size());
+  guest.create(again);
+  CHECK_EQ(again.response_type(), err_invalid_context_id);
+  CHECK(!fixture.plane().holds(3u));
+  CHECK_EQ(fixture.qemu().renderer_waits(), waits);
+  char            bytes[256];
+  av::StateWriter writer(bytes, sizeof bytes);
+  fixture.plane().report(writer);
+  CHECK(std::strstr(writer.dump(), "held_creates=1") != nullptr);
+  CHECK(fixture.plane().invariants_hold());
+  fixture.plane().take_answers();
+  CHECK(fixture.plane().alive());
+  CHECK(held.answered());
+  CHECK_EQ(held.response_type(), ok_nodata);
+  CHECK_EQ(guest.held(), 0u);
+  CHECK(fixture.plane().holds(3u));
+  CHECK_EQ(fixture.renderer_plane().live(), 1u);
+  CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_renderer_lost, a_context_held_through_a_greeting_that_times_out_fails_or_dies_is_refused_as_before)
+{ { ScriptedPlane scripted(1u);
+    CHECK_STATUS(scripted.start(), Status::ok);
+    scripted.peer().fall_silent();
+    scripted.qemu().renderer_gone();
+    scripted.plane().renderer_lost();
+    GuestCreates guest(scripted.qemu(), scripted.plane());
+    const av::GpuRequestBuilder create = ctx_create(3u);
+    av::MockRequest held(create.bytes(), create.size());
+    guest.create(held);
+    const std::uint64_t now = scripted.qemu().monotonic_nanoseconds();
+    scripted.qemu().set_clock(now + RendererContextPlane::greeting_patience_ns - 1u);
+    scripted.plane().take_answers();
+    CHECK(!held.answered());
+    CHECK(scripted.plane().invariants_hold());
+    scripted.qemu().set_clock(now + RendererContextPlane::greeting_patience_ns);
+    scripted.plane().take_answers();
+    CHECK_EQ(scripted.qemu().renderer_kills(), 1u);
+    CHECK(held.answered());
+    CHECK_EQ(held.response_type(), err_out_of_memory);
+    CHECK_EQ(guest.held(), 0u);
+    CHECK(!scripted.plane().holds(3u));
+    CHECK(scripted.plane().invariants_hold()); }
+  { ScriptedPlane scripted(1u);
+    CHECK_STATUS(scripted.start(), Status::ok);
+    scripted.peer().fall_silent();
+    scripted.qemu().renderer_gone();
+    scripted.plane().renderer_lost();
+    const std::uint64_t sequence = scripted.peer().sequence_at(scripted.peer().delivered() - 1u);
+    GuestCreates guest(scripted.qemu(), scripted.plane());
+    const av::GpuRequestBuilder create = ctx_create(3u);
+    av::MockRequest held(create.bytes(), create.size());
+    guest.create(held);
+    std::uint8_t garbled[av::RendererMessageHeader::encoded_size + 1u] = {};
+    CHECK_STATUS(av::RendererMessageHeader(av::RendererMessageHeader::Kind::ready, 1u, sequence)
+                     .encode(garbled, sizeof garbled),
+                 Status::ok);
+    scripted.peer().queue(garbled, sizeof garbled, 0u);
+    scripted.plane().take_answers();
+    CHECK(!scripted.plane().alive());
+    CHECK_EQ(held.response_type(), err_out_of_memory);
+    CHECK(scripted.plane().invariants_hold()); }
+  Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  GuestCreates guest(fixture.qemu(), fixture.plane());
+  const av::GpuRequestBuilder create = ctx_create(3u);
+  av::MockRequest held(create.bytes(), create.size());
+  guest.create(held);
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  CHECK_EQ(held.response_type(), err_out_of_memory);
+  CHECK_EQ(fixture.qemu().renderer_starts(), 2u);
+  CHECK(fixture.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_renderer_lost, a_context_held_through_the_greeting_is_let_go_by_its_destroy_or_a_reset)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  GuestCreates guest(fixture.qemu(), fixture.plane());
+  const av::GpuRequestBuilder third = ctx_create(3u), fourth = ctx_create(4u), fifth = ctx_create(5u);
+  av::MockRequest three(third.bytes(), third.size()), four(fourth.bytes(), fourth.size()),
+      five(fifth.bytes(), fifth.size());
+  guest.create(three);
+  guest.create(four);
+  CHECK_STATUS(fixture.plane().destroy(4u), Status::ok);
+  CHECK_EQ(four.response_type(), err_out_of_memory);
+  CHECK(!three.answered());
+  fixture.plane().take_answers();
+  CHECK_EQ(three.response_type(), ok_nodata);
+  CHECK(fixture.plane().holds(3u));
+  CHECK(!fixture.plane().holds(4u));
+  CHECK_EQ(fixture.renderer_plane().live(), 1u);
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  guest.create(five);
+  fixture.plane().destroy_all();
+  CHECK_EQ(five.response_type(), err_out_of_memory);
+  fixture.plane().take_answers();
+  CHECK(!fixture.plane().holds(5u));
+  CHECK(fixture.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_renderer_lost, a_create_held_beyond_the_contexts_or_without_memory_is_refused_at_once)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  GuestCreates guest(fixture.qemu(), fixture.plane());
+  const av::GpuRequestBuilder create = ctx_create(3u);
+  av::MockRequest refused(create.bytes(), create.size());
+  fixture.qemu().fail_allocation_at(1u);
+  guest.create(refused);
+  CHECK_EQ(refused.response_type(), err_out_of_memory);
+  RendererContextPlaneProbe::fill_held_creates(fixture.plane(), RendererContextPlane::max_contexts);
+  av::MockRequest full(create.bytes(), create.size());
+  guest.create(full);
+  CHECK_EQ(full.response_type(), err_out_of_memory);
+  CHECK_EQ(guest.held(), 0u);
+  fixture.plane().destroy_all(); }
+
+TEST(renderer_context_plane_invariants, a_create_held_with_no_renderer_coming_is_seen)
+{ { Fixture fixture;
+    CHECK_STATUS(fixture.start(), Status::ok);
+    RendererContextPlaneProbe::hold_while_dead(fixture.plane());
+    CHECK(!fixture.plane().invariants_hold()); }
+  Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  RendererContextPlaneProbe::corrupt_held_creates(fixture.plane(), 7u);
+  CHECK(!fixture.plane().invariants_hold());
+  RendererContextPlaneProbe::corrupt_held_creates(fixture.plane(), 0u); }

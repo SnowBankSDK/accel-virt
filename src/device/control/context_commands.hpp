@@ -1,6 +1,8 @@
 #ifndef AV_CONTEXT_COMMANDS_HPP
 #define AV_CONTEXT_COMMANDS_HPP
 
+#include "device/control/status_answers.hpp"
+
 #include <stdint.h>
 
 namespace av {
@@ -9,6 +11,7 @@ class ControlRequest;
 class DeviceCapset;
 class ContextPlane;
 class GpuResponse;
+class HeldRequests;
 class Host;
 
 class ContextCommands {
@@ -21,7 +24,7 @@ public:
         submit_3d = 0x0207u,
     };
 
-    ContextCommands(Host &host, ContextPlane &contexts, const DeviceCapset &capset);
+    ContextCommands(Host &host, ContextPlane &contexts, const DeviceCapset &capset, HeldRequests &held);
     ContextCommands(const ContextCommands &) = delete;
     ContextCommands &operator=(const ContextCommands &) = delete;
 
@@ -37,6 +40,8 @@ private:
     Host               &host_;
     ContextPlane       &contexts_;
     const DeviceCapset &capset_;
+    HeldRequests       &held_;
+    StatusAnswers       create_answers_;
 };
 
 }

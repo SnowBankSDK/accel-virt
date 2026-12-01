@@ -1,4 +1,5 @@
 #include "core/support/status.hpp"
+#include "device/context/context_reply.hpp"
 #include "core/trace/state_writer.hpp"
 #include "device/abi/av_executor.h"
 #include "device/context/local_context_plane.hpp"
@@ -41,6 +42,12 @@ namespace {
 constexpr std::uint32_t vulkan_only = 1u << static_cast<std::uint32_t>(av::SubApi::vulkan);
 constexpr std::uint32_t ring = 1u;
 constexpr std::uint32_t fence = 2u;
+
+Status create_unheld(av::ContextPlane &plane, std::uint32_t id, const char *name)
+{
+    av::ContextReply unheld;
+    return plane.create(id, name, unheld);
+}
 
 class Fixture {
 public:
@@ -161,7 +168,7 @@ TEST(local_context_plane, a_placed_request_is_made_on_the_worker_of_the_context_
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
   CHECK_STATUS(fixture.host_maker().initialize(fixture.plane()), Status::ok);
   CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u), Status::no_memory);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u), Status::no_memory);
   CHECK_EQ(fixture.ops().placements(), 0u);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
@@ -258,9 +265,9 @@ TEST(local_context_plane, runs_contexts_through_its_table)
   CHECK_STATUS(plane.initialize(), Status::ok);
   CHECK_STATUS(plane.accept(&fixture.ops().table()), Status::ok);
   CHECK_STATUS(plane.start(uuid, capset()), Status::ok);
-  CHECK_STATUS(fixture.plane().create(0u, "test"), Status::invalid_parameter);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::conflict);
+  CHECK_STATUS(create_unheld(fixture.plane(), 0u, "test"), Status::invalid_parameter);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::conflict);
   CHECK(fixture.plane().holds(3u));
   CHECK(!fixture.plane().holds(4u));
   CHECK_EQ(fixture.plane().live(), 1u);
@@ -269,7 +276,7 @@ TEST(local_context_plane, runs_contexts_through_its_table)
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   CHECK(LocalContextPlaneProbe::table(fixture.plane()).find(3u)->binding().bound());
   CHECK(fixture.plane().holds_doorbell(5u));
-  CHECK_STATUS(fixture.plane().create(6u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 6u, "test"), Status::ok);
   CHECK(!fixture.plane().can_share(6u, 3u));
   CHECK(fixture.plane().invariants_hold());
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
@@ -344,7 +351,7 @@ TEST(local_context_plane, the_renderers_hooks_change_nothing_in_process)
   CHECK_STATUS(fixture.plane().initialize(), Status::ok);
   CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
   const std::uint32_t threads = fixture.host().live_threads();
   av::ContextPlane &plane = fixture.plane();

@@ -123,7 +123,7 @@ uint32_t LocalContextPlane::memory_domain() const
     return library_.domain();
 }
 
-Status LocalContextPlane::create(uint32_t id, const char *name)
+Status LocalContextPlane::create(uint32_t id, const char *name, ContextReply &)
 {
     AV_SCOPE("LocalContextPlane::create");
     return contexts_.create(id, name);
