@@ -6,6 +6,15 @@
 #include <cstdlib>
 #include <unistd.h>
 
+// The GPU drivers keep blocks the loaders unload them from before the leak check, so the driver frames of those
+// stacks are left with no module. Frame-pointer unwinding stops at the first of them; the full unwind reaches the
+// loader or library that is still mapped, and the suppressions below name it.
+extern "C" const char *__asan_default_options(void);
+extern "C" const char *__asan_default_options(void)
+{
+    return "fast_unwind_on_malloc=0";
+}
+
 extern "C" const char *__lsan_default_suppressions(void);
 extern "C" const char *__lsan_default_suppressions(void)
 {

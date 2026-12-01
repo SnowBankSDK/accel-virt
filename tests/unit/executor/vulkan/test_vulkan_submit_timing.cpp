@@ -14,19 +14,46 @@ using av::DriverLog;
 using av::RecordingLog;
 using av::VulkanSubmitTiming;
 
+// The Vulkan drivers and the libraries they load allocate for themselves at load and never free it.
+extern "C" const char *__lsan_default_suppressions(void);
+extern "C" const char *__lsan_default_suppressions(void)
+{
+    return "leak:libvulkan\n"
+           "leak:libnvidia\n"
+           "leak:libGLX\n"
+           "leak:libdbus-1\n";
+}
+
 namespace {
+VkInstance made_instance()
+{
+    VkApplicationInfo application = {};
+    application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    application.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo instance = {};
+    instance.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instance.pApplicationInfo = &application;
+    VkInstance made = VK_NULL_HANDLE;
+    return vkCreateInstance(&instance, nullptr, &made) == VK_SUCCESS ? made : VK_NULL_HANDLE;
+}
+
+// The loader unloads the drivers when their last instance is destroyed, and blocks a driver allocated from its own
+// threads are then left with no module to name in their stacks, so no suppression can reach them. An instance held
+// for the whole run keeps the drivers mapped until the leak check.
+VkInstance keep_the_drivers_loaded()
+{
+    static const VkInstance kept = made_instance();
+    return kept;
+}
+
 class HostQueue {
 public:
     HostQueue() : instance_(VK_NULL_HANDLE), physical_(VK_NULL_HANDLE), device_(VK_NULL_HANDLE), queue_(VK_NULL_HANDLE),
                   family_(0u)
     {
-        VkApplicationInfo application = {};
-        application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        application.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo instance = {};
-        instance.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        instance.pApplicationInfo = &application;
-        if (vkCreateInstance(&instance, nullptr, &instance_) != VK_SUCCESS) return;
+        if (keep_the_drivers_loaded() == VK_NULL_HANDLE) return;
+        instance_ = made_instance();
+        if (instance_ == VK_NULL_HANDLE) return;
         std::uint32_t count = 1u;
         if (vkEnumeratePhysicalDevices(instance_, &count, &physical_) < 0 || count == 0u) return;
         VkQueueFamilyProperties families[16] = {};
