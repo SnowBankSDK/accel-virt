@@ -1,7 +1,7 @@
 #include "icd/vulkan/guest_handle_translation.hpp"
 
-#include "core/platform/thread_lock_hold.hpp"
 #include "core/trace/function_scope.hpp"
+#include "icd/common/shared_lock_hold.hpp"
 #include "icd/vulkan/descriptor_template_table.hpp"
 #include "icd/vulkan/handle_bits.hpp"
 #include "icd/vulkan/handle_registry.hpp"
@@ -9,7 +9,7 @@
 
 namespace av::icd {
 
-GuestHandleTranslation::GuestHandleTranslation(ThreadLock &lock, const HandleRegistry &handles,
+GuestHandleTranslation::GuestHandleTranslation(SharedThreadLock &lock, const HandleRegistry &handles,
                                                const DescriptorTemplateTable &templates,
                                                const HostCopyImages &copies)
     : lock_(lock), handles_(handles), templates_(templates), copies_(copies)
@@ -29,7 +29,7 @@ uint64_t GuestHandleTranslation::wire_for(vkproto::HandleKind kind, uint64_t han
     case vkproto::HandleKind::command_buffer: dispatched = LoaderHandle::Kind::command_buffer; break;
     default: return handle;
     }
-    const ThreadLockHold      held(lock_);
+    const SharedLockHold      looking(lock_);
     const LoaderHandle *const made = handles_.made(HandleBits(handle).as<void *>(), dispatched);
     return made != nullptr ? made->host() : 0u;
 }
@@ -51,7 +51,7 @@ bool GuestHandleTranslation::image_copy_bytes(VkImage image, const VkImageSubres
                                               uint32_t row_length, uint32_t image_height, uint64_t &bytes) const
 {
     AV_SCOPE("GuestHandleTranslation::image_copy_bytes");
-    const ThreadLockHold held(lock_);
+    const SharedLockHold looking(lock_);
     return copies_.bytes(HandleBits(image).value(), layers, extent, row_length, image_height, bytes);
 }
 

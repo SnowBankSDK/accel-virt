@@ -72,7 +72,7 @@ constexpr uint64_t kib = 1024u;
 }
 
 ClIcdRoot::ClIcdRoot(BlockSource &memory, Kmt &kmt, ThreadLock &lock,
-                     ThreadLock &send_lock, ThreadLock &objects_lock, ThreadLock &blocks_lock,
+                     ThreadLock &send_lock, SharedThreadLock &objects_lock, ThreadLock &blocks_lock,
                      KeyedLog &log,
                      icd::ServiceThread &watcher_thread, GlShareSource &gl_share, D3dAdapterSource &d3d_adapters,
                      D3d11Bridge &d3d11, HeaderSource &headers,

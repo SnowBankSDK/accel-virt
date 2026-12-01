@@ -8,8 +8,8 @@
 
 namespace av {
 class BlockSource;
+class SharedThreadLock;
 class StateWriter;
-class ThreadLock;
 }
 
 namespace av::clicd {
@@ -18,7 +18,7 @@ struct ClObjectTableProbe;
 
 class ClObjectTable {
 public:
-    ClObjectTable(BlockSource &memory, const cl_icd_dispatch &table, ThreadLock &lock);
+    ClObjectTable(BlockSource &memory, const cl_icd_dispatch &table, SharedThreadLock &lock);
     ClObjectTable(const ClObjectTable &) = delete;
     ClObjectTable &operator=(const ClObjectTable &) = delete;
 
@@ -47,7 +47,7 @@ private:
     BlockSource              &memory_;
     icd::HandleTree<ClObject> tree_;
     const cl_icd_dispatch    &table_;
-    ThreadLock               &lock_;
+    SharedThreadLock         &lock_;
 };
 
 }

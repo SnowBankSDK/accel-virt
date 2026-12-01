@@ -44,6 +44,7 @@ class ExtensionWords;
 class ClientTransport;
 class Kmt;
 class StateWriter;
+class SharedThreadLock;
 class ThreadLock;
 }
 
@@ -70,7 +71,7 @@ public:
     static constexpr size_t  host_extensions_bytes = 4096u;
 
     ClIcdRoot(BlockSource &memory, Kmt &kmt, ThreadLock &lock, ThreadLock &send_lock,
-              ThreadLock &objects_lock, ThreadLock &blocks_lock, KeyedLog &log, icd::ServiceThread &watcher_thread, GlShareSource &gl_share,
+              SharedThreadLock &objects_lock, ThreadLock &blocks_lock, KeyedLog &log, icd::ServiceThread &watcher_thread, GlShareSource &gl_share,
               D3dAdapterSource &d3d_adapters, D3d11Bridge &d3d11, HeaderSource &headers,
               ClIcdBinding &binding);
     ~ClIcdRoot();

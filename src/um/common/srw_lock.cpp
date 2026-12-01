@@ -40,4 +40,22 @@ void SrwLock::release()
     ReleaseSRWLockExclusive(reinterpret_cast<PSRWLOCK>(&lock_));
 }
 
+void SrwLock::acquire_shared()
+{
+    AV_SCOPE("SrwLock::acquire_shared");
+    const LockMarks marks(this);
+    if (!TryAcquireSRWLockShared(reinterpret_cast<PSRWLOCK>(&lock_))) {
+        marks.waiting();
+        AcquireSRWLockShared(reinterpret_cast<PSRWLOCK>(&lock_));
+    }
+    marks.acquired();
+}
+
+void SrwLock::release_shared()
+{
+    AV_SCOPE("SrwLock::release_shared");
+    LockMarks(this).released();
+    ReleaseSRWLockShared(reinterpret_cast<PSRWLOCK>(&lock_));
+}
+
 }

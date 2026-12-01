@@ -44,6 +44,7 @@ public:
     HandleRegistry          &registry() { return registry_; }
     DescriptorTemplateTable &templates() { return templates_; }
     GuestHandleTranslation  &translation() { return translation_; }
+    av::HostCopyImages      &copies() { return copies_; }
 
 private:
     av::MockPlatform        platform_;
@@ -63,10 +64,12 @@ TEST(guest_handle_translation, a_dispatchable_handle_crosses_the_wire_as_the_hos
 { Rig           rig;
   LoaderHandle *instance = rig.wrap(LoaderHandle::Kind::instance, instance_host, nullptr);
   LoaderHandle *device = rig.wrap(LoaderHandle::Kind::device, device_host, instance);
-  const std::uint32_t before = rig.lock().acquisitions();
+  const std::uint32_t exclusive = rig.lock().acquisitions();
+  const std::uint32_t shared = rig.lock().shared_acquisitions();
   CHECK_EQ(rig.translation().wire_for(HandleKind::instance, as_number(instance)), instance_host);
-  CHECK(rig.lock().acquisitions() > before);
-  CHECK(!rig.lock().held());
+  CHECK_EQ(rig.lock().shared_acquisitions(), shared + 1u);
+  CHECK_EQ(rig.lock().acquisitions(), exclusive);
+  CHECK(!rig.lock().held_shared());
   CHECK_EQ(rig.translation().wire_for(HandleKind::device, as_number(device)), device_host); }
 
 TEST(guest_handle_translation, a_handle_of_another_kind_or_one_never_made_crosses_as_nothing)
@@ -102,3 +105,25 @@ TEST(guest_handle_translation, a_templates_length_is_the_one_its_table_recorded)
   CHECK_EQ(rig.templates().record(reinterpret_cast<VkDevice>(0x8010u), made, &info), VK_SUCCESS);
   CHECK_EQ(rig.translation().template_bytes(made), 8u + 2u * sizeof(VkDescriptorImageInfo));
   CHECK_EQ(rig.translation().template_bytes(reinterpret_cast<VkDescriptorUpdateTemplate>(0x32u)), 0u); }
+
+TEST(guest_handle_translation, an_image_copys_length_is_read_under_a_shared_hold_and_only_for_an_image_recorded)
+{ Rig rig;
+  VkImageCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  create.format = VK_FORMAT_R8G8B8A8_UNORM;
+  create.extent = {4u, 4u, 1u};
+  create.arrayLayers = 1u;
+  create.usage = VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT;
+  CHECK(rig.copies().record(0x5100u, device_host, create));
+  const VkImageSubresourceLayers layers = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+  const std::uint32_t exclusive = rig.lock().acquisitions();
+  const std::uint32_t shared = rig.lock().shared_acquisitions();
+  std::uint64_t bytes = 0u;
+  CHECK(rig.translation().image_copy_bytes(HandleBits(std::uint64_t{0x5100u}).as<VkImage>(), layers, {4u, 2u, 1u}, 0u,
+                                           0u, bytes));
+  CHECK_EQ(bytes, 32u);
+  CHECK(!rig.translation().image_copy_bytes(HandleBits(std::uint64_t{0x5200u}).as<VkImage>(), layers, {4u, 2u, 1u},
+                                            0u, 0u, bytes));
+  CHECK_EQ(bytes, 0u);
+  CHECK_EQ(rig.lock().shared_acquisitions(), shared + 2u);
+  CHECK_EQ(rig.lock().acquisitions(), exclusive); }

@@ -212,6 +212,43 @@ TEST(icd_command_buffers, a_thousand_draws_through_the_generated_wrappers_cost_o
   CHECK_EQ(rig.kmt().calls(MockKmt::Call::submit), submitted + 1u);
   rig.check_recording(command_buffer_host, 0u, 1000u); }
 
+TEST(icd_command_buffers, recording_finds_its_command_buffer_under_a_shared_hold_and_never_takes_the_handle_lock_alone)
+{ DeviceRig rig;
+  VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &command_buffer), VK_SUCCESS);
+  CHECK_EQ(rig.begin(command_buffer), VK_SUCCESS);
+  const CmdDraw draw = rig.entry<CmdDraw>("vkCmdDraw");
+  av::RecordingThreadLock &lock = rig.rig().lock();
+  const std::uint32_t exclusive = lock.acquisitions();
+  const std::uint32_t shared = lock.shared_acquisitions();
+  for (std::uint32_t index = 0u; index < 64u; index++) draw(command_buffer, index, 1u, 0u, 0u);
+  CHECK_EQ(lock.acquisitions(), exclusive);
+  // Each command finds its batch, then its host handle for the wire: two lookups, both shared.
+  CHECK_EQ(lock.shared_acquisitions(), shared + 2u * 64u);
+  CHECK(!lock.held_shared());
+  CHECK_EQ(rig.end(command_buffer), VK_SUCCESS);
+  rig.check_recording(command_buffer_host, 0u, 64u); }
+
+TEST(icd_command_buffers, shared_lookups_still_refuse_a_freed_a_foreign_and_a_mistyped_handle)
+{ DeviceRig rig;
+  VkCommandBuffer command_buffers[2] = {};
+  CHECK_EQ(rig.allocate(2u, command_buffers), VK_SUCCESS);
+  av::RecordingThreadLock &lock = rig.rig().lock();
+  const std::uint32_t before_free = lock.acquisitions();
+  rig.entry<FreeCommandBuffers>("vkFreeCommandBuffers")(rig.device(), reinterpret_cast<VkCommandPool>(pool_host), 1u,
+                                                        command_buffers);
+  CHECK(lock.acquisitions() > before_free);
+  void *foreign[8] = {reinterpret_cast<void *>(LoaderHandle::loader_magic)};
+  const std::uint32_t exclusive = lock.acquisitions();
+  const std::uint32_t shared = lock.shared_acquisitions();
+  av::icd::IcdRoot &root = rig.rig().root();
+  CHECK(root.connection_of(command_buffers[0], Kind::command_buffer) == nullptr);
+  CHECK(root.connection_of(foreign, Kind::command_buffer) == nullptr);
+  CHECK(root.connection_of(command_buffers[1], Kind::device) == nullptr);
+  CHECK(root.connection_of(command_buffers[1], Kind::command_buffer) == av::icd::connection_of(rig.instance()));
+  CHECK_EQ(lock.acquisitions(), exclusive);
+  CHECK_EQ(lock.shared_acquisitions(), shared + 5u); }
+
 TEST(icd_command_buffers, begin_drops_a_recording_never_ended)
 { DeviceRig rig;
   VkCommandBuffer command_buffer = VK_NULL_HANDLE;

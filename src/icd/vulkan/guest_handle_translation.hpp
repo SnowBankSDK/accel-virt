@@ -9,7 +9,7 @@
 
 namespace av {
 class HostCopyImages;
-class ThreadLock;
+class SharedThreadLock;
 }
 
 namespace av::icd {
@@ -19,7 +19,7 @@ class HandleRegistry;
 
 class GuestHandleTranslation final : public vkproto::HandleTranslation {
 public:
-    GuestHandleTranslation(ThreadLock &lock, const HandleRegistry &handles, const DescriptorTemplateTable &templates,
+    GuestHandleTranslation(SharedThreadLock &lock, const HandleRegistry &handles, const DescriptorTemplateTable &templates,
                            const HostCopyImages &copies);
     GuestHandleTranslation(const GuestHandleTranslation &) = delete;
     GuestHandleTranslation &operator=(const GuestHandleTranslation &) = delete;
@@ -31,7 +31,7 @@ public:
                                             uint32_t row_length, uint32_t image_height, uint64_t &bytes) const override;
 
 private:
-    ThreadLock                    &lock_;
+    SharedThreadLock              &lock_;
     const HandleRegistry          &handles_;
     const DescriptorTemplateTable &templates_;
     const HostCopyImages          &copies_;

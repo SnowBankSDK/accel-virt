@@ -1,12 +1,14 @@
 #include "icd/opencl/cl_object_table.hpp"
 
+#include "core/platform/shared_thread_lock.hpp"
 #include "core/platform/thread_lock_hold.hpp"
 #include "core/trace/function_scope.hpp"
 #include "core/trace/state_writer.hpp"
+#include "icd/common/shared_lock_hold.hpp"
 
 namespace av::clicd {
 
-ClObjectTable::ClObjectTable(BlockSource &memory, const cl_icd_dispatch &table, ThreadLock &lock)
+ClObjectTable::ClObjectTable(BlockSource &memory, const cl_icd_dispatch &table, SharedThreadLock &lock)
     : memory_(memory), tree_(memory), table_(table), lock_(lock)
 {
     AV_SCOPE("ClObjectTable::ClObjectTable");
@@ -31,7 +33,7 @@ Status ClObjectTable::make(ClObject::Kind kind, uint64_t wire, GuestClContext *c
 ClObject *ClObjectTable::made(const void *pointer, ClObject::Kind kind) const
 {
     AV_SCOPE("ClObjectTable::made");
-    const ThreadLockHold held(lock_);
+    const icd::SharedLockHold looking(lock_);
     ClObject *const object = tree_.made(pointer, kind);
     return object != nullptr && object->references() != 0u ? object : nullptr;
 }

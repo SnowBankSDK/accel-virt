@@ -37,6 +37,7 @@ namespace av {
 class BlockSource;
 class ClientTransport;
 class Kmt;
+class SharedThreadLock;
 class ThreadLock;
 }
 
@@ -54,7 +55,7 @@ public:
     static constexpr uint32_t latest_interface = 7u;
     static constexpr uint32_t oldest_interface = 5u;
 
-    IcdRoot(BlockSource &memory, Kmt &kmt, ThreadLock &lock, ThreadLock &send_lock, ThreadLock &memory_lock,
+    IcdRoot(BlockSource &memory, Kmt &kmt, SharedThreadLock &lock, ThreadLock &send_lock, ThreadLock &memory_lock,
             KeyedLog &log, IcdBinding &binding, WindowSurface &windows, WindowChains &chains,
             ServiceThread &present_thread, ThreadWake &handed, ThreadWake &shown, ThreadLock &present_lock,
             ThreadLock &tables_lock, ServiceThread &wake_thread);
@@ -188,7 +189,7 @@ private:
 
     BlockSource           &memory_;
     Kmt                   &kmt_;
-    ThreadLock            &lock_;
+    SharedThreadLock      &lock_;
     ThreadLock            &send_lock_;
     ThreadLock            &memory_lock_;
     KeyedLog              &lines_;

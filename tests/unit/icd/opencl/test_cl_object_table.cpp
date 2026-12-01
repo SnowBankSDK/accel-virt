@@ -65,6 +65,7 @@ public:
 
     ClObjectTable &objects() { return table_; }
     MockPlatform  &platform() { return platform_; }
+    av::RecordingThreadLock &lock() { return lock_; }
 
     ClObject *make(ClObject::Kind kind, std::uint64_t wire, ClObject *parent = nullptr)
     {
@@ -155,6 +156,23 @@ TEST(cl_object_table, an_address_that_is_not_an_object_is_refused_without_being_
   CHECK(rig.objects().made(stack + 8, ClObject::Kind::mem) == nullptr);
   CHECK(rig.objects().made(reinterpret_cast<void *>(std::uintptr_t{0x8}),
                            ClObject::Kind::context) == nullptr); }
+
+TEST(cl_object_table, a_lookup_holds_the_lock_shared_and_still_refuses_what_the_table_does_not_hold)
+{ Table rig;
+  ClObject *const context = rig.make(ClObject::Kind::context, 0x900u);
+  ClObject *const buffer = rig.make(ClObject::Kind::mem, 0x901u, context);
+  av::clicd::GuestClContext *freed = nullptr;
+  CHECK(rig.objects().release(*buffer, freed));
+  std::uint8_t stack[64] = {};
+  const std::uint32_t exclusive = rig.lock().acquisitions();
+  const std::uint32_t shared = rig.lock().shared_acquisitions();
+  CHECK(rig.objects().made(context, ClObject::Kind::context) == context);
+  CHECK(rig.objects().made(context, ClObject::Kind::mem) == nullptr);
+  CHECK(rig.objects().made(buffer, ClObject::Kind::mem) == nullptr);
+  CHECK(rig.objects().made(stack, ClObject::Kind::context) == nullptr);
+  CHECK_EQ(rig.lock().acquisitions(), exclusive);
+  CHECK_EQ(rig.lock().shared_acquisitions(), shared + 4u);
+  CHECK(!rig.lock().held_shared()); }
 
 TEST(cl_object_table, a_wire_handle_of_zero_names_no_object)
 { Table rig;

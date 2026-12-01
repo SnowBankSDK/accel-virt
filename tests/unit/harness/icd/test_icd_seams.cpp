@@ -1,3 +1,4 @@
+#include "core/platform/shared_thread_lock.hpp"
 #include "core/platform/thread_lock.hpp"
 #include "core/support/status.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -64,6 +65,61 @@ TEST(recording_thread_lock, an_unclaimed_violation_or_a_held_lock_fails_the_test
     lock.acquire();
     lock.release(); }
   CHECK(!av::TestRegistry::instance().take_current_failure()); }
+
+TEST(recording_thread_lock, a_shared_hold_is_counted_apart_from_exclusive_ones_and_traced_like_them)
+{ LockTrace trace;
+  RecordingThreadLock lock(trace, 'H');
+  av::SharedThreadLock &seam = lock;
+  seam.acquire_shared();
+  CHECK(lock.held_shared());
+  CHECK(!lock.held());
+  seam.release_shared();
+  CHECK(!lock.held_shared());
+  lock.acquire();
+  lock.release();
+  CHECK_EQ(lock.shared_acquisitions(), 1u);
+  CHECK_EQ(lock.acquisitions(), 1u);
+  CHECK(!lock.claim_violation());
+  CHECK(std::strcmp(trace.text(), "HhHh") == 0); }
+
+TEST(recording_thread_lock, taking_a_lock_again_in_either_mode_while_it_is_held_is_a_violation)
+{ LockTrace trace;
+  RecordingThreadLock lock(trace, 'H');
+  lock.acquire_shared();
+  lock.acquire_shared();
+  lock.acquire();
+  CHECK(!lock.try_acquire());
+  CHECK_EQ(lock.shared_acquisitions(), 1u);
+  CHECK_EQ(lock.acquisitions(), 0u);
+  lock.release_shared();
+  lock.acquire();
+  lock.acquire_shared();
+  lock.release();
+  CHECK_EQ(lock.shared_acquisitions(), 1u);
+  CHECK_EQ(lock.acquisitions(), 1u);
+  CHECK(lock.claim_violation());
+  CHECK(lock.claim_violation());
+  CHECK(lock.claim_violation());
+  CHECK(!lock.claim_violation());
+  CHECK(std::strcmp(trace.text(), "HHH!hHHh") == 0); }
+
+TEST(recording_thread_lock, a_shared_release_of_a_lock_not_held_shared_is_a_violation)
+{ LockTrace trace;
+  RecordingThreadLock lock(trace, 'H');
+  lock.release_shared();
+  lock.acquire();
+  lock.release_shared();
+  CHECK(lock.held());
+  lock.release();
+  CHECK(lock.claim_violation());
+  CHECK(lock.claim_violation());
+  CHECK(!lock.claim_violation()); }
+
+TEST(recording_thread_lock, a_lock_still_held_shared_fails_the_test)
+{ LockTrace trace;
+  { RecordingThreadLock lock(trace, 'S');
+    lock.acquire_shared(); }
+  CHECK(av::TestRegistry::instance().take_current_failure()); }
 
 TEST(lock_trace, is_cut_at_its_capacity_and_marks_the_cut)
 { LockTrace trace;

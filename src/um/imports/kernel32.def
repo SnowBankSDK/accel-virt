@@ -69,6 +69,7 @@ TlsFree
 TlsGetValue
 TlsSetValue
 TryAcquireSRWLockExclusive
+TryAcquireSRWLockShared
 UnmapViewOfFile
 VirtualAlloc
 VirtualFree

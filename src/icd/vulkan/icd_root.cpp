@@ -9,11 +9,12 @@
 #include "proto/resources/scanout_target.hpp"
 #include "proto/resources/shared_allocation_data.hpp"
 #include "proto/resources/shared_object_kind.hpp"
+#include "icd/common/shared_lock_hold.hpp"
 #include "icd/common/shared_bytes.hpp"
 #include "proto/resources/shared_object_record.hpp"
 #include "proto/resources/surface_layout.hpp"
 
-#include "core/platform/thread_lock.hpp"
+#include "core/platform/shared_thread_lock.hpp"
 #include "core/support/scope_exit.hpp"
 #include "core/trace/function_scope.hpp"
 #include "core/trace/state_writer.hpp"
@@ -294,7 +295,7 @@ constexpr uint64_t wake_floor_ns = 2000000u;
 
 }
 
-IcdRoot::IcdRoot(BlockSource &memory, Kmt &kmt, ThreadLock &lock, ThreadLock &send_lock, ThreadLock &memory_lock,
+IcdRoot::IcdRoot(BlockSource &memory, Kmt &kmt, SharedThreadLock &lock, ThreadLock &send_lock, ThreadLock &memory_lock,
                  KeyedLog &log, IcdBinding &binding, WindowSurface &windows, WindowChains &chains,
                  ServiceThread &present_thread, ThreadWake &handed, ThreadWake &shown, ThreadLock &present_lock,
                  ThreadLock &tables_lock, ServiceThread &wake_thread)
@@ -1448,21 +1449,21 @@ void *IcdRoot::wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &
 LoaderHandle *IcdRoot::handle_of(void *handle, LoaderHandle::Kind kind)
 {
     AV_SCOPE("IcdRoot::handle_of");
-    const ThreadLockHold release(lock_);
+    const SharedLockHold looking(lock_);
     return handles_.made(handle, kind);
 }
 
 LoaderHandle *IcdRoot::child_of(const LoaderHandle &parent, LoaderHandle::Kind kind, uint32_t index)
 {
     AV_SCOPE("IcdRoot::child_of");
-    const ThreadLockHold release(lock_);
+    const SharedLockHold looking(lock_);
     return handles_.child(parent, kind, index);
 }
 
 Connection *IcdRoot::connection_of(void *handle, LoaderHandle::Kind kind)
 {
     AV_SCOPE("IcdRoot::connection_of");
-    const ThreadLockHold release(lock_);
+    const SharedLockHold looking(lock_);
     const LoaderHandle *const made = handles_.made(handle, kind);
     return made != nullptr ? made->connection() : nullptr;
 }
@@ -1478,7 +1479,7 @@ void IcdRoot::destroy_wrapper(void *handle, LoaderHandle::Kind kind)
 CommandBatch &IcdRoot::record_target(VkCommandBuffer command_buffer)
 {
     AV_SCOPE("IcdRoot::record_target");
-    const ThreadLockHold release(lock_);
+    const SharedLockHold looking(lock_);
     return *handles_.made(command_buffer, LoaderHandle::Kind::command_buffer)->batch();
 }
 
