@@ -3,6 +3,7 @@
 #include "device/abi/av_executor.h"
 #include "device/memory/host_blob_owners.hpp"
 #include "device/memory/guest_ram_lendings.hpp"
+#include "device/memory/host_blob_errand.hpp"
 #include "device/memory/host_blob_table.hpp"
 #include "harness/context/recording_context_plane.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -10,6 +11,7 @@
 #include "harness/host/mock_host.hpp"
 #include "harness/host/mock_request.hpp"
 #include "device/control/control_request.hpp"
+#include "device/control/held_requests.hpp"
 #include "harness/memory/host_blob_maker.hpp"
 #include "harness/memory/host_blob_table_probe.hpp"
 #include "proto/resources/host_blob_id.hpp"
@@ -51,6 +53,10 @@ constexpr std::uint32_t first = HostBlobId::first;
 constexpr std::uint32_t context = 3u;
 
 HostMemoryRequest upload() { return HostMemoryRequest(HostMemoryRequest::Kind::upload, 0u); }
+
+std::uint32_t status_answer(Status status) { return static_cast<std::uint32_t>(status); }
+
+const std::uint8_t empty_request[24] = {};
 
 class Fixture {
 public:
@@ -816,3 +822,60 @@ TEST(host_blob_table_invariants, a_mapped_blob_needs_its_own_placement_and_every
   CHECK(!extra.table().invariants_hold());
   av::HostBlobTableProbe(extra.table()).forget_placement(1u);
   CHECK(extra.table().invariants_hold()); }
+
+TEST(host_blob_table_release, a_blob_released_while_its_memory_is_being_made_goes_once_the_memory_comes)
+{ Fixture fixture;
+  av::MockRequest     mock(empty_request, sizeof empty_request);
+  av::ControlRequest  control(fixture.host(), &mock);
+  std::uint32_t       ticket = av::HeldRequests::no_ticket;
+  CHECK_STATUS(fixture.maker().held().hold(control, &status_answer, ticket), Status::ok);
+  CHECK_STATUS(fixture.table().create(first, context, upload(), page, ticket), Status::ok);
+  CHECK_STATUS(fixture.table().release(first), Status::ok);
+  CHECK(fixture.table().contains(first));
+  CHECK_EQ(fixture.plane().freed_count(), 0u);
+  CHECK(fixture.maker().settle());
+  CHECK(!fixture.table().contains(first));
+  CHECK_EQ(fixture.table().live(), 0u);
+  CHECK_EQ(fixture.plane().freed_count(), 1u);
+  CHECK_EQ(fixture.plane().freed(0u), first);
+  CHECK(mock.answered());
+  CHECK_EQ(mock.response_type(), static_cast<std::uint32_t>(Status::ok));
+  CHECK(fixture.table().invariants_hold()); }
+
+TEST(host_blob_table_errand_finished, a_stale_errand_answers_its_ticket_out_of_memory_and_leaves_the_live_blob_alone)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.maker().create(first, context, upload(), page), Status::ok);
+  av::MockRequest    mock(empty_request, sizeof empty_request);
+  av::ControlRequest control(fixture.host(), &mock);
+  std::uint32_t      ticket = av::HeldRequests::no_ticket;
+  CHECK_STATUS(fixture.maker().held().hold(control, &status_answer, ticket), Status::ok);
+  av::HostBlobErrand stale(fixture.table(), fixture.plane(), av::HostBlobErrand::Kind::create, first, 0xFFFFu);
+  stale.ask(context, upload(), page, ticket);
+  fixture.table().errand_finished(stale, false);
+  CHECK(mock.answered());
+  CHECK_EQ(mock.response_type(), static_cast<std::uint32_t>(Status::no_memory));
+  CHECK(fixture.table().contains(first));
+  CHECK(fixture.table().owns(context, first));
+  CHECK_EQ(fixture.plane().freed_count(), 0u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_EQ(fixture.host().unclaimed_violations(), 0u); }
+
+TEST(host_blob_table_waits_for_backing, only_a_blob_over_guest_pages_not_yet_backed_waits)
+{ Fixture fixture;
+  fixture.host().add_guest_ram(0x100000u, 0x10000u);
+  const HostMemoryRequest readback(HostMemoryRequest::Kind::readback, 0u);
+  CHECK(!fixture.table().waits_for_backing(first));
+  CHECK_STATUS(fixture.maker().create(first, context, upload(), page), Status::ok);
+  CHECK(!fixture.table().waits_for_backing(first));
+  CHECK_STATUS(fixture.table().create_over_guest(first + 1u, context, readback, page), Status::ok);
+  CHECK(fixture.table().waits_for_backing(first + 1u));
+  std::uint8_t        entries[32u + 16u] = {};
+  const std::uint64_t address = 0x102000u;
+  const std::uint32_t length = 0x1000u;
+  std::memcpy(entries + 32u, &address, sizeof address);
+  std::memcpy(entries + 40u, &length, sizeof length);
+  av::MockRequest mock(entries, sizeof entries);
+  CHECK_STATUS(fixture.maker().adopt(first + 1u, mock, 32u, 1u), Status::ok);
+  CHECK(!fixture.table().waits_for_backing(first + 1u));
+  CHECK_STATUS(fixture.maker().release(first + 1u), Status::ok);
+  CHECK(!fixture.table().waits_for_backing(first + 1u)); }

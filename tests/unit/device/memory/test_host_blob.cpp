@@ -145,3 +145,16 @@ TEST(host_blob_waiting, holds_no_memory_and_counts_the_entries_it_is_laid_over)
   blob.laid(1u);
   CHECK_EQ(blob.entries_laid(), 3u);
   CHECK_EQ(host.unclaimed_violations(), 0u); }
+
+TEST(host_blob_doom, a_blob_is_kept_until_doomed_and_dooming_leaves_its_memory_and_wait_alone)
+{ MockHost host;
+  const av::HostMemoryRequest readback(av::HostMemoryRequest::Kind::readback, 0u);
+  HostBlob blob(host, 7u, 2u * page, readback);
+  blob.await(4u);
+  CHECK(!blob.doomed());
+  blob.doom();
+  CHECK(blob.doomed());
+  CHECK(blob.pending());
+  CHECK_EQ(blob.serial(), 4u);
+  CHECK(blob.waiting());
+  CHECK_EQ(host.unclaimed_violations(), 0u); }
