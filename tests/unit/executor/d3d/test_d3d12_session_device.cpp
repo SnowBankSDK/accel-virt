@@ -1890,6 +1890,75 @@ TEST(d3d12_session_device, heap_windows_are_offered_over_memory_the_host_can_ope
     backend.shut_down();
 }
 
+TEST(d3d12_session_device, leaking_every_heap_window_forgets_them_and_keeps_their_blocks_and_memory_until_the_set_goes)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    if (!imports(*device12, wire)) {
+        backend.shut_down();
+        return;
+    }
+    const std::uint64_t     memory = wire.open_memory(upload_memory, heap_bytes);
+    av::SourceMemory *const store = rig.imports.named(memory);
+    CHECK(store != nullptr);
+    if (store == nullptr) {
+        backend.shut_down();
+        return;
+    }
+    const std::uint32_t before = store->references();
+    {
+        av::MockPlatform       platform;
+        av::EventfdWake        wake;
+        av::D3d12QueueProgress progress(wake, platform);
+        av::DriverLog          lines(rig.sink, "windows: ");
+        av::D3d12BlockHeaps    windows(platform, progress, lines);
+        ID3D12Heap *const      leaked = windows.open(*device12, *store, 9u, 0u, heap_bytes);
+        CHECK(leaked != nullptr);
+        CHECK(windows.attach(50u, 9u));
+        CHECK_EQ(store->references(), before + 1u);
+
+        windows.leak_all();
+        std::uint64_t base = 0u, extent = 0u;
+        CHECK(!windows.window(9u, base, extent));
+        CHECK(!windows.attach(51u, 9u));
+        CHECK(windows.pin(50u) == nullptr);
+        windows.detach(50u);
+        windows.release_heap(9u);
+        CHECK_EQ(windows.count(), 1u);
+        CHECK_EQ(store->references(), before + 1u);
+        CHECK(windows.invariants_hold());
+
+        windows.abandon(*store);
+        windows.reclaim();
+        windows.destroy_all();
+        CHECK_EQ(windows.count(), 1u);
+        CHECK_EQ(store->references(), before + 1u);
+
+        ID3D12Heap *const reopened = windows.open(*device12, *store, 9u, 0u, heap_bytes);
+        CHECK(reopened != nullptr);
+        CHECK(reopened != leaked);
+        CHECK_EQ(windows.count(), 2u);
+        CHECK_EQ(store->references(), before + 2u);
+        windows.release_heap(9u);
+        windows.destroy_all();
+        CHECK_EQ(windows.count(), 1u);
+        CHECK_EQ(store->references(), before + 1u);
+        CHECK(windows.invariants_hold());
+    }
+    CHECK_EQ(store->references(), before);
+    wire.close_memory(memory);
+    backend.shut_down();
+}
+
 namespace {
 
 constexpr std::uint32_t copied_to = vertices;
