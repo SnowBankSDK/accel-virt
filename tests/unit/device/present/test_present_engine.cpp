@@ -107,9 +107,15 @@ struct Rig {
     bool reaches(std::uint64_t completed, PresentProgress &progress)
     {
         const timespec pause = {0, 100000};
+        // The page holds completed and refused in two words written one after the other, so a read can land
+        // between them; a reach counts only once a second read after a pause sees the same two numbers.
+        PresentProgress again;
         for (std::uint32_t waited = 0u; waited < 20000u; waited++) {
-            if (scene.progress(progress) && progress.completed() >= completed) return true;
+            const bool read = scene.progress(progress) && progress.completed() >= completed;
             nanosleep(&pause, nullptr);
+            if (read && scene.progress(again) && again.completed() == progress.completed() &&
+                again.refused() == progress.refused())
+                return true;
         }
         return false;
     }
