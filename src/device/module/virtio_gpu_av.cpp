@@ -90,6 +90,14 @@ Status VirtioGpuAv::realize(const char *host_gpu, bool base_blobs, const AvExecu
     }
     const Status status = binding_.bind(host_gpu, message);
     if (status != Status::ok) return status;
+    const Status started = start_bound(isolated, recording, message);
+    if (started != Status::ok) stop_bound();
+    return started;
+}
+
+Status VirtioGpuAv::start_bound(bool isolated, const AvRecordingOptions *recording, TextBuffer &message)
+{
+    AV_SCOPE("VirtioGpuAv::start_bound");
     pci_.read(binding_.index());
     const uint64_t features = feasibility_.features() | CapsetInfo::feature_present_engine | CapsetInfo::feature_raises |
                               (contexts_->reads_frames() ? CapsetInfo::feature_present_from_image : 0u) |
@@ -121,6 +129,15 @@ Status VirtioGpuAv::realize(const char *host_gpu, bool base_blobs, const AvExecu
         return Status::no_memory;
     }
     return start_recording(recording, message);
+}
+
+// A failed realize must leave nothing running on the device's memory and must let the same device be realized again.
+void VirtioGpuAv::stop_bound()
+{
+    AV_SCOPE("VirtioGpuAv::stop_bound");
+    service_.stop();
+    contexts_->stop();
+    binding_.release();
 }
 
 void VirtioGpuAv::attach_exports()
@@ -281,7 +298,7 @@ void VirtioGpuAv::offer_hybrid(uint32_t role)
 uint32_t VirtioGpuAv::capsets() const
 {
     AV_SCOPE("VirtioGpuAv::capsets");
-    return capset_.described() ? 1u : 0u;
+    return realized() && capset_.described() ? 1u : 0u;
 }
 
 bool VirtioGpuAv::pci_identity(AvPciIdentity &identity) const

@@ -712,6 +712,32 @@ TEST(virtio_gpu_av_realize, record_kinds_that_name_nothing_fail_the_realize_with
   CHECK_EQ(host.live_recordings(), 0u);
   CHECK(device.invariants_hold()); }
 
+TEST(virtio_gpu_av_realize, a_realize_that_fails_after_its_contexts_and_service_thread_started_undoes_them_and_realizes_on_a_retry)
+{ MockHost host;
+  host.add_gpu(first);
+  av::MockExecutorOps executor(AV_EXECUTOR_SUB_API_VULKAN);
+  VirtioGpuAv device(host);
+  char bytes[160];
+  TextBuffer message(bytes, sizeof bytes);
+  const AvRecordingOptions nonsense = {"run.av", 0u, "batch,nonsense", 0};
+  CHECK_STATUS(device.realize("auto", false, &executor.table(), &nonsense, nullptr, nullptr, 0u, 0u, message),
+               Status::invalid_parameter);
+  CHECK(!device.realized());
+  CHECK_EQ(host.live_threads(), 0u);
+  CHECK_EQ(executor.domains_opened(), 1u);
+  CHECK_EQ(executor.domains_closed(), 1u);
+  CHECK_EQ(device.capsets(), 0u);
+  CHECK(device.invariants_hold());
+  TextBuffer again(bytes, sizeof bytes);
+  CHECK_STATUS(device.realize("auto", false, &executor.table(), nullptr, nullptr, nullptr, 0u, 0u, again), Status::ok);
+  CHECK(device.realized());
+  CHECK_EQ(host.live_threads(), 1u);
+  CHECK_EQ(executor.domains_opened(), 2u);
+  device.status(DriverStatus::driver_ok);
+  CHECK_STATUS(device.create_context(1u, "test"), Status::ok);
+  CHECK(device.invariants_hold());
+  device.reset(); }
+
 TEST(virtio_gpu_av_realize, opens_the_recording_its_properties_asked_for)
 { MockHost host;
   host.add_gpu(first);
@@ -1015,6 +1041,31 @@ TEST(virtio_gpu_av_realize, a_renderer_that_does_not_start_fails_the_realize_wit
   CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::not_found);
   CHECK(std::strstr(rig.message().text(), "the renderer did not start") != nullptr);
   CHECK(std::strstr(rig.message().text(), "status 3") != nullptr); }
+
+TEST(virtio_gpu_av_realize, a_renderer_started_for_a_realize_that_fails_later_is_ended_and_a_retry_starts_it_again)
+{ RendererDevice rig;
+  rig.host().fail_thread_start_at(1u);
+  CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::no_memory);
+  CHECK(std::strstr(rig.message().text(), "service thread") != nullptr);
+  CHECK(!rig.device().realized());
+  CHECK(!rig.host().renderer_running());
+  CHECK_EQ(rig.host().renderer_kills(), 1u);
+  CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
+  CHECK(rig.device().realized());
+  CHECK_EQ(rig.host().renderer_starts(), 2u);
+  CHECK(rig.host().renderer_running());
+  rig.device().status(DriverStatus::driver_ok);
+  CHECK_STATUS(rig.device().create_context(1u, "test"), Status::ok);
+  CHECK(rig.device().invariants_hold()); }
+
+TEST(virtio_gpu_av_realize, a_realize_whose_renderer_does_not_start_is_unrealized_and_realizes_on_a_retry)
+{ RendererDevice rig;
+  rig.host().fail_renderer_start_at(1u);
+  CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::not_found);
+  CHECK(!rig.device().realized());
+  CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
+  CHECK(rig.device().realized());
+  CHECK_EQ(rig.host().renderer_starts(), 1u); }
 
 TEST(virtio_gpu_av_realize, an_empty_renderer_keeps_the_contexts_in_qemu)
 { RendererDevice rig;
@@ -1377,9 +1428,16 @@ TEST(virtio_gpu_av_realize, a_host_that_runs_out_of_mutexes_or_events_at_any_poi
               continue;
           }
           CHECK(message.length() != 0u);
+          CHECK(!device.realized());
+          CHECK_EQ(host.live_threads(), 0u);
           device.reset();
           CHECK(device.invariants_hold());
           if (std::strstr(message.text(), "display clock") != nullptr) clock_failures++;
+          TextBuffer again(bytes, sizeof bytes);
+          CHECK_STATUS(device.realize("auto", false, nullptr, nullptr, nullptr, nullptr, 0u, 0u, again), Status::ok);
+          CHECK(device.realized());
+          CHECK_EQ(host.live_threads(), 1u);
+          device.reset();
       }
   }
   CHECK(clock_failures >= 3u); }

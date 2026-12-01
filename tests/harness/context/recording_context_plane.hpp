@@ -19,6 +19,7 @@ public:
     Status        accept(const AvExecutorOps *) override { return Status::ok; }
     Status        initialize() override { return Status::ok; }
     Status        start(const std::uint8_t *, const CapsetInfo &) override { return Status::ok; }
+    void          stop() override {}
     std::uint32_t sub_apis() const override { return 0u; }
     Status        allocate_memory(std::uint32_t context, std::uint64_t key, std::uint64_t size,
                                   std::uint32_t request, AvHostMemory &memory) override;

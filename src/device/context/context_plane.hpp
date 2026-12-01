@@ -26,6 +26,7 @@ public:
     [[nodiscard]] virtual Status accept(const AvExecutorOps *executor) = 0;
     [[nodiscard]] virtual Status initialize() = 0;
     [[nodiscard]] virtual Status start(const uint8_t *gpu_uuid, const CapsetInfo &capset) = 0;
+    virtual void                 stop() = 0;
     virtual uint32_t             sub_apis() const = 0;
     [[nodiscard]] virtual Status allocate_memory(uint32_t context, uint64_t key, uint64_t size, uint32_t request,
                                                  AvHostMemory &memory) = 0;

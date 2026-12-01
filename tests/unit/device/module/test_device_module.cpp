@@ -168,6 +168,30 @@ TEST(device_module_create, a_failed_realize_or_missing_table_leaves_no_device)
   CHECK(module.create(nullptr, nullptr, "auto", false, nullptr, nullptr, nullptr, 0u, 0u, error, sizeof error) == nullptr);
   CHECK(std::strcmp(error, "virtio-gpu-av: no host operations") == 0); }
 
+TEST(device_module_create, a_realize_that_fails_after_starting_the_service_thread_and_the_executor_domain_leaves_nothing_behind)
+{ MockHost host; MockHostOps ops(host);
+  host.add_gpu(gpu);
+  av::MockExecutorOps executor(AV_EXECUTOR_SUB_API_D3D);
+  FreshModule fresh;
+  DeviceModule &module = fresh.module();
+  char error[160] = {};
+  const AvRecordingOptions nonsense = {"run.av", 0u, "batch,nonsense", 0};
+  CHECK(module.create(&ops.table(), &executor.table(), "auto", false, &nonsense, nullptr, nullptr, 0u, 0u, error,
+                      sizeof error) == nullptr);
+  CHECK(std::strstr(error, "record-kinds") != nullptr);
+  CHECK_EQ(module.live(), 0u);
+  CHECK_EQ(host.live_threads(), 0u);
+  CHECK_EQ(host.live_events(), 0u);
+  CHECK_EQ(host.live_mutexes(), 0u);
+  CHECK_EQ(executor.domains_opened(), 1u);
+  CHECK_EQ(executor.domains_closed(), 1u);
+  CHECK(!host.wait_for_main_loop_work(1u, 0u));
+  DeviceInstance *const instance = module.create(&ops.table(), &executor.table(), "auto", false, nullptr, nullptr,
+                                                 nullptr, 0u, 0u, error, sizeof error);
+  CHECK(instance != nullptr);
+  CHECK_STATUS(module.destroy(instance), Status::ok);
+  CHECK_EQ(host.live_threads(), 0u); }
+
 TEST(device_module_destroy, a_slot_whose_display_thread_is_left_in_the_host_driver_is_never_built_in_again)
 { MockHost host; MockHostOps ops(host);
   host.add_gpu(gpu);

@@ -98,6 +98,17 @@ Status RendererContextPlane::launch()
     return Status::ok;
 }
 
+void RendererContextPlane::stop()
+{
+    AV_SCOPE("RendererContextPlane::stop");
+    host_.require_main_loop("RendererContextPlane::stop");
+    if (!alive_) return;
+    alive_ = false;
+    host_.kill_renderer();
+    for (ObjectStorage<RemoteContext> &slot : slots_) slot.destroy();
+    drop_images();
+}
+
 void RendererContextPlane::relaunch()
 {
     AV_SCOPE("RendererContextPlane::relaunch");

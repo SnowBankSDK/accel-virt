@@ -22,8 +22,7 @@ LocalContextPlane::LocalContextPlane(Host &host, BlobTable &blobs, HostBlobOwner
 LocalContextPlane::~LocalContextPlane()
 {
     AV_SCOPE("LocalContextPlane::~LocalContextPlane");
-    contexts_.destroy_all();
-    if (contexts_.reaping() == 0u) library_.close_domain();
+    stop();
 }
 
 Status LocalContextPlane::accept(const AvExecutorOps *executor)
@@ -47,6 +46,13 @@ Status LocalContextPlane::start(const uint8_t *gpu_uuid, const CapsetInfo &capse
                                                                       capset.gpu().shared_memory(), capset.host_ram_floor(),
                                                                       flags));
     return Status::ok;
+}
+
+void LocalContextPlane::stop()
+{
+    AV_SCOPE("LocalContextPlane::stop");
+    contexts_.destroy_all();
+    if (contexts_.reaping() == 0u) library_.close_domain();
 }
 
 void LocalContextPlane::blob_created(uint32_t)

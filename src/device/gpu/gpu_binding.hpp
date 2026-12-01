@@ -17,6 +17,7 @@ public:
     GpuBinding &operator=(const GpuBinding &) = delete;
 
     [[nodiscard]] Status bind(const char *selection, TextBuffer &message);
+    void                 release();
     bool                 bound() const;
     uint32_t             index() const;
 

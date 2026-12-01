@@ -50,6 +50,17 @@ TEST(gpu_binding_bind, a_uuid_binds_the_device_that_has_it)
   CHECK_EQ(fixture.text().length(), 0u);
   CHECK_EQ(fixture.host().logged(), 0u); }
 
+TEST(gpu_binding_release, unbinds_so_the_device_can_be_bound_again)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.binding().bind("7b7ad2c5-4219-8c80-c4fd-a64b8775aedb", fixture.text()), Status::ok);
+  fixture.binding().release();
+  CHECK(!fixture.binding().bound());
+  fixture.binding().release();
+  CHECK(!fixture.binding().bound());
+  CHECK_STATUS(fixture.binding().bind("auto", fixture.text()), Status::ok);
+  CHECK(fixture.binding().bound());
+  CHECK_EQ(fixture.binding().index(), 0u); }
+
 TEST(gpu_binding_bind, auto_or_an_unset_property_binds_the_first_device)
 { Fixture fixture;
   CHECK_STATUS(fixture.binding().bind("auto", fixture.text()), Status::ok);

@@ -375,6 +375,24 @@ TEST(renderer_context_plane_start, a_renderer_that_does_not_start_answer_or_get_
   CHECK_EQ(fixture.qemu().renderer_kills(), 1u);
   CHECK(fixture.plane().invariants_hold()); }
 
+TEST(renderer_context_plane_stop, ends_a_living_renderer_and_its_contexts_once_and_a_start_launches_it_again)
+{ Fixture fixture;
+  fixture.plane().stop();
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK_STATUS(fixture.start(), Status::ok);
+  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  fixture.plane().stop();
+  CHECK(!fixture.plane().alive());
+  CHECK(!fixture.qemu().renderer_running());
+  CHECK_EQ(fixture.qemu().renderer_kills(), 1u);
+  CHECK_EQ(fixture.plane().live(), 0u);
+  fixture.plane().stop();
+  CHECK_EQ(fixture.qemu().renderer_kills(), 1u);
+  CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
+  CHECK(fixture.plane().alive());
+  CHECK_EQ(fixture.qemu().renderer_starts(), 2u);
+  CHECK(fixture.plane().invariants_hold()); }
+
 TEST(renderer_context_plane, a_context_is_created_bound_and_run_in_the_renderer)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);

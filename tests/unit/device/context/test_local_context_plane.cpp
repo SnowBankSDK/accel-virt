@@ -314,6 +314,22 @@ TEST(local_context_plane, opens_the_device_s_domain_once_and_closes_it_as_it_goe
   CHECK_STATUS(plane.start(uuid, capset()), Status::ok);
   CHECK_EQ(ops.domains_opened(), 1u); }
 
+TEST(local_context_plane_stop, destroys_the_contexts_and_closes_the_domain_and_a_start_opens_it_again)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.plane().initialize(), Status::ok);
+  CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
+  fixture.plane().stop();
+  CHECK_EQ(fixture.ops().domains_closed(), 0u);
+  CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
+  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  fixture.plane().stop();
+  CHECK_EQ(fixture.plane().live(), 0u);
+  CHECK_EQ(fixture.ops().domains_closed(), 1u);
+  CHECK_EQ(fixture.plane().memory_domain(), 0u);
+  CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
+  CHECK_EQ(fixture.ops().domains_opened(), 2u);
+  CHECK(fixture.plane().invariants_hold()); }
+
 TEST(local_context_plane, a_guest_release_tells_the_library_in_the_device_s_domain)
 { Fixture fixture;
   CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);

@@ -76,6 +76,12 @@ Status GpuBinding::refuse(Status status, TextBuffer &message)
     return status;
 }
 
+void GpuBinding::release()
+{
+    AV_SCOPE("GpuBinding::release");
+    bound_ = false;
+}
+
 bool GpuBinding::bound() const
 {
     AV_SCOPE("GpuBinding::bound");

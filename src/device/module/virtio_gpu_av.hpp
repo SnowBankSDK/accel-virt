@@ -84,6 +84,8 @@ public:
     bool invariants_hold() const;
 
 private:
+    [[nodiscard]] Status start_bound(bool isolated, const AvRecordingOptions *recording, TextBuffer &message);
+    void                 stop_bound();
     [[nodiscard]] Status start_recording(const AvRecordingOptions *recording, TextBuffer &message);
     void                 attach_exports();
     bool                 post_head(uint32_t head, uint64_t key);

@@ -51,6 +51,7 @@ public:
     [[nodiscard]] Status accept(const AvExecutorOps *executor) override;
     [[nodiscard]] Status initialize() override;
     [[nodiscard]] Status start(const uint8_t *gpu_uuid, const CapsetInfo &capset) override;
+    void                 stop() override;
     uint32_t             sub_apis() const override;
     [[nodiscard]] Status allocate_memory(uint32_t context, uint64_t key, uint64_t size, uint32_t request,
                                          AvHostMemory &memory) override;
