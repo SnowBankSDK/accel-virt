@@ -401,25 +401,45 @@ TEST(d3d12_object_holds, work_retired_in_any_order_is_given_up_in_mark_order_as_
   CHECK_EQ(objects[4].references(), 1u);
   CHECK(holds.invariants_hold()); }
 
+namespace {
+
+double thread_seconds()
+{
+    timespec now = {};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return static_cast<double>(now.tv_sec) + static_cast<double>(now.tv_nsec) / 1e9;
+}
+
+double seconds_to_retire_in_falling_mark_order(std::uint32_t many)
+{
+    av::MockPlatform platform;
+    D3d12ObjectHolds holds(platform);
+    std::vector<av::CountedObject> objects(many);
+    const double begun = thread_seconds();
+    for (std::uint32_t at = 0u; at < many; at++) {
+        CHECK_STATUS(holds.hold(1000u + at, &objects[at], nullptr), av::Status::ok);
+        holds.submitted(1000u + at, many - at);
+        CHECK_STATUS(holds.release_list(1000u + at, 0u), av::Status::ok);
+    }
+    const double spent = thread_seconds() - begun;
+    CHECK_EQ(holds.retired(), many);
+    holds.reap(many);
+    CHECK_EQ(holds.retired(), 0u);
+    CHECK_EQ(objects[0].references(), 1u);
+    return spent;
+}
+
+}
+
+// Eight times the releases must cost well under the 64 times a quadratic retire would. CPU time of this
+// thread, not wall time, so other processes on a loaded machine do not count, and a ratio, so a slow
+// sanitizer build does not either.
 TEST(d3d12_object_holds, many_releases_in_falling_mark_order_are_retired_without_quadratic_work)
-{ av::MockPlatform platform;
-  D3d12ObjectHolds holds(platform);
-  constexpr std::uint32_t many = 60000u;
-  std::vector<av::CountedObject> objects(many);
-  timespec begun = {};
-  clock_gettime(CLOCK_MONOTONIC, &begun);
-  for (std::uint32_t at = 0u; at < many; at++) {
-      CHECK_STATUS(holds.hold(1000u + at, &objects[at], nullptr), av::Status::ok);
-      holds.submitted(1000u + at, many - at);
-      CHECK_STATUS(holds.release_list(1000u + at, 0u), av::Status::ok);
-  }
-  timespec ended = {};
-  clock_gettime(CLOCK_MONOTONIC, &ended);
-  CHECK(ended.tv_sec - begun.tv_sec < 3);
-  CHECK_EQ(holds.retired(), many);
-  holds.reap(many);
-  CHECK_EQ(holds.retired(), 0u);
-  CHECK_EQ(objects[0].references(), 1u); }
+{ constexpr std::uint32_t few = 4000u;
+  const double few_seconds = seconds_to_retire_in_falling_mark_order(few);
+  const double many_seconds = seconds_to_retire_in_falling_mark_order(8u * few);
+  CHECK(few_seconds > 0.0);
+  CHECK(many_seconds < 24.0 * few_seconds); }
 
 TEST(d3d12_object_holds, inheriting_from_a_holder_asks_the_producer_once_however_many_lists_hold_it)
 { av::MockPlatform platform;
