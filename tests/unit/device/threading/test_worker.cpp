@@ -607,3 +607,60 @@ TEST(worker_reaper, a_reaper_not_started_or_full_refuses_and_stopping_waits_for_
   CHECK_EQ(tokens[0], 3u);
   CHECK_EQ(reaper.held(), 0u);
   fixture.host().destroy_event(gate); }
+
+TEST(worker_watch_exit, a_watched_worker_signals_the_watch_once_it_parts_from_its_context_and_has_parted_after)
+{ Fixture fixture;
+  void *watch = nullptr;
+  CHECK_STATUS(fixture.host().create_event(watch), Status::ok);
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  fixture.worker().watch_exit(watch);
+  CHECK(!fixture.worker().parted());
+  fixture.worker().stop();
+  fixture.host().wait_event(watch);
+  CHECK(fixture.worker().parted());
+  fixture.worker().join();
+  CHECK(fixture.worker().parted());
+  CHECK(fixture.worker().exited());
+  CHECK_EQ(fixture.host().unclaimed_violations(), 0u);
+  fixture.host().destroy_event(watch); }
+
+TEST(worker_watch_exit, is_the_main_loop_s)
+{ Fixture fixture;
+  struct Call {
+      Worker *worker;
+  } call{&fixture.worker()};
+  void *thread = nullptr;
+  CHECK_STATUS(fixture.host().start_thread([](void *context) { static_cast<Call *>(context)->worker->watch_exit(nullptr); },
+                                           &call, thread),
+               Status::ok);
+  fixture.host().join_thread(thread);
+  CHECK(fixture.host().claim(HostViolation::main_loop_required)); }
+
+TEST(worker_reaper_tell_when_parted, only_a_running_reaper_holding_a_worker_that_has_not_parted_tells)
+{ Fixture fixture;
+  Collector collector;
+  WorkerReaper reaper(fixture.host(), &collect, &collector);
+  collector.reaper = &reaper;
+  collector.host = &fixture.host();
+  CHECK(!reaper.tell_when_parted(fixture.worker()));
+  CHECK_STATUS(reaper.start(), Status::ok);
+  void *gate = nullptr;
+  CHECK_STATUS(fixture.host().create_event(gate), Status::ok);
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  CHECK(!reaper.tell_when_parted(fixture.worker()));
+  Entry blocker = fixture.entry(1u, gate);
+  CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &blocker)), Status::ok);
+  while (fixture.worker().pending() != 0u) sched_yield();
+  fixture.worker().stop();
+  CHECK_STATUS(reaper.take(fixture.worker(), 9u), Status::ok);
+  CHECK(reaper.tell_when_parted(fixture.worker()));
+  fixture.host().signal_event(gate);
+  for (std::uint32_t round = 0u; round < patience_ms && collector.count == 0u; round++)
+      if (fixture.host().wait_for_main_loop_work(1u, 1u)) static_cast<void>(fixture.host().run_main_loop());
+  CHECK_EQ(collector.count, 1u);
+  CHECK_EQ(collector.tokens[0], 9u);
+  CHECK(fixture.worker().parted());
+  CHECK(!reaper.tell_when_parted(fixture.worker()));
+  reaper.stop();
+  CHECK_EQ(fixture.host().unclaimed_violations(), 0u);
+  fixture.host().destroy_event(gate); }
