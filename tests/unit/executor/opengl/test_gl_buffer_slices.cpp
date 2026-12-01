@@ -170,6 +170,16 @@ TEST(gl_buffer_slices, a_store_outside_the_memory_or_of_nothing_or_into_unknown_
   CHECK_EQ(rig.memories.placed(), 0u);
   CHECK(rig.memories.invariants_hold()); }
 
+TEST(gl_buffer_slices, a_store_into_a_memory_shared_only_as_an_image_is_an_invalid_operation_the_driver_never_sees)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add_image_only(7u, 0x4000u), av::Status::ok);
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x1000, 7u, 0u));
+  CHECK_EQ(rig.word.count(2u), 1u);
+  CHECK_EQ(rig.word.count(1u), 0u);
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.memories.placed(), 0u);
+  CHECK(rig.memories.invariants_hold()); }
+
 TEST(gl_buffer_slices, an_error_the_driver_raises_storing_a_buffer_is_recorded_and_places_nothing)
 { Rig rig;
   CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);

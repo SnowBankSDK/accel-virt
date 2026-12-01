@@ -202,13 +202,33 @@ bool GlMemoryObjects::holds(uint32_t name)
     return holder_of(name) != nullptr;
 }
 
+bool GlMemoryObjects::backed(uint32_t name)
+{
+    AV_SCOPE("GlMemoryObjects::backed");
+    Hold                   hold(group_);
+    GlMemoryObjects *const table = holder_of(name);
+    return table != nullptr && table->memories_.find(name)->backed_;
+}
+
 Status GlMemoryObjects::add(uint32_t name, uint64_t size)
 {
     AV_SCOPE("GlMemoryObjects::add");
+    return insert(name, size, true);
+}
+
+Status GlMemoryObjects::add_image_only(uint32_t name, uint64_t size)
+{
+    AV_SCOPE("GlMemoryObjects::add_image_only");
+    return insert(name, size, false);
+}
+
+Status GlMemoryObjects::insert(uint32_t name, uint64_t size, bool backed)
+{
+    AV_SCOPE("GlMemoryObjects::insert");
     Hold hold(group_);
     if (name == 0u || size == 0u || memories_.find(name) != nullptr) return Status::invalid_parameter;
     uint32_t slot = 0u;
-    return memories_.insert(name, Memory{size, 0u, 0u, 0u, false}, slot);
+    return memories_.insert(name, Memory{size, 0u, 0u, 0u, false, backed}, slot);
 }
 
 Status GlMemoryObjects::admit_here(uint32_t buffer, uint32_t name, uint64_t offset, uint64_t bytes)
@@ -216,6 +236,7 @@ Status GlMemoryObjects::admit_here(uint32_t buffer, uint32_t name, uint64_t offs
     AV_SCOPE("GlMemoryObjects::admit_here");
     const Memory *const memory = memories_.find(name);
     if (buffer == 0u || memory == nullptr || memory->retired_ || bytes == 0u) return Status::invalid_parameter;
+    if (!memory->backed_) return Status::not_supported;
     if (offset > memory->size_ || bytes > memory->size_ - offset) return Status::invalid_parameter;
     if (placements_.count() + textures_.count() >= most_placements) return Status::no_memory;
     return placements_.reserve(placements_.count() + 1u);

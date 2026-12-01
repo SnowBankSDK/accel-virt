@@ -12,6 +12,8 @@ namespace av {
 class GlContext;
 class GlDmaBufImages;
 
+struct GlHostImportProbe;
+
 class GlHostImport {
 public:
     GlHostImport();
@@ -26,12 +28,15 @@ public:
 
     [[nodiscard]] bool import_memory(int fd, uint64_t size, uint32_t &name);
     [[nodiscard]] bool import_dedicated_memory(int fd, uint64_t size, uint32_t &name);
+    [[nodiscard]] bool reserve_memory(uint32_t &name);
     [[nodiscard]] bool import_semaphore(int fd, uint32_t &name);
     void               delete_memory(uint32_t name);
     void               delete_memory(uint32_t name, GlHostImport &owner);
     void               delete_semaphore(uint32_t name);
 
 private:
+    friend struct GlHostImportProbe;
+
     bool lists(const char *extension) const;
     bool names_buffers() const;
     bool import_with(int fd, uint64_t size, GLint dedicated, uint32_t &name);

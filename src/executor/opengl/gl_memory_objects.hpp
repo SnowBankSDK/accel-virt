@@ -25,6 +25,7 @@ public:
     [[nodiscard]] bool   join(GlMemoryGroup &group, GlHostImport *own = nullptr);
     void                 part();
     [[nodiscard]] Status add(uint32_t name, uint64_t size);
+    [[nodiscard]] Status add_image_only(uint32_t name, uint64_t size);
     [[nodiscard]] Status admit(uint32_t buffer, uint32_t name, uint64_t offset, uint64_t bytes);
     [[nodiscard]] Status place(uint32_t buffer, uint32_t name, uint64_t offset, uint64_t bytes);
     void                 leave(uint32_t buffer);
@@ -38,6 +39,7 @@ public:
     void                 forget_all();
 
     bool     holds(uint32_t name);
+    bool     backed(uint32_t name);
     uint32_t count() const;
     uint32_t placed() const;
     uint32_t textured() const;
@@ -51,6 +53,7 @@ private:
         uint32_t placed_;
         uint32_t textured_;
         bool     retired_;
+        bool     backed_;
     };
 
     const SliceProgress           &progress_;
@@ -88,7 +91,8 @@ private:
     GlHostImport  *own_;
     uint32_t       retiring_;
 
-    void bump(Memory &memory);
+    void                 bump(Memory &memory);
+    [[nodiscard]] Status insert(uint32_t name, uint64_t size, bool backed);
 };
 
 }

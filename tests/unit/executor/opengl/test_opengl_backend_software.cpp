@@ -10,6 +10,7 @@
 #include "executor/opengl/opengl_backend.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "executor/shim/gl_display.hpp"
+#include "executor/shim/gl_host_import.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "proto/generated/opengl/gl_protocol_ids.h"
@@ -65,9 +66,29 @@ struct OpenGlBackendProbe {
     static GlMemoryObjects &memories(OpenGlBackend &backend) { return backend.memories_; }
     static GlDmaBufImages  &images(OpenGlBackend &backend) { return backend.images_; }
     static uint8_t          errors(OpenGlBackend &backend, uint32_t kind) { return backend.errors_.count(kind); }
+    static GlHostImport    &import(OpenGlBackend &backend) { return backend.import_; }
 };
+
+struct GlHostImportProbe {
+    using ImportFd = void(APIENTRY *)(GLuint, GLuint64, GLenum, GLint);
+
+    static ImportFd real;
+
+    static void with_a_bad_handle_type(GLuint memory, GLuint64 size, GLenum, GLint fd) { real(memory, size, 0u, fd); }
+
+    // The host GL refuses every memory object import, with the error a real refusal leaves.
+    static void refuse_memory(GlHostImport &import)
+    {
+        CHECK(import.import_memory_fd_ != nullptr);
+        real = import.import_memory_fd_;
+        import.import_memory_fd_ = with_a_bad_handle_type;
+    }
+};
+
+GlHostImportProbe::ImportFd GlHostImportProbe::real = nullptr;
 }
 
+using av::GlHostImportProbe;
 using av::OpenGlBackend;
 using av::OpenGlBackendProbe;
 
@@ -265,6 +286,24 @@ bool skipped()
     return true;
 }
 
+// llvmpipe from Mesa 26.3 imports as a memory object only memory it exported itself, so a memfd or a
+// dma-buf made here is refused, and the tests of the memory object path have nothing to run on.
+bool foreign_memory_refused()
+{
+    static const bool refused = [] {
+        OpenGlBackend backend(executor_log.opengl());
+        if (!backend.initialize(software().display(), nullptr, nullptr)) return true;
+        Memfd         memfd(memory_bytes);
+        std::uint64_t name = 0u, detail = 0u;
+        const bool imported = import_memory(backend, memfd.fd(), memory_bytes, av::SharedImageShape(), name, detail);
+        if (imported) backend.release_object(AV_SHARED_MEMORY, name, detail);
+        backend.shut_down();
+        return !imported;
+    }();
+    if (refused) std::fprintf(stderr, "this llvmpipe imports no memory it did not export: memory object test skipped\n");
+    return refused;
+}
+
 }
 
 TEST(opengl_backend_software, the_display_under_test_is_llvmpipe_and_nothing_else)
@@ -399,7 +438,7 @@ TEST(opengl_backend_software, a_drain_whose_fence_does_not_signal_in_the_budget_
   backend.shut_down(); }
 
 TEST(opengl_backend_software, drain_reclaims_a_retired_memory_object_once_the_work_that_named_it_is_done)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   OpenGlBackend backend(executor_log.opengl());
   CHECK(backend.initialize(software().display(), nullptr, nullptr));
   Memfd         memfd(memory_bytes);
@@ -416,7 +455,7 @@ TEST(opengl_backend_software, drain_reclaims_a_retired_memory_object_once_the_wo
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_texture_placed_on_imported_memory_keeps_the_memory_object_after_the_memory_is_released)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   OpenGlBackend backend(executor_log.opengl());
   CHECK(backend.initialize(software().display(), nullptr, nullptr));
   use_plain_storage(backend);
@@ -446,7 +485,7 @@ TEST(opengl_backend_software, a_texture_placed_on_imported_memory_keeps_the_memo
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_texture_that_does_not_fit_the_real_size_of_the_memory_is_an_invalid_value)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   OpenGlBackend backend(executor_log.opengl());
   CHECK(backend.initialize(software().display(), nullptr, nullptr));
   use_plain_storage(backend);
@@ -537,7 +576,7 @@ private:
 }
 
 TEST(opengl_backend_software, a_linear_dma_buf_is_placed_under_a_texture_as_an_egl_image_with_its_offset_pitch_and_modifier)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   Udmabuf buffer(memory_bytes);
   if (!buffer.made()) {
       std::fprintf(stderr, "no udmabuf device: the EGL image path is not run\n");
@@ -604,7 +643,7 @@ TEST(opengl_backend_software, an_importer_keeps_the_pixels_of_a_dma_buf_after_th
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_memory_object_imported_by_one_session_is_stored_into_by_a_session_sharing_its_context)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   av::GlMemoryGroup group;
   OpenGlBackend     maker(executor_log.opengl());
   OpenGlBackend     user(executor_log.opengl());
@@ -628,7 +667,7 @@ TEST(opengl_backend_software, a_memory_object_imported_by_one_session_is_stored_
   CHECK_EQ(group.members(), 0u); }
 
 TEST(opengl_backend_software, a_session_that_joined_no_group_cannot_store_into_another_session_s_memory)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   OpenGlBackend maker(executor_log.opengl());
   OpenGlBackend user(executor_log.opengl());
   CHECK(maker.initialize(software().display(), nullptr, nullptr));
@@ -644,7 +683,7 @@ TEST(opengl_backend_software, a_session_that_joined_no_group_cannot_store_into_a
   maker.shut_down(); }
 
 TEST(opengl_backend_software, a_row_pitch_shorter_than_a_row_makes_no_image_and_the_memory_is_still_imported)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   Udmabuf buffer(memory_bytes);
   if (!buffer.made()) return;
   OpenGlBackend backend(executor_log.opengl());
@@ -657,7 +696,7 @@ TEST(opengl_backend_software, a_row_pitch_shorter_than_a_row_makes_no_image_and_
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_dma_buf_whose_shape_the_image_does_not_cover_goes_through_the_memory_object)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   Udmabuf buffer(memory_bytes);
   if (!buffer.made()) return;
   OpenGlBackend backend(executor_log.opengl());
@@ -685,6 +724,94 @@ TEST(opengl_backend_software, a_dma_buf_whose_shape_the_image_does_not_cover_goe
   const unsigned packed = make_texture(backend);
   CHECK(store_in_memory(backend, packed, side, name, 0u, gl_rgb565));
   CHECK_EQ(stub_calls, 5u);
+  backend.shut_down(); }
+
+namespace {
+
+using GetError = unsigned (*)();
+
+unsigned host_gl_error(OpenGlBackend &backend)
+{
+    OpenGlBackendProbe::gl(backend);
+    auto *const get_error = reinterpret_cast<GetError>(eglGetProcAddress("glGetError"));
+    unsigned    first = 0u;
+    for (unsigned error = get_error(); error != 0u; error = get_error())
+        if (first == 0u) first = error;
+    return first;
+}
+
+bool store_buffer_in_memory(OpenGlBackend &backend, unsigned buffer, std::uint64_t bytes, std::uint64_t memory)
+{
+    return Command(av::glproto::kCmd_glNamedBufferStorageMemEXT).varint(buffer).varint(bytes).varint(memory).varint(0u).run(backend);
+}
+
+}
+
+TEST(opengl_backend_software, a_dma_buf_the_host_gl_refuses_as_memory_is_shared_as_an_image_that_only_a_whole_image_texture_can_use)
+{ if (skipped()) return;
+  Udmabuf buffer(memory_bytes);
+  if (!buffer.made()) return;
+  for (std::uint32_t texel = 0u; texel < side * side; texel++) buffer.pixels()[texel] = 0xFF000000u | (texel * 0x030102u);
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  GlHostImportProbe::refuse_memory(OpenGlBackendProbe::import(backend));
+  use_plain_storage(backend);
+  std::uint64_t name = 0u, detail = 0u;
+  CHECK(import_memory(backend, buffer.fd(), memory_bytes, av::SharedImageShape(side, side, dxgi_r8g8b8a8_unorm, row_bytes),
+                      name, detail));
+  CHECK(name != 0u);
+  CHECK_EQ(host_gl_error(backend), 0u);
+  for (std::uint32_t kind = 0u; kind < 8u; kind++) CHECK_EQ(OpenGlBackendProbe::errors(backend, kind), 0u);
+  CHECK(OpenGlBackendProbe::memories(backend).holds(static_cast<std::uint32_t>(name)));
+  CHECK(!OpenGlBackendProbe::memories(backend).backed(static_cast<std::uint32_t>(name)));
+  CHECK_EQ(OpenGlBackendProbe::images(backend).count(), 1u);
+
+  const unsigned texture = make_texture(backend);
+  CHECK(store_in_memory(backend, texture, side, name, 0u));
+  CHECK_EQ(stub_calls, 0u);
+  CHECK_EQ(OpenGlBackendProbe::memories(backend).textured(), 1u);
+  std::uint32_t read[side * side] = {};
+  auto *const get_image = reinterpret_cast<GetTextureImage>(eglGetProcAddress("glGetTextureImage"));
+  get_image(texture, 0, gl_rgba, gl_unsigned_byte, sizeof read, read);
+  CHECK_EQ(std::memcmp(read, buffer.pixels(), sizeof read), 0);
+
+  CHECK(store_in_memory(backend, make_texture(backend), side / 2u, name, 0u));
+  CHECK(store_in_memory(backend, make_texture(backend), side, name, 4096u));
+  CHECK(store_in_memory(backend, make_texture(backend), side, name, 0u, gl_rgb565));
+  CHECK(store_buffer_in_memory(backend, 1u, 4096u, name));
+  CHECK_EQ(stub_calls, 0u);
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 4u);
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 1u), 0u);
+  CHECK_EQ(OpenGlBackendProbe::memories(backend).textured(), 1u);
+  CHECK_EQ(OpenGlBackendProbe::memories(backend).placed(), 0u);
+
+  CHECK(delete_texture(backend, texture));
+  backend.release_object(AV_SHARED_MEMORY, name, detail);
+  CHECK(Command(av::glproto::kCmd_glFlush).run(backend));
+  backend.end_batch();
+  CHECK(backend.drain(av::GenerousBudget().budget()));
+  CHECK_EQ(OpenGlBackendProbe::images(backend).count(), 0u);
+  CHECK_EQ(OpenGlBackendProbe::memories(backend).count(), 0u);
+  CHECK(!memory_object_exists(static_cast<unsigned>(name)));
+  CHECK_EQ(host_gl_error(backend), 0u);
+  backend.shut_down(); }
+
+TEST(opengl_backend_software, a_dma_buf_the_host_gl_refuses_as_memory_and_cannot_take_as_an_image_is_refused_with_nothing_left)
+{ if (skipped()) return;
+  Udmabuf buffer(memory_bytes);
+  if (!buffer.made()) return;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  GlHostImportProbe::refuse_memory(OpenGlBackendProbe::import(backend));
+  std::uint64_t name = 0u, detail = 0u;
+  CHECK(!import_memory(backend, buffer.fd(), memory_bytes,
+                       av::SharedImageShape(side, side, dxgi_r8g8b8a8_unorm, row_bytes - 4u), name, detail));
+  CHECK(!import_memory(backend, buffer.fd(), memory_bytes, av::SharedImageShape(), name, detail));
+  CHECK_EQ(name, 0u);
+  CHECK_EQ(OpenGlBackendProbe::memories(backend).count(), 0u);
+  CHECK_EQ(OpenGlBackendProbe::images(backend).count(), 0u);
+  CHECK_EQ(host_gl_error(backend), 0u);
+  for (std::uint32_t kind = 0u; kind < 8u; kind++) CHECK_EQ(OpenGlBackendProbe::errors(backend, kind), 0u);
   backend.shut_down(); }
 
 namespace {
@@ -805,7 +932,7 @@ void *work(void *argument)
 }
 
 TEST(opengl_backend_software, open_import_place_retire_drain_and_close_cycles_over_four_pairs_of_threads_sharing_a_context_leave_no_memory_object_under_a_texture)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   faults = 0u;
   static Pair rigs[pairs];
   Member members[threads];
@@ -907,7 +1034,7 @@ void *drain_and_close(void *context)
 }
 
 TEST(opengl_backend_software, a_backend_whose_context_cannot_be_made_current_is_not_drained_and_still_leaves_its_group)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   av::GlMemoryGroup group;
   OpenGlBackend backend(executor_log.opengl());
   CHECK(backend.initialize(software().display(), nullptr, nullptr, &group));
@@ -1015,7 +1142,7 @@ private:
 }
 
 TEST(opengl_backend_software, a_backend_killed_after_any_of_its_commands_drains_and_shuts_down_with_nothing_left_tracked)
-{ if (skipped()) return;
+{ if (skipped() || foreign_memory_refused()) return;
   std::uint32_t seed = 0x2545F491u;
   for (std::uint32_t point = 0u; point < gl_kill_points; point++) {
       seed = seed * 1664525u + 1013904223u;

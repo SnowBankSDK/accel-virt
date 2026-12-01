@@ -139,6 +139,24 @@ bool GlHostImport::import_with(int fd, uint64_t size, GLint dedicated, uint32_t 
     return true;
 }
 
+// A memory object never imported into, kept only for its name: an image-only share needs a name that the
+// GL can not hand to another memory object while the share lives.
+bool GlHostImport::reserve_memory(uint32_t &name)
+{
+    AV_SCOPE("GlHostImport::reserve_memory");
+    if (!memory_ || current() == nullptr) return false;
+    static_cast<void>(errors_.clear());
+    GLuint made = 0u;
+    create_memory_objects_(1, &made);
+    if (!errors_.clear() || made == 0u) {
+        if (made != 0u) delete_memory_objects_(1, &made);
+        static_cast<void>(errors_.clear());
+        return false;
+    }
+    name = made;
+    return true;
+}
+
 bool GlHostImport::import_semaphore(int fd, uint32_t &name)
 {
     AV_SCOPE("GlHostImport::import_semaphore");

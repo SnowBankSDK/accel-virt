@@ -574,18 +574,43 @@ bool OpenGlBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, u
         if (!probe.hold_copy(fd)) return false;
         const uint64_t real = probe.extent();
         const uint64_t bytes = real < size ? real : size;
-        if (bytes == 0u || !import_.import_dedicated_memory(fd, bytes, name)) return false;
-        if (memories_.add(name, bytes) != Status::ok) {
-            import_.delete_memory(name);
-            return false;
-        }
-        if (images_.imports_images() && shape.described()) static_cast<void>(images_.import(name, fd, shape));
+        if (bytes == 0u || !import_memory(fd, bytes, shape, name)) return false;
     } else if (kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE) {
         if (handle_kind != AV_SHARED_HANDLE_OPAQUE_FD || !import_.import_semaphore(fd, name)) return false;
     } else {
         return false;
     }
     wire_handle = name;
+    return true;
+}
+
+bool OpenGlBackend::import_memory(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name)
+{
+    AV_SCOPE("OpenGlBackend::import_memory");
+    if (!import_.import_dedicated_memory(fd, bytes, name)) return import_image_only(fd, bytes, shape, name);
+    if (memories_.add(name, bytes) != Status::ok) {
+        import_.delete_memory(name);
+        return false;
+    }
+    if (images_.imports_images() && shape.described()) static_cast<void>(images_.import(name, fd, shape));
+    return true;
+}
+
+// A driver may refuse a dma-buf as a memory object and still take it as an EGL image: llvmpipe from Mesa
+// 26.3 imports only memory objects it exported itself. The share then holds the image under a name no
+// memory object is imported into, so only textures that take the whole image can use it.
+bool OpenGlBackend::import_image_only(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name)
+{
+    AV_SCOPE("OpenGlBackend::import_image_only");
+    if (!images_.imports_images() || !shape.described() || !import_.reserve_memory(name)) return false;
+    if (!images_.import(name, fd, shape)) {
+        import_.delete_memory(name);
+        return false;
+    }
+    if (memories_.add_image_only(name, bytes) != Status::ok) {
+        import_.delete_memory(name);
+        return false;
+    }
     return true;
 }
 

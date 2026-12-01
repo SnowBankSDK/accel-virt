@@ -67,6 +67,62 @@ TEST(gl_memory_objects, holds_a_named_memory_of_a_size_and_refuses_a_name_twice_
   CHECK_EQ(memories.count(), 1u);
   CHECK(memories.invariants_hold()); }
 
+TEST(gl_memory_objects, an_image_only_memory_takes_textures_but_refuses_buffers_and_is_reclaimed_like_any_other)
+{ MockPlatform platform;
+  ScriptedProgress progress;
+  GlHostImport import;
+  GlMemoryObjects memories(platform, progress);
+  CHECK_STATUS(memories.add_image_only(7u, 0x4000u), Status::ok);
+  CHECK_STATUS(memories.add(8u, 0x4000u), Status::ok);
+  CHECK(memories.holds(7u));
+  CHECK(!memories.backed(7u));
+  CHECK(memories.backed(8u));
+  CHECK(!memories.backed(9u));
+  CHECK_STATUS(memories.add_image_only(7u, 0x4000u), Status::invalid_parameter);
+  CHECK_STATUS(memories.add(7u, 0x4000u), Status::invalid_parameter);
+  CHECK_STATUS(memories.add_image_only(0u, 0x4000u), Status::invalid_parameter);
+  CHECK_STATUS(memories.add_image_only(9u, 0u), Status::invalid_parameter);
+  CHECK_STATUS(memories.admit(1u, 7u, 0u, 0x100u), Status::not_supported);
+  CHECK_STATUS(memories.place(1u, 7u, 0u, 0x100u), Status::not_supported);
+  CHECK_EQ(memories.placed(), 0u);
+  CHECK_STATUS(memories.place(1u, 8u, 0u, 0x100u), Status::ok);
+  CHECK_STATUS(memories.place_texture(2u, 7u, 0u, 0x4000u), Status::ok);
+  CHECK_EQ(memories.textured(), 1u);
+  CHECK(memories.invariants_hold());
+  progress.next_ = 3u;
+  memories.retire(7u);
+  progress.reached_ = 5u;
+  memories.reclaim(import);
+  CHECK(memories.holds(7u));
+  progress.next_ = 6u;
+  memories.leave_texture(2u);
+  memories.reclaim(import);
+  CHECK(memories.holds(7u));
+  progress.reached_ = 6u;
+  memories.reclaim(import);
+  CHECK(!memories.holds(7u));
+  CHECK(!memories.backed(7u));
+  CHECK(memories.invariants_hold()); }
+
+TEST(gl_memory_objects, a_group_member_sees_whether_another_member_s_memory_is_backed)
+{ MockPlatform platform;
+  ScriptedProgress progress;
+  GlMemoryGroup group;
+  GlMemoryObjects maker(platform, progress);
+  GlMemoryObjects user(platform, progress);
+  CHECK(maker.join(group));
+  CHECK(user.join(group));
+  CHECK_STATUS(maker.add_image_only(7u, 0x4000u), Status::ok);
+  CHECK_STATUS(maker.add(8u, 0x4000u), Status::ok);
+  CHECK(!user.backed(7u));
+  CHECK(user.backed(8u));
+  CHECK_STATUS(user.admit(1u, 7u, 0u, 0x100u), Status::not_supported);
+  CHECK_STATUS(user.place_texture(2u, 7u, 0u, 0x4000u), Status::ok);
+  CHECK_EQ(maker.textured(), 1u);
+  user.leave_texture(2u);
+  user.part();
+  maker.part(); }
+
 TEST(gl_memory_objects, admits_and_places_a_buffer_only_inside_the_memory)
 { MockPlatform platform;
   ScriptedProgress progress;

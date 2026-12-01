@@ -227,7 +227,9 @@ uint32_t GlBufferSlices::store(uint32_t buffer, uint64_t bytes, uint32_t memory,
 {
     AV_SCOPE("GlBufferSlices::store");
     const Status admitted = memories_.admit(buffer, memory, offset, bytes);
-    if (admitted != Status::ok) return admitted == Status::no_memory ? gl_out_of_memory : gl_invalid_value;
+    if (admitted == Status::no_memory) return gl_out_of_memory;
+    if (admitted == Status::not_supported) return gl_invalid_operation;
+    if (admitted != Status::ok) return gl_invalid_value;
     errors_.collect();
     gl_.glNamedBufferStorageMemEXT(buffer, static_cast<GLsizeiptr>(bytes), memory, offset);
     const uint32_t error = errors_.take();

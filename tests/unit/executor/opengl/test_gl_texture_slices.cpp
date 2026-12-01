@@ -226,6 +226,31 @@ TEST(gl_texture_slices, every_storage_entry_is_bounded_by_its_own_dimensions_lev
   CHECK_EQ(stored, 2u);
   CHECK_EQ(rig.word.count(1u), 5u); }
 
+TEST(gl_texture_slices, a_memory_shared_only_as_an_image_never_reaches_the_driver_as_storage_and_is_an_invalid_operation)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add_image_only(7u, 0x100000u), av::Status::ok);
+  bound_texture = 5;
+  CHECK(!rig.slices.on_tex_storage_mem_1d(0x0DE0u, 1, rgba8, 16, 7u, 0u));
+  CHECK(!rig.slices.on_tex_storage_mem_2d(texture_2d, 1, rgba8, 16, 16, 7u, 0u));
+  CHECK(!rig.slices.on_tex_storage_mem_2d_multisample(0x9100u, 4, rgba8, 16, 16, 1u, 7u, 0u));
+  CHECK(!rig.slices.on_tex_storage_mem_3d(texture_3d, 1, rgba8, 16, 16, 4, 7u, 0u));
+  CHECK(!rig.slices.on_tex_storage_mem_3d_multisample(0x9102u, 4, rgba8, 8, 8, 8, 1u, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_1d(5u, 1, rgba8, 16, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 1, rgba8, 16, 16, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 2, rgba8, 16, 16, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d_multisample(5u, 4, rgba8, 16, 16, 1u, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_3d(5u, 1, rgba8, 16, 16, 4, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_3d_multisample(5u, 4, rgba8, 8, 8, 8, 1u, 7u, 0u));
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.word.count(2u), 11u);
+  CHECK_EQ(rig.word.count(1u), 0u);
+  CHECK_EQ(rig.memories.textured(), 0u);
+  CHECK_EQ(rig.memories.add(8u, 0x100000u), av::Status::ok);
+  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 1, rgba8, 16, 16, 8u, 0u));
+  CHECK_EQ(stored, 1u);
+  CHECK_EQ(rig.memories.textured(), 1u);
+  CHECK(rig.memories.invariants_hold()); }
+
 TEST(gl_texture_slices, a_target_that_is_not_storage_or_has_no_texture_bound_is_left_to_the_driver_to_judge)
 { Rig rig;
   CHECK_EQ(rig.memories.add(7u, 0x1000u), av::Status::ok);

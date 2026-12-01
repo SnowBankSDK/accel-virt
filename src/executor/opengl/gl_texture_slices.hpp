@@ -59,6 +59,7 @@ private:
     GlTextureShape shape_of(uint32_t texture, Entry entry, GLenum format, int64_t levels, int64_t samples,
                             int64_t width, int64_t height, int64_t depth) const;
     uint32_t vet(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset);
+    uint32_t vet_backed(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset);
     bool     settle(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset);
     bool     over_image(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset,
                         GLsizei width, GLsizei height, GLenum format);

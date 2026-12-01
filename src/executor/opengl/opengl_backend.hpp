@@ -93,6 +93,8 @@ public:
 
 private:
     [[nodiscard]] bool lend(const SourceMemory &memory, uint64_t &handle);
+    [[nodiscard]] bool import_memory(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name);
+    [[nodiscard]] bool import_image_only(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name);
     void install_hooks();
     void retire_passed_fence();
     void destroy_made(uint32_t kind, uint32_t name);

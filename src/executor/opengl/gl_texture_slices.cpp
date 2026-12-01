@@ -11,6 +11,7 @@ namespace av {
 namespace {
 
 constexpr uint32_t gl_invalid_value = 0x0501u;
+constexpr uint32_t gl_invalid_operation = 0x0502u;
 constexpr uint32_t gl_out_of_memory = 0x0505u;
 constexpr uint32_t one_d_targets[] = {0x0DE0u};
 constexpr uint32_t two_d_targets[] = {0x0DE1u, 0x84F5u, 0x8C18u, 0x8513u};
@@ -176,7 +177,7 @@ bool GlTextureSlices::on_tex_storage_mem_1d(GLenum target, GLsizei levels, GLenu
     const GlTextureShape shape(target, format, levels, 1, width, 1, 1);
     const uint32_t texture = shape.tracked() ? bound_to(shape.binding()) : 0u;
     if (texture == 0u) return true;
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTexStorageMem1DEXT(target, levels, format, width, memory, offset);
@@ -189,7 +190,7 @@ bool GlTextureSlices::on_tex_storage_mem_2d(GLenum target, GLsizei levels, GLenu
     const GlTextureShape shape(target, format, levels, 1, width, height, 1);
     const uint32_t texture = shape.tracked() ? bound_to(shape.binding()) : 0u;
     if (texture == 0u) return true;
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTexStorageMem2DEXT(target, levels, format, width, height, memory, offset);
@@ -202,7 +203,7 @@ bool GlTextureSlices::on_tex_storage_mem_2d_multisample(GLenum target, GLsizei s
     const GlTextureShape shape(target, format, 1, samples, width, height, 1);
     const uint32_t texture = shape.tracked() ? bound_to(shape.binding()) : 0u;
     if (texture == 0u) return true;
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTexStorageMem2DMultisampleEXT(target, samples, format, width, height, fixed, memory, offset);
@@ -215,7 +216,7 @@ bool GlTextureSlices::on_tex_storage_mem_3d(GLenum target, GLsizei levels, GLenu
     const GlTextureShape shape(target, format, levels, 1, width, height, depth);
     const uint32_t texture = shape.tracked() ? bound_to(shape.binding()) : 0u;
     if (texture == 0u) return true;
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTexStorageMem3DEXT(target, levels, format, width, height, depth, memory, offset);
@@ -228,7 +229,7 @@ bool GlTextureSlices::on_tex_storage_mem_3d_multisample(GLenum target, GLsizei s
     const GlTextureShape shape(target, format, 1, samples, width, height, depth);
     const uint32_t texture = shape.tracked() ? bound_to(shape.binding()) : 0u;
     if (texture == 0u) return true;
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTexStorageMem3DMultisampleEXT(target, samples, format, width, height, depth, fixed, memory, offset);
@@ -239,7 +240,7 @@ bool GlTextureSlices::on_texture_storage_mem_1d(GLuint texture, GLsizei levels, 
 {
     AV_SCOPE("GlTextureSlices::on_texture_storage_mem_1d");
     const GlTextureShape shape = shape_of(texture, Entry::one_d, format, levels, 1, width, 1, 1);
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTextureStorageMem1DEXT(texture, levels, format, width, memory, offset);
@@ -253,6 +254,7 @@ bool GlTextureSlices::on_texture_storage_mem_2d(GLuint texture, GLsizei levels, 
     const uint32_t error = vet(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     if (levels == 1 && over_image(texture, shape, memory, offset, width, height, format)) return false;
+    if (!memories_.backed(memory)) return refuse(gl_invalid_operation);
     errors_.collect();
     gl_.glTextureStorageMem2DEXT(texture, levels, format, width, height, memory, offset);
     return settle(texture, shape, memory, offset);
@@ -262,7 +264,7 @@ bool GlTextureSlices::on_texture_storage_mem_2d_multisample(GLuint texture, GLsi
 {
     AV_SCOPE("GlTextureSlices::on_texture_storage_mem_2d_multisample");
     const GlTextureShape shape = shape_of(texture, Entry::two_d_multisample, format, 1, samples, width, height, 1);
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTextureStorageMem2DMultisampleEXT(texture, samples, format, width, height, fixed, memory, offset);
@@ -273,7 +275,7 @@ bool GlTextureSlices::on_texture_storage_mem_3d(GLuint texture, GLsizei levels, 
 {
     AV_SCOPE("GlTextureSlices::on_texture_storage_mem_3d");
     const GlTextureShape shape = shape_of(texture, Entry::three_d, format, levels, 1, width, height, depth);
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTextureStorageMem3DEXT(texture, levels, format, width, height, depth, memory, offset);
@@ -284,7 +286,7 @@ bool GlTextureSlices::on_texture_storage_mem_3d_multisample(GLuint texture, GLsi
 {
     AV_SCOPE("GlTextureSlices::on_texture_storage_mem_3d_multisample");
     const GlTextureShape shape = shape_of(texture, Entry::three_d_multisample, format, 1, samples, width, height, depth);
-    const uint32_t error = vet(texture, shape, memory, offset);
+    const uint32_t error = vet_backed(texture, shape, memory, offset);
     if (error != 0u) return refuse(error);
     errors_.collect();
     gl_.glTextureStorageMem3DMultisampleEXT(texture, samples, format, width, height, depth, fixed, memory, offset);
@@ -386,6 +388,14 @@ uint32_t GlTextureSlices::vet(uint32_t texture, const GlTextureShape &shape, uin
     const Status admitted = memories_.admit_texture(texture, memory, offset, shape.least_bytes());
     if (admitted == Status::ok) return 0u;
     return admitted == Status::no_memory ? gl_out_of_memory : gl_invalid_value;
+}
+
+uint32_t GlTextureSlices::vet_backed(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset)
+{
+    AV_SCOPE("GlTextureSlices::vet_backed");
+    const uint32_t error = vet(texture, shape, memory, offset);
+    if (error != 0u) return error;
+    return memories_.backed(memory) ? 0u : gl_invalid_operation;
 }
 
 bool GlTextureSlices::settle(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset)
