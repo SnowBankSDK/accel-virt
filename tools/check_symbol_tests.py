@@ -85,6 +85,9 @@ EXCLUDE = {
     "src/icd/common/service_thread.hpp": "a thread an ICD runs its service loop on, implemented by "
                              "WindowsServiceThread in src/um and by ScriptedThread in tests/harness, and "
                              "exercised through every service thread test",
+    "src/icd/opengl/adapter_order.hpp": "the DXGI the OpenGL ICD asks which adapter is listed first and which one a "
+                             "window is drawn on, implemented by DxgiAdapterOrder in src/um and by "
+                             "ScriptedAdapterOrder in tests/harness, and exercised through every PreferredAdapter test",
     "src/icd/opencl/d3d11_rows.hpp": "what is done with a mapped subresource, implemented by ClD3d11Upload and "
                              "ClD3d11Download, whose own tests call it",
 }
