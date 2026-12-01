@@ -1,5 +1,6 @@
 #include "miniport/memory/host_visible_blob.hpp"
 
+#include "core/platform/wake_event.hpp"
 #include "core/support/scope_exit.hpp"
 #include "core/trace/function_scope.hpp"
 #include "proto/resources/guest_page_list.hpp"
@@ -140,6 +141,19 @@ Status HostVisibleBlob::destroy(VirtioGpuDevice &device)
     if (status != Status::ok) return status;
     resource_ = 0u;
     return Status::ok;
+}
+
+Status HostVisibleBlob::destroy_by(VirtioGpuDevice &device, uint64_t deadline)
+{
+    AV_SCOPE("HostVisibleBlob::destroy_by");
+    platform_.require_irql_at_most(Irql::passive, "HostVisibleBlob::destroy_by");
+    WakeEvent pause(platform_);
+    for (;;) {
+        const Status status = destroy(device);
+        const bool   unanswered = status == Status::not_found || status == Status::conflict;
+        if (!unanswered || platform_.interrupt_time() >= deadline) return status;
+        static_cast<void>(pause.wait(retry_ticks));
+    }
 }
 
 Status HostVisibleBlob::exchange(VirtioGpuDevice &device, const uint8_t *request, size_t length, uint32_t &map_info)

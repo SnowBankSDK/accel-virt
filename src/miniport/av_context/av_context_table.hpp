@@ -43,6 +43,7 @@ class AvContextTable {
 public:
     static constexpr uint32_t max_contexts = RingSubmitter::doorbell_pages;
     static constexpr uint64_t max_adopted_bytes = uint64_t{1} << 30u;
+    static constexpr uint64_t lent_patience_ticks = 60000000u;
 
     AvContextTable(Platform &platform, DxgkrnlInterface &dxgkrnl, AllocationTable &allocations,
                     HostWindow &window);
@@ -99,7 +100,7 @@ private:
     void                 give_back(const ContextChunk &chunk);
     void                 keep_stranded(uint32_t slot, uint32_t resource, uint32_t first, uint32_t pages);
     void                 lose(uint32_t slot, const char *why, const SubmissionDescriptor &batch);
-    void                 release_chunks(uint32_t slot, VirtioGpuDevice *device, bool host_let_go);
+    void                 release_chunks(uint32_t slot, VirtioGpuDevice *device);
     [[nodiscard]] Status open_window(uint32_t slot, HostWindowRecord &record, VirtioGpuDevice &device);
     [[nodiscard]] Status adopt_pages(uint32_t slot, HostWindowRecord &record, VirtioGpuDevice &device);
     [[nodiscard]] Status adopt_locked(uint32_t slot, void *locked, HostWindowRecord &record, VirtioGpuDevice &device);
@@ -107,7 +108,8 @@ private:
                                          VirtioGpuDevice &device);
     [[nodiscard]] Status close_window(uint32_t slot, uint32_t resource_id, VirtioGpuDevice &device);
     ContextChunk        *find_chunk(uint32_t slot, uint32_t resource_id);
-    void                 take_down(ContextChunk &chunk, VirtioGpuDevice *device, bool host_let_go);
+    void                 take_down(ContextChunk &chunk, VirtioGpuDevice *device, uint64_t deadline);
+    void                 note_kept_lent(uint32_t resource);
     void                 log_binding(uint32_t slot, uint32_t message, Status status);
 
     Platform                        &platform_;

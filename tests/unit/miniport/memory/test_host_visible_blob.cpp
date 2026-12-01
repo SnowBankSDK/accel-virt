@@ -4,6 +4,7 @@
 #include "harness/virtio/fake_virtqueue_device.hpp"
 #include "harness/virtio/mapped_virtio_function.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "harness/platform/mock_platform.hpp"
 #include "harness/platform/violation.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/virtio_gpu/create_blob_request.hpp"
@@ -49,13 +50,15 @@ const HostMemoryRequest upload(HostMemoryRequest::Kind::upload, 0u);
 
 class Host {
 public:
-    explicit Host(MappedVirtioFunction &mapped) : queue_(mapped.queue_device(control_queue))
+    explicit Host(MappedVirtioFunction &mapped)
+        : queue_(mapped.queue_device(control_queue)), platform_(&mapped.platform())
     { mapped.platform().on_stall(&Host::stall, this); }
 
     void answer_map_with(std::uint32_t map_info) { map_info_ = map_info; }
     void refuse_next() { refuse_ = true; }
     void refuse_attaches() { refuse_attach_ = true; }
     void answer_nothing() { silent_ = true; }
+    void answer_from(std::uint64_t time) { quiet_until_ = time; }
     void answer_garbage() { garbage_ = true; }
     std::uint32_t answered() const { return answered_; }
     FakeVirtqueueDevice &queue() { return queue_; }
@@ -64,7 +67,7 @@ private:
     static void stall(void *context)
     {
         auto *const host = static_cast<Host *>(context);
-        if (host->silent_) return;
+        if (host->silent_ || host->platform_->interrupt_time() < host->quiet_until_) return;
         const std::uint32_t asked = host->queue_.pending_type();
         if (asked == 0u) return;
         if (host->garbage_) {
@@ -90,6 +93,8 @@ private:
     }
 
     FakeVirtqueueDevice queue_;
+    av::MockPlatform   *platform_;
+    std::uint64_t       quiet_until_ = 0u;
     std::uint32_t       map_info_ = GpuResponse::map_cache_cached;
     std::uint32_t       answered_ = 0u;
     bool                refuse_ = false;
@@ -326,6 +331,59 @@ TEST(host_visible_blob, a_create_the_device_did_not_answer_is_unrefed_before_its
   CHECK(blob.created());
   CHECK(!blob.mapped());
   CHECK_STATUS(blob.destroy(fixture.device()), Status::conflict);
+  CHECK(blob.created()); }
+
+TEST(host_visible_blob_destroy_by, waits_out_a_late_answer_and_lets_go_once_the_device_does)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  av::MockPlatform &platform = fixture.mapped().platform();
+  HostVisibleBlob blob(platform);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  constexpr std::uint64_t four_seconds = 40000000u;
+  const std::uint64_t     asked = platform.interrupt_time();
+  host.answer_from(asked + four_seconds);
+  CHECK_STATUS(blob.destroy_by(fixture.device(), asked + 2u * four_seconds), Status::ok);
+  CHECK(!blob.created());
+  CHECK(platform.interrupt_time() - asked >= four_seconds);
+  CHECK(platform.interrupt_time() - asked < 2u * four_seconds);
+  CHECK(platform.slept_ticks() >= four_seconds / 2u);
+  CHECK(blob.invariants_hold()); }
+
+TEST(host_visible_blob_destroy_by, a_device_silent_past_the_deadline_still_holds_the_blob)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  av::MockPlatform &platform = fixture.mapped().platform();
+  HostVisibleBlob blob(platform);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  host.answer_nothing();
+  constexpr std::uint64_t five_seconds = 50000000u;
+  const std::uint64_t     asked = platform.interrupt_time();
+  const Status            outcome = blob.destroy_by(fixture.device(), asked + five_seconds);
+  CHECK(outcome == Status::conflict || outcome == Status::not_found);
+  CHECK(blob.created());
+  CHECK(platform.interrupt_time() - asked >= five_seconds);
+  CHECK(platform.interrupt_time() - asked < five_seconds + five_seconds / 4u);
+  CHECK(platform.slept_ticks() >= five_seconds / 2u); }
+
+TEST(host_visible_blob_destroy_by, a_refusal_or_a_deadline_already_past_is_one_try)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  av::MockPlatform &platform = fixture.mapped().platform();
+  HostVisibleBlob blob(platform);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  const std::uint32_t asked = host.queue().requests();
+  host.refuse_next();
+  CHECK_STATUS(blob.destroy_by(fixture.device(), platform.interrupt_time() + 50000000u), Status::not_supported);
+  CHECK_EQ(host.queue().requests(), asked + 1u);
+  CHECK(blob.created());
+  host.answer_nothing();
+  const std::uint64_t started = platform.interrupt_time();
+  CHECK_STATUS(blob.destroy_by(fixture.device(), 0u), Status::not_found);
+  CHECK_EQ(host.queue().requests(), asked + 1u);
+  CHECK(platform.interrupt_time() - started < 40000000u);
   CHECK(blob.created()); }
 
 TEST(host_visible_blob_invariants, a_mapping_with_no_resource_is_caught)

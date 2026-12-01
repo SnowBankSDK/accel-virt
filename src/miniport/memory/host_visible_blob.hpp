@@ -30,6 +30,7 @@ public:
     [[nodiscard]] Status map(VirtioGpuDevice &device, uint64_t offset);
     [[nodiscard]] Status unmap(VirtioGpuDevice &device);
     [[nodiscard]] Status destroy(VirtioGpuDevice &device);
+    [[nodiscard]] Status destroy_by(VirtioGpuDevice &device, uint64_t deadline);
     void                 abandon();
 
     bool     created() const;
@@ -45,6 +46,7 @@ private:
     static constexpr uint32_t map_cache_wc = 3u;
     static constexpr size_t   request_bytes = 64u;
     static constexpr size_t   answer_bytes = 64u;
+    static constexpr uint64_t retry_ticks = 100000u;
 
     [[nodiscard]] Status exchange(VirtioGpuDevice &device, const uint8_t *request, size_t length, uint32_t &map_info);
     [[nodiscard]] Status attach_pieces(VirtioGpuDevice &device, void *locked, uint64_t bytes, uint8_t *request,

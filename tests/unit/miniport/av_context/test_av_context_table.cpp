@@ -158,6 +158,9 @@ public:
         delay_ = ticks;
     }
     void                 watch(const av::HostWindow &window) { window_ = &window; }
+    void                 watch_release(std::uint32_t resource) { watched_ = resource; }
+    bool                 released_watched() const { return released_watched_; }
+    std::uint32_t        locks_when_released() const { return locks_when_released_; }
     std::uint32_t        pages_when_released() const { return pages_when_released_; }
     std::uint32_t        views_when_unmapped() const { return views_when_unmapped_; }
     std::uint32_t        answered() const { return answered_; }
@@ -181,6 +184,13 @@ public:
     }
 
 private:
+    std::uint32_t pending_resource() const
+    {
+        std::uint32_t resource = 0u;
+        std::memcpy(&resource, queue_.request(queue_.requests() - 1u) + 24u, sizeof resource);
+        return resource;
+    }
+
     static void stall(void *context)
     {
         auto *const host = static_cast<Host *>(context);
@@ -196,6 +206,10 @@ private:
         }
         if (asked == unref_type && host->window_ != nullptr) host->pages_when_released_ = host->window_->pages_in_use();
         if (asked == unmap_blob_type) host->views_when_unmapped_ = host->platform_->process_mappings();
+        if (asked == unref_type && host->watched_ != 0u && host->pending_resource() == host->watched_) {
+            host->released_watched_ = true;
+            host->locks_when_released_ = host->platform_->process_locks();
+        }
         GpuResponse answer;
         if (asked == map_blob_type)
             answer.set_map_info(host->map_info_);
@@ -224,6 +238,9 @@ private:
     bool                    delaying_ = false;
     std::uint32_t           pages_when_released_ = UINT32_MAX;
     std::uint32_t           views_when_unmapped_ = UINT32_MAX;
+    std::uint32_t           watched_ = 0u;
+    bool                    released_watched_ = false;
+    std::uint32_t           locks_when_released_ = UINT32_MAX;
 };
 
 class ProcessAllocation {
@@ -1239,7 +1256,7 @@ TEST(av_context_table_window_chunk, an_open_places_a_host_blob_in_the_window_and
       if (host.queue().request_type(i) == ctx_destroy_type) destroy = i;
       if (host.queue().request_type(i) == unmap_blob_type) last_unmap = i;
   }
-  CHECK(destroy < last_unmap);
+  CHECK(last_unmap < destroy);
   CHECK(fixture.table().invariants_hold()); }
 
 TEST(av_context_table_window_chunk, the_process_maps_a_chunk_with_the_caching_the_device_answers)
@@ -1411,12 +1428,13 @@ TEST(av_context_table_window_chunk, a_stranded_context_s_windows_come_back_once_
   HostWindowRecord answer;
   CHECK_STATUS(open_window(fixture, &first_context, 2u * page, answer), Status::ok);
   CHECK_STATUS(open_window(fixture, &first_context, page, answer), Status::ok);
+  host.refuse_next(unref_type);
   host.delay_next(ctx_destroy_type, ~std::uint64_t{0});
   CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
   CHECK(fixture.platform().logged_line("keeps its doorbell and pages"));
   CHECK_EQ(fixture.table().bound(), 0u);
   CHECK_EQ(fixture.platform().process_mappings(), 0u);
-  CHECK_EQ(fixture.window().pages_in_use(), 3u);
+  CHECK_EQ(fixture.window().pages_in_use(), 2u);
   CHECK(fixture.table().invariants_hold());
   host.delay_next(0u, 0u);
   CHECK_EQ(host.queue().respond_all(0x1100u), 1u);
@@ -1759,6 +1777,83 @@ TEST(av_context_table_adopt, destruction_lets_go_of_pages_still_lent)
     CHECK_EQ(fixture.platform().process_locks(), 1u); }
   CHECK_EQ(fixture.platform().process_locks(), 0u);
   CHECK_EQ(fixture.platform().owned_page_blocks(), 0u); }
+
+TEST(av_context_table_adopt, a_context_the_device_keeps_has_its_lent_pages_let_go_of_before_they_are_unlocked)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  fixture.platform().lend_process_range(lent_at, lent_frames, 2u);
+  HostWindowRecord answer;
+  CHECK_STATUS(adopt(fixture, &first_context, 2u * page, answer), Status::ok);
+  host.watch_release(chunk_base);
+  host.delay_next(ctx_destroy_type, ~std::uint64_t{0});
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK(fixture.platform().logged_line("keeps its doorbell and pages"));
+  CHECK(host.released_watched());
+  CHECK_EQ(host.locks_when_released(), 1u);
+  CHECK_EQ(fixture.platform().process_locks(), 0u);
+  CHECK(!fixture.platform().logged_line("did not let go of lent pages"));
+  CHECK(fixture.table().invariants_hold());
+  host.delay_next(0u, 0u);
+  CHECK_EQ(host.queue().respond_all(0x1100u), 1u);
+  CHECK_STATUS(fixture.bind(&second_context), Status::ok);
+  CHECK_STATUS(adopt(fixture, &second_context, 2u * page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK_STATUS(fixture.table().unbind(&second_context, &fixture.device()), Status::ok);
+  CHECK_EQ(fixture.platform().process_locks(), 0u);
+  CHECK(fixture.table().invariants_hold()); }
+
+TEST(av_context_table_adopt, a_release_the_device_answers_late_is_waited_for_before_the_pages_are_unlocked)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  fixture.platform().lend_process_range(lent_at, lent_frames, 2u);
+  HostWindowRecord answer;
+  CHECK_STATUS(adopt(fixture, &first_context, 2u * page, answer), Status::ok);
+  host.watch_release(chunk_base);
+  constexpr std::uint64_t four_seconds = 40000000u;
+  host.delay_next(unref_type, four_seconds);
+  const std::uint64_t asked = fixture.platform().interrupt_time();
+  CHECK_STATUS(close_window(fixture, &first_context, chunk_base), Status::ok);
+  CHECK(fixture.platform().interrupt_time() - asked >= four_seconds);
+  CHECK(host.released_watched());
+  CHECK_EQ(host.locks_when_released(), 1u);
+  CHECK_EQ(fixture.platform().process_locks(), 0u);
+  CHECK(!fixture.platform().logged_line("did not let go of lent pages"));
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(adopt(fixture, &first_context, 2u * page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(fixture.platform().process_locks(), 0u); }
+
+TEST(av_context_table_adopt, pages_the_device_never_lets_go_of_are_unlocked_after_the_wait_and_their_id_is_kept)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  fixture.platform().lend_process_range(lent_at, lent_frames, 2u);
+  HostWindowRecord answer;
+  CHECK_STATUS(adopt(fixture, &first_context, 2u * page, answer), Status::ok);
+  host.delay_next(unref_type, ~std::uint64_t{0});
+  const std::uint64_t asked = fixture.platform().interrupt_time();
+  CHECK_STATUS(close_window(fixture, &first_context, chunk_base), Status::ok);
+  const std::uint64_t waited = fixture.platform().interrupt_time() - asked;
+  CHECK(waited >= AvContextTable::lent_patience_ticks);
+  CHECK(waited < AvContextTable::lent_patience_ticks + AvContextTable::lent_patience_ticks / 4u);
+  CHECK(fixture.platform().logged_line("did not let go of lent pages"));
+  CHECK_EQ(fixture.platform().process_locks(), 0u);
+  CHECK(fixture.table().invariants_hold());
+  host.delay_next(0u, 0u);
+  CHECK_EQ(host.queue().respond_all(0x1100u), 1u);
+  CHECK_STATUS(adopt(fixture, &first_context, 2u * page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base + 1u);
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(host.field(unref_type, 1u, 24u), chunk_base);
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  CHECK_STATUS(adopt(fixture, &first_context, 2u * page, answer), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
+  CHECK_EQ(fixture.platform().process_locks(), 0u);
+  CHECK(fixture.table().invariants_hold()); }
 
 TEST(av_context_table_invariants, detect_a_broken_chunk_a_stray_one_or_a_miscount)
 { Fixture fixture;

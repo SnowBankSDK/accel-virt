@@ -57,7 +57,7 @@ AvContextTable::~AvContextTable()
     AV_SCOPE("AvContextTable::~AvContextTable");
     for (uint32_t slot = 0u; slot < max_contexts; slot++) {
         if (contexts_[slot] == nullptr && !stranded_[slot]) continue;
-        release_chunks(slot, nullptr, true);
+        release_chunks(slot, nullptr);
         release(slot);
     }
     settle_chunks(nullptr);
@@ -230,9 +230,11 @@ Status AvContextTable::unbind(void *context, VirtioGpuDevice *device)
     AvContextBinding &binding = bindings_[slot].object();
     const bool held = binding.state() == GuestContext::State::established ||
                       binding.state() == GuestContext::State::failed;
+    // Chunks go before the context: the device drops a blob's hold on lent pages on its own unref, and
+    // a teardown that goes unanswered would keep every later request from reaching the device.
+    release_chunks(slot, held ? device : nullptr);
     const bool torn_down = held && device != nullptr && binding.tear_down(*device) == Status::ok;
     const bool let_go = torn_down || !held || device == nullptr;
-    release_chunks(slot, torn_down ? device : nullptr, let_go);
     if (!let_go && device->running()) {
         strand(slot);
         return Status::ok;
@@ -297,6 +299,14 @@ bool AvContextTable::let_go_of(const ContextChunk &chunk, VirtioGpuDevice *devic
     return true;
 }
 
+void AvContextTable::note_kept_lent(uint32_t resource)
+{
+    AV_SCOPE("AvContextTable::note_kept_lent");
+    StampedLine(platform_, adapter_, "avgpu: the device did not let go of lent pages in time; they are unlocked anyway")
+        .number("resource", resource)
+        .write();
+}
+
 void AvContextTable::keep_stranded(uint32_t slot, uint32_t resource, uint32_t first, uint32_t pages)
 {
     AV_SCOPE("AvContextTable::keep_stranded");
@@ -337,13 +347,14 @@ void AvContextTable::vacate(uint32_t slot)
     }
 }
 
-void AvContextTable::release_chunks(uint32_t slot, VirtioGpuDevice *device, bool host_let_go)
+void AvContextTable::release_chunks(uint32_t slot, VirtioGpuDevice *device)
 {
     AV_SCOPE("AvContextTable::release_chunks");
+    const uint64_t deadline = platform_.interrupt_time() + lent_patience_ticks;
     for (ContextChunk *chunk = nullptr;
          (chunk = chunks_.find_if([slot](const ContextChunk &held) { return !held.stranded() && held.slot() == slot; })) !=
          nullptr;)
-        take_down(*chunk, device, host_let_go);
+        take_down(*chunk, device, deadline);
 }
 
 ContextChunk *AvContextTable::find_chunk(uint32_t slot, uint32_t resource_id)
@@ -493,10 +504,15 @@ Status AvContextTable::adopt_locked(uint32_t slot, void *locked, HostWindowRecor
     bool            keep_id = false;
     HostVisibleBlob blob(platform_);
     ScopeExit       unwind([this, &blob, &device, &keep_id, slot, resource] {
-        if (blob.created()) static_cast<void>(blob.destroy(device));
+        if (blob.created())
+            static_cast<void>(blob.destroy_by(device, platform_.interrupt_time() + lent_patience_ticks));
         keep_id = blob.created();
-        if (keep_id) keep_stranded(slot, resource, 0u, 0u);
-        else ids_.give_back(resource);
+        if (!keep_id) {
+            ids_.give_back(resource);
+            return;
+        }
+        keep_stranded(slot, resource, 0u, 0u);
+        note_kept_lent(resource);
     });
     const uint32_t context = bindings_[slot].object().context_id();
     Status status = blob.create_over(device, context, resource, record.memory(), locked, record.bytes());
@@ -517,19 +533,24 @@ Status AvContextTable::close_window(uint32_t slot, uint32_t resource_id, VirtioG
     AV_SCOPE("AvContextTable::close_window");
     ContextChunk *const chunk = find_chunk(slot, resource_id);
     if (chunk == nullptr) return Status::invalid_parameter;
-    take_down(*chunk, &device, false);
+    take_down(*chunk, &device, platform_.interrupt_time() + lent_patience_ticks);
     return Status::ok;
 }
 
-void AvContextTable::take_down(ContextChunk &chunk, VirtioGpuDevice *device, bool host_let_go)
+void AvContextTable::take_down(ContextChunk &chunk, VirtioGpuDevice *device, uint64_t deadline)
 {
     AV_SCOPE("AvContextTable::take_down");
-    if (chunk.locked() == nullptr) platform_.unmap_from_process(chunk.mapping());
+    void *const locked_pages = chunk.locked();
+    if (locked_pages == nullptr) platform_.unmap_from_process(chunk.mapping());
     HostVisibleBlob placed(platform_, chunk.resource_id(), uint64_t{chunk.first_page()} * HostWindow::page_bytes);
     HostVisibleBlob lent(platform_, chunk.resource_id());
-    HostVisibleBlob &blob = chunk.locked() == nullptr ? placed : lent;
-    const bool       released = device != nullptr ? blob.destroy(*device) == Status::ok : host_let_go;
-    if (chunk.locked() != nullptr) platform_.unlock_process_pages(chunk.locked());
+    HostVisibleBlob &blob = locked_pages == nullptr ? placed : lent;
+    // Only lent pages are worth the wait: the device writes them in guest RAM until it drops the blob.
+    const bool released =
+        device == nullptr || blob.destroy_by(*device, locked_pages != nullptr ? deadline : 0u) == Status::ok;
+    // Pages still locked when their process exits stop the machine, so they are unlocked even if the wait ran out.
+    if (locked_pages != nullptr && !released) note_kept_lent(chunk.resource_id());
+    if (locked_pages != nullptr) platform_.unlock_process_pages(locked_pages);
     const uint32_t slot = chunk.slot();
     if (released) {
         give_back(chunk);
