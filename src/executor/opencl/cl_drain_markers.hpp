@@ -22,7 +22,6 @@ public:
     [[nodiscard]] bool settle(cl_command_queue queue, uint64_t work, MonotonicClock &clock, TeardownBudget &budget);
     void               release_all();
 
-    uint32_t count() const;
 
 private:
     struct Row {

@@ -122,10 +122,4 @@ uint8_t *EventFile::region() const
     return region_;
 }
 
-size_t EventFile::bytes() const
-{
-    AV_SCOPE("EventFile::bytes");
-    return bytes_;
-}
-
 }

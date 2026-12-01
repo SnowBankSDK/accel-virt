@@ -48,7 +48,6 @@ public:
     size_t used() const;
     size_t room() const;
     size_t lent() const;
-    size_t peak_ring() const;
     bool   idle() const;
     bool   invariants_hold() const;
 

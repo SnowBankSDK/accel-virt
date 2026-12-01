@@ -9,7 +9,6 @@
 namespace av {
 
 class Host;
-class InterruptStressProbe;
 struct FenceInterruptsProbe;
 
 class FenceInterrupts {
@@ -27,7 +26,6 @@ public:
     [[nodiscard]] Status connect();
     void                 disconnect();
     void                 raise(uint32_t line);
-    void                 report_to(InterruptStressProbe &stress);
     bool                 connected() const;
 
     bool invariants_hold() const;
@@ -36,7 +34,6 @@ private:
     Host                 &host_;
     void                 *lock_;
     bool                  connected_;
-    InterruptStressProbe *stress_;
 
     friend struct FenceInterruptsProbe;
 };

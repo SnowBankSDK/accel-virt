@@ -26,7 +26,6 @@ public:
     uint32_t        stage_count() const;
     const uint32_t *stage_values() const;
     void            taken();
-    void            forget();
 
     bool invariants_hold() const;
 

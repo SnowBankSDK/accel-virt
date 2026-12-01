@@ -103,7 +103,6 @@ private:
     uint32_t        next_id();
     void            set_error(HRESULT result);
     HRESULT         lost(const char *entry);
-    void            not_implemented(const char *call);
     void            still_drawing();
     bool            staging_pending(ResourceRecord &resource);
     void            note_gpu_write(D3D10DDI_HRESOURCE handle);

@@ -55,10 +55,4 @@ uint32_t ClUserEvents::fail_pending()
     return failed;
 }
 
-uint32_t ClUserEvents::count() const
-{
-    AV_SCOPE("ClUserEvents::count");
-    return events_.count();
-}
-
 }

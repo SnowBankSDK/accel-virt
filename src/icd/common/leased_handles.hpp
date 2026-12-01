@@ -25,8 +25,6 @@ public:
     void               refund(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes);
     void               release(ClientTransport &transport, uint64_t handle);
     void               reset();
-    uint64_t           left(LeaseRecord::Kind kind) const;
-    uint32_t           count() const;
 
 private:
     struct Held {

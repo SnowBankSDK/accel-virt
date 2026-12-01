@@ -569,12 +569,6 @@ uint32_t ClientVertexDraw::multi_elements(const int32_t *count, uint32_t type, c
     return 0u;
 }
 
-uint32_t ClientVertexDraw::indirect()
-{
-    AV_SCOPE("ClientVertexDraw::indirect");
-    return state_.client_active() ? gl_invalid_operation : 0u;
-}
-
 bool ClientVertexDraw::emit(uint32_t slot, int32_t index)
 {
     AV_SCOPE("ClientVertexDraw::emit");

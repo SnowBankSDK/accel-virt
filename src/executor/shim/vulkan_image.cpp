@@ -138,16 +138,4 @@ VkImage VulkanImage::image() const
     return image_;
 }
 
-VkDeviceMemory VulkanImage::memory() const
-{
-    AV_SCOPE("VulkanImage::memory");
-    return memory_;
-}
-
-VkDeviceSize VulkanImage::size() const
-{
-    AV_SCOPE("VulkanImage::size");
-    return size_;
-}
-
 }

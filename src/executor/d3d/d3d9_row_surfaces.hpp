@@ -40,7 +40,6 @@ public:
     void     collect();
     void     release();
     void     retired() override;
-    uint32_t live() const;
 
 private:
     struct Maker {

@@ -17,7 +17,6 @@ public:
 
     [[nodiscard]] bool hold(uint64_t fence, uint64_t mark);
     uint64_t           release(uint64_t reached);
-    uint64_t           release_all();
     bool               empty() const;
 
     bool invariants_hold() const;

@@ -43,18 +43,6 @@ bool D3d11HostCaps::present_snapshots() const
     return snapshots_;
 }
 
-bool D3d11HostCaps::learned() const
-{
-    AV_SCOPE("D3d11HostCaps::learned");
-    return learned_;
-}
-
-uint32_t D3d11HostCaps::feature_level() const
-{
-    AV_SCOPE("D3d11HostCaps::feature_level");
-    return caps_.feature_level;
-}
-
 uint64_t D3d11HostCaps::max_buffer_bytes() const
 {
     AV_SCOPE("D3d11HostCaps::max_buffer_bytes");

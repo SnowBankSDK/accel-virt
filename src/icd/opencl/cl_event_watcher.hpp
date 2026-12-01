@@ -50,7 +50,6 @@ public:
 
     uint32_t registered() const;
     uint64_t delivered() const;
-    void     report(StateWriter &writer) const;
 
     bool invariants_hold() const;
 

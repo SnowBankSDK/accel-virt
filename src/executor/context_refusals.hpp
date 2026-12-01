@@ -28,7 +28,6 @@ public:
     ContextRefusals &operator=(const ContextRefusals &) = delete;
 
     void     refuse(Reason reason, const char *api, uint64_t detail);
-    uint64_t refused(Reason reason) const;
 
 private:
     const char *describe(Reason reason) const;

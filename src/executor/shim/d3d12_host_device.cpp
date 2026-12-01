@@ -130,30 +130,6 @@ ID3D12Resource *D3d12HostDevice::adopt_image(OwnedFd &descriptor, const SharedIm
     return device_ != nullptr ? imports_.adopt(descriptor, shape) : nullptr;
 }
 
-bool D3d12HostDevice::lose()
-{
-    AV_SCOPE("D3d12HostDevice::lose");
-    ID3D12DeviceExt *ext = nullptr;
-    if (device_ == nullptr ||
-        FAILED(device_->QueryInterface(__uuidof(ID3D12DeviceExt), reinterpret_cast<void **>(&ext))))
-        return false;
-    VkInstance        instance = VK_NULL_HANDLE;
-    VkPhysicalDevice  physical = VK_NULL_HANDLE;
-    VkDevice          vulkan = VK_NULL_HANDLE;
-    const HRESULT     asked = ext->GetVulkanHandles(&instance, &physical, &vulkan);
-    ext->Release();
-    VulkanDeviceTable table;
-    if (FAILED(asked) || !table.load(instance, physical, vulkan) || !table.lose()) return false;
-    renewal_.declare("a test lost it on purpose");
-    return true;
-}
-
-bool D3d12HostDevice::opened() const
-{
-    AV_SCOPE("D3d12HostDevice::opened");
-    return device_ != nullptr;
-}
-
 ID3D12Device *D3d12HostDevice::device() const
 {
     AV_SCOPE("D3d12HostDevice::device");

@@ -37,12 +37,6 @@ Status D3dDeviceChannel::move_to(D3dCommandStream &stream)
     return flushed;
 }
 
-bool D3dDeviceChannel::speaks_on(const D3dCommandStream &stream) const
-{
-    AV_SCOPE("D3dDeviceChannel::speaks_on");
-    return stream_ == &stream;
-}
-
 uint64_t D3dDeviceChannel::batches() const
 {
     AV_SCOPE("D3dDeviceChannel::batches");

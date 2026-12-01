@@ -47,8 +47,6 @@ public:
     bool generated_admitted(uint64_t device, const VkGeneratedCommandsInfoEXT &info) const;
     bool address_info_admitted(uint64_t device, const VkDescriptorAddressInfoEXT *info) const;
 
-    uint32_t buffers() const;
-    uint32_t structures() const;
     uint32_t ranges() const;
     bool     invariants_hold() const;
 

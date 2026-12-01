@@ -16,7 +16,6 @@ public:
 
     [[nodiscard]] bool speaks();
     uint64_t           seen() const;
-    void               reset();
 
 private:
     uint64_t seen_;

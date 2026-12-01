@@ -52,22 +52,6 @@ Status ClKernelArgs::set_local(uint32_t index, size_t bytes)
     return place(Arg{index, Kind::local, 0u, static_cast<uint32_t>(bytes), nullptr});
 }
 
-Status ClKernelArgs::copy_from(const ClKernelArgs &other)
-{
-    AV_SCOPE("ClKernelArgs::copy_from");
-    args_.clear();
-    bytes_.clear();
-    for (uint32_t position = 0u; position < other.count(); ++position) {
-        const Arg &arg = other.at(position);
-        Status     copied = Status::ok;
-        if (arg.kind == Kind::value) copied = set_value(arg.index, other.bytes_of(arg), arg.bytes);
-        else if (arg.kind == Kind::object) copied = set_object(arg.index, arg.object);
-        else copied = set_local(arg.index, arg.bytes);
-        if (copied != Status::ok) return copied;
-    }
-    return Status::ok;
-}
-
 uint32_t ClKernelArgs::count() const
 {
     AV_SCOPE("ClKernelArgs::count");

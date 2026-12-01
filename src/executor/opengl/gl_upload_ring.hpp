@@ -24,7 +24,6 @@ public:
     [[nodiscard]] bool write(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
     void               release();
     void               forget();
-    uint32_t           spans() const;
 
     bool invariants_hold() const;
 

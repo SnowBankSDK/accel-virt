@@ -48,12 +48,6 @@ const HeldRequests::Held *HeldRequests::slot_of(uint32_t ticket) const
     return held.kept_ != nullptr && held.serial_ == ticket >> index_bits ? &held : nullptr;
 }
 
-bool HeldRequests::holds(uint32_t ticket) const
-{
-    AV_SCOPE("HeldRequests::holds");
-    return slot_of(ticket) != nullptr;
-}
-
 void *HeldRequests::kept(uint32_t ticket) const
 {
     AV_SCOPE("HeldRequests::kept");

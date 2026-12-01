@@ -24,12 +24,6 @@ void KeyedLog::once(const char *what)
     if (first(what, 0)) write(what);
 }
 
-void KeyedLog::once_name(const char *what, const char *name_of)
-{
-    AV_SCOPE("KeyedLog::once_name");
-    if (first(name_of, reinterpret_cast<intptr_t>(what))) name(what, name_of);
-}
-
 uint32_t KeyedLog::keys() const
 {
     AV_SCOPE("KeyedLog::keys");

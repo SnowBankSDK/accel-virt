@@ -77,11 +77,9 @@ public:
                      Mode mode);
     void set_enabled(uint32_t index, bool enabled);
     void set_host_enabled(uint32_t index, bool enabled);
-    void clear_slot(uint32_t index);
 
     uint32_t scratch() const;
     void     set_scratch(uint32_t buffer);
-    void     forget_scratch();
 
     uint32_t program_length() const;
     void     set_program_length(int32_t length);

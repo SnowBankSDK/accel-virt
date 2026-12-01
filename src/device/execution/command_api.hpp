@@ -17,7 +17,6 @@ public:
     [[nodiscard]] bool take_name(const char *name);
 
     uint16_t    api() const;
-    bool        known() const;
     const char *name() const;
     const char *command_name(uint32_t id) const;
 

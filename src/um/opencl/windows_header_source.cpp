@@ -12,12 +12,6 @@ WindowsHeaderSource::WindowsHeaderSource() : reads_(0u)
     AV_SCOPE("WindowsHeaderSource::WindowsHeaderSource");
 }
 
-uint32_t WindowsHeaderSource::reads() const
-{
-    AV_SCOPE("WindowsHeaderSource::reads");
-    return reads_;
-}
-
 bool WindowsHeaderSource::fetch(BlockSource &memory, const char *directory, const char *name, char *&text,
                                 size_t &bytes)
 {

@@ -91,9 +91,6 @@ TEST(d3d9_state_batch, a_value_the_host_already_has_is_not_sent_again)
     CHECK_EQ(batch.render_count(), 2u);
     CHECK_EQ(batch.render_values()[1], 1u);
     batch.taken();
-    batch.forget();
-    batch.render_state(rs_zenable, 1u);
-    CHECK(batch.pending());
     CHECK(batch.invariants_hold());
 }
 

@@ -262,21 +262,6 @@ bool VulkanQueueTimelines::lost() const
     return lost_;
 }
 
-uint32_t VulkanQueueTimelines::lines() const
-{
-    AV_SCOPE("VulkanQueueTimelines::lines");
-    uint32_t counted = 0u;
-    for (const Line &line : lines_)
-        if (line.semaphore_ != VK_NULL_HANDLE) counted++;
-    return counted;
-}
-
-uint32_t VulkanQueueTimelines::outstanding() const
-{
-    AV_SCOPE("VulkanQueueTimelines::outstanding");
-    return pending_.size();
-}
-
 bool VulkanQueueTimelines::invariants_hold() const
 {
     AV_SCOPE("VulkanQueueTimelines::invariants_hold");

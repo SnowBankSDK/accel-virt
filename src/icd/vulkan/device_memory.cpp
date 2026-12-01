@@ -94,12 +94,6 @@ void DeviceMemory::enable_placement()
     placing_ = true;
 }
 
-bool DeviceMemory::placing() const
-{
-    AV_SCOPE("DeviceMemory::placing");
-    return placing_;
-}
-
 VkResult DeviceMemory::lend(const VkMemoryAllocateInfo &info, const VkImportMemoryHostPointerInfoEXT &import,
                             VkDeviceMemory &memory)
 {

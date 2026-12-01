@@ -1,7 +1,6 @@
 #include "device/fence/fence_interrupts.hpp"
 
 #include "core/trace/function_scope.hpp"
-#include "device/feasibility/interrupt_stress_probe.hpp"
 
 #include "device/abi/av_device.h"
 #include "device/host/host.hpp"
@@ -17,7 +16,7 @@ static_assert(AV_DEVICE_DOORBELLS == ContextCapacity::contexts && AV_DEVICE_DOOR
                   AV_DEVICE_FENCE_QUEUE_FIRST + AV_DEVICE_INTERRUPT_LINES == ContextCapacity::queues,
               "the device header and the core size the contexts alike");
 
-FenceInterrupts::FenceInterrupts(Host &host) : host_(host), lock_(nullptr), connected_(false), stress_(nullptr)
+FenceInterrupts::FenceInterrupts(Host &host) : host_(host), lock_(nullptr), connected_(false)
 {
     AV_SCOPE("FenceInterrupts::FenceInterrupts");
 }
@@ -69,14 +68,6 @@ void FenceInterrupts::raise(uint32_t line)
     const bool injected = connected_;
     if (injected) host_.raise_fence_interrupt(line);
     host_.unlock_mutex(lock_);
-    if (injected && stress_ != nullptr) stress_->raised(line);
-}
-
-void FenceInterrupts::report_to(InterruptStressProbe &stress)
-{
-    AV_SCOPE("FenceInterrupts::report_to");
-    host_.require_main_loop("FenceInterrupts::report_to");
-    stress_ = &stress;
 }
 
 bool FenceInterrupts::connected() const

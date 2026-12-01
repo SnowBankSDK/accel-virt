@@ -42,7 +42,6 @@ public:
 
     [[nodiscard]] bool open(const D3dRuntime &runtime, const uint8_t *uuid);
     void               close();
-    bool               opened() const;
     bool               placed() const;
 
     [[nodiscard]] bool admit(WakeSignal &wake);
@@ -50,7 +49,6 @@ public:
     bool               lost();
     void               pair(D3d11HostDevice *shown_by);
     [[nodiscard]] bool renew(uint32_t wait_ms);
-    [[nodiscard]] bool lose();
 
     ID3D12Device            *device() const;
     const D3d12Capabilities &capabilities() const;

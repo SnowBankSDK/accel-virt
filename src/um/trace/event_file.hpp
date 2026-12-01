@@ -23,7 +23,6 @@ public:
     void                 only(TraceTable &table) const;
     [[nodiscard]] Status open(const char *module, uint32_t process, size_t bytes);
     uint8_t             *region() const;
-    size_t               bytes() const;
 
 private:
     static constexpr uint32_t flag_capacity = 1024u;

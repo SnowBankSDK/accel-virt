@@ -34,7 +34,6 @@ public:
     [[nodiscard]] Status set_value(uint32_t index, const void *value, size_t bytes);
     [[nodiscard]] Status set_object(uint32_t index, ClObject *object);
     [[nodiscard]] Status set_local(uint32_t index, size_t bytes);
-    [[nodiscard]] Status copy_from(const ClKernelArgs &other);
 
     uint32_t       count() const;
     const Arg     &at(uint32_t position) const;

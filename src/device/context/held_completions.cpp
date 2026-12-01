@@ -32,12 +32,6 @@ uint64_t HeldCompletions::release(uint64_t reached)
     return newest;
 }
 
-uint64_t HeldCompletions::release_all()
-{
-    AV_SCOPE("HeldCompletions::release_all");
-    return release(UINT64_MAX);
-}
-
 bool HeldCompletions::empty() const
 {
     AV_SCOPE("HeldCompletions::empty");

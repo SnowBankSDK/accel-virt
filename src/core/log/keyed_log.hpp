@@ -19,7 +19,6 @@ public:
 
     [[nodiscard]] bool first(const char *key, int64_t code);
     void               once(const char *what);
-    void               once_name(const char *what, const char *name);
     uint32_t           keys() const;
 
 private:

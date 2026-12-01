@@ -17,12 +17,6 @@ uint64_t GpuRangeTable::bytes_for(uint32_t rows) const
     return header_bytes + uint64_t{rows} * sizeof(Row);
 }
 
-uint64_t GpuRangeTable::fallback() const
-{
-    AV_SCOPE("GpuRangeTable::fallback");
-    return fallback_;
-}
-
 bool GpuRangeTable::fill(void *out, uint64_t capacity, const Row *rows, uint32_t count) const
 {
     AV_SCOPE("GpuRangeTable::fill");

@@ -198,24 +198,6 @@ d3d11::QueryResults &D3dSession::query_results()
     return query_results_;
 }
 
-bool D3dSession::has_arena() const
-{
-    AV_SCOPE("D3dSession::has_arena");
-    return channel_.has_arena();
-}
-
-uint64_t D3dSession::arena_bytes() const
-{
-    AV_SCOPE("D3dSession::arena_bytes");
-    return channel_.arena_bytes();
-}
-
-ClientBlobArena &D3dSession::blobs()
-{
-    AV_SCOPE("D3dSession::blobs");
-    return channel_.transport().blobs();
-}
-
 KmtBlobArena *D3dSession::arena()
 {
     AV_SCOPE("D3dSession::arena");
@@ -238,12 +220,6 @@ KmtTransport &D3dSession::transport()
 {
     AV_SCOPE("D3dSession::transport");
     return channel_.transport();
-}
-
-Kmt &D3dSession::kmt() const
-{
-    AV_SCOPE("D3dSession::kmt");
-    return connection_.kmt();
 }
 
 ObjectPool<d3d11::D3d11Device> &D3dSession::contexts()

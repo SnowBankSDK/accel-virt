@@ -323,16 +323,6 @@ ClientBlobArena &D3dCommandStream::blobs()
     return recording_ != nullptr ? no_arena_ : transport_.blobs();
 }
 
-void D3dCommandStream::report(StateWriter &writer) const
-{
-    AV_SCOPE("D3dCommandStream::report");
-    writer.number("batches", batches_);
-    writer.number("recorded", recorded_);
-    writer.number("pending", recorded_bytes());
-    writer.number("speaking", speaking_);
-    writer.flag("failed", failed_);
-}
-
 bool D3dCommandStream::invariants_hold() const
 {
     AV_SCOPE("D3dCommandStream::invariants_hold");

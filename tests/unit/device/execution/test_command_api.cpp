@@ -26,8 +26,7 @@ TEST(command_api, each_sub_api_sends_its_own_api)
   CHECK_EQ(CommandApi(SubApi::opengl).api(), 3u);
   CHECK_EQ(CommandApi(SubApi::d3d).api(), 4u);
   CHECK_EQ(CommandApi(static_cast<SubApi>(16u)).api(), CommandApi::none);
-  CHECK_EQ(CommandApi(static_cast<SubApi>(0u)).api(), CommandApi::none);
-  CHECK(!CommandApi(static_cast<SubApi>(16u)).known()); }
+  CHECK_EQ(CommandApi(static_cast<SubApi>(0u)).api(), CommandApi::none); }
 
 TEST(command_api, every_api_has_its_name)
 { CHECK(named(CommandApi(av::CommandHeader::transport_api).name(), "transport"));
@@ -35,8 +34,7 @@ TEST(command_api, every_api_has_its_name)
   CHECK(named(CommandApi(SubApi::opencl).name(), "opencl"));
   CHECK(named(CommandApi(SubApi::opengl).name(), "opengl"));
   CHECK(named(CommandApi(SubApi::d3d).name(), "d3d"));
-  CHECK(named(CommandApi(std::uint16_t{9u}).name(), "api"));
-  CHECK(CommandApi(std::uint16_t{0u}).known()); }
+  CHECK(named(CommandApi(std::uint16_t{9u}).name(), "api")); }
 
 TEST(command_api, a_name_names_its_api_and_nothing_else_does)
 { CommandApi api(CommandApi::none);

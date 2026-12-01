@@ -33,8 +33,6 @@ public:
 
     bool           made() const;
     VkImage        image() const;
-    VkDeviceMemory memory() const;
-    VkDeviceSize   size() const;
 
 private:
     [[nodiscard]] bool bound(VkDeviceSize size);

@@ -17,7 +17,6 @@ public:
     KernelDevice &operator=(const KernelDevice &) = delete;
 
     void    bind(const D3DDDI_DEVICECALLBACKS *callbacks, HANDLE runtime);
-    bool    bound() const;
     const D3DDDI_DEVICECALLBACKS &callbacks() const;
     HANDLE                        runtime() const;
 

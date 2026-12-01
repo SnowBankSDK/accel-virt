@@ -20,7 +20,6 @@ public:
     const ClImageRegion &application() const;
     size_t host_offset() const;
     [[nodiscard]] bool buffer_span(uint64_t &first, uint64_t &end) const;
-    [[nodiscard]] bool host_span(uint64_t &end) const;
 
 private:
     static constexpr size_t most_countable = 0xFFFFFFFFu;

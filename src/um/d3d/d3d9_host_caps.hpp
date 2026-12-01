@@ -21,7 +21,6 @@ public:
     D3d9HostCaps &operator=(const D3d9HostCaps &) = delete;
 
     [[nodiscard]] bool learn(ClientTransport &transport, Kmt &kmt, uint32_t adapter);
-    bool               learned() const;
 
     HRESULT answer(const D3DDDIARG_GETCAPS &args) const;
     bool    present_snapshots() const;

@@ -30,8 +30,6 @@ public:
     void                 forget(VkDevice device);
     bool                 owns(uint64_t device) const;
     bool                 lost() const;
-    uint32_t             lines() const;
-    uint32_t             outstanding() const;
 
     bool invariants_hold() const;
 

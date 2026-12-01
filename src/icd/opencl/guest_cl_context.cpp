@@ -356,21 +356,6 @@ uint32_t GuestClContext::mappings() const
     return mappings_.count();
 }
 
-void GuestClContext::report(StateWriter &writer) const
-{
-    AV_SCOPE("GuestClContext::report");
-    writer.open("context", 0u);
-    writer.number("state", static_cast<uint32_t>(state_));
-    writer.number("device", guest_device());
-    loss_.report(writer);
-    writer.flag("arena", has_arena());
-    writer.number("mappings", mappings());
-    svm_.report(writer);
-    external_.report(writer);
-    d3d11_.report(writer);
-    writer.close();
-}
-
 bool GuestClContext::invariants_hold() const
 {
     AV_SCOPE("GuestClContext::invariants_hold");

@@ -63,12 +63,6 @@ void LeasedObjects::release(uint32_t id)
     if (lease_ != nullptr && charges_.take(id, bytes)) lease_->of(LeaseRecord::Kind::device).restore(bytes);
 }
 
-void LeasedObjects::clear()
-{
-    AV_SCOPE("LeasedObjects::clear");
-    charges_.clear();
-}
-
 uint64_t LeasedObjects::charged(uint32_t id) const
 {
     AV_SCOPE("LeasedObjects::charged");

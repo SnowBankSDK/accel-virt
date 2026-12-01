@@ -19,7 +19,6 @@ TEST(held_completions, starts_empty_and_releases_nothing)
 { HeldCompletions held;
   CHECK(held.empty());
   CHECK(held.release(~std::uint64_t{0}) == 0u);
-  CHECK(held.release_all() == 0u);
   CHECK(held.invariants_hold()); }
 
 TEST(held_completions_release, answers_the_newest_fence_whose_mark_was_reached)
@@ -45,13 +44,13 @@ TEST(held_completions_release, a_fence_behind_one_still_held_stays_held_whatever
   CHECK(held.release(50u) == 5u);
   CHECK(held.empty()); }
 
-TEST(held_completions_release_all, lets_every_fence_go_and_answers_the_newest)
+TEST(held_completions_release, the_last_mark_lets_every_fence_go_and_answers_the_newest)
 { HeldCompletions held;
   CHECK(held.hold(7u, ~std::uint64_t{0}));
   CHECK(held.hold(8u, 3u));
-  CHECK(held.release_all() == 8u);
+  CHECK(held.release(~std::uint64_t{0}) == 8u);
   CHECK(held.empty());
-  CHECK(held.release_all() == 0u); }
+  CHECK(held.release(~std::uint64_t{0}) == 0u); }
 
 TEST(held_completions_hold, refuses_past_its_capacity_and_wraps_once_released)
 { HeldCompletions held;

@@ -26,7 +26,6 @@ public:
     HeldRequests &operator=(const HeldRequests &) = delete;
 
     [[nodiscard]] Status hold(ControlRequest &request, Answering answering, uint32_t &ticket);
-    bool                 holds(uint32_t ticket) const;
     void                *kept(uint32_t ticket) const;
     void                 conclude(uint32_t ticket, Status status);
     void                 answer(uint32_t ticket, const GpuResponse &response);

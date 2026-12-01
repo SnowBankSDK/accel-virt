@@ -6,15 +6,9 @@
 
 namespace av {
 
-HostFeasibility::HostFeasibility(Host &host) : host_(host), interrupts_(host)
+HostFeasibility::HostFeasibility(Host &host) : host_(host)
 {
     AV_SCOPE("HostFeasibility::HostFeasibility");
-}
-
-InterruptStressProbe &HostFeasibility::interrupts()
-{
-    AV_SCOPE("HostFeasibility::interrupts");
-    return interrupts_;
 }
 
 uint64_t HostFeasibility::features() const

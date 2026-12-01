@@ -18,12 +18,6 @@ void KernelDevice::bind(const D3DDDI_DEVICECALLBACKS *callbacks, HANDLE runtime)
     runtime_ = runtime;
 }
 
-bool KernelDevice::bound() const
-{
-    AV_SCOPE("KernelDevice::bound");
-    return callbacks_ != nullptr;
-}
-
 HRESULT KernelDevice::make_context(HANDLE &context)
 {
     AV_SCOPE("KernelDevice::make_context");

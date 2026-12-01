@@ -38,11 +38,9 @@ public:
     D3d12ImageImports &operator=(const D3d12ImageImports &) = delete;
 
     [[nodiscard]] bool connect(ID3D12Device *device);
-    bool               connected() const;
     void               release();
     ID3D12Resource    *adopt(OwnedFd &descriptor, const SharedImageShape &shape);
     void               retired() override;
-    uint32_t           live() const;
 
 private:
     void collect();

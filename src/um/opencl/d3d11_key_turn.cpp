@@ -23,10 +23,4 @@ D3d11KeyTurn::~D3d11KeyTurn()
     if (mutex_ != nullptr) mutex_->Release();
 }
 
-bool D3d11KeyTurn::held() const
-{
-    AV_SCOPE("D3d11KeyTurn::held");
-    return mutex_ == nullptr || acquired_;
-}
-
 }

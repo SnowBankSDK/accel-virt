@@ -31,14 +31,6 @@ void ContextRefusals::refuse(Reason reason, const char *api, uint64_t detail)
         .write();
 }
 
-uint64_t ContextRefusals::refused(Reason reason) const
-{
-    AV_SCOPE("ContextRefusals::refused");
-    const uint32_t index = static_cast<uint32_t>(reason);
-    if (index >= static_cast<uint32_t>(Reason::count)) return 0u;
-    return seen_[index].seen();
-}
-
 const char *ContextRefusals::describe(Reason reason) const
 {
     AV_SCOPE("ContextRefusals::describe");

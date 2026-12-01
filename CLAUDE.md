@@ -55,7 +55,7 @@ that is only a namespace for static methods. No free-function dumping grounds.
 If a group of functions threads the same handle, buffer, bounds or platform
 through their parameter lists, that parameter is a member: make it a class and
 inject its dependencies at construction. `Alignment` owns an alignment,
-`ByteRange` owns a span, `GpuVirtualAddressSpace` owns a table - none of them
+`ByteRange` owns a span, `AllocationTable` owns a table - none of them
 take what they own as a parameter.
 
 The two exceptions are ABI boundaries that C requires, and they are one line
@@ -85,9 +85,9 @@ Genuinely stateless operators and ADL hooks stay free functions. Nothing else
 does.
 
 **Object classes and system classes.** An object class is one instance per real
-thing - `Adapter`, `Device`, `Context`, `Allocation`, `VirtualRange`,
+thing - `Adapter`, `Device`, `Context`, `Allocation`,
 `MonitoredFence`, `VirtQueue`. A system class is a long-lived service that owns
-a collection and is injected where it is needed - `GpuVirtualAddressSpace`,
+a collection and is injected where it is needed - `AllocationTable`,
 `Scheduler`, `PagingEngine`, `DisplayEngine`, `TimeoutDetector`. Both hold
 state. A class with no members is a mistake being written down.
 

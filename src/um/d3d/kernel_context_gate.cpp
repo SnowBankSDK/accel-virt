@@ -56,12 +56,6 @@ void KernelContextGate::pass()
         .write();
 }
 
-uint32_t KernelContextGate::stalled() const
-{
-    AV_SCOPE("KernelContextGate::stalled");
-    return stalled_;
-}
-
 HRESULT KernelContextGate::signal_and_wait()
 {
     AV_SCOPE("KernelContextGate::signal_and_wait");

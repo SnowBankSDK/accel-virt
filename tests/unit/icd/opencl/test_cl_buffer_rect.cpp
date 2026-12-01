@@ -72,6 +72,4 @@ TEST(cl_buffer_rect, the_span_a_rectangle_covers_runs_from_its_corner_to_the_end
   std::uint64_t first = 0u, end = 0u;
   CHECK(rect.buffer_span(first, end));
   CHECK_EQ(first, 1u * 128u + 2u * 16u + 4u);
-  CHECK_EQ(end, first + 1u * 128u + 7u * 16u + 16u);
-  CHECK(rect.host_span(end));
-  CHECK(end > 0u); }
+  CHECK_EQ(end, first + 1u * 128u + 7u * 16u + 16u); }

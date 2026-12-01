@@ -24,7 +24,6 @@ public:
     KernelContextGate &operator=(const KernelContextGate &) = delete;
 
     void pass() override;
-    uint32_t stalled() const;
 
 private:
     [[nodiscard]] HRESULT make_fence();

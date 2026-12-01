@@ -39,7 +39,6 @@ public:
     uint32_t multi_arrays(const int32_t *first, const int32_t *count, int32_t draws);
     uint32_t multi_elements(const int32_t *count, uint32_t type, const void *const *indices, int32_t draws,
                             const int32_t *base_vertex, const uint64_t *&host_indices);
-    uint32_t indirect();
     void     finish();
 
     bool invariants_hold() const;

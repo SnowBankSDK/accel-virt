@@ -257,12 +257,4 @@ void D3d9RowSurfaces::retired()
     __atomic_fetch_add(&retired_, 1u, __ATOMIC_ACQ_REL);
 }
 
-uint32_t D3d9RowSurfaces::live() const
-{
-    AV_SCOPE("D3d9RowSurfaces::live");
-    uint32_t live = 0u;
-    maker_of_.for_each([&live](uint64_t, Maker *maker) { live += maker->images_.live(); });
-    return live;
-}
-
 }

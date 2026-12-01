@@ -72,16 +72,4 @@ bool ClBufferRect::buffer_span(uint64_t &first, uint64_t &end) const
     return true;
 }
 
-bool ClBufferRect::host_span(uint64_t &end) const
-{
-    AV_SCOPE("ClBufferRect::host_span");
-    size_t reach = 0u;
-    if (__builtin_add_overflow(host_offset_, application_.row_offset(application_.rows() - 1u, application_.slices() - 1u),
-                               &reach) ||
-        __builtin_add_overflow(reach, application_.row_bytes(), &reach))
-        return false;
-    end = reach;
-    return true;
-}
-
 }

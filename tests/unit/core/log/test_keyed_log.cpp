@@ -35,13 +35,10 @@ TEST(keyed_log, once_writes_a_line_the_first_time_only)
   KeyedLog     lines(platform, log, "avcl: ");
   lines.once("a buffer could not be mapped");
   lines.once("a buffer could not be mapped");
-  lines.once_name("slot not implemented:", entry);
-  lines.once_name("slot not implemented:", entry);
-  lines.once_name("slot not implemented:", other);
-  CHECK_EQ(log.lines(), 3u);
+  lines.once("a buffer could not be read");
+  CHECK_EQ(log.lines(), 2u);
   CHECK(std::strcmp(log.line(0u), "avcl: a buffer could not be mapped") == 0);
-  CHECK(std::strcmp(log.line(1u), "avcl: slot not implemented: vkQueueSubmit") == 0);
-  CHECK(std::strcmp(log.line(2u), "avcl: slot not implemented: vkQueuePresentKHR") == 0); }
+  CHECK(std::strcmp(log.line(1u), "avcl: a buffer could not be read") == 0); }
 
 TEST(keyed_log, remembers_every_key_past_the_old_bound)
 { MockPlatform platform;

@@ -44,7 +44,6 @@ public:
     void                 selected(uint32_t device);
     void                 forget(uint32_t device);
     bool                 failed() const;
-    void                 report(StateWriter &writer) const;
 
     WireWriter       request_writer() override;
     WireWriter       request_writer_with_room(const uint64_t *sizes, uint32_t count) override;

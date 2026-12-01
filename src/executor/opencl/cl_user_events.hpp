@@ -20,7 +20,6 @@ public:
     void     track(cl_event event);
     void     settled(cl_event event);
     uint32_t fail_pending();
-    uint32_t count() const;
 
 private:
     KeyedSlots<uint64_t, bool> events_;

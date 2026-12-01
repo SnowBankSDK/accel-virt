@@ -68,14 +68,6 @@ uint16_t CommandApi::api() const
     return api_;
 }
 
-bool CommandApi::known() const
-{
-    AV_SCOPE("CommandApi::known");
-    for (const ApiRow &row : rows)
-        if (row.api == api_) return true;
-    return false;
-}
-
 const char *CommandApi::name() const
 {
     AV_SCOPE("CommandApi::name");

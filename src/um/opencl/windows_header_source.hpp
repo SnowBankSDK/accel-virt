@@ -13,7 +13,6 @@ public:
 
     bool fetch(BlockSource &memory, const char *directory, const char *name, char *&text, size_t &bytes) override;
 
-    uint32_t reads() const;
 
 private:
     uint32_t reads_;

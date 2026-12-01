@@ -134,10 +134,4 @@ uint64_t VramAccount::admissible() const
     return ledger_ != nullptr ? ledger_->admissible() : UINT64_MAX;
 }
 
-uint64_t VramAccount::used() const
-{
-    AV_SCOPE("VramAccount::used");
-    return ledger_ != nullptr ? ledger_->used() : 0u;
-}
-
 }

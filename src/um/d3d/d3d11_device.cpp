@@ -150,13 +150,6 @@ HRESULT D3d11Device::lost(const char *entry)
     return loss_.guilty() ? DXGI_ERROR_DEVICE_RESET : DXGI_ERROR_DEVICE_REMOVED;
 }
 
-void D3d11Device::not_implemented(const char *call)
-{
-    AV_SCOPE("D3d11Device::not_implemented");
-    refused_.unserved(call);
-    set_error(E_NOTIMPL);
-}
-
 bool D3d11Device::context_local(void *handle, const void *immediate, size_t bytes) const
 {
     AV_SCOPE("D3d11Device::context_local");
@@ -402,7 +395,6 @@ void D3d11Device::destroy_object(uint32_t id)
     AV_SCOPE("D3d11Device::destroy_object");
     if (id != 0u) static_cast<void>(d3dproto::av_d3d_DestroyObject(wire(), id));
 }
-
 
 BOOL D3d11Device::flush(UINT, UINT)
 {

@@ -30,7 +30,6 @@ public:
     uint64_t advertised() const;
     uint64_t free_bytes() const;
     uint64_t admissible() const;
-    uint64_t used() const;
 
 private:
     bool charge(uint64_t bytes, bool session);

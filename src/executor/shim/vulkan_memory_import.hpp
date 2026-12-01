@@ -32,7 +32,6 @@ public:
     [[nodiscard]] bool import_shared_memory(int fd, VkExternalMemoryHandleTypeFlagBits type, uint64_t size,
                                             uint32_t memory_type, uint64_t &memory, uint64_t &bytes);
     [[nodiscard]] bool import_dedicated(int fd, uint64_t size, uint32_t memory_type, uint64_t image, uint64_t &memory);
-    [[nodiscard]] bool import_shared_semaphore(int fd, uint64_t &semaphore);
     void               destroy_semaphore(uint64_t semaphore);
     [[nodiscard]] bool import_semaphore_payload(int fd, uint64_t semaphore);
 

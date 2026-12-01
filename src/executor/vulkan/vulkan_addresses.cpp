@@ -231,18 +231,6 @@ bool VulkanAddresses::generated_admitted(uint64_t device, const VkGeneratedComma
     return true;
 }
 
-uint32_t VulkanAddresses::buffers() const
-{
-    AV_SCOPE("VulkanAddresses::buffers");
-    return buffers_.count();
-}
-
-uint32_t VulkanAddresses::structures() const
-{
-    AV_SCOPE("VulkanAddresses::structures");
-    return structures_.count();
-}
-
 uint32_t VulkanAddresses::ranges() const
 {
     AV_SCOPE("VulkanAddresses::ranges");

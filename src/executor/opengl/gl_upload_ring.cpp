@@ -140,12 +140,6 @@ void GlUploadRing::forget()
     refused_ = false;
 }
 
-uint32_t GlUploadRing::spans() const
-{
-    AV_SCOPE("GlUploadRing::spans");
-    return count_;
-}
-
 bool GlUploadRing::invariants_hold() const
 {
     AV_SCOPE("GlUploadRing::invariants_hold");

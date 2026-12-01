@@ -35,8 +35,6 @@ TEST(client_vertex_state, a_client_array_counts_only_while_enabled)
   CHECK(!state.client_active());
   state.set_host_enabled(ClientVertexState::vertex_slot, true);
   CHECK_EQ(state.host_slots(), std::uint64_t{1} << ClientVertexState::vertex_slot);
-  state.clear_slot(ClientVertexState::vertex_slot);
-  CHECK_EQ(state.host_slots(), 0u);
   CHECK(state.invariants_hold()); }
 
 TEST(client_vertex_state, every_vertex_array_object_keeps_its_own_arrays)
@@ -155,8 +153,6 @@ TEST(client_vertex_state, staging_memory_and_the_offset_table_grow_on_request)
   CHECK_EQ(state.scratch(), 0u);
   state.set_scratch(9u);
   CHECK_EQ(state.scratch(), 9u);
-  state.forget_scratch();
-  CHECK_EQ(state.scratch(), 0u);
   CHECK(!state.indexed());
   state.set_indexed(true);
   CHECK(state.indexed()); }

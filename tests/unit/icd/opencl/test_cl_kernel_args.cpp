@@ -68,23 +68,6 @@ TEST(cl_kernel_args, an_argument_with_nothing_in_it_is_refused)
   CHECK_STATUS(args.set_local(0u, 0u), Status::invalid_parameter);
   CHECK_EQ(args.count(), 0u); }
 
-TEST(cl_kernel_args, a_copy_holds_what_the_original_held_and_none_of_what_it_held_before)
-{ av::MockPlatform memory;
-  ClKernelArgs     original(memory);
-  ClKernelArgs     copy(memory);
-  const std::uint32_t value = 0x01020304u;
-  const std::uint32_t before = 9u;
-  CHECK_STATUS(copy.set_value(7u, &before, sizeof before), Status::ok);
-  CHECK_STATUS(original.set_value(1u, &value, sizeof value), Status::ok);
-  CHECK_STATUS(original.set_object(2u, object(4u)), Status::ok);
-  CHECK_STATUS(original.set_local(3u, 64u), Status::ok);
-  CHECK_STATUS(copy.copy_from(original), Status::ok);
-  CHECK_EQ(copy.count(), 3u);
-  CHECK(std::memcmp(copy.bytes_of(copy.at(0u)), &value, sizeof value) == 0);
-  CHECK(copy.at(1u).object == object(4u));
-  CHECK_EQ(copy.at(2u).bytes, 64u);
-  CHECK(copy.invariants_hold()); }
-
 TEST(cl_kernel_args, memory_that_runs_out_leaves_the_record_as_it_was)
 { bool refused = false;
   for (std::uint32_t nth = 1u; nth <= 6u; ++nth) {

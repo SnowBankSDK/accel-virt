@@ -163,14 +163,6 @@ void D3d9StateBatch::taken()
     stage_count_ = 0u;
 }
 
-void D3d9StateBatch::forget()
-{
-    AV_SCOPE("D3d9StateBatch::forget");
-    for (Slot &slot : render_slots_) slot.known_ = false;
-    for (Slot &slot : sampler_slots_) slot.known_ = false;
-    for (Slot &slot : stage_slots_) slot.known_ = false;
-}
-
 bool D3d9StateBatch::invariants_hold() const
 {
     AV_SCOPE("D3d9StateBatch::invariants_hold");

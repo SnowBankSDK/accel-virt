@@ -39,7 +39,6 @@ public:
                  void *&data) const;
     [[nodiscard]] Status release_all();
     void                 enable_placement();
-    bool                 placing() const;
 
     void report(StateWriter &writer) const;
 

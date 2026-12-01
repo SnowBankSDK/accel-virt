@@ -43,16 +43,4 @@ void LeasedHandles::reset()
     lease_.reset();
 }
 
-uint64_t LeasedHandles::left(LeaseRecord::Kind kind) const
-{
-    AV_SCOPE("LeasedHandles::left");
-    return lease_.left(kind);
-}
-
-uint32_t LeasedHandles::count() const
-{
-    AV_SCOPE("LeasedHandles::count");
-    return held_.count();
-}
-
 }

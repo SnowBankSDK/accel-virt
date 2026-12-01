@@ -1,6 +1,5 @@
 #include "core/support/status.hpp"
 #include "device/fence/fence_interrupts.hpp"
-#include "device/feasibility/interrupt_stress_probe.hpp"
 #include "device/threading/doorbell.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/host/host_violation.hpp"
@@ -13,7 +12,6 @@
 using av::Doorbell;
 using av::FenceInterrupts;
 using av::HostViolation;
-using av::InterruptStressProbe;
 using av::MockHost;
 using av::Status;
 
@@ -144,13 +142,10 @@ TEST(fence_interrupts, connects_on_the_main_loop)
   host.join_thread(thread);
   for (int count = 0; count < 5; count++) CHECK(host.claim(HostViolation::main_loop_required)); }
 
-TEST(fence_interrupts_report_to, counts_only_what_reached_the_guest)
+TEST(fence_interrupts_raise, reaches_the_guest_only_while_connected_and_on_a_known_line)
 { MockHost host;
   FenceInterrupts interrupts(host);
-  InterruptStressProbe stress(host);
-  CHECK_STATUS(stress.initialize(), Status::ok);
   CHECK_STATUS(interrupts.initialize(), Status::ok);
-  interrupts.report_to(stress);
   interrupts.raise(0u);
   CHECK_STATUS(interrupts.connect(), Status::ok);
   interrupts.raise(0u);
@@ -163,11 +158,7 @@ TEST(fence_interrupts_report_to, counts_only_what_reached_the_guest)
   CHECK_EQ(host.raised(FenceInterrupts::display_line), 1u);
   CHECK_EQ(host.raised(Doorbell::pages), 1u);
   CHECK_EQ(host.raised(Doorbell::pages + 1u), 1u);
-  CHECK_EQ(host.raised(FenceInterrupts::lines), 0u);
-  stress.acknowledged(4u, 700u);
-  stress.finish();
-  CHECK(stress.verdict().passed());
-  CHECK_EQ(stress.verdict().measured(), 700u); }
+  CHECK_EQ(host.raised(FenceInterrupts::lines), 0u); }
 
 TEST(fence_interrupts_invariants, a_connection_without_a_lock_is_detected)
 { MockHost host;

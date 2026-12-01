@@ -31,16 +31,16 @@ member functions, no stateless classes, and no free-function dumping grounds.**
 
 If a group of functions threads the same handle, buffer, bounds or platform
 through their parameter lists, that parameter is a member. `Alignment` owns an
-alignment. `ByteRange` owns a span. `GpuVirtualAddressSpace` owns a table and a
+alignment. `ByteRange` owns a span. `AllocationTable` owns a table and a
 `Platform&`. None of them receive what they own as an argument.
 
 Two kinds of class, and everything is one of them:
 
 - **Object classes**: one instance per real thing. `Adapter`, `Device`,
-  `Context`, `Allocation`, `VirtualRange`, `MonitoredFence`, `VirtQueue`,
+  `Context`, `Allocation`, `MonitoredFence`, `VirtQueue`,
   `Doorbell`, `Edid`.
 - **System classes**: a long-lived service owning a collection, injected where
-  it is needed. `GpuVirtualAddressSpace`, `Scheduler`, `PagingEngine`,
+  it is needed. `AllocationTable`, `Scheduler`, `PagingEngine`,
   `DisplayEngine`, `TimeoutDetector`.
 
 Dependencies are injected at construction, never reached for. Nothing consults

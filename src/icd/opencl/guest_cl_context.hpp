@@ -103,7 +103,6 @@ public:
     uint32_t         mappings() const;
     bool             has_arena() const;
 
-    void report(StateWriter &writer) const;
     bool invariants_hold() const;
 
 private:

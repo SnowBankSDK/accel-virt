@@ -59,15 +59,11 @@ public:
     DriverLog             &log();
     KmtBlobArena          *arena();
     d3d11::QueryResults   &query_results();
-    bool                   has_arena() const;
-    uint64_t               arena_bytes() const;
-    ClientBlobArena       &blobs();
     KmtTransport          &transport();
     GuestConnection       &connection();
     BlockSource           &memory();
     uint32_t               select_command() const;
     uint32_t               flush_command() const;
-    Kmt                   &kmt() const;
     ObjectPool<d3d11::D3d11Device> &contexts();
     SessionMemory                  &shared_memory();
     D3dSessionLease                &lease();

@@ -21,7 +21,6 @@ public:
     GlVramGuard &operator=(const GlVramGuard &) = delete;
 
     void bind(ByteLedger *vram, ByteLedger *host);
-    void reserve_from(SessionLease *lease);
     void install();
     void clear();
 

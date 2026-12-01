@@ -4,7 +4,6 @@
 
 namespace av {
 
-
 BlobRing::BlobRing()
     : block_(nullptr), lent_(0u), base_(0u), top_(0u), end_(0u), peak_ring_(0u), wrapped_(false), lap_(0u),
       base_lap_(0u), sealed_(0u), sealed_lap_(0u), marks_{}, first_mark_(0u), mark_count_(0u)
@@ -187,12 +186,6 @@ bool BlobRing::idle() const
 {
     AV_SCOPE("BlobRing::idle");
     return block_ != nullptr && used() == 0u;
-}
-
-size_t BlobRing::peak_ring() const
-{
-    AV_SCOPE("BlobRing::peak_ring");
-    return peak_ring_;
 }
 
 bool BlobRing::invariants_hold() const

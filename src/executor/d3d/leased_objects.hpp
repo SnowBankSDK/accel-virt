@@ -21,7 +21,6 @@ public:
     void     recharge(uint32_t id, uint64_t bytes);
     void     settle();
     void     release(uint32_t id);
-    void     clear();
     uint64_t charged(uint32_t id) const;
     uint32_t count() const;
 

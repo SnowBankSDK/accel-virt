@@ -7,7 +7,6 @@
 #include "proto/escape/umd_adapter_info.hpp"
 #include "proto/generated/d3d9/d3d9_dispatch_client.h"
 
-
 namespace av::d3d9 {
 
 namespace {
@@ -70,12 +69,6 @@ void D3d9HostCaps::fix_up()
     caps_.VertexProcessingCaps &= ~no_vsdt_ubyte4;
     if (caps_.NumSimultaneousRTs == 0u) caps_.NumSimultaneousRTs = 1u;
     if (caps_.NumSimultaneousRTs > most_render_targets) caps_.NumSimultaneousRTs = most_render_targets;
-}
-
-bool D3d9HostCaps::learned() const
-{
-    AV_SCOPE("D3d9HostCaps::learned");
-    return learned_;
 }
 
 bool D3d9HostCaps::present_snapshots() const

@@ -13,7 +13,6 @@ public:
     D3d11KeyTurn(const D3d11KeyTurn &) = delete;
     D3d11KeyTurn &operator=(const D3d11KeyTurn &) = delete;
 
-    bool held() const;
 
 private:
     IDXGIKeyedMutex *mutex_;

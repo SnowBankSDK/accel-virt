@@ -205,16 +205,6 @@ uint64_t ClEventWatcher::delivered() const
     return delivered_;
 }
 
-void ClEventWatcher::report(StateWriter &writer) const
-{
-    AV_SCOPE("ClEventWatcher::report");
-    writer.open("events", 0u);
-    writer.number("registered", held_);
-    writer.number("delivered", delivered_);
-    writer.flag("watching", thread_.running());
-    writer.close();
-}
-
 bool ClEventWatcher::invariants_hold() const
 {
     AV_SCOPE("ClEventWatcher::invariants_hold");

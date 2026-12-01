@@ -65,12 +65,6 @@ bool D3d12ImageImports::connect(ID3D12Device *device)
     return true;
 }
 
-bool D3d12ImageImports::connected() const
-{
-    AV_SCOPE("D3d12ImageImports::connected");
-    return borrow_ != nullptr;
-}
-
 void D3d12ImageImports::release()
 {
     AV_SCOPE("D3d12ImageImports::release");
@@ -154,12 +148,6 @@ void D3d12ImageImports::retired()
 {
     AV_SCOPE("D3d12ImageImports::retired");
     __atomic_fetch_add(&retired_, 1u, __ATOMIC_ACQ_REL);
-}
-
-uint32_t D3d12ImageImports::live() const
-{
-    AV_SCOPE("D3d12ImageImports::live");
-    return images_.live();
 }
 
 void D3d12ImageImports::collect()

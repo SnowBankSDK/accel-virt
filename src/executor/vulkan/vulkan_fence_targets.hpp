@@ -25,7 +25,6 @@ public:
     void     forget(VkFence fence);
     void     clear();
     bool     find(VkFence fence, Target &target) const;
-    uint32_t count() const;
 
 private:
     KeyedSlots<uint64_t, Target> targets_;

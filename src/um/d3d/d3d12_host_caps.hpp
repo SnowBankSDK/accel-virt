@@ -23,7 +23,6 @@ public:
     D3d12HostCaps &operator=(const D3d12HostCaps &) = delete;
 
     [[nodiscard]] bool learn(ClientTransport &transport, Kmt &kmt, uint32_t adapter);
-    bool               learned() const;
     uint64_t           local_budget() const;
 
     HRESULT answer(const D3D12DDIARG_GETCAPS &args) const;

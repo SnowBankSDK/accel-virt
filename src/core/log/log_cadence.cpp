@@ -22,10 +22,4 @@ uint64_t LogCadence::seen() const
     return __atomic_load_n(&seen_, __ATOMIC_RELAXED);
 }
 
-void LogCadence::reset()
-{
-    AV_SCOPE("LogCadence::reset");
-    __atomic_store_n(&seen_, 0u, __ATOMIC_RELAXED);
-}
-
 }

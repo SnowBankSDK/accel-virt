@@ -69,10 +69,4 @@ void ClDrainMarkers::release_all()
     });
 }
 
-uint32_t ClDrainMarkers::count() const
-{
-    AV_SCOPE("ClDrainMarkers::count");
-    return rows_.count();
-}
-
 }

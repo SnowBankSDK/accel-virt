@@ -187,14 +187,6 @@ void ClientVertexState::set_host_enabled(uint32_t index, bool enabled)
     refresh(*current_, index);
 }
 
-void ClientVertexState::clear_slot(uint32_t index)
-{
-    AV_SCOPE("ClientVertexState::clear_slot");
-    if (index >= slot_count) return;
-    current_->slots_[index] = Slot{};
-    refresh(*current_, index);
-}
-
 uint32_t ClientVertexState::scratch() const
 {
     AV_SCOPE("ClientVertexState::scratch");
@@ -205,12 +197,6 @@ void ClientVertexState::set_scratch(uint32_t buffer)
 {
     AV_SCOPE("ClientVertexState::set_scratch");
     scratch_ = buffer;
-}
-
-void ClientVertexState::forget_scratch()
-{
-    AV_SCOPE("ClientVertexState::forget_scratch");
-    scratch_ = 0u;
 }
 
 uint32_t ClientVertexState::program_length() const

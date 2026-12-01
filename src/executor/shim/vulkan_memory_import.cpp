@@ -161,28 +161,6 @@ bool VulkanMemoryImport::import_dedicated(int fd, uint64_t size, uint32_t memory
     return true;
 }
 
-bool VulkanMemoryImport::import_shared_semaphore(int fd, uint64_t &semaphore)
-{
-    AV_SCOPE("VulkanMemoryImport::import_shared_semaphore");
-    semaphore = 0u;
-    OwnedFd copy;
-    if (!copy.hold_copy(fd)) return false;
-    const VkSemaphoreTypeCreateInfo timeline = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, nullptr,
-                                                VK_SEMAPHORE_TYPE_TIMELINE, 0u};
-    VkSemaphore made = VK_NULL_HANDLE;
-    if (!table_.create_semaphore(&timeline, made)) return false;
-    const OwnedFdIdentity before = copy.identity();
-    if (!table_.import_semaphore_fd(made, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, copy.fd())) {
-        copy.settle_failed_import(before);
-        table_.destroy_semaphore(made);
-        return false;
-    }
-    static_cast<void>(copy.take());
-    semaphore = reinterpret_cast<uint64_t>(made);
-    held_++;
-    return true;
-}
-
 void VulkanMemoryImport::destroy_semaphore(uint64_t semaphore)
 {
     AV_SCOPE("VulkanMemoryImport::destroy_semaphore");

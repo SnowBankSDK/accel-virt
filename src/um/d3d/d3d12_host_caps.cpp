@@ -69,12 +69,6 @@ UINT D3d12HostCaps::quality_levels(DXGI_FORMAT format, UINT samples) const
     return formats_.quality_levels(static_cast<uint32_t>(format), samples);
 }
 
-bool D3d12HostCaps::learned() const
-{
-    AV_SCOPE("D3d12HostCaps::learned");
-    return learned_;
-}
-
 UINT D3d12HostCaps::format_support(DXGI_FORMAT format) const
 {
     AV_SCOPE("D3d12HostCaps::format_support");

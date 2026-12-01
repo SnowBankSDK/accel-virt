@@ -42,10 +42,4 @@ bool VulkanFenceTargets::find(VkFence fence, Target &target) const
     return true;
 }
 
-uint32_t VulkanFenceTargets::count() const
-{
-    AV_SCOPE("VulkanFenceTargets::count");
-    return targets_.count();
-}
-
 }

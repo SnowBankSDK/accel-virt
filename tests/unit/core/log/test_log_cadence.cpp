@@ -14,7 +14,4 @@ TEST(log_cadence, the_first_few_of_a_kind_are_spoken_and_then_one_in_each_stretc
       spoken += speaks ? 1u : 0u;
   }
   CHECK_EQ(cadence.seen(), 1000u);
-  CHECK_EQ(spoken, static_cast<std::uint32_t>(LogCadence::spoken_first + 1000u / LogCadence::then_every));
-  cadence.reset();
-  CHECK_EQ(cadence.seen(), 0u);
-  CHECK(cadence.speaks()); }
+  CHECK_EQ(spoken, static_cast<std::uint32_t>(LogCadence::spoken_first + 1000u / LogCadence::then_every)); }

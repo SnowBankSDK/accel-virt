@@ -22,10 +22,8 @@ public:
     D3d11HostCaps &operator=(const D3d11HostCaps &) = delete;
 
     [[nodiscard]] bool learn(ClientTransport &transport, Kmt &kmt, uint32_t adapter);
-    bool               learned() const;
 
     HRESULT answer(const D3D10_2DDIARG_GETCAPS &args) const;
-    uint32_t feature_level() const;
     uint64_t max_buffer_bytes() const;
     bool     present_snapshots() const;
     UINT     format_support(DXGI_FORMAT format) const;
