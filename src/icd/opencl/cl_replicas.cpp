@@ -21,7 +21,7 @@ uint64_t ClReplicas::in(const GuestClContext *session) const
 {
     AV_SCOPE("ClReplicas::in");
     for (uint32_t index = 0u; index < count_; ++index)
-        if (entries_[index].session == session) return entries_[index].wire;
+        if (entries_[index].session_ == session) return entries_[index].wire_;
     return 0u;
 }
 
@@ -42,9 +42,9 @@ bool ClReplicas::invariants_hold() const
     AV_SCOPE("ClReplicas::invariants_hold");
     if (count_ > most) return false;
     for (uint32_t index = 0u; index < count_; ++index) {
-        if (entries_[index].session == nullptr || entries_[index].wire == 0u) return false;
+        if (entries_[index].session_ == nullptr || entries_[index].wire_ == 0u) return false;
         for (uint32_t other = 0u; other < index; ++other)
-            if (entries_[other].session == entries_[index].session) return false;
+            if (entries_[other].session_ == entries_[index].session_) return false;
     }
     return true;
 }

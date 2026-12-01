@@ -51,7 +51,7 @@ ClContextGroup::Member *ClContextGroup::of(const GuestClContext *session)
 {
     AV_SCOPE("ClContextGroup::of");
     for (uint32_t index = 0u; index < count_; ++index)
-        if (members_[index].session == session) return &members_[index];
+        if (members_[index].session_ == session) return &members_[index];
     return nullptr;
 }
 
@@ -59,7 +59,7 @@ ClContextGroup::Member *ClContextGroup::of(const ClDevice *device)
 {
     AV_SCOPE("ClContextGroup::of");
     for (uint32_t index = 0u; index < count_; ++index)
-        if (members_[index].device == device) return &members_[index];
+        if (members_[index].device_ == device) return &members_[index];
     return nullptr;
 }
 
@@ -67,7 +67,7 @@ bool ClContextGroup::has(const GuestClContext *session) const
 {
     AV_SCOPE("ClContextGroup::has");
     for (uint32_t index = 0u; index < count_; ++index)
-        if (members_[index].session == session) return true;
+        if (members_[index].session_ == session) return true;
     return false;
 }
 
@@ -76,10 +76,10 @@ bool ClContextGroup::invariants_hold() const
     AV_SCOPE("ClContextGroup::invariants_hold");
     if (owner_ == nullptr || count_ > most) return false;
     for (uint32_t index = 0u; index < count_; ++index) {
-        if (members_[index].session == nullptr || members_[index].device == nullptr || members_[index].host_context == 0u)
+        if (members_[index].session_ == nullptr || members_[index].device_ == nullptr || members_[index].host_context_ == 0u)
             return false;
         for (uint32_t other = 0u; other < index; ++other)
-            if (members_[other].session == members_[index].session || members_[other].device == members_[index].device)
+            if (members_[other].session_ == members_[index].session_ || members_[other].device_ == members_[index].device_)
                 return false;
     }
     return true;

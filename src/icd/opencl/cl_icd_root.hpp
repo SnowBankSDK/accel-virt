@@ -446,7 +446,7 @@ private:
     void             release_replicas(ClReplicas &replicas, ClObject::Kind kind);
     cl_int           gl_share_for(const ClPropertyList &list, uint32_t &share);
     ClObject        *gl_sharing(cl_context context, cl_int *error);
-    static bool      texture_target(cl_GLenum target);
+    bool             texture_target(cl_GLenum target) const;
     bool             source_needs_unreported_extension(ClObject &program);
     uint64_t         failed_link_stand_in(ClientTransport &wire, uint64_t context);
     void             note_build_log(ClientTransport &wire, uint64_t program, uint64_t device, const char *options);

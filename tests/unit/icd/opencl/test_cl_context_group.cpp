@@ -34,12 +34,12 @@ TEST(cl_context_group, a_member_is_found_by_its_session_and_by_its_device)
   CHECK_EQ(group.count(), 2u);
   CHECK(&group.owner() == owner);
   CHECK(group.of(session(2u)) != nullptr);
-  CHECK_EQ(group.of(session(2u))->host_context, 0x62u);
+  CHECK_EQ(group.of(session(2u))->host_context_, 0x62u);
   CHECK(group.of(device(1u)) == group.of(session(1u)));
   CHECK(group.has(session(1u)));
   CHECK(!group.has(session(3u)));
-  CHECK_EQ(group.at(1u).copy_queue, 0u);
-  CHECK_EQ(group.at(1u).done_event, 0u);
+  CHECK_EQ(group.at(1u).copy_queue_, 0u);
+  CHECK_EQ(group.at(1u).done_event_, 0u);
   CHECK(group.invariants_hold()); }
 
 TEST(cl_context_group, a_session_or_a_device_joins_once_and_a_member_needs_a_host_context)

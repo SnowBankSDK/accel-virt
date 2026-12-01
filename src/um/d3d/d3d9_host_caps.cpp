@@ -134,7 +134,7 @@ HRESULT D3d9HostCaps::answer(const D3DDDIARG_GETCAPS &args) const
     case D3DDDICAPS_GETD3DQUERYDATA: return copy_out(args, queries, sizeof(queries));
     case D3DDDICAPS_GETGAMMARAMPCAPS: return copy_out(args, &gamma, sizeof(gamma));
     case D3DDDICAPS_GETMULTISAMPLEQUALITYLEVELS: return answer_quality(args);
-    default: return static_cast<HRESULT>(d3d::D3d9LevelCaps().answer(static_cast<uint32_t>(args.Type), args.pData, args.DataSize));
+    default: return static_cast<HRESULT>(d3d::D3d9LevelCaps(static_cast<uint32_t>(args.Type)).answer(args.pData, args.DataSize));
     }
 }
 

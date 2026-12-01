@@ -20,11 +20,11 @@ public:
     enum class Kind : uint8_t { value, object, local };
 
     struct Arg {
-        uint32_t  index;
-        Kind      kind;
-        uint32_t  offset;
-        uint32_t  bytes;
-        ClObject *object;
+        uint32_t  index_;
+        Kind      kind_;
+        uint32_t  offset_;
+        uint32_t  bytes_;
+        ClObject *object_;
     };
 
     explicit ClKernelArgs(BlockSource &memory);

@@ -16,7 +16,7 @@ BindlessHandles::BindlessHandles(BlockSource &memory) : entries_(memory, Pool::p
     AV_SCOPE("BindlessHandles::BindlessHandles");
 }
 
-uint64_t BindlessHandles::key_of(uint32_t group, uint64_t handle)
+uint64_t BindlessHandles::key_of(uint32_t group, uint64_t handle) const
 {
     AV_SCOPE("BindlessHandles::key_of");
     uint64_t mixed = handle ^ ((uint64_t{group} + 1u) * group_mix);

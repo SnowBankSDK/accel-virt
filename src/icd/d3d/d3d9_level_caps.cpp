@@ -5,22 +5,22 @@
 
 namespace av::d3d {
 
-D3d9LevelCaps::D3d9LevelCaps()
+D3d9LevelCaps::D3d9LevelCaps(uint32_t type) : type_(type)
 {
     AV_SCOPE("D3d9LevelCaps::D3d9LevelCaps");
 }
 
-bool D3d9LevelCaps::knows(uint32_t type) const
+bool D3d9LevelCaps::knows() const
 {
     AV_SCOPE("D3d9LevelCaps::knows");
-    return type >= first_type && type <= last_type;
+    return type_ >= first_type && type_ <= last_type;
 }
 
-Hresult D3d9LevelCaps::answer(uint32_t type, void *data, size_t bytes) const
+Hresult D3d9LevelCaps::answer(void *data, size_t bytes) const
 {
     AV_SCOPE("D3d9LevelCaps::answer");
     const CapsReply reply(data, bytes);
-    switch (type) {
+    switch (type_) {
     case architecture_info: {
         const uint32_t tile_based_deferred = 0u;
         return reply.give_whole(&tile_based_deferred, sizeof tile_based_deferred) ? hr_ok : hr_invalid_arg;

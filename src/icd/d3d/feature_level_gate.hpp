@@ -6,13 +6,13 @@
 namespace av::d3d {
 
 struct FeatureLevelRequirements {
-    uint32_t host_level;
-    uint32_t tiled_tier;
-    bool     typed_uav_load_additional_formats;
-    bool     rovs;
-    uint32_t conservative_rasterization_tier;
-    bool     binding_tier_met;
-    bool     vp_rt_array_without_gs;
+    uint32_t host_level_;
+    uint32_t tiled_tier_;
+    bool     typed_uav_load_additional_formats_;
+    bool     rovs_;
+    uint32_t conservative_rasterization_tier_;
+    bool     binding_tier_met_;
+    bool     vp_rt_array_without_gs_;
 };
 
 class FeatureLevelGate {

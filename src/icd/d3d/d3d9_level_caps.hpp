@@ -21,10 +21,13 @@ public:
     static constexpr uint32_t first_type = 45u;
     static constexpr uint32_t last_type = 51u;
 
-    D3d9LevelCaps();
+    explicit D3d9LevelCaps(uint32_t type);
 
-    bool              knows(uint32_t type) const;
-    [[nodiscard]] Hresult answer(uint32_t type, void *data, size_t bytes) const;
+    bool                  knows() const;
+    [[nodiscard]] Hresult answer(void *data, size_t bytes) const;
+
+private:
+    uint32_t type_;
 };
 
 }

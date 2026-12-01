@@ -13,7 +13,7 @@ Status ClKernelArgs::place(const Arg &arg)
 {
     AV_SCOPE("ClKernelArgs::place");
     for (uint32_t position = 0u; position < args_.size(); ++position) {
-        if (args_.at(position).index != arg.index) continue;
+        if (args_.at(position).index_ != arg.index_) continue;
         args_.at(position) = arg;
         return Status::ok;
     }
@@ -67,7 +67,7 @@ const ClKernelArgs::Arg &ClKernelArgs::at(uint32_t position) const
 const uint8_t *ClKernelArgs::bytes_of(const Arg &arg) const
 {
     AV_SCOPE("ClKernelArgs::bytes_of");
-    return arg.kind == Kind::value ? &bytes_.at(0u) + arg.offset : nullptr;
+    return arg.kind_ == Kind::value ? &bytes_.at(0u) + arg.offset_ : nullptr;
 }
 
 bool ClKernelArgs::invariants_hold() const
@@ -75,10 +75,10 @@ bool ClKernelArgs::invariants_hold() const
     AV_SCOPE("ClKernelArgs::invariants_hold");
     for (uint32_t position = 0u; position < args_.size(); ++position) {
         const Arg &arg = args_.at(position);
-        if (arg.kind == Kind::value && static_cast<uint64_t>(arg.offset) + arg.bytes > bytes_.size()) return false;
-        if (arg.kind == Kind::object && arg.object == nullptr) return false;
+        if (arg.kind_ == Kind::value && static_cast<uint64_t>(arg.offset_) + arg.bytes_ > bytes_.size()) return false;
+        if (arg.kind_ == Kind::object && arg.object_ == nullptr) return false;
         for (uint32_t other = 0u; other < position; ++other)
-            if (args_.at(other).index == arg.index) return false;
+            if (args_.at(other).index_ == arg.index_) return false;
     }
     return true;
 }

@@ -38,7 +38,7 @@ private:
         Kind     kind_;
     };
 
-    static uint64_t key_of(uint32_t group, uint64_t handle);
+    uint64_t key_of(uint32_t group, uint64_t handle) const;
 
     KeyedSlots<uint64_t, Entry> entries_;
 };

@@ -14,8 +14,8 @@ public:
     static constexpr uint32_t most = AvgpuAdapters::max_adapters;
 
     struct Entry {
-        GuestClContext *session;
-        uint64_t        wire;
+        GuestClContext *session_;
+        uint64_t        wire_;
     };
 
     ClReplicas();

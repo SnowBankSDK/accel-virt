@@ -86,15 +86,15 @@ void ClIcdRoot::retire_group(ClContextGroup &group)
     GuestClContext *const primary = group.owner().context();
     for (uint32_t index = 0u; index < group.count(); ++index) {
         ClContextGroup::Member &member = group.at(index);
-        ClientTransport *const  wire = member.session->wire();
+        ClientTransport *const  wire = member.session_->wire();
         if (wire != nullptr) {
-            if (member.copy_queue != 0u) give_back_to_host(*wire, ClObject::Kind::command_queue, member.copy_queue);
-            if (member.done_event != 0u) give_back_to_host(*wire, ClObject::Kind::event, member.done_event);
+            if (member.copy_queue_ != 0u) give_back_to_host(*wire, ClObject::Kind::command_queue, member.copy_queue_);
+            if (member.done_event_ != 0u) give_back_to_host(*wire, ClObject::Kind::event, member.done_event_);
         }
-        member.session->join(nullptr);
-        if (member.session == primary) continue;
+        member.session_->join(nullptr);
+        if (member.session_ == primary) continue;
         watcher_.forget_context(wire);
-        static_cast<void>(contexts_.destroy(member.session));
+        static_cast<void>(contexts_.destroy(member.session_));
     }
     static_cast<void>(groups_.destroy(&group));
 }
@@ -113,31 +113,31 @@ uint64_t ClIcdRoot::copy_queue_of(ClContextGroup::Member &member)
 {
     AV_SCOPE("ClIcdRoot::copy_queue_of");
     const ThreadLockHold locked(lock_);
-    if (member.copy_queue != 0u) return member.copy_queue;
-    ClientTransport *const wire = member.session->wire();
-    ClObject *const        device = member.device->object();
+    if (member.copy_queue_ != 0u) return member.copy_queue_;
+    ClientTransport *const wire = member.session_->wire();
+    ClObject *const        device = member.device_->object();
     if (wire == nullptr || device == nullptr) return 0u;
     cl_int host_error = CL_SUCCESS;
-    member.copy_queue = av::clproto::av_clCreateCommandQueueWithProperties(*wire, member.host_context, device->wire(),
+    member.copy_queue_ = av::clproto::av_clCreateCommandQueueWithProperties(*wire, member.host_context_, device->wire(),
                                                                           nullptr, &host_error);
-    return member.copy_queue;
+    return member.copy_queue_;
 }
 
 uint64_t ClIcdRoot::done_event_of(ClContextGroup::Member &member)
 {
     AV_SCOPE("ClIcdRoot::done_event_of");
     const ThreadLockHold locked(lock_);
-    if (member.done_event != 0u) return member.done_event;
-    ClientTransport *const wire = member.session->wire();
+    if (member.done_event_ != 0u) return member.done_event_;
+    ClientTransport *const wire = member.session_->wire();
     if (wire == nullptr) return 0u;
     cl_int         host_error = CL_SUCCESS;
-    const uint64_t made = av::clproto::av_clCreateUserEvent(*wire, member.host_context, &host_error);
+    const uint64_t made = av::clproto::av_clCreateUserEvent(*wire, member.host_context_, &host_error);
     if (made == 0u) return 0u;
     if (av::clproto::av_clSetUserEventStatus(*wire, made, CL_COMPLETE) != CL_SUCCESS) {
         give_back_to_host(*wire, ClObject::Kind::event, made);
         return 0u;
     }
-    member.done_event = made;
+    member.done_event_ = made;
     return made;
 }
 
@@ -213,7 +213,7 @@ cl_int ClIcdRoot::migrate_mem(ClObject &mem, GuestClContext &source, GuestClCont
                                     ~static_cast<cl_mem_flags>(CL_MEM_USE_HOST_PTR | CL_MEM_COPY_HOST_PTR);
     cl_int         host_error = CL_SUCCESS;
     const uint64_t fresh =
-        av::clproto::av_clCreateBuffer(*wire_to, to->host_context, host_flags, static_cast<size_t>(bytes), nullptr, &host_error);
+        av::clproto::av_clCreateBuffer(*wire_to, to->host_context_, host_flags, static_cast<size_t>(bytes), nullptr, &host_error);
     if (fresh == 0u) return host_error != CL_SUCCESS ? host_error : CL_MEM_OBJECT_ALLOCATION_FAILURE;
     if (touched) {
         const uint64_t write_queue = copy_queue_of(*to);
@@ -271,26 +271,26 @@ cl_int ClIcdRoot::bring_kernel(ClObject &queue, ClObject &kernel)
     for (uint32_t position = 0u; position < args.count(); ++position) {
         const ClKernelArgs::Arg &arg = args.at(position);
         cl_int                   sent = CL_SUCCESS;
-        if (arg.kind == ClKernelArgs::Kind::value) {
-            sent = av::clproto::av_clSetKernelArg(unanswered, kernel.wire(), arg.index, arg.bytes, args.bytes_of(arg));
-        } else if (arg.kind == ClKernelArgs::Kind::local) {
-            sent = av::clproto::av_clSetKernelArg(unanswered, kernel.wire(), arg.index, arg.bytes, nullptr);
+        if (arg.kind_ == ClKernelArgs::Kind::value) {
+            sent = av::clproto::av_clSetKernelArg(unanswered, kernel.wire(), arg.index_, arg.bytes_, args.bytes_of(arg));
+        } else if (arg.kind_ == ClKernelArgs::Kind::local) {
+            sent = av::clproto::av_clSetKernelArg(unanswered, kernel.wire(), arg.index_, arg.bytes_, nullptr);
         } else {
-            ClObject *object = judged(arg.object, ClObject::Kind::mem);
+            ClObject *object = judged(arg.object_, ClObject::Kind::mem);
             uint64_t  handle = 0u;
             if (object != nullptr) {
                 const cl_int brought = bring_mem(queue, *object);
                 if (brought != CL_SUCCESS) return brought;
                 handle = object->wire();
             } else {
-                object = judged(arg.object, ClObject::Kind::sampler);
+                object = judged(arg.object_, ClObject::Kind::sampler);
                 if (object == nullptr) return CL_INVALID_ARG_VALUE;
                 handle = object->context() == target ? object->wire()
                          : object->replicas() != nullptr ? object->replicas()->in(target)
                                                          : 0u;
                 if (handle == 0u) return CL_INVALID_ARG_VALUE;
             }
-            sent = av::clproto::av_clSetKernelArg(unanswered, kernel.wire(), arg.index, sizeof handle, &handle);
+            sent = av::clproto::av_clSetKernelArg(unanswered, kernel.wire(), arg.index_, sizeof handle, &handle);
         }
         if (sent != CL_SUCCESS) return sent;
     }
@@ -366,15 +366,15 @@ cl_int ClIcdRoot::replicate_to_peers(ClObject &object, ClObject::Kind kind, Repl
     cl_int failed = CL_SUCCESS;
     for (uint32_t index = 0u; index < group->count() && failed == CL_SUCCESS; ++index) {
         ClContextGroup::Member &member = group->at(index);
-        if (member.session == object.context()) continue;
-        ClientTransport *const wire = member.session->wire();
+        if (member.session_ == object.context()) continue;
+        ClientTransport *const wire = member.session_->wire();
         cl_int                 host_error = CL_SUCCESS;
-        const uint64_t         made = wire != nullptr ? make(*wire, member.host_context, what, host_error) : 0u;
+        const uint64_t         made = wire != nullptr ? make(*wire, member.host_context_, what, host_error) : 0u;
         if (made == 0u) {
             failed = host_error != CL_SUCCESS ? host_error : CL_OUT_OF_RESOURCES;
             break;
         }
-        if (!replicas->add(*member.session, made)) {
+        if (!replicas->add(*member.session_, made)) {
             give_back_to_host(*wire, kind, made);
             failed = CL_OUT_OF_HOST_MEMORY;
         }
@@ -412,8 +412,8 @@ void ClIcdRoot::release_replicas(ClReplicas &replicas, ClObject::Kind kind)
     AV_SCOPE("ClIcdRoot::release_replicas");
     for (uint32_t index = 0u; index < replicas.count(); ++index) {
         const ClReplicas::Entry &entry = replicas.at(index);
-        ClientTransport *const   wire = entry.session->wire();
-        if (wire != nullptr) give_back_to_host(*wire, kind, entry.wire);
+        ClientTransport *const   wire = entry.session_->wire();
+        if (wire != nullptr) give_back_to_host(*wire, kind, entry.wire_);
     }
 }
 

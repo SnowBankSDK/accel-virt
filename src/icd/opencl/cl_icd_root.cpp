@@ -769,9 +769,9 @@ cl_command_queue ClIcdRoot::create_queue(cl_context context, cl_device_id device
     }
     ClObject *const named_device = judged(device, ClObject::Kind::device);
     ClContextGroup::Member *const member = held->context()->group() != nullptr ? member_of(*held, named_device) : nullptr;
-    GuestClContext *const         session = member != nullptr ? member->session : held->context();
+    GuestClContext *const         session = member != nullptr ? member->session_ : held->context();
     const uint64_t                host_device = member != nullptr ? named_device->wire() : host_device_of(*held);
-    const uint64_t                host_context = member != nullptr ? member->host_context : held->wire();
+    const uint64_t                host_context = member != nullptr ? member->host_context_ : held->wire();
     if (named_device == nullptr || host_device == 0u || named_device->wire() != host_device ||
         (member == nullptr && devices_.of(*named_device) != devices_.running(*held->context()))) {
         report_error(error, CL_INVALID_DEVICE);
@@ -1734,8 +1734,8 @@ cl_int ClIcdRoot::set_user_event_status(cl_event event, cl_int status)
     if (held->replicas() != nullptr) {
         for (uint32_t index = 0u; index < held->replicas()->count(); ++index) {
             const ClReplicas::Entry &entry = held->replicas()->at(index);
-            ClientTransport *const   other = entry.session->wire();
-            const cl_int             copied = other != nullptr ? av::clproto::av_clSetUserEventStatus(*other, entry.wire, status)
+            ClientTransport *const   other = entry.session_->wire();
+            const cl_int             copied = other != nullptr ? av::clproto::av_clSetUserEventStatus(*other, entry.wire_, status)
                                                                : CL_OUT_OF_RESOURCES;
             if (set == CL_SUCCESS) set = copied;
         }
@@ -1875,7 +1875,7 @@ cl_int ClIcdRoot::context_info(cl_context context, cl_context_info name, size_t 
         if (group != nullptr) {
             cl_device_id listed[ClContextGroup::most] = {};
             for (uint32_t index = 0u; index < group->count(); ++index)
-                listed[index] = reinterpret_cast<cl_device_id>(group->at(index).device->object());
+                listed[index] = reinterpret_cast<cl_device_id>(group->at(index).device_->object());
             return asked.give(listed, group->count() * sizeof listed[0]);
         }
         ClDevice *const    on = devices_.running(*held->context());
@@ -2224,9 +2224,9 @@ cl_int ClIcdRoot::program_build_info(cl_program program, cl_device_id device,
     ClObject *const named_device = judged(device, ClObject::Kind::device);
     ClContextGroup::Member *const member =
         held->context() != nullptr && held->context()->group() != nullptr ? member_of(*held, named_device) : nullptr;
-    if (member != nullptr && member->session != held->context()) {
-        const uint64_t replica = held->replicas() != nullptr ? held->replicas()->in(member->session) : 0u;
-        ClientTransport *const peer = member->session->wire();
+    if (member != nullptr && member->session_ != held->context()) {
+        const uint64_t replica = held->replicas() != nullptr ? held->replicas()->in(member->session_) : 0u;
+        ClientTransport *const peer = member->session_->wire();
         if (replica == 0u || peer == nullptr) return CL_INVALID_DEVICE;
         return av::clproto::av_clGetProgramBuildInfo(*peer, replica, named_device->wire(), name, value_bytes, value,
                                                       size_ret);
@@ -2958,7 +2958,7 @@ void ClIcdRoot::heal_queue(ClObject &queue)
     const uint64_t         host_device = running != nullptr && running->object() != nullptr ? running->object()->wire() : 0u;
     ClContextGroup::Member *const member =
         context != nullptr && context->group() != nullptr ? context->group()->of(context) : nullptr;
-    const uint64_t         host_context = member != nullptr ? member->host_context : owner->wire();
+    const uint64_t         host_context = member != nullptr ? member->host_context_ : owner->wire();
     if (wire == nullptr || host_device == 0u) return;
     static_cast<void>(drain(*wire, queue.wire(), context->wakes(), nullptr, 0u));
     static_cast<void>(deliver_queued(*wire, context->staging(), queue.wire()));
@@ -3083,7 +3083,7 @@ cl_mem ClIcdRoot::create_from_gl_buffer(cl_context context, cl_mem_flags flags, 
     return gl_object(wire, *held, made, host_error, error);
 }
 
-bool ClIcdRoot::texture_target(cl_GLenum target)
+bool ClIcdRoot::texture_target(cl_GLenum target) const
 {
     AV_SCOPE("ClIcdRoot::texture_target");
     switch (target) {

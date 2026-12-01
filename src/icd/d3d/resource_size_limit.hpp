@@ -6,14 +6,14 @@
 namespace av::d3d {
 
 struct ResourceShape {
-    bool     buffer;
-    bool     volume;
-    uint32_t format;
-    uint32_t width;
-    uint32_t height;
-    uint32_t depth;
-    uint32_t mips;
-    uint32_t layers;
+    bool     buffer_;
+    bool     volume_;
+    uint32_t format_;
+    uint32_t width_;
+    uint32_t height_;
+    uint32_t depth_;
+    uint32_t mips_;
+    uint32_t layers_;
 };
 
 class ResourceSizeLimit {

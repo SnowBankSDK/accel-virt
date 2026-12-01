@@ -29,7 +29,7 @@ TEST(cl_replicas, each_session_holds_the_one_handle_it_was_given)
   CHECK_EQ(replicas.in(session(1u)), 0x11u);
   CHECK_EQ(replicas.in(session(2u)), 0x22u);
   CHECK_EQ(replicas.in(session(3u)), 0u);
-  CHECK(replicas.at(1u).session == session(2u));
+  CHECK(replicas.at(1u).session_ == session(2u));
   CHECK(replicas.invariants_hold()); }
 
 TEST(cl_replicas, a_session_is_named_once_and_a_null_handle_is_no_replica)

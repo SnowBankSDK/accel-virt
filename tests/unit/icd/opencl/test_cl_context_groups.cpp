@@ -143,7 +143,7 @@ TEST(cl_context_groups, a_context_over_two_devices_is_one_session_per_device_and
   CHECK(owner == first);
   CHECK(first->group() != nullptr && first->group() == second->group());
   CHECK_EQ(first->group()->count(), 2u);
-  CHECK_EQ(first->group()->of(second)->host_context, host_context + 1u);
+  CHECK_EQ(first->group()->of(second)->host_context_, host_context + 1u);
 
   cl_uint count = 0u;
   CHECK_EQ(rig.root().context_info(group.context(), CL_CONTEXT_NUM_DEVICES, sizeof count, &count, nullptr), CL_SUCCESS);

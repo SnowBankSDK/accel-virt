@@ -112,7 +112,7 @@ cl_int ClIcdRoot::build_program(cl_program program, cl_uint num_devices, const c
     auto wanted = [&](ClContextGroup::Member &member) {
         if (num_devices == 0u) return true;
         for (cl_uint index = 0u; index < num_devices; ++index)
-            if (devices_.of(*judged(device_list[index], ClObject::Kind::device)) == member.device) return true;
+            if (devices_.of(*judged(device_list[index], ClObject::Kind::device)) == member.device_) return true;
         return false;
     };
     ClContextGroup::Member *const home = group != nullptr ? group->of(held->context()) : nullptr;
@@ -126,10 +126,10 @@ cl_int ClIcdRoot::build_program(cl_program program, cl_uint num_devices, const c
     if (group != nullptr && held->replicas() != nullptr) {
         for (uint32_t index = 0u; index < held->replicas()->count(); ++index) {
             const ClReplicas::Entry &entry = held->replicas()->at(index);
-            ClContextGroup::Member *const member = group->of(entry.session);
-            ClientTransport *const        peer = entry.session->wire();
+            ClContextGroup::Member *const member = group->of(entry.session_);
+            ClientTransport *const        peer = entry.session_->wire();
             if (member == nullptr || !wanted(*member) || peer == nullptr) continue;
-            const cl_int peer_built = av::clproto::av_clBuildProgram(*peer, entry.wire, 0u, nullptr, sent.for_host());
+            const cl_int peer_built = av::clproto::av_clBuildProgram(*peer, entry.wire_, 0u, nullptr, sent.for_host());
             if (peer_built == CL_SUCCESS && built == CL_SUCCESS)
                 held->keep_traits(sent.traits() | (held->traits() & ClObject::program_from_source));
             if (peer_built != CL_SUCCESS && built == CL_SUCCESS) built = peer_built;
@@ -439,7 +439,7 @@ cl_int ClIcdRoot::program_info(cl_program program, cl_program_info name, size_t 
         if (group != nullptr) {
             cl_device_id listed[ClContextGroup::most] = {};
             for (uint32_t index = 0u; index < group->count(); ++index)
-                listed[index] = reinterpret_cast<cl_device_id>(group->at(index).device->object());
+                listed[index] = reinterpret_cast<cl_device_id>(group->at(index).device_->object());
             return asked.give(listed, group->count() * sizeof listed[0]);
         }
         ClDevice *const    on = held->context() != nullptr ? devices_.running(*held->context()) : nullptr;

@@ -16,11 +16,11 @@ public:
     static constexpr uint32_t most = AvgpuAdapters::max_adapters;
 
     struct Member {
-        GuestClContext *session;
-        ClDevice       *device;
-        uint64_t        host_context;
-        uint64_t        copy_queue;
-        uint64_t        done_event;
+        GuestClContext *session_;
+        ClDevice       *device_;
+        uint64_t        host_context_;
+        uint64_t        copy_queue_;
+        uint64_t        done_event_;
     };
 
     ClContextGroup();

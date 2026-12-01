@@ -20,16 +20,16 @@ ResourceSizeLimit::ResourceSizeLimit(uint64_t bytes) : bytes_(bytes)
 bool ResourceSizeLimit::exceeded_by(const ResourceShape &shape) const
 {
     AV_SCOPE("ResourceSizeLimit::exceeded_by");
-    if (shape.buffer) return shape.width > bytes_;
-    const uint64_t depth = shape.volume ? shape.depth : 1u;
-    const uint64_t layers = shape.volume ? 1u : shape.layers;
-    const uint64_t texels = static_cast<uint64_t>(shape.width) * (shape.height == 0u ? 1u : shape.height) * depth * layers;
+    if (shape.buffer_) return shape.width_ > bytes_;
+    const uint64_t depth = shape.volume_ ? shape.depth_ : 1u;
+    const uint64_t layers = shape.volume_ ? 1u : shape.layers_;
+    const uint64_t texels = static_cast<uint64_t>(shape.width_) * (shape.height_ == 0u ? 1u : shape.height_) * depth * layers;
     if (texels <= bytes_ / (widest_texel_bytes * mip_chain_factor)) return false;
-    const DxgiFormatLayout layout(shape.format);
-    const SubresourceLayout subresources(shape.mips, shape.layers, 1u);
+    const DxgiFormatLayout layout(shape.format_);
+    const SubresourceLayout subresources(shape.mips_, shape.layers_, 1u);
     uint64_t total = 0u;
     for (uint32_t sub = 0u; sub < subresources.count() && total <= bytes_; sub++) {
-        const MipExtent extent(shape.width, shape.height, shape.depth, subresources.mip_of(sub));
+        const MipExtent extent(shape.width_, shape.height_, shape.depth_, subresources.mip_of(sub));
         total += static_cast<uint64_t>(layout.copied_row_bytes(static_cast<uint32_t>(extent.width()))) *
                  layout.rows(extent.height()) * extent.depth();
     }
