@@ -3,7 +3,10 @@
 #include "device/isolation/remote_context.hpp"
 #include "device/isolation/renderer_link.hpp"
 #include "device/memory/blob_table.hpp"
+#include "device/context/context_reply.hpp"
 #include "device/control/control_request.hpp"
+#include "device/control/held_requests.hpp"
+#include "device/control/status_answers.hpp"
 #include "device/memory/blob_window.hpp"
 #include "harness/host/gpu_request_builder.hpp"
 #include "harness/host/mock_request.hpp"
@@ -22,6 +25,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <deque>
 
 namespace av {
 
@@ -29,6 +33,7 @@ struct RemoteContextProbe {
     static void set_lost(RemoteContext &context, bool lost) { context.lost_ = lost; }
     static void unbind_binding(RemoteContext &context) { context.binding_.unbind(); }
     static void set_retiring(RemoteContext &context, bool retiring) { context.retiring_ = retiring; }
+    static void set_asking(RemoteContext &context) { context.asking_ = true; }
 };
 
 }
@@ -59,9 +64,23 @@ av::ContextSetup setup(std::uint32_t ring_id = ring)
     return av::ContextSetup(av::ProtocolVersion(1u, 0u), av::SubApi::vulkan, ring_id, 12u, fence, doorbell, 0u);
 }
 
+constexpr std::uint8_t  submit_bytes[24] = {};
+constexpr std::uint64_t bind_deadline = 1000u;
+constexpr std::uint32_t unanswered = 0xFFFFu;
+
+av::StatusAnswers status_answer()
+{
+    av::StatusAnswers answers;
+    for (unsigned status = 0u; status <= static_cast<unsigned>(av::Status::malformed); status++)
+        answers.when(static_cast<av::Status>(status), status);
+    return answers;
+}
+
 class Fixture {
 public:
-    Fixture() : blobs_(host_), interrupts_(host_), peer_(host_), answers_(), link_(host_, answers_), context_(host_, blobs_, interrupts_, context_id, "test")
+    Fixture()
+        : blobs_(host_), interrupts_(host_), peer_(host_), answers_(), link_(host_, answers_), requests_(), held_(host_),
+          replies_(status_answer()), context_(host_, blobs_, interrupts_, context_id, "test")
     {
         host_.add_guest_ram(ram, 0x3000u);
         static_cast<void>(blobs_.initialize());
@@ -90,9 +109,26 @@ public:
     av::FenceInterrupts  &interrupts() { return interrupts_; }
     std::uint32_t         events() const { return events_; }
 
-    Status bind(Status &outcome, const av::ContextSetup &with = setup())
+    Status bind(Status &outcome, const av::ContextSetup &with = setup()) { return bind_on(context_, outcome, with); }
+    Status bind_on(RemoteContext &context, Status &outcome, const av::ContextSetup &with = setup())
     {
-        return context_.bind(with, capset(), link_, outcome);
+        requests_.emplace_back(submit_bytes, sizeof submit_bytes);
+        av::ControlRequest control(host_, &requests_.back());
+        av::ContextReply   reply(held_, control, replies_);
+        return context.bind(with, capset(), link_, reply, bind_deadline, outcome);
+    }
+    std::uint32_t answer() const
+    {
+        return requests_.back().answered() ? requests_.back().response_type() : unanswered;
+    }
+    std::uint32_t held() const { return held_.held(); }
+    void accept_bind(const av::ContextSetup &with = setup())
+    {
+        Status outcome = Status::invalid_state;
+        CHECK_STATUS(bind(outcome, with), Status::ok);
+        CHECK_STATUS(outcome, Status::ok);
+        context_.answer_bind(Status::ok);
+        CHECK_EQ(answer(), static_cast<std::uint32_t>(Status::ok));
     }
     bool pinned(std::uint32_t id)
     {
@@ -124,28 +160,40 @@ private:
     ScriptedRendererPeer peer_;
     av::RecordingLateAnswers answers_;
     av::RendererLink     link_;
+    std::deque<av::MockRequest> requests_;
+    av::HeldRequests     held_;
+    av::StatusAnswers    replies_;
     RemoteContext        context_;
     std::uint32_t        events_ = 0u;
 };
 
 }
 
-TEST(remote_context_bind, pins_registers_the_doorbell_and_sends_its_descriptor_with_the_setup)
+TEST(remote_context_bind, pins_registers_the_doorbell_and_sends_its_descriptor_with_the_setup_without_waiting)
 { Fixture fixture;
   CHECK(!fixture.context().bound());
   CHECK_EQ(fixture.context().id(), context_id);
   Status outcome = Status::invalid_state;
   CHECK_STATUS(fixture.bind(outcome), Status::ok);
   CHECK_STATUS(outcome, Status::ok);
+  CHECK_EQ(fixture.host().renderer_waits(), 0u);
+  CHECK_EQ(fixture.answer(), unanswered);
+  CHECK_EQ(fixture.held(), 1u);
+  CHECK(fixture.context().asking());
+  CHECK(fixture.context().awaits_bind(1u));
+  CHECK(!fixture.context().awaits_bind(2u));
+  CHECK(!fixture.context().awaits(1u));
+  std::uint64_t deadline = bind_deadline + 1u;
+  fixture.context().earlier(deadline);
+  CHECK_EQ(deadline, bind_deadline);
+  deadline = bind_deadline - 1u;
+  fixture.context().earlier(deadline);
+  CHECK_EQ(deadline, bind_deadline - 1u);
   CHECK(fixture.context().bound());
-  CHECK(!fixture.context().lost());
-  CHECK(fixture.context().sub_api() == av::SubApi::vulkan);
-  CHECK_EQ(fixture.context().doorbell(), doorbell);
   CHECK(fixture.pinned(ring));
   CHECK(fixture.pinned(fence));
   CHECK_EQ(fixture.host().live_doorbells(), 1u);
   CHECK_EQ(fixture.host().live_events(), fixture.events() + 1u);
-  CHECK(fixture.host().ring_doorbell(doorbell));
   CHECK_EQ(fixture.peer().delivered(), 1u);
   CHECK(fixture.peer().kind_at(0u) == Kind::bind_context);
   CHECK_EQ(fixture.peer().descriptors_at(0u), 1u);
@@ -160,45 +208,74 @@ TEST(remote_context_bind, pins_registers_the_doorbell_and_sends_its_descriptor_w
   CHECK_EQ(message.setup_length(), static_cast<std::uint32_t>(av::ContextSetup::encoded_size));
   CHECK(std::memcmp(message.setup(), expected, av::ContextSetup::encoded_size) == 0);
   CHECK(fixture.context().invariants_hold());
-  CHECK_STATUS(fixture.bind(outcome), Status::ok);
-  CHECK_STATUS(outcome, Status::invalid_state);
+  Status again = Status::ok;
+  CHECK_STATUS(fixture.bind(again), Status::ok);
+  CHECK_STATUS(again, Status::invalid_state);
   CHECK_EQ(fixture.peer().delivered(), 1u);
+  fixture.context().answer_bind(Status::ok);
+  CHECK_EQ(fixture.held(), 0u);
+  CHECK(!fixture.context().asking());
+  CHECK(!fixture.context().awaits_bind(1u));
+  deadline = bind_deadline + 1u;
+  fixture.context().earlier(deadline);
+  CHECK_EQ(deadline, bind_deadline + 1u);
+  CHECK(fixture.context().bound());
+  CHECK(!fixture.context().lost());
+  CHECK(fixture.context().sub_api() == av::SubApi::vulkan);
+  CHECK_EQ(fixture.context().doorbell(), doorbell);
+  CHECK(fixture.host().ring_doorbell(doorbell));
+  fixture.context().answer_bind(Status::no_memory);
+  CHECK(fixture.context().bound());
   CHECK_EQ(fixture.host().live_doorbells(), 1u);
   CHECK(fixture.context().invariants_hold()); }
 
-TEST(remote_context_bind, every_refusal_unwinds_pins_doorbell_and_event)
-{ struct Case {
-      const char *name;
-      int         script;
-      Status      link;
-      Status      outcome;
-  };
-  const Case cases[] = {
-      {"refused", 0, Status::ok, Status::no_memory},
-      {"silent", 1, Status::invalid_state, Status::invalid_state},
-      {"gone", 2, Status::not_found, Status::invalid_state},
-      {"dies", 3, Status::not_found, Status::invalid_state},
-  };
-  for (const Case &test : cases) {
-      Fixture fixture;
-      if (test.script == 0) fixture.peer().answer_requests_with(Status::no_memory);
-      if (test.script == 1) fixture.peer().fall_silent();
-      if (test.script == 2) fixture.host().renderer_gone();
-      if (test.script == 3) fixture.peer().die_on_next_delivery();
-      Status outcome = Status::ok;
-      CHECK_STATUS(fixture.bind(outcome), test.link);
-      CHECK_STATUS(outcome, test.outcome);
-      CHECK(!fixture.context().bound());
-      CHECK(!fixture.pinned(ring));
-      CHECK(!fixture.pinned(fence));
-      CHECK_EQ(fixture.host().live_doorbells(), 0u);
-      CHECK_EQ(fixture.host().live_events(), fixture.events());
-      CHECK(!fixture.host().ring_doorbell(doorbell));
-      CHECK(fixture.context().invariants_hold());
-  } }
+TEST(remote_context_bind, the_renderers_refusal_or_a_send_that_fails_unwinds_pins_doorbell_and_event)
+{ { Fixture fixture;
+    Status outcome = Status::invalid_state;
+    CHECK_STATUS(fixture.bind(outcome), Status::ok);
+    CHECK_STATUS(outcome, Status::ok);
+    fixture.context().answer_bind(Status::no_memory);
+    CHECK_EQ(fixture.answer(), static_cast<std::uint32_t>(Status::no_memory));
+    CHECK(!fixture.context().bound());
+    CHECK(!fixture.context().asking());
+    CHECK(!fixture.pinned(ring));
+    CHECK(!fixture.pinned(fence));
+    CHECK_EQ(fixture.host().live_doorbells(), 0u);
+    CHECK_EQ(fixture.host().live_events(), fixture.events());
+    CHECK(!fixture.host().ring_doorbell(doorbell));
+    CHECK(fixture.context().invariants_hold());
+    fixture.accept_bind();
+    CHECK(fixture.context().bound()); }
+  Fixture fixture;
+  fixture.host().renderer_gone();
+  Status outcome = Status::invalid_state;
+  CHECK_STATUS(fixture.bind(outcome), Status::not_found);
+  CHECK_STATUS(outcome, Status::ok);
+  CHECK(fixture.context().asking());
+  CHECK_EQ(fixture.answer(), unanswered);
+  fixture.context().lose();
+  CHECK_EQ(fixture.answer(), static_cast<std::uint32_t>(Status::invalid_state));
+  CHECK(fixture.context().lost());
+  CHECK(!fixture.context().bound());
+  CHECK(!fixture.pinned(ring));
+  CHECK_EQ(fixture.host().live_doorbells(), 0u);
+  CHECK_EQ(fixture.host().live_events(), fixture.events());
+  CHECK_EQ(fixture.host().raised(doorbell), 0u);
+  CHECK(fixture.context().invariants_hold()); }
 
 TEST(remote_context_bind, qemus_own_refusals_send_nothing)
 { { Fixture fixture;
+    av::ContextReply unheld;
+    Status           outcome = Status::ok;
+    CHECK_STATUS(fixture.context().bind(setup(), capset(), fixture.link(), unheld, bind_deadline, outcome), Status::ok);
+    CHECK_STATUS(outcome, Status::invalid_state);
+    CHECK(!fixture.context().bound());
+    CHECK(!fixture.context().asking());
+    CHECK(!fixture.pinned(ring));
+    CHECK_EQ(fixture.host().live_doorbells(), 0u);
+    CHECK_EQ(fixture.host().live_events(), fixture.events());
+    CHECK_EQ(fixture.peer().delivered(), 0u); }
+  { Fixture fixture;
     Status outcome = Status::ok;
     CHECK_STATUS(fixture.bind(outcome, setup(77u)), Status::ok);
     CHECK_STATUS(outcome, Status::not_found);
@@ -231,7 +308,7 @@ TEST(remote_context_bind, qemus_own_refusals_send_nothing)
   { Fixture fixture;
     RemoteContext nameless(fixture.host(), fixture.blobs(), fixture.interrupts(), 0u, nullptr);
     Status outcome = Status::ok;
-    CHECK_STATUS(nameless.bind(setup(), capset(), fixture.link(), outcome), Status::ok);
+    CHECK_STATUS(fixture.bind_on(nameless, outcome), Status::ok);
     CHECK_STATUS(outcome, Status::invalid_parameter);
     CHECK(!nameless.bound());
     CHECK(!fixture.pinned(ring));
@@ -250,7 +327,7 @@ TEST(remote_context_bind, qemus_own_refusals_send_nothing)
 TEST(remote_context_lose, republishes_the_fence_page_as_device_lost_and_raises_the_interrupt)
 { Fixture fixture;
   Status outcome = Status::invalid_state;
-  CHECK_STATUS(fixture.bind(outcome), Status::ok);
+  fixture.accept_bind();
   fixture.publish(av::FencePage(41u, 90u));
   const std::uint32_t events = fixture.host().live_events();
   fixture.context().lose();
@@ -284,8 +361,7 @@ TEST(remote_context_lose, republishes_the_fence_page_as_device_lost_and_raises_t
 
 TEST(remote_context_lose, a_page_that_does_not_decode_is_reported_from_nothing)
 { Fixture fixture;
-  Status outcome = Status::invalid_state;
-  CHECK_STATUS(fixture.bind(outcome), Status::ok);
+  fixture.accept_bind();
   fixture.context().lose();
   const av::FencePage page = fixture.page();
   CHECK(page.faulted());
@@ -308,10 +384,27 @@ TEST(remote_context_lose, an_unbound_context_is_lost_without_a_fence_to_fault_an
   CHECK(!fixture.pinned(ring));
   CHECK_EQ(fixture.peer().delivered(), 0u); }
 
-TEST(remote_context_unbind, releases_pins_and_doorbell_and_sends_nothing)
+TEST(remote_context_lose, a_bind_still_out_is_refused_and_unwound_with_no_fence_to_fault)
 { Fixture fixture;
   Status outcome = Status::invalid_state;
   CHECK_STATUS(fixture.bind(outcome), Status::ok);
+  CHECK_STATUS(outcome, Status::ok);
+  fixture.context().lose();
+  CHECK_EQ(fixture.answer(), static_cast<std::uint32_t>(Status::invalid_state));
+  CHECK_EQ(fixture.held(), 0u);
+  CHECK(fixture.context().lost());
+  CHECK(!fixture.context().asking());
+  CHECK(!fixture.context().bound());
+  CHECK(!fixture.pinned(ring));
+  CHECK_EQ(fixture.host().raised(doorbell), 0u);
+  CHECK_EQ(fixture.host().live_doorbells(), 0u);
+  CHECK_EQ(fixture.host().live_events(), fixture.events());
+  CHECK(fixture.context().invariants_hold()); }
+
+TEST(remote_context_unbind, releases_pins_and_doorbell_and_sends_nothing)
+{ Fixture fixture;
+  Status outcome = Status::invalid_state;
+  fixture.accept_bind();
   fixture.context().unbind();
   CHECK(!fixture.context().bound());
   CHECK(!fixture.pinned(ring));
@@ -320,8 +413,9 @@ TEST(remote_context_unbind, releases_pins_and_doorbell_and_sends_nothing)
   CHECK_EQ(fixture.peer().delivered(), 1u);
   CHECK(fixture.context().invariants_hold());
   { RemoteContext other(fixture.host(), fixture.blobs(), fixture.interrupts(), 3u, "other");
-    CHECK_STATUS(other.bind(setup(), capset(), fixture.link(), outcome), Status::ok);
+    CHECK_STATUS(fixture.bind_on(other, outcome), Status::ok);
     CHECK_STATUS(outcome, Status::ok);
+    other.answer_bind(Status::ok);
     CHECK(fixture.pinned(ring));
     CHECK_EQ(fixture.host().live_doorbells(), 1u); }
   CHECK(!fixture.pinned(ring));
@@ -330,10 +424,11 @@ TEST(remote_context_unbind, releases_pins_and_doorbell_and_sends_nothing)
   CHECK_EQ(fixture.peer().delivered(), 2u); }
 
 TEST(remote_context_invariants, a_doorbell_held_by_a_context_that_is_lost_or_unbound_is_detected)
-{ Fixture fixture;
-  Status outcome = Status::invalid_state;
-  CHECK_STATUS(fixture.bind(outcome), Status::ok);
-  CHECK_STATUS(outcome, Status::ok);
+{ { Fixture fixture;
+    RemoteContextProbe::set_asking(fixture.context());
+    CHECK(!fixture.context().invariants_hold()); }
+  Fixture fixture;
+  fixture.accept_bind();
   CHECK(fixture.context().invariants_hold());
   RemoteContextProbe::set_lost(fixture.context(), true);
   CHECK(!fixture.context().invariants_hold());
@@ -344,11 +439,23 @@ TEST(remote_context_invariants, a_doorbell_held_by_a_context_that_is_lost_or_unb
   fixture.context().unbind();
   CHECK(fixture.context().invariants_hold()); }
 
-TEST(remote_context_retire, keeps_its_pins_without_its_doorbell_until_destroyed_and_awaits_one_answer)
+TEST(remote_context_retire, a_bind_still_out_is_refused_but_its_pins_are_kept_for_the_renderer)
 { Fixture fixture;
   Status outcome = Status::invalid_state;
   CHECK_STATUS(fixture.bind(outcome), Status::ok);
-  CHECK_STATUS(outcome, Status::ok);
+  fixture.context().retire(41u, 500u);
+  CHECK_EQ(fixture.answer(), static_cast<std::uint32_t>(Status::invalid_state));
+  CHECK(!fixture.context().asking());
+  CHECK(!fixture.context().awaits_bind(1u));
+  CHECK(fixture.context().awaits(41u));
+  CHECK(fixture.context().bound());
+  CHECK(fixture.pinned(ring));
+  CHECK_EQ(fixture.host().live_doorbells(), 0u);
+  CHECK(fixture.context().invariants_hold()); }
+
+TEST(remote_context_retire, keeps_its_pins_without_its_doorbell_until_destroyed_and_awaits_one_answer)
+{ Fixture fixture;
+  fixture.accept_bind();
   CHECK(!fixture.context().retiring());
   CHECK(!fixture.context().awaits(41u));
   RemoteContextProbe::set_retiring(fixture.context(), true);

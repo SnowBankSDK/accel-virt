@@ -32,7 +32,8 @@ RendererContextPlane::RendererContextPlane(Host &host, BlobTable &blobs, FenceIn
       executor_length_(0u), gpu_uuid_(), capset_{}, capset_length_(0u), ready_(), configured_(false), alive_(false),
       interrupts_on_(false), taking_(false), draining_(false), doomed_(false), wake_at_(unwatched), epoch_(0u),
       greeting_(0u), greeting_deadline_(0u), losses_{}, loss_count_(0u), images_{}, posted_{}, asked_(host, Pool::paged),
-      held_creates_(host, Pool::paged), mirrored_(host, Pool::paged), slots_{}, extents_{}, body_{}
+      held_creates_(host, Pool::paged), asked_creates_(host, Pool::paged), mirrored_(host, Pool::paged), slots_{},
+      extents_{}, body_{}
 {
     AV_SCOPE("RendererContextPlane::RendererContextPlane");
     for (int &image : images_) image = -1;
@@ -105,7 +106,11 @@ void RendererContextPlane::stop()
     if (!alive_) return;
     alive_ = false;
     host_.kill_renderer();
-    for (ObjectStorage<RemoteContext> &slot : slots_) slot.destroy();
+    fail_asked_creates();
+    for (ObjectStorage<RemoteContext> &slot : slots_) {
+        if (slot.constructed()) slot.object().answer_bind(Status::invalid_state);
+        slot.destroy();
+    }
     drop_images();
 }
 
@@ -118,7 +123,7 @@ void RendererContextPlane::relaunch()
     }
     uint64_t       sequence = 0u;
     const uint32_t length = next_hello();
-    if (link_.ask(RendererMessageHeader::Kind::hello, body_, length, sequence) != Status::ok) {
+    if (link_.ask(RendererMessageHeader::Kind::hello, body_, length, nullptr, 0u, sequence) != Status::ok) {
         host_.kill_renderer();
         host_.log("virtio-gpu-av: the renderer could not be started again");
         return;
@@ -192,7 +197,8 @@ Status RendererContextPlane::hand_memory(HostBlobErrand &errand, ServiceThread &
     }
     if (asked_.reserve(asked_.size() + 1u) != Status::ok) return Status::no_memory;
     uint64_t sequence = 0u;
-    if (link_.ask(RendererMessageHeader::Kind::allocate_memory, body, sizeof body, sequence) != Status::ok) {
+    if (link_.ask(RendererMessageHeader::Kind::allocate_memory, body, sizeof body, nullptr, 0u, sequence) !=
+        Status::ok) {
         give_up();
         return Status::no_memory;
     }
@@ -252,27 +258,45 @@ Status RendererContextPlane::create(uint32_t id, const char *name, ContextReply 
     if (id == 0u) return Status::invalid_parameter;
     if (slot_of(id) != nullptr || holds_create(id)) return Status::conflict;
     if (greeting_ != 0u) return hold_create(id, name, reply);
-    return create_now(id, name);
+    const Status room = room_to_ask();
+    if (room != Status::ok) return room;
+    const Status held = reply.hold();
+    if (held != Status::ok) return held;
+    ask_create(HeldCreate(id, name, reply));
+    return Status::ok;
 }
 
-Status RendererContextPlane::create_now(uint32_t id, const char *name)
+Status RendererContextPlane::room_to_ask()
 {
-    AV_SCOPE("RendererContextPlane::create_now");
+    AV_SCOPE("RendererContextPlane::room_to_ask");
     if (!alive_) return Status::invalid_state;
-    for (ObjectStorage<RemoteContext> &slot : slots_) {
-        if (slot.constructed()) continue;
-        uint8_t       body[ContextMessage::encoded_size] = {};
-        Status        outcome = Status::ok;
-        static_cast<void>(ContextMessage(id, name).encode(body, sizeof body));
-        const Status  sent = link_.request(RendererMessageHeader::Kind::create_context, body,
-                                           ContextMessage::encoded_size, nullptr, 0u, outcome);
-        if (sent != Status::ok) {
-            give_up();
-            return Status::invalid_state;
-        }
-        if (outcome != Status::ok) return outcome;
-        return slot.construct(host_, blobs_, interrupts_, id, name);
-    }
+    uint32_t free = 0u;
+    for (const ObjectStorage<RemoteContext> &slot : slots_)
+        if (!slot.constructed()) free++;
+    if (free <= asked_creates_.size()) return Status::no_space;
+    return asked_creates_.reserve(asked_creates_.size() + 1u) == Status::ok ? Status::ok : Status::no_memory;
+}
+
+void RendererContextPlane::ask_create(HeldCreate held)
+{
+    AV_SCOPE("RendererContextPlane::ask_create");
+    uint8_t  body[ContextMessage::encoded_size] = {};
+    uint64_t sequence = 0u;
+    static_cast<void>(ContextMessage(held.id(), held.name()).encode(body, sizeof body));
+    const Status sent = link_.ask(RendererMessageHeader::Kind::create_context, body, ContextMessage::encoded_size,
+                                  nullptr, 0u, sequence);
+    held.asked(sequence, host_.monotonic_nanoseconds() + request_patience_ns);
+    static_cast<void>(asked_creates_.append(held));
+    // A create that cannot be sent is failed by the loss that follows, as one the renderer never answers is.
+    if (sent != Status::ok) give_up();
+    else watch();
+}
+
+Status RendererContextPlane::occupy_slot(uint32_t id, const char *name)
+{
+    AV_SCOPE("RendererContextPlane::occupy_slot");
+    for (ObjectStorage<RemoteContext> &slot : slots_)
+        if (!slot.constructed()) return slot.construct(host_, blobs_, interrupts_, id, name);
     return Status::no_space;
 }
 
@@ -292,6 +316,8 @@ bool RendererContextPlane::holds_create(uint32_t id) const
     AV_SCOPE("RendererContextPlane::holds_create");
     for (const HeldCreate &held : held_creates_)
         if (held.id() == id) return true;
+    for (const HeldCreate &asked : asked_creates_)
+        if (asked.id() == id) return true;
     return false;
 }
 
@@ -301,8 +327,24 @@ void RendererContextPlane::create_held()
     while (alive_ && held_creates_.size() != 0u) {
         HeldCreate held = held_creates_.at(0u);
         held_creates_.remove_at(0u);
-        held.conclude(create_now(held.id(), held.name()));
+        const Status room = room_to_ask();
+        if (room == Status::ok) ask_create(held);
+        else held.conclude(room);
     }
+}
+
+void RendererContextPlane::fail_asked_creates()
+{
+    AV_SCOPE("RendererContextPlane::fail_asked_creates");
+    forsake_asked_creates();
+    asked_creates_.truncate(0u);
+}
+
+void RendererContextPlane::forsake_asked_creates()
+{
+    AV_SCOPE("RendererContextPlane::forsake_asked_creates");
+    for (uint32_t index = 0u; index < asked_creates_.size(); index++)
+        asked_creates_.at(index).conclude(Status::invalid_state);
 }
 
 void RendererContextPlane::fail_held_creates()
@@ -326,6 +368,13 @@ Status RendererContextPlane::destroy(uint32_t id)
         held.conclude(Status::invalid_state);
         return Status::ok;
     }
+    for (uint32_t index = 0u; index < asked_creates_.size(); index++) {
+        HeldCreate &asked = asked_creates_.at(index);
+        if (asked.id() != id || !asked.wanted()) continue;
+        // The renderer still makes the context; its answer then ends it there.
+        asked.conclude(Status::invalid_state);
+        return Status::ok;
+    }
     ObjectStorage<RemoteContext> *const slot = slot_of(id);
     if (slot == nullptr) return Status::not_found;
     if (!alive_ || slot->object().lost()) {
@@ -335,8 +384,8 @@ Status RendererContextPlane::destroy(uint32_t id)
     uint8_t  body[ContextMessage::encoded_size] = {};
     uint64_t sequence = 0u;
     static_cast<void>(ContextMessage(id).encode(body, sizeof body));
-    if (link_.ask(RendererMessageHeader::Kind::destroy_context, body, ContextMessage::encoded_size, sequence) !=
-        Status::ok) {
+    if (link_.ask(RendererMessageHeader::Kind::destroy_context, body, ContextMessage::encoded_size, nullptr, 0u,
+                  sequence) != Status::ok) {
         give_up();
         slot->destroy();
         return Status::ok;
@@ -352,6 +401,7 @@ void RendererContextPlane::destroy_all()
     AV_SCOPE("RendererContextPlane::destroy_all");
     for (PostedExport &posted : posted_) posted.reset();
     fail_held_creates();
+    forsake_asked_creates();
     for (ObjectStorage<RemoteContext> &slot : slots_)
         if (slot.constructed()) static_cast<void>(destroy(slot.object().id()));
     while (mirrored_.size() != 0u) blob_released(mirrored_.at(mirrored_.size() - 1u));
@@ -363,18 +413,22 @@ bool RendererContextPlane::holds(uint32_t id)
     return slot_of(id) != nullptr;
 }
 
-Status RendererContextPlane::bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset)
+Status RendererContextPlane::bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset,
+                                  ContextReply &reply)
 {
     AV_SCOPE("RendererContextPlane::bind");
     host_.require_main_loop("RendererContextPlane::bind");
     ObjectStorage<RemoteContext> *const slot = slot_of(id);
     if (slot == nullptr) return Status::invalid_parameter;
     if (!alive_) return Status::invalid_state;
-    Status outcome = Status::invalid_state;
-    if (slot->object().bind(setup, capset, link_, outcome) != Status::ok) {
+    Status       outcome = Status::invalid_state;
+    const Status sent = slot->object().bind(setup, capset, link_, reply,
+                                            host_.monotonic_nanoseconds() + request_patience_ns, outcome);
+    if (sent != Status::ok) {
         give_up();
         return Status::invalid_state;
     }
+    if (outcome == Status::ok) watch();
     return outcome;
 }
 
@@ -405,7 +459,7 @@ bool RendererContextPlane::can_share(uint32_t asking, uint32_t share)
 {
     AV_SCOPE("RendererContextPlane::can_share");
     const ObjectStorage<RemoteContext> *const shared = asking != share ? slot_of(share) : nullptr;
-    return shared != nullptr && shared->object().bound() && !shared->object().lost() &&
+    return shared != nullptr && shared->object().bound() && !shared->object().asking() && !shared->object().lost() &&
            shared->object().sub_api() == SubApi::opengl;
 }
 
@@ -570,6 +624,7 @@ void RendererContextPlane::renderer_lost()
             else slot.object().lose();
         }
         fail_asked_memory();
+        fail_asked_creates();
         if (may_restart()) relaunch();
         else host_.log("virtio-gpu-av: the renderer keeps dying; it is not started again");
     }
@@ -620,7 +675,7 @@ Status RendererContextPlane::send_export(uint32_t head, uint64_t key)
     uint8_t  body[ExportImageMessage::encoded_size] = {};
     uint64_t sequence = 0u;
     static_cast<void>(ExportImageMessage(key).encode(body, sizeof body));
-    const Status sent = link_.ask(RendererMessageHeader::Kind::export_image, body, sizeof body, sequence);
+    const Status sent = link_.ask(RendererMessageHeader::Kind::export_image, body, sizeof body, nullptr, 0u, sequence);
     if (sent != Status::ok) return sent;
     posted_[head].sent(sequence, host_.monotonic_nanoseconds() + answer_patience_ns);
     watch();
@@ -683,17 +738,39 @@ Status RendererContextPlane::take_ready(const RendererAnswer &answer)
 Status RendererContextPlane::take_reply(const RendererAnswer &answer)
 {
     AV_SCOPE("RendererContextPlane::take_reply");
-    for (ObjectStorage<RemoteContext> &slot : slots_) {
-        if (!slot.constructed() || !slot.object().awaits(answer.sequence())) continue;
-        ReplyMessage reply;
-        if (answer.decode(reply) != Status::ok || reply.sequence() != answer.sequence()) {
-            answer.close();
-            return Status::malformed;
-        }
-        slot.destroy();
-        return Status::ok;
+    const uint64_t                sequence = answer.sequence();
+    ObjectStorage<RemoteContext> *awaiting = nullptr;
+    for (ObjectStorage<RemoteContext> &slot : slots_)
+        if (slot.constructed() && (slot.object().awaits(sequence) || slot.object().awaits_bind(sequence)))
+            awaiting = &slot;
+    uint32_t index = 0u;
+    while (index < asked_creates_.size() && !asked_creates_.at(index).awaits(sequence)) index++;
+    if (awaiting == nullptr && index == asked_creates_.size()) return Status::not_found;
+    ReplyMessage reply;
+    if (answer.decode(reply) != Status::ok || reply.sequence() != sequence) {
+        answer.close();
+        return Status::malformed;
     }
-    return Status::not_found;
+    if (awaiting == nullptr) take_created(index, reply.status());
+    else if (awaiting->object().retiring()) awaiting->destroy();
+    else awaiting->object().answer_bind(reply.status());
+    return Status::ok;
+}
+
+void RendererContextPlane::take_created(uint32_t index, Status outcome)
+{
+    AV_SCOPE("RendererContextPlane::take_created");
+    HeldCreate created = asked_creates_.at(index);
+    asked_creates_.remove_at(index);
+    if (outcome != Status::ok) {
+        created.conclude(outcome);
+        return;
+    }
+    const bool   wanted = created.wanted();
+    const Status made = occupy_slot(created.id(), created.name());
+    created.conclude(made);
+    // The guest let go of the context while the renderer made it, so it is ended there like any other.
+    if (made == Status::ok && !wanted) static_cast<void>(destroy(created.id()));
 }
 
 void RendererContextPlane::fail_asked_memory()
@@ -750,6 +827,7 @@ uint64_t RendererContextPlane::earliest_deadline() const
     uint64_t deadline = unwatched;
     for (const PostedExport &posted : posted_) posted.earlier(deadline);
     for (const AskedMemory &asked : asked_) asked.earlier(deadline);
+    for (const HeldCreate &asked : asked_creates_) asked.earlier(deadline);
     for (const ObjectStorage<RemoteContext> &slot : slots_)
         if (slot.constructed()) slot.object().earlier(deadline);
     return deadline;
@@ -829,7 +907,7 @@ bool RendererContextPlane::PostedExport::idle() const
 }
 
 RendererContextPlane::HeldCreate::HeldCreate(uint32_t id, const char *name, const ContextReply &reply)
-    : id_(id), label_(name), reply_(reply)
+    : id_(id), label_(name), reply_(reply), sequence_(0u), deadline_(0u)
 {
     AV_SCOPE("RendererContextPlane::HeldCreate::HeldCreate");
 }
@@ -846,10 +924,35 @@ const char *RendererContextPlane::HeldCreate::name() const
     return label_.text();
 }
 
+bool RendererContextPlane::HeldCreate::wanted() const
+{
+    AV_SCOPE("RendererContextPlane::HeldCreate::wanted");
+    return reply_.held();
+}
+
 void RendererContextPlane::HeldCreate::conclude(Status status)
 {
     AV_SCOPE("RendererContextPlane::HeldCreate::conclude");
     reply_.conclude(status);
+}
+
+void RendererContextPlane::HeldCreate::asked(uint64_t sequence, uint64_t deadline)
+{
+    AV_SCOPE("RendererContextPlane::HeldCreate::asked");
+    sequence_ = sequence;
+    deadline_ = deadline;
+}
+
+bool RendererContextPlane::HeldCreate::awaits(uint64_t sequence) const
+{
+    AV_SCOPE("RendererContextPlane::HeldCreate::awaits");
+    return sequence_ == sequence;
+}
+
+void RendererContextPlane::HeldCreate::earlier(uint64_t &deadline) const
+{
+    AV_SCOPE("RendererContextPlane::HeldCreate::earlier");
+    if (deadline_ < deadline) deadline = deadline_;
 }
 
 RendererContextPlane::AskedMemory::AskedMemory(HostBlobErrand &errand, uint64_t sequence, uint64_t deadline)
@@ -1017,6 +1120,7 @@ void RendererContextPlane::report(StateWriter &writer)
     writer.number("losses", loss_count_);
     writer.number("blobs", mirrored_.size());
     writer.number("held_creates", held_creates_.size());
+    writer.number("asked_creates", asked_creates_.size());
     writer.number("contexts", live());
     writer.close();
     writer.open("contexts", 0u);
@@ -1036,6 +1140,7 @@ bool RendererContextPlane::invariants_hold() const
     if (!mirrored_.invariants_hold() || loss_count_ > max_losses || (alive_ && !configured_)) return false;
     if (!asked_.invariants_hold() || (!alive_ && asked_.size() != 0u) || (alive_ && greeting_ != 0u)) return false;
     if (!held_creates_.invariants_hold() || (!alive_ && greeting_ == 0u && held_creates_.size() != 0u)) return false;
+    if (!asked_creates_.invariants_hold() || (!alive_ && asked_creates_.size() != 0u)) return false;
     for (const PostedExport &posted : posted_)
         if (!alive_ && !posted.idle()) return false;
     for (const ObjectStorage<RemoteContext> &slot : slots_)

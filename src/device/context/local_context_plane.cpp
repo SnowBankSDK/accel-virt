@@ -153,7 +153,7 @@ bool LocalContextPlane::holds(uint32_t id)
     return contexts_.find(id) != nullptr;
 }
 
-Status LocalContextPlane::bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset)
+Status LocalContextPlane::bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset, ContextReply &)
 {
     AV_SCOPE("LocalContextPlane::bind");
     DeviceContext *const context = contexts_.find(id);

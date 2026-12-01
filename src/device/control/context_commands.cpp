@@ -17,12 +17,16 @@
 namespace av {
 
 ContextCommands::ContextCommands(Host &host, ContextPlane &contexts, const DeviceCapset &capset, HeldRequests &held)
-    : host_(host), contexts_(contexts), capset_(capset), held_(held), create_answers_(GpuResponse::err_out_of_memory)
+    : host_(host), contexts_(contexts), capset_(capset), held_(held), create_answers_(GpuResponse::err_out_of_memory),
+      bind_answers_(GpuResponse::err_invalid_parameter)
 {
     AV_SCOPE("ContextCommands::ContextCommands");
     create_answers_.when(Status::ok, GpuResponse::ok_nodata)
         .when(Status::invalid_parameter, GpuResponse::err_invalid_context_id)
         .when(Status::conflict, GpuResponse::err_invalid_context_id);
+    bind_answers_.when(Status::ok, GpuResponse::ok_nodata)
+        .when(Status::not_found, GpuResponse::err_invalid_resource_id)
+        .when(Status::no_memory, GpuResponse::err_out_of_memory);
 }
 
 bool ContextCommands::answer(ControlRequest &request, uint32_t type)
@@ -112,12 +116,9 @@ uint32_t ContextCommands::submit(ControlRequest &request)
         return GpuResponse::err_invalid_parameter;
     const uint32_t share = setup.options().share_context();
     if (share != 0u && !contexts_.can_share(submit.context_id(), share)) return GpuResponse::err_invalid_parameter;
-    switch (contexts_.bind(submit.context_id(), setup, capset_.info())) {
-    case Status::ok: return GpuResponse::ok_nodata;
-    case Status::not_found: return GpuResponse::err_invalid_resource_id;
-    case Status::no_memory: return GpuResponse::err_out_of_memory;
-    default: return GpuResponse::err_invalid_parameter;
-    }
+    ContextReply reply(held_, request, bind_answers_);
+    const Status bound = contexts_.bind(submit.context_id(), setup, capset_.info(), reply);
+    return reply.held() ? GpuResponse::ok_nodata : bind_answers_.answer(bound);
 }
 
 }

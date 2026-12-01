@@ -26,14 +26,12 @@ public:
 
     [[nodiscard]] Status post(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length,
                               const int *descriptors, uint32_t count);
-    [[nodiscard]] Status request(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length,
-                                 const int *descriptors, uint32_t count, Status &outcome);
     [[nodiscard]] Status greet(const uint8_t *body, uint32_t length, ReadyMessage &ready);
     [[nodiscard]] Status exchange(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length,
                                   RendererMessageHeader::Kind answered, const uint8_t *&answer, uint32_t &answer_length,
                                   int *descriptors, uint32_t capacity, uint32_t &count);
     [[nodiscard]] Status ask(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length,
-                             uint64_t &sequence);
+                             const int *descriptors, uint32_t count, uint64_t &sequence);
     [[nodiscard]] Status drain();
 
 private:

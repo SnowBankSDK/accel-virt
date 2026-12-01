@@ -281,7 +281,8 @@ Status RendererService::bind(const uint8_t *body, uint32_t length, const int *de
         outcome = Status::conflict;
         return Status::ok;
     }
-    outcome = plane_.bind(message.context(), setup, capset_);
+    ContextReply unheld;
+    outcome = plane_.bind(message.context(), setup, capset_, unheld);
     int left = -1;
     if (message.has_doorbell() && doorbells_.take(message.doorbell(), left) == Status::ok)
         resources_.close_descriptor(left);

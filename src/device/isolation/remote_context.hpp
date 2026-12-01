@@ -4,6 +4,7 @@
 #include "core/support/status.hpp"
 #include "device/context/context_binding.hpp"
 #include "device/context/context_label.hpp"
+#include "device/context/context_reply.hpp"
 
 #include <stdint.h>
 
@@ -24,7 +25,10 @@ public:
     RemoteContext &operator=(const RemoteContext &) = delete;
 
     [[nodiscard]] Status bind(const ContextSetup &setup, const CapsetInfo &capset, RendererLink &link,
-                              Status &outcome);
+                              ContextReply &reply, uint64_t deadline, Status &outcome);
+    void                 answer_bind(Status outcome);
+    bool                 awaits_bind(uint64_t sequence) const;
+    bool                 asking() const;
     void                 unbind();
     void                 lose();
     void                 retire(uint64_t sequence, uint64_t deadline);
@@ -56,6 +60,10 @@ private:
     bool             retiring_;
     uint64_t         sequence_;
     uint64_t         deadline_;
+    ContextReply     bind_reply_;
+    bool             asking_;
+    uint64_t         bind_sequence_;
+    uint64_t         bind_deadline_;
 
     friend struct RemoteContextProbe;
 };

@@ -47,9 +47,18 @@ public:
     }
     Status create(Status &outcome)
     {
+        outcome = Status::invalid_state;
         std::uint8_t body[av::ContextMessage::encoded_size] = {};
         static_cast<void>(av::ContextMessage(5u).encode(body, sizeof body));
-        return link_.request(Kind::create_context, body, sizeof body, nullptr, 0u, outcome);
+        const std::uint8_t *answer = nullptr;
+        std::uint32_t       length = 0u, count = 0u;
+        const Status        status =
+            link_.exchange(Kind::create_context, body, sizeof body, Kind::reply, answer, length, nullptr, 0u, count);
+        if (status != Status::ok) return status;
+        av::ReplyMessage reply;
+        CHECK_STATUS(reply.decode(answer, length, 0u), Status::ok);
+        outcome = reply.status();
+        return Status::ok;
     }
 
 private:
@@ -124,7 +133,7 @@ TEST(renderer_link_post, a_renderer_that_is_gone_is_not_found)
   CHECK_STATUS(fixture.link().post(Kind::interrupts_off, nullptr, 0u, nullptr, 0u), Status::not_found);
   CHECK_EQ(fixture.peer().delivered(), 0u); }
 
-TEST(renderer_link_request, answers_with_the_outcome_the_renderer_replied)
+TEST(renderer_link_exchange, answers_with_the_outcome_the_renderer_replied)
 { Fixture fixture;
   Status outcome = Status::invalid_state;
   CHECK_STATUS(fixture.create(outcome), Status::ok);
@@ -136,7 +145,7 @@ TEST(renderer_link_request, answers_with_the_outcome_the_renderer_replied)
   CHECK_EQ(fixture.peer().sequence_at(1u), 2u);
   CHECK_EQ(fixture.host().last_receive_timeout(), RendererLink::request_timeout_ms); }
 
-TEST(renderer_link_request, a_renderer_gone_before_the_send_or_during_the_wait_is_not_found)
+TEST(renderer_link_exchange, a_renderer_gone_before_the_send_or_during_the_wait_is_not_found)
 { Fixture fixture;
   Status outcome = Status::ok;
   fixture.host().renderer_gone();
@@ -150,14 +159,14 @@ TEST(renderer_link_request, a_renderer_gone_before_the_send_or_during_the_wait_i
   CHECK_STATUS(outcome, Status::invalid_state);
   CHECK_EQ(fixture.peer().delivered(), 1u); }
 
-TEST(renderer_link_request, a_silent_renderer_is_invalid_state)
+TEST(renderer_link_exchange, a_silent_renderer_is_invalid_state)
 { Fixture fixture;
   fixture.peer().fall_silent();
   Status outcome = Status::ok;
   CHECK_STATUS(fixture.create(outcome), Status::invalid_state);
   CHECK_STATUS(outcome, Status::invalid_state); }
 
-TEST(renderer_link_request, skips_stale_replies_other_kinds_and_garbage_closing_their_descriptors)
+TEST(renderer_link_exchange, skips_stale_replies_other_kinds_and_garbage_closing_their_descriptors)
 { Fixture fixture;
   fixture.peer().queue_reply(7u, Status::no_memory, 2u);
   std::uint8_t ready[RendererMessageHeader::encoded_size + av::ReadyMessage::encoded_size] = {};
@@ -177,7 +186,7 @@ TEST(renderer_link_request, skips_stale_replies_other_kinds_and_garbage_closing_
   CHECK_EQ(fixture.host().live_descriptors(), 0u);
   CHECK_EQ(fixture.host().unclaimed_violations(), 0u); }
 
-TEST(renderer_link_request, closes_descriptors_that_came_with_the_awaited_reply)
+TEST(renderer_link_exchange, closes_descriptors_that_came_with_the_awaited_reply)
 { Fixture fixture;
   fixture.peer().fall_silent();
   fixture.peer().queue_reply(1u, Status::ok, 2u);
@@ -186,25 +195,7 @@ TEST(renderer_link_request, closes_descriptors_that_came_with_the_awaited_reply)
   CHECK_STATUS(outcome, Status::ok);
   CHECK_EQ(fixture.host().live_descriptors(), 0u); }
 
-TEST(renderer_link_request, a_reply_that_does_not_decode_or_names_another_request_is_malformed)
-{ { Fixture fixture;
-    fixture.peer().fall_silent();
-    std::uint8_t bad[RendererMessageHeader::encoded_size + av::ReplyMessage::fixed_size] = {};
-    CHECK_STATUS(RendererMessageHeader(Kind::reply, av::ReplyMessage::fixed_size, 1u).encode(bad, sizeof bad),
-                 Status::ok);
-    std::memset(bad + RendererMessageHeader::encoded_size, 0xEE, av::ReplyMessage::fixed_size);
-    fixture.peer().queue(bad, sizeof bad, 0u);
-    Status outcome = Status::ok;
-    CHECK_STATUS(fixture.create(outcome), Status::malformed);
-    CHECK_STATUS(outcome, Status::invalid_state); }
-  Fixture fixture;
-  fixture.peer().fall_silent();
-  fixture.peer().queue_reply(1u, 2u, Status::ok);
-  Status outcome = Status::ok;
-  CHECK_STATUS(fixture.create(outcome), Status::malformed);
-  CHECK_STATUS(outcome, Status::invalid_state); }
-
-TEST(renderer_link_request, the_wait_ends_at_its_deadline_however_much_the_renderer_says)
+TEST(renderer_link_exchange, the_wait_ends_at_its_deadline_however_much_the_renderer_says)
 { Fixture fixture;
   fixture.peer().fall_silent();
   for (std::uint64_t stale = 10u; stale < 13u; stale++) fixture.peer().queue_reply(stale, Status::ok, 0u);
@@ -214,21 +205,13 @@ TEST(renderer_link_request, the_wait_ends_at_its_deadline_however_much_the_rende
   CHECK_EQ(fixture.peer().queued(), 2u);
   CHECK_EQ(fixture.host().last_receive_timeout(), 1000u); }
 
-TEST(renderer_link_request, a_wait_is_given_what_is_left_rounded_up_to_the_millisecond)
+TEST(renderer_link_exchange, a_wait_is_given_what_is_left_rounded_up_to_the_millisecond)
 { Fixture fixture;
   fixture.host().advance_clock_per_read(millisecond + millisecond / 2u);
   Status outcome = Status::invalid_state;
   CHECK_STATUS(fixture.create(outcome), Status::ok);
   CHECK_STATUS(outcome, Status::ok);
   CHECK_EQ(fixture.host().last_receive_timeout(), RendererLink::request_timeout_ms - 1u); }
-
-TEST(renderer_link_request, refuses_a_body_it_cannot_frame_without_sending)
-{ Fixture fixture;
-  Status outcome = Status::ok;
-  CHECK_STATUS(fixture.link().request(Kind::create_context, nullptr, 4u, nullptr, 0u, outcome),
-               Status::invalid_parameter);
-  CHECK_STATUS(outcome, Status::invalid_state);
-  CHECK_EQ(fixture.peer().delivered(), 0u); }
 
 TEST(renderer_link_greet, sends_the_hello_and_decodes_the_ready)
 { Fixture fixture;
@@ -329,7 +312,7 @@ TEST(renderer_link_ask, frames_the_next_sequence_and_returns_without_waiting_for
   const std::uint8_t body[2] = {0x11u, 0x22u};
   std::uint64_t      sequence = 0u;
   CHECK_STATUS(fixture.link().post(Kind::interrupts_off, nullptr, 0u, nullptr, 0u), Status::ok);
-  CHECK_STATUS(fixture.link().ask(Kind::export_image, body, sizeof body, sequence), Status::ok);
+  CHECK_STATUS(fixture.link().ask(Kind::export_image, body, sizeof body, nullptr, 0u, sequence), Status::ok);
   CHECK_EQ(sequence, 2u);
   CHECK_EQ(fixture.peer().delivered(), 2u);
   CHECK(fixture.peer().kind_at(1u) == Kind::export_image);
@@ -337,12 +320,27 @@ TEST(renderer_link_ask, frames_the_next_sequence_and_returns_without_waiting_for
   CHECK_EQ(fixture.peer().descriptors_at(1u), 0u);
   CHECK(std::memcmp(fixture.peer().body_at(1u), body, sizeof body) == 0);
   CHECK_EQ(fixture.host().last_receive_timeout(), 0u);
-  CHECK_STATUS(fixture.link().ask(Kind::export_image, nullptr, 2u, sequence), Status::invalid_parameter);
+  CHECK_EQ(fixture.host().renderer_waits(), 0u);
+  CHECK_STATUS(fixture.link().ask(Kind::export_image, nullptr, 2u, nullptr, 0u, sequence), Status::invalid_parameter);
   CHECK_EQ(fixture.peer().delivered(), 2u);
   fixture.host().renderer_gone();
-  CHECK_STATUS(fixture.link().ask(Kind::export_image, body, sizeof body, sequence), Status::not_found); }
+  CHECK_STATUS(fixture.link().ask(Kind::export_image, body, sizeof body, nullptr, 0u, sequence), Status::not_found); }
 
-TEST(renderer_link_request, an_answer_no_wait_is_for_goes_to_the_late_taker_and_the_wait_goes_on)
+TEST(renderer_link_ask, sends_the_descriptors_it_is_given_with_the_message)
+{ Fixture fixture;
+  const std::uint8_t body[1] = {0x33u};
+  const int          sent = fixture.host().open_descriptor();
+  std::uint64_t      sequence = 0u;
+  CHECK_STATUS(fixture.link().ask(Kind::bind_context, body, sizeof body, &sent, 1u, sequence), Status::ok);
+  CHECK_EQ(sequence, 1u);
+  CHECK(fixture.peer().kind_at(0u) == Kind::bind_context);
+  CHECK_EQ(fixture.peer().descriptors_at(0u), 1u);
+  CHECK_EQ(fixture.peer().open_descriptors_at(0u), 1u);
+  CHECK(fixture.host().descriptor_open(sent));
+  CHECK_EQ(fixture.host().renderer_waits(), 0u);
+  fixture.host().close_descriptor(sent); }
+
+TEST(renderer_link_exchange, an_answer_no_wait_is_for_goes_to_the_late_taker_and_the_wait_goes_on)
 { Fixture fixture;
   fixture.answers().claim(Kind::exported_image, Status::ok);
   fixture.queue_late(Kind::exported_image, 41u, 0x5Au, 1u);
@@ -357,7 +355,7 @@ TEST(renderer_link_request, an_answer_no_wait_is_for_goes_to_the_late_taker_and_
   CHECK_EQ(fixture.peer().queued(), 0u);
   CHECK_EQ(fixture.host().live_descriptors(), 0u); }
 
-TEST(renderer_link_request, a_late_answer_the_taker_finds_bad_ends_the_wait_with_its_status)
+TEST(renderer_link_exchange, a_late_answer_the_taker_finds_bad_ends_the_wait_with_its_status)
 { Fixture fixture;
   fixture.answers().claim(Kind::exported_image, Status::malformed);
   fixture.queue_late(Kind::exported_image, 41u, 0u, 1u);

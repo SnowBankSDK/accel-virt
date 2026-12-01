@@ -5,7 +5,6 @@
 #include "device/isolation/late_answers.hpp"
 #include "device/isolation/renderer_answer.hpp"
 #include "proto/renderer/ready_message.hpp"
-#include "proto/renderer/reply_message.hpp"
 
 namespace av {
 
@@ -41,28 +40,6 @@ Status RendererLink::post(RendererMessageHeader::Kind kind, const uint8_t *body,
     return host_.send_renderer(datagram_, framed_, descriptors, count);
 }
 
-Status RendererLink::request(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length,
-                             const int *descriptors, uint32_t count, Status &outcome)
-{
-    AV_SCOPE("RendererLink::request");
-    host_.require_main_loop("RendererLink::request");
-    outcome = Status::invalid_state;
-    uint64_t sequence = 0u;
-    Status   status = frame(kind, body, length, sequence);
-    if (status == Status::ok) status = host_.send_renderer(datagram_, framed_, descriptors, count);
-    if (status != Status::ok) return status;
-    const uint8_t *answer = nullptr;
-    uint32_t       answer_length = 0u;
-    uint32_t       kept = 0u;
-    status = await(RendererMessageHeader::Kind::reply, sequence, request_timeout_ms, answer, answer_length, nullptr, 0u,
-                   kept);
-    if (status != Status::ok) return status;
-    ReplyMessage reply;
-    if (reply.decode(answer, answer_length, 0u) != Status::ok || reply.sequence() != sequence) return Status::malformed;
-    outcome = reply.status();
-    return Status::ok;
-}
-
 Status RendererLink::greet(const uint8_t *body, uint32_t length, ReadyMessage &ready)
 {
     AV_SCOPE("RendererLink::greet");
@@ -94,13 +71,14 @@ Status RendererLink::exchange(RendererMessageHeader::Kind kind, const uint8_t *b
     return await(answered, sequence, request_timeout_ms, answer, answer_length, descriptors, capacity, count);
 }
 
-Status RendererLink::ask(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length, uint64_t &sequence)
+Status RendererLink::ask(RendererMessageHeader::Kind kind, const uint8_t *body, uint32_t length,
+                         const int *descriptors, uint32_t count, uint64_t &sequence)
 {
     AV_SCOPE("RendererLink::ask");
     host_.require_main_loop("RendererLink::ask");
     const Status framed = frame(kind, body, length, sequence);
     if (framed != Status::ok) return framed;
-    return host_.send_renderer(datagram_, framed_, nullptr, 0u);
+    return host_.send_renderer(datagram_, framed_, descriptors, count);
 }
 
 Status RendererLink::drain()

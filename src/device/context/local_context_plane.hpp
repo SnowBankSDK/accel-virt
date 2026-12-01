@@ -43,7 +43,8 @@ public:
     [[nodiscard]] Status destroy(uint32_t id) override;
     void                 destroy_all() override;
     bool                 holds(uint32_t id) override;
-    [[nodiscard]] Status bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset) override;
+    [[nodiscard]] Status bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset,
+                              ContextReply &reply) override;
     bool                 holds_doorbell(uint32_t index) override;
     bool                 retiring_pins(uint32_t resource) override;
     bool                 awaits_retiring_writer(uint32_t resource) override;

@@ -42,6 +42,7 @@ private:
     const DeviceCapset &capset_;
     HeldRequests       &held_;
     StatusAnswers       create_answers_;
+    StatusAnswers       bind_answers_;
 };
 
 }

@@ -41,6 +41,7 @@ public:
     static constexpr uint32_t max_heads = 16u;
     static constexpr uint64_t answer_patience_ns = uint64_t{GpuResponse::patience_ms} * 1000000u;
     static constexpr uint64_t greeting_patience_ns = uint64_t{RendererLink::hello_timeout_ms} * 1000000u;
+    static constexpr uint64_t request_patience_ns = uint64_t{RendererLink::request_timeout_ms} * 1000000u;
     static constexpr uint64_t unwatched = UINT64_MAX;
 
     RendererContextPlane(Host &host, BlobTable &blobs, FenceInterrupts &interrupts);
@@ -66,7 +67,8 @@ public:
     [[nodiscard]] Status destroy(uint32_t id) override;
     void                 destroy_all() override;
     bool                 holds(uint32_t id) override;
-    [[nodiscard]] Status bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset) override;
+    [[nodiscard]] Status bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset,
+                              ContextReply &reply) override;
     bool                 holds_doorbell(uint32_t index) override;
     bool                 retiring_pins(uint32_t resource) override;
     bool                 awaits_retiring_writer(uint32_t resource) override;
@@ -126,11 +128,15 @@ private:
     [[nodiscard]] Status take_memory(const RendererAnswer &answer);
     [[nodiscard]] Status take_ready(const RendererAnswer &answer);
     [[nodiscard]] Status take_reply(const RendererAnswer &answer);
-    [[nodiscard]] Status create_now(uint32_t id, const char *name);
+    void                 take_created(uint32_t index, Status outcome);
+    [[nodiscard]] Status room_to_ask();
+    [[nodiscard]] Status occupy_slot(uint32_t id, const char *name);
     [[nodiscard]] Status hold_create(uint32_t id, const char *name, ContextReply &reply);
     bool                 holds_create(uint32_t id) const;
     void                 create_held();
     void                 fail_held_creates();
+    void                 fail_asked_creates();
+    void                 forsake_asked_creates();
     void                 fail_asked_memory();
     bool                 adopt_export(const ExportedImageMessage &exported, int received, AvExportedImage &image);
     uint64_t             earliest_deadline() const;
@@ -166,13 +172,20 @@ private:
 
         uint32_t    id() const;
         const char *name() const;
+        bool        wanted() const;
         void        conclude(Status status);
+        void        asked(uint64_t sequence, uint64_t deadline);
+        bool        awaits(uint64_t sequence) const;
+        void        earlier(uint64_t &deadline) const;
 
     private:
         uint32_t     id_;
         ContextLabel label_;
         ContextReply reply_;
+        uint64_t     sequence_;
+        uint64_t     deadline_;
     };
+    void ask_create(HeldCreate held);
     class AskedMemory {
     public:
         AskedMemory(HostBlobErrand &errand, uint64_t sequence, uint64_t deadline);
@@ -214,6 +227,7 @@ private:
     PostedExport     posted_[max_heads];
     GrowableArray<AskedMemory> asked_;
     GrowableArray<HeldCreate> held_creates_;
+    GrowableArray<HeldCreate> asked_creates_;
     GrowableArray<uint32_t> mirrored_;
     ObjectStorage<RemoteContext> slots_[max_contexts];
     RendererExtent   extents_[GuestBlobMessage::max_extents];

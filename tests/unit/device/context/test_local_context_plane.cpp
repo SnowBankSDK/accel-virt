@@ -49,6 +49,12 @@ Status create_unheld(av::ContextPlane &plane, std::uint32_t id, const char *name
     return plane.create(id, name, unheld);
 }
 
+Status bind_unheld(av::ContextPlane &plane, std::uint32_t id, const av::ContextSetup &setup, const av::CapsetInfo &capset)
+{
+    av::ContextReply unheld;
+    return plane.bind(id, setup, capset, unheld);
+}
+
 class Fixture {
 public:
     Fixture()
@@ -171,7 +177,7 @@ TEST(local_context_plane, a_placed_request_is_made_on_the_worker_of_the_context_
   CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u), Status::no_memory);
   CHECK_EQ(fixture.ops().placements(), 0u);
-  CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
+  CHECK_STATUS(bind_unheld(fixture.plane(), 3u, setup(5u), capset()), Status::ok);
   Status asked = Status::no_memory;
   for (std::uint32_t attempt = 0u; attempt < 5000u && asked == Status::no_memory; attempt++) {
       asked = fixture.host_maker().create(blob, 3u, placed, 0x2000u);
@@ -271,9 +277,9 @@ TEST(local_context_plane, runs_contexts_through_its_table)
   CHECK(fixture.plane().holds(3u));
   CHECK(!fixture.plane().holds(4u));
   CHECK_EQ(fixture.plane().live(), 1u);
-  CHECK_STATUS(fixture.plane().bind(4u, setup(5u), capset()), Status::invalid_parameter);
+  CHECK_STATUS(bind_unheld(fixture.plane(), 4u, setup(5u), capset()), Status::invalid_parameter);
   CHECK(!fixture.plane().holds_doorbell(5u));
-  CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
+  CHECK_STATUS(bind_unheld(fixture.plane(), 3u, setup(5u), capset()), Status::ok);
   CHECK(LocalContextPlaneProbe::table(fixture.plane()).find(3u)->binding().bound());
   CHECK(fixture.plane().holds_doorbell(5u));
   CHECK_STATUS(create_unheld(fixture.plane(), 6u, "test"), Status::ok);
@@ -368,7 +374,7 @@ TEST(local_context_plane, the_renderers_hooks_change_nothing_in_process)
   CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
   CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.plane().bind(3u, setup(5u), capset()), Status::ok);
+  CHECK_STATUS(bind_unheld(fixture.plane(), 3u, setup(5u), capset()), Status::ok);
   const std::uint32_t threads = fixture.host().live_threads();
   av::ContextPlane &plane = fixture.plane();
   plane.blob_created(ring);

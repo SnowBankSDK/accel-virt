@@ -973,6 +973,16 @@ public:
     {
         return device_.realize("auto", false, executor, nullptr, renderer, executor_path, 0u, 0u, message_);
     }
+    std::uint32_t create(std::uint32_t id)
+    {
+        GpuRequestBuilder create(0x0200u);
+        create.context(id).u32(4u).u32(av::CapsetInfo::capset_id).zeros(64u);
+        MockRequest request(create.bytes(), create.size());
+        CHECK(device_.control(&request, 0x0200u));
+        CHECK(!request.answered());
+        device_.renderer_due();
+        return request.answered() ? request.response_type() : 0u;
+    }
 
 private:
     MockHost                 host_;
@@ -998,7 +1008,9 @@ TEST(virtio_gpu_av_realize, with_a_renderer_the_capset_is_what_the_renderer_offe
   CHECK_EQ(features_of(importing.device()) & av::CapsetInfo::feature_present_between_surfaces, 0u);
   CHECK((features_of(importing.device()) & av::CapsetInfo::feature_present_engine) != 0u);
   CHECK_EQ(importing.peer().resources().interrupt_lines(), 64u);
-  CHECK_STATUS(importing.device().create_context(1u, "test"), Status::ok);
+  const std::uint32_t waits = importing.host().renderer_waits();
+  CHECK_EQ(importing.create(1u), 0x1100u);
+  CHECK_EQ(importing.host().renderer_waits(), waits);
   CHECK_EQ(importing.device().contexts(), 1u);
   CHECK(importing.device().invariants_hold()); }
 
@@ -1006,7 +1018,7 @@ TEST(virtio_gpu_av_renderer_lost, with_a_renderer_it_is_started_again)
 { RendererDevice rig;
   CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
   rig.device().status(DriverStatus::driver_ok);
-  CHECK_STATUS(rig.device().create_context(1u, "test"), Status::ok);
+  CHECK_EQ(rig.create(1u), 0x1100u);
   rig.host().renderer_gone();
   const std::uint32_t waits = rig.host().renderer_waits();
   rig.device().renderer_lost();
@@ -1055,7 +1067,7 @@ TEST(virtio_gpu_av_realize, a_renderer_started_for_a_realize_that_fails_later_is
   CHECK_EQ(rig.host().renderer_starts(), 2u);
   CHECK(rig.host().renderer_running());
   rig.device().status(DriverStatus::driver_ok);
-  CHECK_STATUS(rig.device().create_context(1u, "test"), Status::ok);
+  CHECK_EQ(rig.create(1u), 0x1100u);
   CHECK(rig.device().invariants_hold()); }
 
 TEST(virtio_gpu_av_realize, a_realize_whose_renderer_does_not_start_is_unrealized_and_realizes_on_a_retry)

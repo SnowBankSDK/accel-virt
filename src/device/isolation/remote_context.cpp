@@ -15,7 +15,8 @@ namespace av {
 
 RemoteContext::RemoteContext(Host &host, BlobTable &blobs, FenceInterrupts &interrupts, uint32_t id, const char *name)
     : host_(host), interrupts_(interrupts), binding_(host, blobs), id_(id), label_(name), doorbell_event_(nullptr), lost_(false),
-      retiring_(false), sequence_(0u), deadline_(0u)
+      retiring_(false), sequence_(0u), deadline_(0u), bind_reply_(), asking_(false), bind_sequence_(0u),
+      bind_deadline_(0u)
 {
     AV_SCOPE("RemoteContext::RemoteContext");
 }
@@ -51,7 +52,8 @@ void RemoteContext::disconnect_doorbell()
     doorbell_event_ = nullptr;
 }
 
-Status RemoteContext::bind(const ContextSetup &setup, const CapsetInfo &capset, RendererLink &link, Status &outcome)
+Status RemoteContext::bind(const ContextSetup &setup, const CapsetInfo &capset, RendererLink &link,
+                           ContextReply &reply, uint64_t deadline, Status &outcome)
 {
     AV_SCOPE("RemoteContext::bind");
     host_.require_main_loop("RemoteContext::bind");
@@ -71,12 +73,41 @@ Status RemoteContext::bind(const ContextSetup &setup, const CapsetInfo &capset, 
     uint8_t                  body[BindContextMessage::fixed_size + ContextSetup::encoded_size] = {};
     outcome = Status::invalid_parameter;
     if (message.encode(body, sizeof body) != Status::ok) return Status::ok;
-    const Status sent = link.request(RendererMessageHeader::Kind::bind_context, body,
-                                     static_cast<uint32_t>(message.encoded_length()), &descriptor, 1u, outcome);
-    if (sent != Status::ok || outcome != Status::ok) return sent;
+    outcome = reply.hold();
+    if (outcome != Status::ok) return Status::ok;
+    // From here the held reply is answered by the renderer's reply or, if the send fails, by the loss that follows.
     disconnect.dismiss();
     unbind.dismiss();
-    return Status::ok;
+    bind_reply_ = reply;
+    asking_ = true;
+    bind_deadline_ = deadline;
+    return link.ask(RendererMessageHeader::Kind::bind_context, body, static_cast<uint32_t>(message.encoded_length()),
+                    &descriptor, 1u, bind_sequence_);
+}
+
+void RemoteContext::answer_bind(Status outcome)
+{
+    AV_SCOPE("RemoteContext::answer_bind");
+    host_.require_main_loop("RemoteContext::answer_bind");
+    if (!asking_) return;
+    asking_ = false;
+    if (outcome != Status::ok) {
+        disconnect_doorbell();
+        binding_.unbind();
+    }
+    bind_reply_.conclude(outcome);
+}
+
+bool RemoteContext::awaits_bind(uint64_t sequence) const
+{
+    AV_SCOPE("RemoteContext::awaits_bind");
+    return asking_ && bind_sequence_ == sequence;
+}
+
+bool RemoteContext::asking() const
+{
+    AV_SCOPE("RemoteContext::asking");
+    return asking_;
 }
 
 void RemoteContext::unbind()
@@ -93,6 +124,8 @@ void RemoteContext::lose()
     if (lost_) return;
     // A context the dead renderer made is unknown to the next one, bound or not.
     lost_ = true;
+    // A bind still out was never confirmed to the guest, so it is refused as a failed bind was, with no fence to fault.
+    answer_bind(Status::invalid_state);
     if (!binding_.bound()) return;
     disconnect_doorbell();
     const FenceWindow window = binding_.fence_window();
@@ -107,6 +140,10 @@ void RemoteContext::retire(uint64_t sequence, uint64_t deadline)
 {
     AV_SCOPE("RemoteContext::retire");
     host_.require_main_loop("RemoteContext::retire");
+    if (asking_) {
+        asking_ = false;
+        bind_reply_.conclude(Status::invalid_state);
+    }
     disconnect_doorbell();
     retiring_ = true;
     sequence_ = sequence;
@@ -129,6 +166,7 @@ void RemoteContext::earlier(uint64_t &deadline) const
 {
     AV_SCOPE("RemoteContext::earlier");
     if (retiring_ && deadline_ < deadline) deadline = deadline_;
+    if (asking_ && bind_deadline_ < deadline) deadline = bind_deadline_;
 }
 
 bool RemoteContext::pins(uint32_t resource) const
@@ -176,6 +214,7 @@ uint32_t RemoteContext::doorbell() const
 bool RemoteContext::invariants_hold() const
 {
     AV_SCOPE("RemoteContext::invariants_hold");
+    if (asking_ && doorbell_event_ == nullptr) return false;
     return doorbell_event_ == nullptr || (binding_.bound() && !lost_ && !retiring_);
 }
 

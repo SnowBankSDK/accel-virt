@@ -52,7 +52,7 @@ public:
     void          destroy_all() override {}
     bool          holds(std::uint32_t id) override { return id != 0u && id == held_context_; }
     void          hold_context(std::uint32_t id) { held_context_ = id; }
-    Status        bind(std::uint32_t, const ContextSetup &, const CapsetInfo &) override { return Status::not_supported; }
+    Status        bind(std::uint32_t, const ContextSetup &, const CapsetInfo &, ContextReply &) override { return Status::not_supported; }
     bool          holds_doorbell(std::uint32_t) override { return false; }
     bool          retiring_pins(std::uint32_t) override { return false; }
     bool          awaits_retiring_writer(std::uint32_t) override { return false; }

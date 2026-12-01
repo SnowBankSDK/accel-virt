@@ -41,7 +41,8 @@ public:
     [[nodiscard]] virtual Status destroy(uint32_t id) = 0;
     virtual void                 destroy_all() = 0;
     virtual bool                 holds(uint32_t id) = 0;
-    [[nodiscard]] virtual Status bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset) = 0;
+    [[nodiscard]] virtual Status bind(uint32_t id, const ContextSetup &setup, const CapsetInfo &capset,
+                                      ContextReply &reply) = 0;
     virtual bool                 holds_doorbell(uint32_t index) = 0;
     virtual bool                 retiring_pins(uint32_t resource) = 0;
     virtual bool                 awaits_retiring_writer(uint32_t resource) = 0;
