@@ -380,7 +380,7 @@ TEST(renderer_context_plane_stop, ends_a_living_renderer_and_its_contexts_once_a
   fixture.plane().stop();
   CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
   CHECK_STATUS(fixture.start(), Status::ok);
-  CHECK_STATUS(fixture.plane().create(3u, "test"), Status::ok);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
   fixture.plane().stop();
   CHECK(!fixture.plane().alive());
   CHECK(!fixture.qemu().renderer_running());
