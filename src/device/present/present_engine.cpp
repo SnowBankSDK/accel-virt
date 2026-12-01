@@ -238,6 +238,10 @@ void PresentEngine::complete(QueuedPresent &present, Status moved, uint32_t gene
     AV_SCOPE("PresentEngine::complete");
     host_.lock_mutex(lock_);
     busy_ = false;
+    if (stopping_) {
+        host_.unlock_mutex(lock_);
+        return;
+    }
     if (generation != generation_) {
         const bool owed = owed_;
         owed_ = false;
@@ -251,6 +255,12 @@ void PresentEngine::complete(QueuedPresent &present, Status moved, uint32_t gene
     page_.publish(PresentProgress(completed_, refused_));
     host_.unlock_mutex(lock_);
     interrupts_.raise(FenceInterrupts::present_line);
+}
+
+bool PresentEngine::abandoned() const
+{
+    AV_SCOPE("PresentEngine::abandoned");
+    return abandoned_;
 }
 
 bool PresentEngine::invariants_hold() const

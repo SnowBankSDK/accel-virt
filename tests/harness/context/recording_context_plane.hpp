@@ -6,7 +6,9 @@
 #include "proto/resources/surface_pair.hpp"
 #include "proto/resources/surface_point.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <time.h>
 
 namespace av {
 
@@ -98,8 +100,14 @@ public:
     bool read_image(const std::uint8_t *, std::uint64_t, void *, std::uint32_t, std::uint32_t, std::uint32_t) override
     { return false; }
     bool reads_frames() const override { return served_; }
+    void stall_frames() { frames_stalled_ = true; }
+    void release_frames() { frames_stalled_ = false; }
+    bool frame_stalled() const { return frame_stalled_; }
     bool map_frame(const std::uint8_t *, const SurfacePoint &frame, std::uint32_t, AvFrameView &view) override
     {
+        const timespec pause = {0, 100000};
+        frame_stalled_ = frames_stalled_.load();
+        while (frames_stalled_) nanosleep(&pause, nullptr);
         if (!frame.names() || !(frame == frame_) || snapshot_mapped_) return false;
         snapshot_mapped_ = true;
         view = snapshot_;
@@ -292,6 +300,8 @@ private:
     std::uint32_t   copy_wait_ms_ = 0u;
     AvCopyRegion    copy_first_ = {};
     std::uint32_t   unmaps_ = 0u;
+    std::atomic<bool> frames_stalled_{false};
+    std::atomic<bool> frame_stalled_{false};
     std::uint32_t created_[capacity] = {};
     std::uint32_t created_count_ = 0u;
     std::uint32_t released_[capacity] = {};

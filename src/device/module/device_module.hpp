@@ -40,6 +40,7 @@ private:
     ObjectStorage<ProcessBlockSource> blocks_;
     ObjectStorage<GuestRamLendings>   lendings_;
     ObjectStorage<DeviceInstance>     slots_[max_devices] = {};
+    bool                              wedged_[max_devices] = {};
 
     friend struct DeviceModuleProbe;
 };

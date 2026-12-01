@@ -95,6 +95,7 @@ void DisplayShow::stop()
                   "it is left running");
         abandoned_ = true;
         thread_ = nullptr;
+        forget();
         return;
     }
     host_.join_thread(thread_);
@@ -121,9 +122,20 @@ Status DisplayShow::hold(uint32_t head, const AvExportedImage &image, uint32_t g
     AV_SCOPE("DisplayShow::hold");
     if (head >= DisplayClock::heads || lock_ == nullptr) return Status::invalid_parameter;
     host_.lock_mutex(lock_);
-    const Status held = generation == generation_ ? keep(head, image) : Status::conflict;
+    Status held = Status::invalid_state;
+    if (!stopping_) held = generation == generation_ ? keep(head, image) : Status::conflict;
     host_.unlock_mutex(lock_);
     return held;
+}
+
+// Under the lock that stop() sets stopping_ in, so a thread stop() gave up on posts nothing once the device is gone.
+void DisplayShow::announce(HostRoutine routine, void *context)
+{
+    AV_SCOPE("DisplayShow::announce");
+    if (lock_ == nullptr) return;
+    host_.lock_mutex(lock_);
+    if (!stopping_) host_.run_on_main_loop(routine, context);
+    host_.unlock_mutex(lock_);
 }
 
 // The executor may retire the image and close its descriptor before the main loop shows it; a copy keeps the
@@ -163,6 +175,12 @@ bool DisplayShow::running() const
 {
     AV_SCOPE("DisplayShow::running");
     return thread_ != nullptr;
+}
+
+bool DisplayShow::abandoned() const
+{
+    AV_SCOPE("DisplayShow::abandoned");
+    return abandoned_;
 }
 
 bool DisplayShow::invariants_hold() const

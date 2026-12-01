@@ -35,6 +35,8 @@ public:
     void                 released();
     uint32_t             queue(ControlRequest &request);
     void                 run();
+    void                 stop_thread();
+    bool                 abandoned() const;
 
     bool invariants_hold() const;
 
@@ -46,7 +48,6 @@ private:
     QueuedPresent *next(uint32_t &generation);
     void           complete(QueuedPresent &present, Status moved, uint32_t generation);
     void           release_slots();
-    void           stop_thread();
 
     Host                        &host_;
     FenceInterrupts             &interrupts_;

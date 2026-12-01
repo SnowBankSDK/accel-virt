@@ -10,6 +10,8 @@
 
 namespace av {
 
+struct DisplayShowProbe;
+
 class DisplayShow {
 public:
     DisplayShow(Host &host, HostRoutine exporter, void *context);
@@ -28,8 +30,10 @@ public:
     void                 stop();
     void                 run();
     [[nodiscard]] Status hold(uint32_t head, const AvExportedImage &image, uint32_t generation);
+    void                 announce(HostRoutine routine, void *context);
     bool                 take(uint32_t head, AvExportedImage &image);
     bool                 running() const;
+    bool                 abandoned() const;
 
     bool invariants_hold() const;
 
@@ -51,6 +55,8 @@ private:
     AvExportedImage  images_[DisplayClock::heads];
     bool             asked_[DisplayClock::heads];
     uint64_t         keys_[DisplayClock::heads];
+
+    friend struct DisplayShowProbe;
 };
 
 }

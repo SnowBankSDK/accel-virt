@@ -15,6 +15,7 @@
 #include "proto/resources/surface_point.hpp"
 
 #include <cstdint>
+#include <thread>
 #include <time.h>
 
 namespace av {
@@ -33,6 +34,16 @@ struct PresentEngineProbe {
     static void set_completed(PresentEngine &engine, std::uint64_t completed) { engine.completed_ = completed; }
     static void set_refused(PresentEngine &engine, std::uint64_t refused) { engine.refused_ = refused; }
     static void set_thread(PresentEngine &engine, void *thread) { engine.thread_ = thread; }
+    static void *thread(PresentEngine &engine) { return engine.thread_; }
+    static void  release_handles(PresentEngine &engine, Host &host)
+    {
+        host.destroy_event(engine.wake_);
+        host.destroy_event(engine.exited_);
+        host.destroy_mutex(engine.lock_);
+        engine.wake_ = nullptr;
+        engine.exited_ = nullptr;
+        engine.lock_ = nullptr;
+    }
     static void *wake(PresentEngine &engine) { return engine.wake_; }
     static void *lock(PresentEngine &engine) { return engine.lock_; }
     static void set_wake(PresentEngine &engine, void *wake) { engine.wake_ = wake; }
@@ -427,3 +438,37 @@ TEST(present_frames, reads_a_texture_only_through_a_plane_that_has_one)
   CHECK(!sighted.map_surface(8u, view));
   sighted.unmap_surface(7u);
   CHECK_EQ(plane.texture_unmaps(), 1u); }
+
+TEST(present_engine, a_thread_left_in_the_host_driver_completes_and_raises_nothing_when_it_returns)
+{ Rig rig;
+  rig.host.set_clock(1000u);
+  static std::uint32_t pixels[16u * 2u];
+  const AvFrameView    view = {reinterpret_cast<const std::uint8_t *>(pixels), 16u * 4u, 16u, 2u, 0u};
+  rig.plane.serve_frame(av::SurfacePoint(0x52u, 1u), view);
+  CHECK_STATUS(rig.engine.attach(PresentScene::engine_page, rig.snapshots), Status::ok);
+  rig.plane.stall_frames();
+  const std::uint32_t lines = rig.present_lines();
+  CHECK_EQ(rig.send(rig.scene.image(1u, 0x52u)), ok_nodata);
+  const timespec pause = {0, 100000};
+  while (!rig.plane.frame_stalled()) nanosleep(&pause, nullptr);
+  void *const thread = PresentEngineProbe::thread(rig.engine);
+  std::thread pusher([&rig] {
+      const timespec wait = {0, 100000};
+      std::uint64_t  deadline = 0u;
+      while (!rig.host.next_deadline(deadline)) nanosleep(&wait, nullptr);
+      rig.host.set_clock(deadline);
+  });
+  PresentEngineProbe::pause(rig.engine);
+  pusher.join();
+  CHECK(rig.engine.abandoned());
+  rig.plane.release_frames();
+  rig.host.join_thread(thread);
+  PresentProgress progress;
+  CHECK(rig.scene.progress(progress));
+  CHECK_EQ(progress.completed(), 0u);
+  CHECK_EQ(rig.present_lines(), lines);
+  CHECK_EQ(rig.host.run_main_loop(), 0u);
+  CHECK_STATUS(rig.engine.attach(PresentScene::engine_page, rig.snapshots), Status::no_memory);
+  rig.engine.detach();
+  PresentEngineProbe::release_handles(rig.engine, rig.host);
+  CHECK(rig.host.unclaimed_violations() == 0u); }

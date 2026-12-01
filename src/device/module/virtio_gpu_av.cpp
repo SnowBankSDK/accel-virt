@@ -166,6 +166,15 @@ void VirtioGpuAv::reset()
     blobs_.release_all();
 }
 
+bool VirtioGpuAv::quiesce()
+{
+    AV_SCOPE("VirtioGpuAv::quiesce");
+    host_.require_main_loop("VirtioGpuAv::quiesce");
+    presents_.stop_thread();
+    shower_.stop();
+    return !presents_.abandoned() && !shower_.abandoned();
+}
+
 void VirtioGpuAv::status(uint8_t status)
 {
     AV_SCOPE("VirtioGpuAv::status");
@@ -409,10 +418,12 @@ void VirtioGpuAv::export_latched_frames()
         uint64_t         key = 0u;
         AvExportedImage image = {};
         if (!shower_.take_asked(head, key) && !clock_.take_unshown(head, key)) continue;
-        if (!export_head(head, key, image)) continue;
-        exported = shower_.hold(head, image, generation) == Status::ok || exported;
+        if (!export_head(head, key, image)) image.fd = -1;
+        const Status held = shower_.hold(head, image, generation);
+        if (held == Status::invalid_state) return;
+        exported = held == Status::ok || exported;
     }
-    if (exported) host_.run_on_main_loop(&AvDisplayImagesShow, this);
+    if (exported) shower_.announce(&AvDisplayImagesShow, this);
 }
 
 void VirtioGpuAv::show_exported_images()

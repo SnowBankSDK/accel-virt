@@ -15,8 +15,26 @@
 #include "harness/host/mock_host_ops.hpp"
 #include "harness/host/mock_request.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <thread>
+#include <time.h>
+
+namespace av {
+
+struct VirtioGpuAvProbe {
+    static DisplayShow &shower(VirtioGpuAv &device) { return device.shower_; }
+};
+
+struct DisplayShowProbe {
+    static void *thread(DisplayShow &show) { return show.thread_; }
+    static void *lock(DisplayShow &show) { return show.lock_; }
+    static void *wake(DisplayShow &show) { return show.wake_; }
+    static void *exited(DisplayShow &show) { return show.exited_; }
+};
+
+}
 
 using av::DeviceInstance;
 using av::DeviceModule;
@@ -31,6 +49,46 @@ namespace {
 constexpr std::uint8_t gpu[16] = {0x7b, 0x7a};
 
 av::ObjectStorage<DeviceModule> module_storage;
+
+std::atomic<bool> export_entered{false};
+std::atomic<bool> export_released{false};
+int               stuck_image = -1;
+
+std::uint32_t export_in_the_host_driver(void *, std::uint32_t, std::uint64_t, AvExportedImage *image)
+{
+    const timespec pause = {0, 100000};
+    export_entered = true;
+    while (!export_released) nanosleep(&pause, nullptr);
+    *image = AvExportedImage{stuck_image, 0u, 64u, 16u, 256u, 0u, 0x34325258u, 0u, 0u};
+    return AV_EXECUTED;
+}
+
+class ClockPusher {
+public:
+    explicit ClockPusher(MockHost &host) : host_(host), done_(false), thread_([this] { push(); }) {}
+    ~ClockPusher()
+    {
+        done_ = true;
+        thread_.join();
+    }
+    ClockPusher(const ClockPusher &) = delete;
+    ClockPusher &operator=(const ClockPusher &) = delete;
+
+private:
+    void push()
+    {
+        const timespec pause = {0, 100000};
+        while (!done_) {
+            std::uint64_t deadline = 0u;
+            if (host_.next_deadline(deadline) && deadline > host_.peek_clock()) host_.set_clock(deadline);
+            nanosleep(&pause, nullptr);
+        }
+    }
+
+    MockHost         &host_;
+    std::atomic<bool> done_;
+    std::thread       thread_;
+};
 
 class FreshModule {
 public:
@@ -109,6 +167,47 @@ TEST(device_module_create, a_failed_realize_or_missing_table_leaves_no_device)
   CHECK_EQ(module.live(), 0u);
   CHECK(module.create(nullptr, nullptr, "auto", false, nullptr, nullptr, nullptr, 0u, 0u, error, sizeof error) == nullptr);
   CHECK(std::strcmp(error, "virtio-gpu-av: no host operations") == 0); }
+
+TEST(device_module_destroy, a_slot_whose_display_thread_is_left_in_the_host_driver_is_never_built_in_again)
+{ MockHost host; MockHostOps ops(host);
+  host.add_gpu(gpu);
+  host.add_display_heads(1u);
+  host.set_clock(1000u);
+  stuck_image = host.open_descriptor();
+  export_entered = false;
+  export_released = false;
+  av::MockExecutorOps executor(AV_EXECUTOR_SUB_API_D3D);
+  executor.editable().export_image = export_in_the_host_driver;
+  FreshModule fresh;
+  DeviceModule &module = fresh.module();
+  char error[96] = {};
+  DeviceInstance *const first = module.create(&ops.table(), &executor.table(), "auto", false, nullptr, nullptr, nullptr, 0u, 0u, error, sizeof error);
+  CHECK(first != nullptr);
+  CHECK(first->device().show_frame(0u, 0x51u));
+  const timespec pause = {0, 100000};
+  while (!export_entered) nanosleep(&pause, nullptr);
+  av::DisplayShow &show = av::VirtioGpuAvProbe::shower(first->device());
+  void *const thread = av::DisplayShowProbe::thread(show);
+  void *const lock = av::DisplayShowProbe::lock(show);
+  void *const wake = av::DisplayShowProbe::wake(show);
+  void *const exited = av::DisplayShowProbe::exited(show);
+  { ClockPusher pusher(host);
+    CHECK_STATUS(module.destroy(first), Status::ok); }
+  CHECK_EQ(module.live(), 0u);
+  DeviceInstance *const second = module.create(&ops.table(), &executor.table(), "auto", false, nullptr, nullptr, nullptr, 0u, 0u, error, sizeof error);
+  CHECK(second != nullptr);
+  CHECK(second != first);
+  CHECK_STATUS(module.destroy(second), Status::ok);
+  export_released = true;
+  host.join_thread(thread);
+  CHECK(!host.wait_for_main_loop_work(1u, 0u));
+  CHECK_EQ(host.exports_closed(), 0u);
+  host.destroy_event(wake);
+  host.destroy_event(exited);
+  host.destroy_mutex(lock);
+  host.close_descriptor(stuck_image);
+  stuck_image = -1;
+  CHECK(host.unclaimed_violations() == 0u); }
 
 TEST(device_module_create, one_device_per_slot)
 { MockHost host; MockHostOps ops(host);

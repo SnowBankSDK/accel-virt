@@ -47,6 +47,7 @@ public:
                                  const char *executor_path, uint32_t vram_reserve_mib, uint32_t host_ram_reserve_mib,
                                  TextBuffer &message);
     void                 reset();
+    [[nodiscard]] bool   quiesce();
     void                 status(uint8_t status);
     bool                 control(void *request, uint32_t type);
     [[nodiscard]] Status set_modes(const char *text, uint32_t &width, uint32_t &height);

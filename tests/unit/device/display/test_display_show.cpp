@@ -6,14 +6,36 @@
 #include <cstdint>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <thread>
+#include <time.h>
 #include <unistd.h>
+
+namespace av {
+
+struct DisplayShowProbe {
+    static void *thread(DisplayShow &show) { return show.thread_; }
+    static void  release(DisplayShow &show, Host &host)
+    {
+        host.destroy_event(show.wake_);
+        host.destroy_event(show.exited_);
+        host.destroy_mutex(show.lock_);
+    }
+};
+
+}
 
 using av::DisplayClock;
 using av::DisplayShow;
+using av::DisplayShowProbe;
 using av::MockHost;
 using av::Status;
 
 namespace {
+
+void counted_routine(void *count)
+{
+    (*static_cast<std::atomic<std::uint32_t> *>(count))++;
+}
 
 struct Exports {
     std::atomic<std::uint32_t> runs{0u};
@@ -29,6 +51,37 @@ void exported(void *context)
     image.slot = exports.runs.load();
     static_cast<void>(exports.show->hold(1u, image, exports.show->generation()));
     exports.runs++;
+}
+
+struct StuckExport {
+    std::atomic<bool>          entered{false};
+    std::atomic<bool>          released{false};
+    std::atomic<std::uint32_t> held{0u};
+    std::atomic<Status>        answer{Status::ok};
+    DisplayShow               *show = nullptr;
+    int                        fd = -1;
+};
+
+void export_in_the_host_driver(void *context)
+{
+    StuckExport &stuck = *static_cast<StuckExport *>(context);
+    const std::uint32_t generation = stuck.show->generation();
+    stuck.entered = true;
+    const timespec pause = {0, 100000};
+    while (!stuck.released) nanosleep(&pause, nullptr);
+    AvExportedImage image = {};
+    image.fd = stuck.fd;
+    stuck.answer = stuck.show->hold(0u, image, generation);
+    stuck.show->announce(&counted_routine, &stuck.held);
+    stuck.held++;
+}
+
+void push_clock_to_the_stop_budget(MockHost &host)
+{
+    const timespec pause = {0, 100000};
+    std::uint64_t  deadline = 0u;
+    while (!host.next_deadline(deadline)) nanosleep(&pause, nullptr);
+    host.set_clock(deadline);
 }
 
 std::uint64_t file_of(int fd)
@@ -141,11 +194,67 @@ TEST(display_show, a_copy_is_closed_when_replaced_forgotten_or_destroyed_and_nev
     CHECK_STATUS(show.hold(0u, closed, show.generation()), Status::not_found);
     CHECK(!show.take(0u, taken));
     CHECK_EQ(host.exports_closed(), 2u);
-    show.stop();
     CHECK_STATUS(show.hold(1u, image, show.generation()), Status::ok);
+    show.stop();
+    CHECK_EQ(host.exports_closed(), 3u);
+    CHECK_STATUS(show.hold(1u, image, show.generation()), Status::invalid_state);
+    CHECK(!show.take(1u, taken));
+    CHECK_EQ(host.exports_closed(), 3u);
     CHECK(show.invariants_hold()); }
-  CHECK_EQ(host.exports_closed(), 3u);
+  host.fail_event_at(1u);
+  { DisplayShow show(host, &exported, &exports);
+    CHECK_STATUS(show.start(), Status::no_memory);
+    CHECK_STATUS(show.hold(0u, image, show.generation()), Status::ok); }
+  CHECK_EQ(host.exports_closed(), 4u);
   host.close_descriptor(image.fd);
+  CHECK(host.unclaimed_violations() == 0u); }
+
+TEST(display_show, an_announcement_reaches_the_main_loop_only_while_the_thread_is_wanted)
+{ MockHost host;
+  Exports exports;
+  std::atomic<std::uint32_t> shown{0u};
+  { DisplayShow show(host, &exported, &exports);
+    show.announce(&counted_routine, &shown);
+    CHECK_EQ(host.run_main_loop(), 0u);
+    CHECK_STATUS(show.start(), Status::ok);
+    show.announce(&counted_routine, &shown);
+    CHECK_EQ(host.run_main_loop(), 1u);
+    CHECK_EQ(shown.load(), 1u);
+    show.stop();
+    show.announce(&counted_routine, &shown);
+    CHECK_EQ(host.run_main_loop(), 0u);
+    CHECK(!show.abandoned()); }
+  CHECK_EQ(shown.load(), 1u);
+  CHECK(host.unclaimed_violations() == 0u); }
+
+TEST(display_show, a_thread_left_in_the_host_driver_holds_and_announces_nothing_when_it_returns)
+{ MockHost host;
+  host.set_clock(1000u);
+  StuckExport stuck;
+  stuck.fd = host.open_descriptor();
+  { DisplayShow show(host, &export_in_the_host_driver, &stuck);
+    stuck.show = &show;
+    CHECK_STATUS(show.start(), Status::ok);
+    void *const thread = DisplayShowProbe::thread(show);
+    show.wake();
+    const timespec pause = {0, 100000};
+    while (!stuck.entered) nanosleep(&pause, nullptr);
+    std::thread pusher(push_clock_to_the_stop_budget, std::ref(host));
+    show.stop();
+    pusher.join();
+    CHECK(show.abandoned());
+    CHECK(!show.running());
+    CHECK_STATUS(show.start(), Status::invalid_state);
+    stuck.released = true;
+    host.join_thread(thread);
+    CHECK_STATUS(stuck.answer.load(), Status::invalid_state);
+    CHECK_EQ(stuck.held.load(), 1u);
+    CHECK_EQ(host.run_main_loop(), 0u);
+    AvExportedImage taken = {};
+    CHECK(!show.take(0u, taken));
+    CHECK_EQ(host.exports_closed(), 0u);
+    DisplayShowProbe::release(show, host); }
+  host.close_descriptor(stuck.fd);
   CHECK(host.unclaimed_violations() == 0u); }
 
 TEST(display_show, a_host_with_no_mutex_event_or_thread_leaves_it_stopped)

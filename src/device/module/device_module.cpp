@@ -22,8 +22,9 @@ DeviceInstance *DeviceModule::create(const AvHostOps *ops, const AvExecutorOps *
         static_cast<void>(blocks_.construct());
         static_cast<void>(lendings_.construct(blocks_.object()));
     }
-    for (ObjectStorage<DeviceInstance> &slot : slots_) {
-        if (slot.construct(*ops) != Status::ok) continue;
+    for (uint32_t index = 0u; index < max_devices; index++) {
+        ObjectStorage<DeviceInstance> &slot = slots_[index];
+        if (wedged_[index] || slot.construct(*ops) != Status::ok) continue;
         slot.object().device().share_lendings(lendings_.object());
         if (slot.object().device().realize(host_gpu, base_blobs, executor, recording, renderer, executor_path,
                                            vram_reserve_mib, host_ram_reserve_mib, message) == Status::ok)
@@ -39,9 +40,12 @@ DeviceInstance *DeviceModule::create(const AvHostOps *ops, const AvExecutorOps *
 Status DeviceModule::destroy(DeviceInstance *instance)
 {
     AV_SCOPE("DeviceModule::destroy");
-    for (ObjectStorage<DeviceInstance> &slot : slots_) {
+    for (uint32_t index = 0u; index < max_devices; index++) {
+        ObjectStorage<DeviceInstance> &slot = slots_[index];
         if (!slot.constructed() || &slot.object() != instance) continue;
         slot.object().device().reset();
+        // A thread left in the host driver still runs on this slot's memory, so no later device may be built in it.
+        wedged_[index] = !slot.object().device().quiesce();
         slot.destroy();
         release_lendings();
         return Status::ok;

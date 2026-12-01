@@ -1183,6 +1183,17 @@ TEST(virtio_gpu_av_display_clock, an_exported_frame_is_shown_from_its_own_file_a
   CHECK_EQ(rig.host.exports_closed(), closed + 1u);
   CHECK(rig.device.invariants_hold()); }
 
+TEST(virtio_gpu_av_quiesce, a_frame_the_executor_cannot_export_shows_nothing_and_a_display_thread_that_leaves_answers_true)
+{ ClockedDevice rig;
+  CHECK(rig.device.show_frame(0u, 0x99u));
+  CHECK(!rig.host.wait_for_main_loop_work(1u, 200u));
+  CHECK(rig.device.quiesce());
+  CHECK(!rig.host.wait_for_main_loop_work(1u, 0u));
+  CHECK_EQ(rig.host.images_shown(0u), 0u);
+  CHECK_EQ(rig.host.exports_closed(), 0u);
+  CHECK(rig.device.quiesce());
+  CHECK(rig.device.invariants_hold()); }
+
 TEST(virtio_gpu_av_display_clock, a_latched_frame_is_never_exported_on_the_main_loop_even_when_no_thread_can_export_it)
 { ClockedDevice rig;
   CHECK_EQ(rig.register_page(0x401000u), 0x1100u);
