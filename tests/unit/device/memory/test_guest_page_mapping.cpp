@@ -24,6 +24,7 @@ struct GuestPageMappingProbe {
     static void miscount(GuestPageMapping &mapping) { mapping.length_ += 1u; }
     static void overcount(GuestPageMapping &mapping) { mapping.count_ = mapping.capacity_ + 1u; }
     static void lose_table(GuestPageMapping &mapping) { mapping.capacity_ = 1u; }
+    static void shift_start(GuestPageMapping &mapping) { mapping.starts_[1] += 1u; }
     static void repair(GuestPageMapping &mapping)
     {
         mapping.count_ = 0u;
@@ -184,6 +185,27 @@ TEST(guest_page_mapping_window, reaches_the_guest_bytes_across_extents)
   std::uint8_t first = 0u;
   CHECK_STATUS(window.read(0u, &first, 1u), Status::ok);
   CHECK_EQ(first, 0x5Au); }
+
+TEST(guest_page_mapping_window, a_ragged_mapping_gives_its_window_the_extent_starts)
+{ Fixture fixture;
+  fixture.host().split_guest_memory_at(ram + 0x1000u);
+  fixture.host().split_guest_memory_at(ram + 0x1100u);
+  EntryList list(1u);
+  list.add(ram + 0xC00u, 0x1000u);
+  CHECK_STATUS(fixture.map(list, 1u), Status::ok);
+  CHECK_EQ(fixture.mapping().extents(), 3u);
+  CHECK(fixture.mapping().invariants_hold());
+  const av::BlobWindow window = fixture.mapping().window();
+  CHECK(window.invariants_hold());
+  const std::uint8_t pattern[4] = {1u, 2u, 3u, 4u};
+  CHECK_STATUS(window.write(0x4FEu, pattern, sizeof pattern), Status::ok);
+  CHECK_EQ(fixture.host().guest_ram(ram + 0x10FEu)[0], 1u);
+  CHECK_EQ(fixture.host().guest_ram(ram + 0x1101u)[0], 4u);
+  std::uint8_t back[4] = {};
+  CHECK_STATUS(window.read(0x4FEu, back, sizeof back), Status::ok);
+  CHECK_EQ(back[3], 4u);
+  av::GuestPageMappingProbe::shift_start(fixture.mapping());
+  CHECK(!fixture.mapping().invariants_hold()); }
 
 TEST(guest_page_mapping, maps_on_the_main_loop)
 { Fixture fixture;

@@ -25,7 +25,7 @@ public:
         static_cast<void>(RingHeader(12u, 0u, 0u).encode(bytes_, sizeof bytes_));
         for (std::uint64_t i = 0u; i < data_bytes; i++) bytes_[32u + i] = static_cast<std::uint8_t>(i * 7u);
     }
-    BlobWindow    blob() const { return BlobWindow(pointers_, lengths_, 2u, sizeof bytes_); }
+    BlobWindow    blob() const { return BlobWindow(pointers_, lengths_, starts_, 2u, sizeof bytes_); }
     RingWindow    ring() const { return RingWindow(blob(), 12u); }
     std::uint8_t *bytes() { return bytes_; }
 
@@ -35,6 +35,7 @@ private:
     alignas(8) std::uint8_t bytes_[32u + data_bytes];
     void         *pointers_[2];
     std::uint64_t lengths_[2];
+    std::uint64_t starts_[2] = {0u, split};
 };
 
 }
@@ -60,14 +61,16 @@ TEST(ring_window_snapshot, reads_the_tail_as_one_word_and_refuses_a_header_that_
   CHECK(header.tail() == 0x0102030405060708u);
   void *const         pointers[2] = {blob.bytes(), blob.bytes() + 12u};
   const std::uint64_t lengths[2] = {12u, 32u + data_bytes - 12u};
-  const RingWindow    split(BlobWindow(pointers, lengths, 2u, 32u + data_bytes), 12u);
+  const std::uint64_t starts[2] = {0u, 12u};
+  const RingWindow    split(BlobWindow(pointers, lengths, starts, 2u, 32u + data_bytes), 12u);
   RingHeader          untouched(20u, 1u, 1u);
   CHECK_STATUS(split.snapshot(untouched), Status::invalid_parameter);
   CHECK_EQ(untouched.order(), 20u);
   CHECK_STATUS(split.publish_head(5u), Status::ok);
   void *const         head_split[2] = {blob.bytes(), blob.bytes() + 20u};
   const std::uint64_t head_lengths[2] = {20u, 32u + data_bytes - 20u};
-  const RingWindow    split_head(BlobWindow(head_split, head_lengths, 2u, 32u + data_bytes), 12u);
+  const std::uint64_t head_starts[2] = {0u, 20u};
+  const RingWindow    split_head(BlobWindow(head_split, head_lengths, head_starts, 2u, 32u + data_bytes), 12u);
   CHECK_STATUS(split_head.publish_head(6u), Status::invalid_parameter);
   const ByteLayout layout(blob.bytes(), 32u);
   CHECK(layout.at(16u, 8u) == 5u); }

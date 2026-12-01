@@ -39,6 +39,7 @@ private:
     Host     &host_;
     void    **pointers_;
     uint64_t *lengths_;
+    uint64_t *starts_;
     uint32_t  capacity_;
     uint32_t count_;
     uint64_t length_;

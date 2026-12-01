@@ -9,7 +9,7 @@
 namespace av {
 
 GuestPageMapping::GuestPageMapping(Host &host)
-    : host_(host), pointers_(nullptr), lengths_(nullptr), capacity_(0u), count_(0u), length_(0u)
+    : host_(host), pointers_(nullptr), lengths_(nullptr), starts_(nullptr), capacity_(0u), count_(0u), length_(0u)
     {
         AV_SCOPE("GuestPageMapping::GuestPageMapping");
     }
@@ -62,17 +62,20 @@ Status GuestPageMapping::map_entry(uint64_t address, uint64_t length)
 Status GuestPageMapping::reserve(uint32_t capacity)
 {
     AV_SCOPE("GuestPageMapping::reserve");
-    void *const block = host_.allocate(capacity * (sizeof(void *) + sizeof(uint64_t)), Pool::paged);
+    void *const block = host_.allocate(capacity * (sizeof(void *) + 2u * sizeof(uint64_t)), Pool::paged);
     if (block == nullptr) return Status::no_memory;
     auto *const pointers = static_cast<void **>(block);
     auto *const lengths = static_cast<uint64_t *>(static_cast<void *>(pointers + capacity));
+    auto *const starts = lengths + capacity;
     for (uint32_t index = 0u; index < count_; index++) {
         pointers[index] = pointers_[index];
         lengths[index] = lengths_[index];
+        starts[index] = starts_[index];
     }
     if (pointers_ != nullptr) host_.release(pointers_);
     pointers_ = pointers;
     lengths_ = lengths;
+    starts_ = starts;
     capacity_ = capacity;
     return Status::ok;
 }
@@ -84,6 +87,7 @@ Status GuestPageMapping::add_extent(void *pointer, uint64_t length)
     if (status != Status::ok) return status;
     pointers_[count_] = pointer;
     lengths_[count_] = length;
+    starts_[count_] = length_;
     count_++;
     length_ += length;
     return Status::ok;
@@ -97,6 +101,7 @@ void GuestPageMapping::release()
     if (pointers_ != nullptr) host_.release(pointers_);
     pointers_ = nullptr;
     lengths_ = nullptr;
+    starts_ = nullptr;
     capacity_ = 0u;
     count_ = 0u;
     length_ = 0u;
@@ -117,7 +122,7 @@ uint32_t GuestPageMapping::extents() const
 BlobWindow GuestPageMapping::window() const
 {
     AV_SCOPE("GuestPageMapping::window");
-    return BlobWindow(pointers_, lengths_, count_, length_);
+    return BlobWindow(pointers_, lengths_, starts_, count_, length_);
 }
 
 bool GuestPageMapping::invariants_hold() const
@@ -125,7 +130,10 @@ bool GuestPageMapping::invariants_hold() const
     AV_SCOPE("GuestPageMapping::invariants_hold");
     if (count_ > capacity_ || (pointers_ != nullptr) != (capacity_ != 0u)) return false;
     uint64_t sum = 0u;
-    for (uint32_t index = 0u; index < count_; index++) sum += lengths_[index];
+    for (uint32_t index = 0u; index < count_; index++) {
+        if (starts_[index] != sum) return false;
+        sum += lengths_[index];
+    }
     return sum == length_;
 }
 
