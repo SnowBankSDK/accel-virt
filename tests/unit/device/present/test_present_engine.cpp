@@ -6,6 +6,7 @@
 #include "device/present/present_frames.hpp"
 #include "harness/context/recording_context_plane.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "harness/host/host_violation.hpp"
 #include "harness/host/mock_host.hpp"
 #include "harness/host/mock_request.hpp"
 #include "harness/host/present_scene.hpp"
@@ -472,3 +473,75 @@ TEST(present_engine, a_thread_left_in_the_host_driver_completes_and_raises_nothi
   rig.engine.detach();
   PresentEngineProbe::release_handles(rig.engine, rig.host);
   CHECK(rig.host.unclaimed_violations() == 0u); }
+
+namespace {
+
+std::uint32_t status_answer(Status status) { return static_cast<std::uint32_t>(status); }
+
+const std::uint8_t empty_request[24] = {};
+
+}
+
+TEST(present_engine_attach_when_released, an_engine_with_nothing_in_flight_attaches_at_once_and_answers_the_ticket)
+{ Rig rig;
+  MockRequest    mock(empty_request, sizeof empty_request);
+  ControlRequest request(rig.host, &mock);
+  std::uint32_t  ticket = av::HeldRequests::no_ticket;
+  CHECK_STATUS(rig.held.hold(request, &status_answer, ticket), Status::ok);
+  CHECK(!rig.engine.releasing());
+  rig.engine.attach_when_released(ticket, PresentScene::engine_page, rig.snapshots);
+  CHECK(mock.answered());
+  CHECK_EQ(mock.response_type(), static_cast<std::uint32_t>(Status::ok));
+  CHECK_EQ(rig.send(rig.scene.blt(1u, 0u, 1u)), ok_nodata);
+  PresentProgress progress;
+  CHECK(rig.reaches(1u, progress));
+  CHECK(rig.engine.invariants_hold()); }
+
+TEST(present_engine_attach_when_released, waits_for_a_present_still_in_flight_and_a_newer_attach_supersedes_the_one_waiting)
+{ Rig rig;
+  static std::uint32_t pixels[16u * 2u];
+  const AvFrameView    view = {reinterpret_cast<const std::uint8_t *>(pixels), 16u * 4u, 16u, 2u, 0u};
+  rig.plane.serve_frame(av::SurfacePoint(0x52u, 1u), view);
+  CHECK_STATUS(rig.engine.attach(PresentScene::engine_page, rig.snapshots), Status::ok);
+  rig.plane.stall_frames();
+  CHECK_EQ(rig.send(rig.scene.image(1u, 0x52u)), ok_nodata);
+  const timespec pause = {0, 100000};
+  while (!rig.plane.frame_stalled()) nanosleep(&pause, nullptr);
+  rig.engine.detach();
+  CHECK(rig.engine.releasing());
+  MockRequest    first(empty_request, sizeof empty_request);
+  MockRequest    second(empty_request, sizeof empty_request);
+  ControlRequest first_request(rig.host, &first);
+  ControlRequest second_request(rig.host, &second);
+  std::uint32_t  first_ticket = av::HeldRequests::no_ticket;
+  std::uint32_t  second_ticket = av::HeldRequests::no_ticket;
+  CHECK_STATUS(rig.held.hold(first_request, &status_answer, first_ticket), Status::ok);
+  CHECK_STATUS(rig.held.hold(second_request, &status_answer, second_ticket), Status::ok);
+  rig.engine.attach_when_released(first_ticket, PresentScene::engine_page, rig.snapshots);
+  CHECK(!first.answered());
+  rig.engine.attach_when_released(second_ticket, PresentScene::engine_page, rig.snapshots);
+  CHECK(first.answered());
+  CHECK_EQ(first.response_type(), static_cast<std::uint32_t>(Status::conflict));
+  CHECK(!second.answered());
+  rig.plane.release_frames();
+  CHECK(rig.host.wait_for_main_loop_work(1u, 5000u));
+  CHECK_EQ(rig.host.run_main_loop(), 1u);
+  CHECK(!rig.engine.releasing());
+  CHECK(second.answered());
+  CHECK_EQ(second.response_type(), static_cast<std::uint32_t>(Status::ok));
+  CHECK(rig.engine.invariants_hold()); }
+
+TEST(present_engine_attach_when_released, is_the_main_loop_s)
+{ Rig  rig;
+  void *thread = nullptr;
+  CHECK_STATUS(rig.host.start_thread([](void *context) {
+                   auto *const r = static_cast<Rig *>(context);
+                   r->engine.attach_when_released(av::HeldRequests::no_ticket, 0u, r->snapshots);
+               },
+                                     &rig, thread),
+               Status::ok);
+  rig.host.join_thread(thread);
+  CHECK(rig.host.claim(av::HostViolation::main_loop_required));
+  while (rig.host.claim(av::HostViolation::main_loop_required)) {
+  }
+  CHECK_EQ(rig.host.unclaimed_violations(), 0u); }

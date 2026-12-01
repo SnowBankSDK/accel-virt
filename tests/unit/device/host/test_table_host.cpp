@@ -787,3 +787,25 @@ TEST(table_host_export, a_connection_s_datagrams_cross_the_table_or_none_do)
   CHECK(mock.descriptor_open(ends[1]));
   ::close(ends[1]); }
 
+
+TEST(table_host, keeps_a_request_past_its_call_and_releases_it_answered_or_dropped)
+{ MockHost mock; MockHostOps ops(mock); TableHost host(ops.table());
+  const std::uint8_t bytes[] = {1, 2, 3};
+  av::MockRequest answered(bytes, sizeof bytes);
+  av::MockRequest dropped(bytes, sizeof bytes);
+  void *const kept_answered = host.keep_request(&answered);
+  void *const kept_dropped = host.keep_request(&dropped);
+  CHECK(kept_answered == &answered);
+  CHECK(kept_dropped == &dropped);
+  CHECK_EQ(mock.kept_requests(), 2u);
+  host.release_request(kept_answered, true);
+  CHECK_EQ(mock.kept_requests(), 1u);
+  CHECK_EQ(mock.dropped_requests(), 0u);
+  CHECK(!answered.dropped());
+  host.release_request(kept_dropped, false);
+  CHECK_EQ(mock.kept_requests(), 0u);
+  CHECK_EQ(mock.dropped_requests(), 1u);
+  CHECK(dropped.dropped());
+  mock.fail_keep_at(1u);
+  CHECK(host.keep_request(&answered) == nullptr);
+  CHECK_EQ(mock.kept_requests(), 0u); }

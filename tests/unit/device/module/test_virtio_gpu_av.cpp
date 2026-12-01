@@ -1710,3 +1710,49 @@ TEST(virtio_gpu_av_show_frame, in_process_a_frame_is_handed_to_the_display_threa
   CHECK_EQ(rig.host.images_shown(0u), 1u);
   CHECK_EQ(rig.host.last_image(0u).width, 640u);
   CHECK(rig.device.invariants_hold()); }
+
+namespace {
+
+std::uint32_t hybrid_features(std::uint32_t before, std::uint32_t after)
+{
+    MockHost host;
+    host.add_gpu(first);
+    av::MockExecutorOps library(AV_EXECUTOR_SUB_API_VULKAN);
+    VirtioGpuAv device(host);
+    device.offer_hybrid(before);
+    char bytes[96];
+    TextBuffer message(bytes, sizeof bytes);
+    CHECK_STATUS(device.realize("auto", false, &library.table(), nullptr, nullptr, nullptr, 0u, 0u, message), Status::ok);
+    device.offer_hybrid(after);
+    device.status(DriverStatus::driver_ok);
+    CHECK_EQ(host.unclaimed_violations(), 0u);
+    return features_of(device) &
+           static_cast<std::uint32_t>(av::CapsetInfo::feature_hybrid_integrated | av::CapsetInfo::feature_hybrid_discrete);
+}
+
+}
+
+TEST(virtio_gpu_av_offer_hybrid, the_role_offered_once_the_device_is_realized_is_the_feature_the_guest_reads)
+{ CHECK_EQ(hybrid_features(av::DeviceCapset::hybrid_off, av::DeviceCapset::hybrid_discrete),
+           static_cast<std::uint32_t>(av::CapsetInfo::feature_hybrid_discrete));
+  CHECK_EQ(hybrid_features(av::DeviceCapset::hybrid_off, av::DeviceCapset::hybrid_integrated),
+           static_cast<std::uint32_t>(av::CapsetInfo::feature_hybrid_integrated));
+  CHECK_EQ(hybrid_features(av::DeviceCapset::hybrid_off, av::DeviceCapset::hybrid_off), 0u);
+  CHECK_EQ(hybrid_features(av::DeviceCapset::hybrid_discrete, av::DeviceCapset::hybrid_off), 0u); }
+
+TEST(virtio_gpu_av_display_clock, a_display_thread_exports_each_frame_asked_once_and_nothing_with_none_asked)
+{ ClockedDevice rig;
+  CHECK(rig.device.show_frame(0u, 0x51u));
+  CHECK(rig.host.wait_for_main_loop_work(1u, 2000u));
+  CHECK_EQ(rig.host.run_main_loop(), 1u);
+  CHECK_EQ(rig.host.images_shown(0u), 1u);
+  void *thread = nullptr;
+  CHECK_STATUS(rig.host.start_thread([](void *device) { static_cast<VirtioGpuAv *>(device)->export_latched_frames(); },
+                                     &rig.device, thread),
+               Status::ok);
+  rig.host.join_thread(thread);
+  CHECK(!rig.host.wait_for_main_loop_work(1u, 0u));
+  rig.device.show_exported_images();
+  CHECK_EQ(rig.host.images_shown(0u), 1u);
+  CHECK_EQ(rig.host.images_shown(1u), 0u);
+  CHECK(rig.device.invariants_hold()); }

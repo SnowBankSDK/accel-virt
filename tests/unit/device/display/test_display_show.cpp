@@ -278,3 +278,29 @@ TEST(display_show, a_host_with_no_mutex_event_or_thread_leaves_it_stopped)
     CHECK(show.running());
     CHECK(show.invariants_hold()); }
   CHECK(host.unclaimed_violations() == 0u); }
+
+TEST(display_show_take_asked, hands_the_latest_key_asked_for_a_head_once_and_nothing_once_forgotten)
+{ MockHost host;
+  Exports exports;
+  DisplayShow show(host, &exported, &exports);
+  exports.show = &show;
+  std::uint64_t key = 0u;
+  show.ask(1u, 0x11u);
+  CHECK(!show.take_asked(1u, key));
+  CHECK_STATUS(show.start(), Status::ok);
+  CHECK(!show.take_asked(1u, key));
+  show.ask(1u, 0x11u);
+  show.ask(1u, 0x22u);
+  show.ask(DisplayClock::heads, 0x33u);
+  key = 7u;
+  CHECK(!show.take_asked(0u, key));
+  CHECK_EQ(key, 7u);
+  CHECK(show.take_asked(1u, key));
+  CHECK_EQ(key, 0x22u);
+  CHECK(!show.take_asked(1u, key));
+  CHECK(!show.take_asked(DisplayClock::heads, key));
+  show.ask(0u, 0x44u);
+  show.forget();
+  CHECK(!show.take_asked(0u, key));
+  show.stop();
+  CHECK(host.unclaimed_violations() == 0u); }
