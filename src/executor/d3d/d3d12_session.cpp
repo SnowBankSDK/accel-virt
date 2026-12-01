@@ -361,7 +361,10 @@ bool D3d12Session::kept(uint32_t id, D3dObjectKind kind, IUnknown *made)
 {
     AV_SCOPE("D3d12Session::kept");
     const Status kept = objects_.keep(id, kind, made);
-    if (kept == Status::ok) return true;
+    if (kept == Status::ok) {
+        leased_.assign(id);
+        return true;
+    }
     if (made != nullptr)
         LogLine(lines_).text("an object kept nowhere: id ").number(id).text(", status ")
             .number(static_cast<uint32_t>(kept)).text(", ").number(objects_.count()).text(" objects held").write();
@@ -708,7 +711,6 @@ bool D3d12Session::on_CreateHeap12(uint32_t heap, const d3d12proto::HeapProperti
     AV_SCOPE("D3d12Session::on_CreateHeap12");
     placed = 0u;
     const bool ran = create_heap(heap, properties, flags, size, alignment, memory, offset, hresult, placed);
-    if (FAILED(static_cast<HRESULT>(hresult))) leased_.release(heap);
     return ran;
 }
 
@@ -762,7 +764,7 @@ bool D3d12Session::create_heap(uint32_t heap, const d3d12proto::HeapProperties &
         }
         return window_heap(heap, size, memory, offset, hresult);
     }
-    if (properties.type == heap_default) leased_.charge(heap, size);
+    if (properties.type == heap_default) leased_.charge(size);
     const ScopeExit settled([this] { leased_.settle(); });
     D3D12_HEAP_DESC desc = {};
     desc.SizeInBytes = size;
@@ -786,7 +788,6 @@ bool D3d12Session::on_CreateCommittedResource12(uint32_t resource, const d3d12pr
 {
     AV_SCOPE("D3d12Session::on_CreateCommittedResource12");
     const bool ran = create_committed(resource, properties, heap_flags, desc, state, clear, address, hresult);
-    if (FAILED(static_cast<HRESULT>(hresult))) leased_.release(resource);
     return ran;
 }
 
@@ -812,7 +813,7 @@ bool D3d12Session::create_committed(uint32_t resource, const d3d12proto::HeapPro
         return false;
     const D3D12_HEAP_PROPERTIES heap = host_properties(properties);
     const D3D12_RESOURCE_DESC   made_desc = host_desc(desc);
-    leased_.charge(resource, committed_bytes(desc, made_desc));
+    leased_.charge(committed_bytes(desc, made_desc));
     const ScopeExit settled([this] { leased_.settle(); });
     D3D12_CLEAR_VALUE           value = {};
     ID3D12Resource             *made = nullptr;

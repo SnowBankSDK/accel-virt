@@ -95,7 +95,7 @@ bool D3d9Session::on_CreateSurface9(uint32_t surface, uint32_t kind, uint32_t wi
         multisample > max_multisample)
         return false;
     IDirect3DDevice9 *const host = device();
-    leased_.charge(surface, ResourceFootprint(format, width, height, 1u, 1u, 1u, multisample).bytes());
+    leased_.charge(ResourceFootprint(format, width, height, 1u, 1u, 1u, multisample).bytes());
     const ScopeExit         settled([this] { leased_.settle(); });
     const D3DFORMAT         as = static_cast<D3DFORMAT>(format);
     const auto              samples = static_cast<D3DMULTISAMPLE_TYPE>(multisample);
@@ -128,7 +128,7 @@ bool D3d9Session::on_CreateTexture9(uint32_t texture, uint32_t type, uint32_t wi
         return false;
     IDirect3DDevice9 *const host = device();
     const uint32_t          faces = type == type_cube ? cube_faces : 1u;
-    leased_.charge(texture, ResourceFootprint(format, width, height, type == type_volume ? depth : 1u,
+    leased_.charge(ResourceFootprint(format, width, height, type == type_volume ? depth : 1u,
                                                                faces, levels, 1u).bytes());
     const ScopeExit         settled([this] { leased_.settle(); });
     const D3DFORMAT         as = static_cast<D3DFORMAT>(format);
@@ -161,7 +161,7 @@ bool D3d9Session::on_CreateVertexBuffer9(uint32_t buffer, uint32_t length, uint3
     if (device() == nullptr || length == 0u || length > max_buffer_bytes || (usage & ~usage_kept) != 0u ||
         !host_pool(pool, usage, placed))
         return false;
-    leased_.charge(buffer, ResourceFootprint(length, 0u).bytes());
+    leased_.charge(ResourceFootprint(length, 0u).bytes());
     const ScopeExit         settled([this] { leased_.settle(); });
     IDirect3DVertexBuffer9 *made = nullptr;
     const HRESULT result = device()->CreateVertexBuffer(length, usage, fvf, placed, &made, nullptr);
@@ -176,7 +176,7 @@ bool D3d9Session::on_CreateIndexBuffer9(uint32_t buffer, uint32_t length, uint32
     if (device() == nullptr || length == 0u || length > max_buffer_bytes || (usage & ~usage_kept) != 0u ||
         (format != D3DFMT_INDEX16 && format != D3DFMT_INDEX32) || !host_pool(pool, usage, placed))
         return false;
-    leased_.charge(buffer, ResourceFootprint(length, 0u).bytes());
+    leased_.charge(ResourceFootprint(length, 0u).bytes());
     const ScopeExit        settled([this] { leased_.settle(); });
     IDirect3DIndexBuffer9 *made = nullptr;
     const HRESULT          result = device()->CreateIndexBuffer(
@@ -541,7 +541,7 @@ bool D3d9Session::on_CreateSharedSurface9(uint32_t surface, uint32_t kind, uint3
         height == 0u || width > max_dimension || height > max_dimension ||
         (format != static_cast<uint32_t>(D3DFMT_A8R8G8B8) && format != static_cast<uint32_t>(D3DFMT_X8R8G8B8)))
         return false;
-    leased_.charge(surface, ResourceFootprint(format, width, height, 1u, 1u, 1u, 0u).bytes());
+    leased_.charge(ResourceFootprint(format, width, height, 1u, 1u, 1u, 0u).bytes());
     const ScopeExit       settled([this] { leased_.settle(); });
     D3D11_TEXTURE2D_DESC1 described = {};
     described.Width = width;

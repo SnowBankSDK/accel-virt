@@ -923,7 +923,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
     AV_SCOPE("D3dBackend::on_CreateResource");
     if (!has_device() || !DxgiFormatLayout(desc.format).known() || (desc.bind_flags & ~known_bind_flags) != 0u) return false;
     if (desc.width == 0u || desc.mip_levels > 16u) return false;
-    leased_.charge(id, ResourceFootprint(desc).leased(memory));
+    leased_.charge(ResourceFootprint(desc).leased(memory));
     const ScopeExit settled([this] { leased_.settle(); });
     const uint32_t misc = desc.misc_flags & kept_misc_flags;
     ID3D11Device5 *const device = device11_->device();
@@ -1001,6 +1001,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         return true;
     }
     if (objects_.keep(id, D3dObjectKind::resource, made) != Status::ok) return false;
+    leased_.assign(id);
     ID3D11DeviceChild *child = nullptr;
     if (shared_key != 0u &&
         SUCCEEDED(made->QueryInterface(__uuidof(ID3D11DeviceChild), reinterpret_cast<void **>(&child)))) {
@@ -2475,9 +2476,13 @@ bool D3dBackend::on_ResizeTilePool11(uint32_t pool, uint64_t bytes)
 {
     AV_SCOPE("D3dBackend::on_ResizeTilePool11");
     if (!ready()) return false;
-    leased_.recharge(pool, ResourceFootprint(bytes, ResourceMisc::tile_pool_bit).leased(0u));
+    const uint64_t wanted = ResourceFootprint(bytes, ResourceMisc::tile_pool_bit).leased(0u);
+    const uint64_t held = leased_.charged(pool);
+    leased_.charge(wanted > held ? wanted - held : 0u);
     const ScopeExit settled([this] { leased_.settle(); });
-    return tiles_.resize(*device11_->context(), pool, bytes);
+    if (!tiles_.resize(*device11_->context(), pool, bytes)) return false;
+    leased_.recharge(pool, wanted);
+    return true;
 }
 
 bool D3dBackend::on_TiledResourceBarrier11(uint32_t before, uint32_t after)

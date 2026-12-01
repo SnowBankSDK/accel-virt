@@ -17,18 +17,25 @@ public:
     LeasedObjects &operator=(const LeasedObjects &) = delete;
 
     void     draw_from(SessionLease *lease);
-    void     charge(uint32_t id, uint64_t bytes);
+    void     charge(uint64_t bytes);
+    void     assign(uint32_t id);
     void     recharge(uint32_t id, uint64_t bytes);
     void     settle();
     void     release(uint32_t id);
     uint64_t charged(uint32_t id) const;
     uint32_t count() const;
 
+    bool invariants_hold() const;
+
 private:
+    uint64_t covered(uint64_t wanted) const;
+    void     restore(uint64_t bytes);
+
     KeyedSlots<uint32_t, uint64_t> charges_;
     SessionLease                  *lease_;
     uint64_t                       drawn_;
     uint64_t                       owed_;
+    uint64_t                       pending_;
 };
 
 }

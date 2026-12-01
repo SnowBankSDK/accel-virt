@@ -105,13 +105,11 @@ bool D3d9Session::on_CreateDevice9(uint32_t device, uint32_t, uint32_t &hresult)
     hresult = static_cast<uint32_t>(D3DERR_NOTAVAILABLE);
     if (host_ == nullptr) return true;
     IDirect3DDevice9 *made = nullptr;
-    leased_.charge(device, ResourceFootprint::direct3d9_device_bytes);
+    leased_.charge(ResourceFootprint::direct3d9_device_bytes);
     hresult = static_cast<uint32_t>(host_->make_device(made));
+    if (made != nullptr) leased_.assign(device);
     leased_.settle();
-    if (made == nullptr) {
-        leased_.release(device);
-        return true;
-    }
+    if (made == nullptr) return true;
     made->BeginScene();
     static_cast<void>(devices_.add(device, made));
     static_cast<void>(devices_.select(device));
@@ -193,7 +191,9 @@ bool D3d9Session::keep(uint32_t id, D3dObjectKind kind, IUnknown *made)
         made->Release();
         return false;
     }
-    return objects_.keep(id, kind, made) == Status::ok;
+    if (objects_.keep(id, kind, made) != Status::ok) return false;
+    leased_.assign(id);
+    return true;
 }
 
 IUnknown *D3d9Session::owned(uint32_t id, D3dObjectKind kind) const
