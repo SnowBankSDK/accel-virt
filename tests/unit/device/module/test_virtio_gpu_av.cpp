@@ -561,17 +561,23 @@ TEST(virtio_gpu_av_realize, a_host_with_no_mutex_for_shared_executors_refuses_th
   CHECK(device.realized());
   device.reset(); }
 
-TEST(virtio_gpu_av_realize, a_host_with_no_mutex_for_the_stress_probe_still_realizes)
+TEST(virtio_gpu_av_realize, a_host_with_no_mutex_for_the_display_clock_refuses_the_realize)
 { MockHost host;
   host.add_gpu(first);
   VirtioGpuAv device(host);
-  char bytes[96];
+  char bytes[160];
   TextBuffer message(bytes, sizeof bytes);
   host.fail_mutex_at(7u);
-  CHECK_STATUS(device.realize("auto", false, nullptr, nullptr, nullptr, nullptr, 0u, 0u, message), Status::ok);
-  CHECK(device.realized());
+  CHECK_STATUS(device.realize("auto", false, nullptr, nullptr, nullptr, nullptr, 0u, 0u, message), Status::no_memory);
+  CHECK(std::strstr(message.text(), "no mutex or event for the display clock") != nullptr);
+  device.reset();
   CHECK(device.invariants_hold());
-  device.reset(); }
+  VirtioGpuAv next(host);
+  TextBuffer again(bytes, sizeof bytes);
+  CHECK_STATUS(next.realize("auto", false, nullptr, nullptr, nullptr, nullptr, 0u, 0u, again), Status::ok);
+  CHECK(next.realized());
+  CHECK(next.invariants_hold());
+  next.reset(); }
 
 TEST(virtio_gpu_av, lifecycle_is_main_loop_only)
 { MockHost host;
