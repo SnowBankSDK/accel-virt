@@ -1,6 +1,7 @@
 #include "harness/memory/host_blob_maker.hpp"
 
 #include "device/control/control_request.hpp"
+#include "device/control/status_answers.hpp"
 #include "device/memory/host_blob_table.hpp"
 #include "harness/host/mock_host.hpp"
 #include "harness/host/mock_request.hpp"
@@ -11,7 +12,13 @@ namespace av {
 
 namespace {
 
-std::uint32_t status_answer(Status status) { return static_cast<std::uint32_t>(status); }
+av::StatusAnswers status_answer()
+{
+    av::StatusAnswers answers;
+    for (unsigned status = 0u; status <= static_cast<unsigned>(av::Status::malformed); status++)
+        answers.when(static_cast<av::Status>(status), status);
+    return answers;
+}
 
 std::uint64_t now_ms()
 {
@@ -63,7 +70,7 @@ Status HostBlobMaker::create(std::uint32_t id, std::uint32_t context, HostMemory
     MockRequest    mock(empty_request, sizeof empty_request);
     ControlRequest control(host_, &mock);
     std::uint32_t  ticket = HeldRequests::no_ticket;
-    const Status   held = held_.hold(control, &status_answer, ticket);
+    const Status   held = held_.hold(control, status_answer(), ticket);
     if (held != Status::ok) return held;
     const Status handed = table_.create(id, context, request, size, ticket);
     if (handed != Status::ok) held_.conclude(ticket, handed);
@@ -77,7 +84,7 @@ Status HostBlobMaker::adopt(std::uint32_t id, const MockRequest &prototype, std:
     ControlRequest control(host_, &request);
     if (!table_.waits_for_backing(id)) return table_.adopt(id, control, offset, entries);
     std::uint32_t ticket = HeldRequests::no_ticket;
-    const Status  held = held_.hold(control, &status_answer, ticket);
+    const Status  held = held_.hold(control, status_answer(), ticket);
     if (held != Status::ok) return held;
     const Status handed = table_.begin_adopting(id, control, offset, entries, ticket);
     if (handed != Status::ok) held_.conclude(ticket, handed);

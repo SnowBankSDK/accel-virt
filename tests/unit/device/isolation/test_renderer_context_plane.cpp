@@ -4,6 +4,7 @@
 #include "device/context/local_context_plane.hpp"
 #include "device/control/control_request.hpp"
 #include "device/control/held_requests.hpp"
+#include "device/control/status_answers.hpp"
 #include "device/fence/fence_interrupts.hpp"
 #include "device/isolation/renderer_context_plane.hpp"
 #include "device/memory/blob_table.hpp"
@@ -1469,7 +1470,13 @@ namespace {
 constexpr std::uint8_t  empty_request[24] = {};
 constexpr std::uint32_t blob_id = 0x01000002u;
 
-std::uint32_t status_answer(Status status) { return static_cast<std::uint32_t>(status); }
+av::StatusAnswers status_answer()
+{
+    av::StatusAnswers answers;
+    for (unsigned status = 0u; status <= static_cast<unsigned>(av::Status::malformed); status++)
+        answers.when(static_cast<av::Status>(status), status);
+    return answers;
+}
 
 av::HostMemoryRequest upload() { return av::HostMemoryRequest(av::HostMemoryRequest::Kind::upload, 0u); }
 
@@ -1488,7 +1495,7 @@ public:
     {
         av::ControlRequest control(qemu_, &request);
         std::uint32_t      ticket = av::HeldRequests::no_ticket;
-        const Status       held = held_.hold(control, &status_answer, ticket);
+        const Status       held = held_.hold(control, status_answer(), ticket);
         if (held != Status::ok) return held;
         const Status handed = table_.create(id, 3u, upload(), size, ticket);
         if (handed != Status::ok) held_.conclude(ticket, handed);

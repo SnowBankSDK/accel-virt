@@ -1,6 +1,7 @@
 #include "core/support/status.hpp"
 #include "device/control/control_request.hpp"
 #include "device/control/held_requests.hpp"
+#include "device/control/status_answers.hpp"
 #include "device/memory/blob_resource.hpp"
 #include "device/memory/blob_table.hpp"
 #include "device/memory/blob_window.hpp"
@@ -427,7 +428,8 @@ TEST(blob_table_retire, a_pinned_blob_keeps_its_id_takes_no_new_pin_and_goes_wit
 TEST(blob_table_answer_when_left, the_answer_owed_for_a_retiring_blob_goes_when_its_writer_leaves_or_with_its_last_pin)
 { Fixture fixture;
   av::HeldRequests held(fixture.host());
-  const av::HeldRequests::Answering given = [](Status status) -> std::uint32_t { return status == Status::ok ? 0x1100u : 0x1200u; };
+  av::StatusAnswers given(0x1200u);
+  given.when(Status::ok, 0x1100u);
   const std::uint8_t bytes[24] = {};
   MockRequest left(bytes, sizeof bytes);
   MockRequest swept(bytes, sizeof bytes);

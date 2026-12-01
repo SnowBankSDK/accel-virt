@@ -2,6 +2,7 @@
 #define AV_PRESENT_ENGINE_COMMANDS_HPP
 
 #include "core/support/status.hpp"
+#include "device/control/status_answers.hpp"
 
 #include <stdint.h>
 
@@ -21,8 +22,6 @@ public:
 
     bool answer(ControlRequest &request, uint32_t type);
 
-    static uint32_t attach_answer(Status status);
-
 private:
     void register_page(ControlRequest &request);
 
@@ -30,6 +29,7 @@ private:
     PresentEngine          &engine_;
     const PresentFrames &snapshots_;
     HeldRequests        &held_;
+    StatusAnswers        attach_answers_;
 };
 
 }

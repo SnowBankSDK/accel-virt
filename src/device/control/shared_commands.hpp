@@ -2,6 +2,7 @@
 #define AV_SHARED_COMMANDS_HPP
 
 #include "core/support/status.hpp"
+#include "device/control/status_answers.hpp"
 
 #include <stdint.h>
 
@@ -23,8 +24,6 @@ public:
 
     bool answer(ControlRequest &request, uint32_t type);
 
-    static uint32_t release_answer(Status status);
-
 private:
     Host          &host_;
     ContextPlane  &contexts_;
@@ -32,6 +31,7 @@ private:
     const uint8_t *gpu_uuid_;
     ServiceThread &service_;
     HeldRequests  &held_;
+    StatusAnswers  release_answers_;
 };
 
 }

@@ -2,6 +2,7 @@
 #define AV_HELD_REQUESTS_HPP
 
 #include "core/support/status.hpp"
+#include "device/control/status_answers.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -15,8 +16,6 @@ struct HeldRequestsProbe;
 
 class HeldRequests {
 public:
-    using Answering = uint32_t (*)(Status status);
-
     static constexpr uint32_t capacity = 256u;
     static constexpr uint32_t no_ticket = 0u;
 
@@ -25,7 +24,7 @@ public:
     HeldRequests(const HeldRequests &) = delete;
     HeldRequests &operator=(const HeldRequests &) = delete;
 
-    [[nodiscard]] Status hold(ControlRequest &request, Answering answering, uint32_t &ticket);
+    [[nodiscard]] Status hold(ControlRequest &request, const StatusAnswers &answers, uint32_t &ticket);
     void                *kept(uint32_t ticket) const;
     void                 conclude(uint32_t ticket, Status status);
     void                 answer(uint32_t ticket, const GpuResponse &response);
@@ -37,7 +36,7 @@ public:
 private:
     struct Held {
         void     *kept_;
-        Answering answering_;
+        StatusAnswers answers_;
         uint32_t  serial_;
     };
 

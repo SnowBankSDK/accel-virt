@@ -20,12 +20,11 @@ HeldRequests::~HeldRequests()
     drop_all();
 }
 
-Status HeldRequests::hold(ControlRequest &request, Answering answering, uint32_t &ticket)
+Status HeldRequests::hold(ControlRequest &request, const StatusAnswers &answers, uint32_t &ticket)
 {
     AV_SCOPE("HeldRequests::hold");
     host_.require_main_loop("HeldRequests::hold");
     ticket = no_ticket;
-    if (answering == nullptr) return Status::invalid_parameter;
     uint32_t free = capacity;
     for (uint32_t index = 0u; index < capacity && free == capacity; index++)
         if (held_[index].kept_ == nullptr) free = index;
@@ -33,7 +32,7 @@ Status HeldRequests::hold(ControlRequest &request, Answering answering, uint32_t
     void *const kept = request.keep();
     if (kept == nullptr) return Status::no_memory;
     serial_ = serial_ == (UINT32_MAX >> index_bits) ? 1u : serial_ + 1u;
-    held_[free] = Held{kept, answering, serial_};
+    held_[free] = Held{kept, answers, serial_};
     live_++;
     ticket = serial_ << index_bits | free;
     return Status::ok;
@@ -61,7 +60,7 @@ void HeldRequests::conclude(uint32_t ticket, Status status)
     const Held *const held = slot_of(ticket);
     if (held == nullptr) return;
     GpuResponse response;
-    response.set(held->answering_(status));
+    response.set(held->answers_.answer(status));
     answer(ticket, response);
 }
 
@@ -104,7 +103,7 @@ bool HeldRequests::invariants_hold() const
     uint32_t counted = 0u;
     for (const Held &held : held_) {
         if (held.kept_ == nullptr) continue;
-        if (held.answering_ == nullptr || held.serial_ == 0u) return false;
+        if (held.serial_ == 0u) return false;
         counted++;
     }
     return counted == live_;

@@ -15,9 +15,11 @@ namespace av {
 
 SharedCommands::SharedCommands(Host &host, ContextPlane &contexts, ExportService &exports, const uint8_t *gpu_uuid,
                                ServiceThread &service, HeldRequests &held)
-    : host_(host), contexts_(contexts), exports_(exports), gpu_uuid_(gpu_uuid), service_(service), held_(held)
+    : host_(host), contexts_(contexts), exports_(exports), gpu_uuid_(gpu_uuid), service_(service), held_(held),
+      release_answers_(GpuResponse::err_out_of_memory)
 {
     AV_SCOPE("SharedCommands::SharedCommands");
+    release_answers_.when(Status::ok, GpuResponse::ok_nodata);
 }
 
 bool SharedCommands::answer(ControlRequest &request, uint32_t type)
@@ -32,7 +34,7 @@ bool SharedCommands::answer(ControlRequest &request, uint32_t type)
     uint32_t             ticket = HeldRequests::no_ticket;
     if (release.decode(reader) != Status::ok) {
         response.set(GpuResponse::err_invalid_parameter);
-    } else if (held_.hold(request, &SharedCommands::release_answer, ticket) != Status::ok) {
+    } else if (held_.hold(request, release_answers_, ticket) != Status::ok) {
         response.set(GpuResponse::err_out_of_memory);
     } else {
         const SharedRelease::Answer answer = {&held_, &exports_, ticket};
@@ -42,12 +44,6 @@ bool SharedCommands::answer(ControlRequest &request, uint32_t type)
     }
     request.respond(response);
     return true;
-}
-
-uint32_t SharedCommands::release_answer(Status status)
-{
-    AV_SCOPE("SharedCommands::release_answer");
-    return status == Status::ok ? GpuResponse::ok_nodata : GpuResponse::err_out_of_memory;
 }
 
 }

@@ -20,9 +20,16 @@ namespace av {
 
 BlobCommands::BlobCommands(Host &host, BlobTable &blobs, HostBlobTable &host_blobs, HeldRequests &held,
                            WireRecorder &recorder, ContextPlane &contexts)
-    : host_(host), blobs_(blobs), host_blobs_(host_blobs), held_(held), recorder_(recorder), contexts_(contexts)
+    : host_(host), blobs_(blobs), host_blobs_(host_blobs), held_(held), recorder_(recorder), contexts_(contexts),
+      host_answers_(GpuResponse::err_invalid_parameter), attach_answers_(GpuResponse::err_invalid_parameter)
 {
     AV_SCOPE("BlobCommands::BlobCommands");
+    host_answers_.when(Status::ok, GpuResponse::ok_nodata)
+        .when(Status::not_found, GpuResponse::err_invalid_resource_id)
+        .when(Status::no_memory, GpuResponse::err_out_of_memory);
+    attach_answers_.when(Status::ok, GpuResponse::ok_nodata)
+        .when(Status::no_memory, GpuResponse::err_out_of_memory)
+        .when(Status::not_supported, GpuResponse::err_unspec);
 }
 
 bool BlobCommands::answer(ControlRequest &request, uint32_t type)
@@ -76,7 +83,7 @@ void BlobCommands::answer_once_unwritten(ControlRequest &request, uint32_t resou
 {
     AV_SCOPE("BlobCommands::answer_once_unwritten");
     uint32_t ticket = HeldRequests::no_ticket;
-    if (held_.hold(request, &BlobCommands::host_answer, ticket) != Status::ok) {
+    if (held_.hold(request, host_answers_, ticket) != Status::ok) {
         response.set(GpuResponse::err_out_of_memory);
         return;
     }
@@ -120,28 +127,6 @@ uint32_t BlobCommands::create_guest(ControlRequest &request, uint32_t id, uint32
     return answer;
 }
 
-uint32_t BlobCommands::host_answer(Status status)
-{
-    AV_SCOPE("BlobCommands::host_answer");
-    switch (status) {
-    case Status::ok: return GpuResponse::ok_nodata;
-    case Status::not_found: return GpuResponse::err_invalid_resource_id;
-    case Status::no_memory: return GpuResponse::err_out_of_memory;
-    default: return GpuResponse::err_invalid_parameter;
-    }
-}
-
-uint32_t BlobCommands::attach_answer(Status status)
-{
-    AV_SCOPE("BlobCommands::attach_answer");
-    switch (status) {
-    case Status::ok: return GpuResponse::ok_nodata;
-    case Status::no_memory: return GpuResponse::err_out_of_memory;
-    case Status::not_supported: return GpuResponse::err_unspec;
-    default: return GpuResponse::err_invalid_parameter;
-    }
-}
-
 uint32_t BlobCommands::create_host(ControlRequest &request, const CreateBlobRequest &create)
 {
     AV_SCOPE("BlobCommands::create_host");
@@ -150,7 +135,7 @@ uint32_t BlobCommands::create_host(ControlRequest &request, const CreateBlobRequ
         return GpuResponse::err_invalid_parameter;
     if (!contexts_.holds(create.context_id())) return GpuResponse::err_invalid_context_id;
     uint32_t ticket = HeldRequests::no_ticket;
-    if (held_.hold(request, &BlobCommands::host_answer, ticket) != Status::ok) return GpuResponse::err_out_of_memory;
+    if (held_.hold(request, host_answers_, ticket) != Status::ok) return GpuResponse::err_out_of_memory;
     const HostMemoryRequest memory(static_cast<uint32_t>(create.blob_id()));
     const Status            handed =
         host_blobs_.create(create.resource_id(), create.context_id(), memory, create.size(), ticket);
@@ -186,11 +171,11 @@ bool BlobCommands::attach(ControlRequest &request, GpuResponse &response)
     const uint32_t entries = reader.read_u32();
     if (!whole || !host_blobs_.contains(resource)) return false;
     if (!host_blobs_.waits_for_backing(resource)) {
-        response.set(attach_answer(host_blobs_.adopt(resource, request, attach_header_size, entries)));
+        response.set(attach_answers_.answer(host_blobs_.adopt(resource, request, attach_header_size, entries)));
         return true;
     }
     uint32_t ticket = HeldRequests::no_ticket;
-    if (held_.hold(request, &BlobCommands::attach_answer, ticket) != Status::ok) {
+    if (held_.hold(request, attach_answers_, ticket) != Status::ok) {
         response.set(GpuResponse::err_out_of_memory);
         return true;
     }

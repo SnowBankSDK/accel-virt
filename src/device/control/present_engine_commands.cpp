@@ -15,9 +15,11 @@ namespace av {
 
 PresentEngineCommands::PresentEngineCommands(Host &host, PresentEngine &engine, const PresentFrames &snapshots,
                                              HeldRequests &held)
-    : host_(host), engine_(engine), snapshots_(snapshots), held_(held)
+    : host_(host), engine_(engine), snapshots_(snapshots), held_(held),
+      attach_answers_(GpuResponse::err_invalid_parameter)
 {
     AV_SCOPE("PresentEngineCommands::PresentEngineCommands");
+    attach_answers_.when(Status::ok, GpuResponse::ok_nodata).when(Status::no_memory, GpuResponse::err_out_of_memory);
 }
 
 bool PresentEngineCommands::answer(ControlRequest &request, uint32_t type)
@@ -46,13 +48,13 @@ void PresentEngineCommands::register_page(ControlRequest &request)
     uint32_t     ticket = HeldRequests::no_ticket;
     if (decoded) engine_.detach();
     if (decoded && engine_.releasing()) {
-        if (held_.hold(request, &PresentEngineCommands::attach_answer, ticket) == Status::ok) {
+        if (held_.hold(request, attach_answers_, ticket) == Status::ok) {
             engine_.attach_when_released(ticket, page.address(), snapshots_);
             return;
         }
     }
     const Status attached = decoded ? engine_.attach(page.address(), snapshots_) : Status::malformed;
-    response.set(attach_answer(attached));
+    response.set(attach_answers_.answer(attached));
     if (attached != Status::ok) {
         char       line[112] = {};
         TextBuffer text(line, sizeof line);
@@ -61,13 +63,6 @@ void PresentEngineCommands::register_page(ControlRequest &request)
         host_.log(text.text());
     }
     request.respond(response);
-}
-
-uint32_t PresentEngineCommands::attach_answer(Status status)
-{
-    AV_SCOPE("PresentEngineCommands::attach_answer");
-    if (status == Status::no_memory) return GpuResponse::err_out_of_memory;
-    return status == Status::ok ? GpuResponse::ok_nodata : GpuResponse::err_invalid_parameter;
 }
 
 }
