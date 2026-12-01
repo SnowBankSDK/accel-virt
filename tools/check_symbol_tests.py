@@ -5,6 +5,8 @@ import sys
 
 from header_scan import declared_classes, is_shim
 
+IDENTIFIER = re.compile(r"\w+")
+
 EXCLUDE = {
     "src/core/platform/platform.hpp": "the platform contract, implemented by src/km and "
                              "tests/harness and exercised through every core test",
@@ -89,15 +91,15 @@ EXCLUDE = {
 
 
 def test_corpus(root):
-    texts = []
+    names = set()
     for base, _dirs, files in os.walk(os.path.join(root, "tests")):
         if os.path.join("tests", "harness") in os.path.relpath(base, root) + os.sep:
             continue
         for name in files:
             if name.endswith((".cpp", ".hpp")):
                 with open(os.path.join(base, name)) as source:
-                    texts.append(source.read())
-    return "\n".join(texts)
+                    names.update(IDENTIFIER.findall(source.read()))
+    return names
 
 
 def main():
@@ -111,10 +113,10 @@ def main():
             continue
         if declared.is_private_nested:
             continue
-        if not re.search(r"\b" + re.escape(declared.name) + r"\b", corpus):
+        if declared.name not in corpus:
             violations.append(f"{declared.header}: class {declared.name} has no test naming it")
         for method in declared.public_methods:
-            if not re.search(r"\b" + re.escape(method) + r"\b", corpus):
+            if method not in corpus:
                 violations.append(
                     f"{declared.header}: {declared.name}::{method} has no test naming it")
     for violation in violations:

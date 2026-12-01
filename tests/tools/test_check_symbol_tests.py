@@ -34,6 +34,14 @@ class SymbolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("src/core/widget.hpp: class Widget has no test naming it", result.stderr)
 
+    def test_a_name_inside_a_longer_identifier_does_not_count(self):
+        self.tree.write("tests/unit/test_widget.cpp", "MyWidget w; w.named(); w.unnamed_twice(); w.re_unnamed();\n")
+        result = run(CHECK, self.tree.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip().splitlines(),
+                         ["src/core/widget.hpp: class Widget has no test naming it",
+                          "src/core/widget.hpp: Widget::unnamed has no test naming it"])
+
     def test_the_harness_does_not_count_as_a_test(self):
         self.tree.write("tests/harness/fixture.cpp", "Widget w; w.named(); w.unnamed();\n")
         result = run(CHECK, self.tree.root)
