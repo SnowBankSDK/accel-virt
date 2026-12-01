@@ -14,6 +14,7 @@ namespace {
 
 uint64_t key_of(const LUID &luid)
 {
+    AV_SCOPE("key_of");
     return (static_cast<uint64_t>(static_cast<uint32_t>(luid.HighPart)) << 32u) | luid.LowPart;
 }
 

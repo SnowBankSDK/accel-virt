@@ -3,6 +3,7 @@
 
 #include "core/support/object_pool.hpp"
 #include "core/support/status.hpp"
+#include "core/trace/function_scope.hpp"
 #include "device/shim/posix_lock.hpp"
 #include "executor/memory_reuse.hpp"
 #include "executor/owned_fd.hpp"
@@ -75,6 +76,7 @@ private:
         Placed(uint64_t owner, uint64_t handle, uint32_t type, uint64_t size, uint32_t caching, uint64_t sequence)
             : owner_(owner), handle_(handle), size_(size), sequence_(sequence), type_(type), caching_(caching), fd_()
         {
+            AV_SCOPE("HostMemorySource::Placed::Placed");
         }
         uint64_t owner_;
         uint64_t handle_;

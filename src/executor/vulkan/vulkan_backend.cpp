@@ -671,6 +671,7 @@ namespace {
 
 void timestamps_per_spec(VkQueueFamilyProperties &family)
 {
+    AV_SCOPE("timestamps_per_spec");
     constexpr uint32_t least_valid_bits = 36u;
     if (family.timestampValidBits != 0u && family.timestampValidBits < least_valid_bits) family.timestampValidBits = 0u;
 }
