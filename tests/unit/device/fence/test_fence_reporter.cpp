@@ -485,3 +485,56 @@ TEST(fence_window, a_window_with_nothing_behind_it_reads_nothing)
 { FencePage page;
   CHECK(FenceWindow().read(page) != Status::ok);
   CHECK(!FenceWindow().invariants_hold()); }
+
+TEST(fence_reporter_attach, a_context_never_armed_has_no_attach_due_settles_freely_and_is_never_refused)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
+  CHECK_EQ(fixture.reporter().attach_due(), 0u);
+  CHECK(!fixture.reporter().refuse_late_attach(UINT64_MAX));
+  CHECK(fixture.reporter().attach_settled());
+  CHECK(!fixture.page().faulted()); }
+
+TEST(fence_reporter_attach, an_executor_that_comes_up_before_the_limit_disarms_the_refusal)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
+  fixture.host().set_clock(1000u);
+  fixture.reporter().refuse_attach_after(500u);
+  CHECK_EQ(fixture.reporter().attach_due(), 1500u);
+  CHECK(!fixture.reporter().refuse_late_attach(1499u));
+  CHECK(fixture.reporter().attach_settled());
+  CHECK_EQ(fixture.reporter().attach_due(), 0u);
+  CHECK(!fixture.reporter().refuse_late_attach(UINT64_MAX));
+  CHECK(fixture.reporter().attach_settled());
+  CHECK(!fixture.page().faulted());
+  CHECK_EQ(fixture.host().raised(line), 0u); }
+
+TEST(fence_reporter_attach, an_executor_still_not_up_at_the_limit_is_refused_once_with_a_fault_and_never_settles)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
+  fixture.host().set_clock(1000u);
+  fixture.reporter().refuse_attach_after(500u);
+  const std::uint32_t logged = fixture.host().logged();
+  fixture.on_worker([](FenceReporter &reporter) {
+      CHECK(reporter.refuse_late_attach(1500u));
+      CHECK(!reporter.refuse_late_attach(UINT64_MAX));
+      CHECK(!reporter.attach_settled());
+  });
+  CHECK_EQ(fixture.reporter().attach_due(), 0u);
+  CHECK(fixture.page().faulted());
+  CHECK_EQ(fixture.page().fault_code(), static_cast<std::uint32_t>(FaultCode::no_executor));
+  CHECK_EQ(fixture.host().raised(line), 1u);
+  CHECK_EQ(fixture.host().logged(), logged + 1u); }
+
+TEST(fence_reporter_attach, a_limit_ending_at_time_zero_is_still_armed)
+{ Fixture fixture;
+  fixture.host().set_clock(0u);
+  fixture.reporter().refuse_attach_after(0u);
+  CHECK_EQ(fixture.reporter().attach_due(), 1u);
+  fixture.reporter().withdraw();
+  CHECK_EQ(fixture.reporter().attach_due(), 0u);
+  CHECK(fixture.reporter().attach_settled()); }
+
+TEST(fence_reporter_attach, arming_is_the_main_loop_s)
+{ Fixture fixture;
+  fixture.on_worker([](FenceReporter &reporter) { reporter.refuse_attach_after(1u); });
+  CHECK(fixture.host().claim(HostViolation::main_loop_required)); }
