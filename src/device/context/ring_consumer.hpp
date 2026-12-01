@@ -31,6 +31,7 @@ public:
     void                 detach();
     void                *leave_thread() const;
     void                 thread_joined(void *left) const;
+    void                 wait_on(void *wake);
     void                 service();
     void                 abandon();
 
@@ -54,6 +55,8 @@ private:
     void                 serve();
     [[nodiscard]] Status consume_next();
     void                 complete_or_hold(uint64_t fence);
+    void                 await_progress();
+    uint64_t             session_deadline();
     bool                 settle();
     void                 note_clock(uint64_t published_at);
     void                 note_work();
@@ -71,6 +74,7 @@ private:
     uint64_t     last_fence_;
     uint64_t     batches_;
     D3dOrdering *ordering_;
+    void        *wake_;
     bool         clock_pairs_;
     bool         prepared_;
     bool         attached_;

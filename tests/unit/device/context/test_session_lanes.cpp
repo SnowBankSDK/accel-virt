@@ -35,6 +35,7 @@
 #include "proto/submission/fence_page.hpp"
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <sched.h>
 #include <vector>
@@ -295,6 +296,32 @@ TEST(session_lanes, a_lane_batch_runs_only_after_the_session_ran_what_it_follows
   session.write_batch(2u, next.bytes(), next.size());
   CHECK(lanes.ring(0u, session));
   CHECK(lanes.completes(0u, 2u)); }
+
+TEST(session_lanes, with_the_watchdog_off_a_lane_batch_waits_for_the_session_instead_of_faulting_at_once)
+{ CHECK_EQ(setenv("AV_SUBMIT_WATCHDOG_MS", "0", 1), 0);
+  {
+      Lanes lanes;
+      CHECK_STATUS(lanes.bind(0u), Status::ok);
+      CHECK(lanes.ready(0u));
+      CHECK_STATUS(lanes.bind(1u), Status::ok);
+      GuestRing &session = lanes.guest(0u);
+      GuestRing &lane = lanes.guest(1u);
+      Commands   recorded;
+      recorded.add(select_id, 1u);
+      session.write_batch(1u, recorded.bytes(), recorded.size());
+      Commands executed;
+      executed.add(command_id, 2u);
+      lane.write_batch(1u, executed.bytes(), executed.size(), session.tail());
+      CHECK(lanes.ring(1u, lane));
+      lanes.settle();
+      CHECK(!lanes.page(1u).faulted());
+      CHECK_EQ(lanes.ops().executed(), 0u);
+      CHECK(lanes.ring(0u, session));
+      CHECK(lanes.completes(1u, 1u));
+      CHECK(!lanes.page(1u).faulted());
+      CHECK_EQ(lanes.ops().executed(), 2u);
+  }
+  unsetenv("AV_SUBMIT_WATCHDOG_MS"); }
 
 TEST(session_lanes, every_lane_waiting_for_the_session_runs_once_the_session_ran_what_they_follow_with_no_time_passing)
 { Lanes lanes;

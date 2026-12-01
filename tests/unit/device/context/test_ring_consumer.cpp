@@ -91,8 +91,10 @@ class Fixture {
 public:
     Fixture()
         : page_{}, page_pointer_(page_), page_length_(sizeof page_), interrupts_(host_), recorder_(host_), fences_(host_, interrupts_, recorder_, 1u),
-          execution_(host_, fences_, 12u), consumer_(host_, fences_, execution_.batches()), worker_(host_, consumer_)
+          execution_(host_, fences_, 12u), consumer_(host_, fences_, execution_.batches()), worker_(host_, consumer_),
+          wake_(nullptr)
     {
+        static_cast<void>(host_.create_event(wake_));
         static_cast<void>(interrupts_.initialize());
         static_cast<void>(interrupts_.connect());
         fences_.beat_by(pulse_);
@@ -112,8 +114,10 @@ public:
         worker_.stop();
         worker_.join();
         on_worker([](RingConsumer &consumer) { consumer.detach(); });
+        host_.destroy_event(wake_);
     }
 
+    void *wake() { return wake_; }
     av::MockExecutorOps &ops() { return execution_.ops(); }
 
     FencePage page() const
@@ -129,7 +133,11 @@ public:
                      Status::ok);
         CHECK_STATUS(consumer_.prepare(memory_.window()), Status::ok);
         CHECK(consumer_.invariants_hold());
-        on_worker([](RingConsumer &consumer) { consumer.attach(); });
+        void *const wake = wake_;
+        on_worker([wake](RingConsumer &consumer) {
+            consumer.wait_on(wake);
+            consumer.attach();
+        });
         CHECK(consumer_.attached());
     }
     bool poll()
@@ -178,6 +186,7 @@ private:
     av::MockContextExecution execution_;
     RingConsumer    consumer_;
     av::Worker      worker_;
+    void           *wake_;
     RingMemory      memory_;
 };
 
@@ -1004,6 +1013,7 @@ TEST(ring_consumer_service, a_full_queue_of_held_completions_is_drained_until_th
 { Fixture fixture;
   held_calls = 0u;
   fixture.ops().editable().gpu_progress = progress_that_catches_up;
+  fixture.host().advance_clock_per_read(1000000u);
   fixture.bind();
   std::uint64_t fence = 1u;
   for (std::uint32_t round = 0u; round < 3u; round++) {
@@ -1295,3 +1305,81 @@ TEST(ring_consumer_watchdog, a_full_queue_behind_a_stuck_gpu_faults_once_logs_on
   CHECK_EQ(fixture.host().logged(), 1u);
   CHECK_EQ(stuck_progress_calls, calls);
   CHECK_EQ(fixture.consumer().batches(), batches); }
+
+namespace {
+
+void abandon_consumer(void *consumer)
+{
+    static_cast<RingConsumer *>(consumer)->abandon();
+}
+
+}
+
+TEST(ring_consumer_service, a_full_queue_behind_a_stuck_gpu_leaves_without_a_fault_once_the_context_is_abandoned)
+{ Fixture fixture;
+  fixture.ops().editable().gpu_progress = progress_that_never_reaches;
+  fixture.host().set_clock(1000u);
+  fixture.host().advance_clock_per_read(1000000u);
+  constexpr std::uint64_t abandoned_at = 1000u + watchdog_limit_ns / 5u;
+  fixture.host().on_clock_reaching(abandoned_at, abandon_consumer, &fixture.consumer());
+  fixture.bind();
+  std::uint64_t fence = 1u;
+  for (std::uint32_t round = 0u; round < 2u; round++) {
+      for (std::uint32_t batch = 0u; batch < 100u; batch++) fixture.ring().write_batch(fence++, 8u);
+      fixture.ring().publish();
+      fixture.serve();
+  }
+  CHECK(!fixture.consumer().faulted());
+  CHECK(!fixture.page().faulted());
+  CHECK_EQ(fixture.host().logged(), 0u);
+  CHECK_EQ(fixture.consumer().batches(), std::uint64_t{av::HeldCompletions::capacity} + 1u);
+  CHECK(fixture.host().peek_clock() < abandoned_at + watchdog_limit_ns / 100u); }
+
+TEST(ring_consumer_service, a_full_queue_behind_a_busy_gpu_sleeps_on_the_worker_wake_instead_of_spinning)
+{ Fixture fixture;
+  fixture.ops().editable().gpu_progress = scripted_progress;
+  __atomic_store_n(&gpu_marked, std::uint64_t{1000000u}, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&gpu_reached, std::uint64_t{0u}, __ATOMIC_SEQ_CST);
+  fixture.host().set_clock(1000u);
+  fixture.bind();
+  std::uint64_t fence = 1u;
+  for (std::uint32_t batch = 0u; batch < 100u; batch++) fixture.ring().write_batch(fence++, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  for (std::uint32_t batch = 0u; batch < 100u; batch++) fixture.ring().write_batch(fence++, 8u);
+  fixture.ring().publish();
+  void *thread = nullptr;
+  CHECK_STATUS(fixture.host().start_thread([](void *consumer) { static_cast<RingConsumer *>(consumer)->service(); },
+                                           &fixture.consumer(), thread),
+               Status::ok);
+  CHECK(fixture.host().wait_for_sleepers(1u, 2000u));
+  __atomic_store_n(&gpu_reached, std::uint64_t{1000000u}, __ATOMIC_SEQ_CST);
+  fixture.host().signal_event(fixture.wake());
+  fixture.host().join_thread(thread);
+  CHECK(!fixture.consumer().faulted());
+  CHECK_EQ(fixture.consumer().batches(), 200u);
+  CHECK_EQ(fixture.page().completed_fence(), 200u);
+  CHECK(fixture.consumer().invariants_hold()); }
+
+TEST(ring_consumer_watchdog, with_the_watchdog_off_a_full_queue_behind_a_stuck_gpu_waits_until_abandoned)
+{ CHECK_EQ(setenv("AV_SUBMIT_WATCHDOG_MS", "0", 1), 0);
+  {
+      Fixture fixture;
+      fixture.ops().editable().gpu_progress = progress_that_never_reaches;
+      fixture.host().set_clock(1000u);
+      fixture.host().advance_clock_per_read(1000000u);
+      constexpr std::uint64_t abandoned_at = 1000u + 2u * watchdog_limit_ns;
+      fixture.host().on_clock_reaching(abandoned_at, abandon_consumer, &fixture.consumer());
+      fixture.bind();
+      std::uint64_t fence = 1u;
+      for (std::uint32_t round = 0u; round < 2u; round++) {
+          for (std::uint32_t batch = 0u; batch < 100u; batch++) fixture.ring().write_batch(fence++, 8u);
+          fixture.ring().publish();
+          fixture.serve();
+      }
+      CHECK(!fixture.consumer().faulted());
+      CHECK_EQ(fixture.consumer().watchdog_deadline(), std::uint64_t{0});
+      CHECK_EQ(fixture.consumer().batches(), std::uint64_t{av::HeldCompletions::capacity} + 1u);
+      CHECK(fixture.host().peek_clock() >= abandoned_at);
+  }
+  unsetenv("AV_SUBMIT_WATCHDOG_MS"); }

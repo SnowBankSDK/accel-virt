@@ -218,6 +218,7 @@ void Worker::run()
 {
     AV_SCOPE("Worker::run");
     host_.require_worker("Worker::run");
+    ring_.wait_on(wake_);
     serve();
     __atomic_store_n(&parted_, true, __ATOMIC_SEQ_CST);
     __atomic_store_n(&exited_, true, __ATOMIC_SEQ_CST);

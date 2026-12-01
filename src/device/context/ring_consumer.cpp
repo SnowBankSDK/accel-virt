@@ -20,6 +20,9 @@ namespace av {
 
 namespace {
 
+// Not every mark the GPU reaches raises the worker's wake, so a full hold queue also re-polls on its own.
+constexpr uint64_t hold_retry_ns = 250000u;
+
 uint64_t watchdog_limit()
 {
     AV_SCOPE("watchdog_limit");
@@ -31,7 +34,7 @@ uint64_t watchdog_limit()
 }
 
 RingConsumer::RingConsumer(Host &host, FenceReporter &fences, BatchExecutor &batches)
-    : host_(host), fences_(fences), executor_(batches), ring_(), progress_(), held_(), watchdog_(watchdog_limit()), head_(0u), running_end_(0u), last_fence_(0u), batches_(0u), ordering_(nullptr), clock_pairs_(EnvSetting("AV_PERFETTO").on()), prepared_(false),
+    : host_(host), fences_(fences), executor_(batches), ring_(), progress_(), held_(), watchdog_(watchdog_limit()), head_(0u), running_end_(0u), last_fence_(0u), batches_(0u), ordering_(nullptr), wake_(nullptr), clock_pairs_(EnvSetting("AV_PERFETTO").on()), prepared_(false),
       attached_(false), faulted_(false), serving_(false), publishing_(false)
       {
           AV_SCOPE("RingConsumer::RingConsumer");
@@ -90,6 +93,13 @@ void RingConsumer::thread_joined(void *left) const
 {
     AV_SCOPE("RingConsumer::thread_joined");
     executor_.thread_joined(left);
+}
+
+void RingConsumer::wait_on(void *wake)
+{
+    AV_SCOPE("RingConsumer::wait_on");
+    host_.require_worker("RingConsumer::wait_on");
+    wake_ = wake;
 }
 
 void RingConsumer::abandon()
@@ -155,7 +165,7 @@ Status RingConsumer::consume_next()
         note_work();
     });
     if (batch.after() != 0u &&
-        !executor_.session_reached(batch.after(), host_.monotonic_nanoseconds() + watchdog_.limit())) {
+        !executor_.session_reached(batch.after(), session_deadline())) {
         if (!executor_.abandoned())
             fault(FaultCode::batch_order, "the session never ran what a lane batch follows, at", batch.after());
         return Status::invalid_state;
@@ -190,11 +200,24 @@ void RingConsumer::complete_or_hold(uint64_t fence)
         return;
     }
     while (!held_.hold(fence, marked)) {
-        static_cast<void>(settle());
-        if (faulted_) return;
-        __builtin_ia32_pause();
+        if (settle()) continue;
+        if (faulted_ || executor_.abandoned()) return;
+        await_progress();
     }
     static_cast<void>(settle());
+}
+
+void RingConsumer::await_progress()
+{
+    AV_SCOPE("RingConsumer::await_progress");
+    static_cast<void>(host_.wait_event_until(wake_, host_.monotonic_nanoseconds() + hold_retry_ns));
+}
+
+uint64_t RingConsumer::session_deadline()
+{
+    AV_SCOPE("RingConsumer::session_deadline");
+    if (watchdog_.limit() == 0u) return UINT64_MAX;
+    return host_.monotonic_nanoseconds() + watchdog_.limit();
 }
 
 bool RingConsumer::settle()
