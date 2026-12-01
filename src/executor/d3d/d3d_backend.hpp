@@ -20,6 +20,7 @@
 #include "executor/budgeted_heap.hpp"
 #include "executor/d3d/slice_storages.hpp"
 #include "executor/d3d/constant_ring.hpp"
+#include "executor/d3d/row_copies.hpp"
 #include "executor/d3d/query_result_publisher.hpp"
 #include "executor/session_backend.hpp"
 #include "executor/eventfd_wake.hpp"
@@ -300,6 +301,8 @@ private:
     QueryResultPublisher    published_;
     D3d11BatchProgress      progress11_;
     ConstantRing            constants_;
+    RowCopies               row_copies_;
+    MappedRows             *rows_;
     uint64_t                missed_key_;
     D3dBatchCounter         batches_;
     QueueDrain              queue_drain_;

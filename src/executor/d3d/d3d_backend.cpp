@@ -4,6 +4,7 @@
 #include "proto/d3d/resource_footprint.hpp"
 
 #include "executor/d3d/bounded_transfer.hpp"
+#include "executor/d3d/cpu_features.hpp"
 
 #include "executor/teardown_budget.hpp"
 #include "proto/resources/mip_extent.hpp"
@@ -34,6 +35,7 @@
 #include "executor/d3d/query_result_publisher.hpp"
 #include "executor/shim/conversion_target.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
+#include "executor/shim/host_memory_types.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/surface_identity.hpp"
 #include "executor/d3d/shared_surfaces.hpp"
@@ -130,6 +132,7 @@ D3dBackend::D3dBackend(ExecutorLog &log)
       region_(guest_, lines_), imports_(nullptr), slices_(blocks_, lines_), d3d12_(guest_, objects_, leased_, wake_, fence_wake_, blocks_, log.d3d12()),
       d3d9_(guest_, objects_, leased_, blocks_, slices_, fence_wake_, log.d3d9()), tiles_(objects_),
       published_(blocks_, guest_), progress11_(fence_wake_), constants_(blocks_),
+      row_copies_(), rows_(&row_copies_.plain()),
       missed_key_(0u), batches_(), queue_drain_(), submitted_(0u), drained_(false), predication_refusal_noted_(false), mark_refused_(false),
       must_signal_(false), deferred_since_(0u), batch_ended_at_(0u), show_refused_(false), refused_use_noted_(false), lost_(false),
       memory_refused_(false)
@@ -145,6 +148,9 @@ bool D3dBackend::initialize(SessionShares &shares, ImportTable &imports, D3d11Ho
     if (device11 == nullptr || !device11->admit(wake_)) return false;
     admitted_ = true;
     device11_ = device11;
+    VkPhysicalDeviceMemoryProperties memory{};
+    device11->vulkan().table().memory_properties(memory);
+    rows_ = &row_copies_.for_staging(HostMemoryTypes(memory), CpuFeatures());
     surfaces_ = surfaces;
     shares_ = &shares;
     imports_ = &imports;
@@ -2345,16 +2351,17 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
     const uint32_t rows = layout.rows(height);
     total = static_cast<uint64_t>(row) * rows * depth;
     const uint64_t end = offset + data_capacity < offset ? total : (offset + data_capacity < total ? offset + data_capacity : total);
+    rows_->open(static_cast<const uint8_t *>(mapped.pData));
     for (uint32_t slice = 0u; slice < depth; slice++)
         for (uint32_t line = 0u; line < rows; line++) {
             const uint64_t from = (static_cast<uint64_t>(slice) * rows + line) * row;
             const uint64_t first = from > offset ? from : offset;
             const uint64_t last = from + row < end ? from + row : end;
             if (first >= last) continue;
-            __builtin_memcpy(data + (first - offset),
-                             static_cast<const uint8_t *>(mapped.pData) + static_cast<uint64_t>(slice) * mapped.DepthPitch +
-                                 static_cast<uint64_t>(line) * mapped.RowPitch + (first - from),
-                             last - first);
+            rows_->copy(data + (first - offset),
+                        static_cast<uint64_t>(slice) * mapped.DepthPitch +
+                            static_cast<uint64_t>(line) * mapped.RowPitch + (first - from),
+                        last - first);
         }
     data_size = end > offset ? end - offset : 0u;
     hresult = static_cast<uint32_t>(S_OK);
