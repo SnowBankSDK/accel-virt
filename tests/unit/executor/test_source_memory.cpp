@@ -89,3 +89,13 @@ TEST(source_memory, remembers_the_host_ram_it_was_charged_so_freeing_gives_back_
   CHECK_EQ(memory.charged(), 8192u);
   memory.charge(0u);
   CHECK_EQ(memory.charged(), 0u); }
+
+TEST(source_memory, remembers_whether_its_charge_went_to_the_card_or_to_host_ram)
+{ SourceMemory memory(1u, 1u, 0u, AV_MEMORY_WRITE_BACK, ExportedMemory(1u, -1, mapping, sizeof mapping));
+  CHECK(!memory.charged_device());
+  memory.charge(4096u, true);
+  CHECK(memory.charged_device());
+  CHECK_EQ(memory.charged(), 4096u);
+  memory.charge(8192u);
+  CHECK(!memory.charged_device());
+  CHECK_EQ(memory.charged(), 8192u); }

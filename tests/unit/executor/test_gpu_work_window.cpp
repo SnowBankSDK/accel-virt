@@ -68,3 +68,25 @@ TEST(gpu_work_window, forgetting_starts_over)
   window.forget();
   CHECK(!window.full());
   CHECK_EQ(window.pending(), 0u); }
+
+TEST(gpu_work_window, rolling_closes_the_window_on_a_ticket_and_answers_the_ticket_of_the_window_before)
+{ GpuWorkWindow window;
+  window.add(GpuWorkWindow::window_bytes);
+  CHECK_EQ(window.roll(7u), 0u);
+  CHECK_EQ(window.pending(), 0u);
+  CHECK(!window.full());
+  window.add(1u);
+  CHECK_EQ(window.roll(9u), 7u);
+  CHECK_EQ(window.roll(12u), 9u);
+  window.forget();
+  CHECK_EQ(window.roll(3u), 0u); }
+
+TEST(gpu_work_window, a_settle_after_a_roll_waits_on_the_rolled_ticket)
+{ GpuWorkWindow window;
+  SlowQueue     queue;
+  CHECK_EQ(window.roll(40u), 0u);
+  window.add(GpuWorkWindow::window_bytes);
+  CHECK(window.settle(queue));
+  CHECK_EQ(queue.waited_, 1u);
+  CHECK_EQ(queue.completed_, 40u);
+  CHECK_EQ(window.roll(50u), queue.issued_); }

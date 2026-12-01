@@ -6,6 +6,7 @@
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "executor/memory_exporter.hpp"
 #include "executor/source_memory.hpp"
+#include "executor/vram_ledger.hpp"
 #include "harness/executor/host_memory_source_probe.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
 #include "executor/vulkan/guest_memory_types.hpp"
@@ -1351,3 +1352,82 @@ TEST(host_memory_source_imports_heaps, a_source_with_nothing_to_map_imports_noth
 { Rig rig;
   rig.exporter.add_type(local, true);
   CHECK(!rig.source.imports_heaps()); }
+
+TEST(host_memory_source_vram, memory_on_the_card_is_charged_to_the_vram_ledger_and_an_upload_past_it_lands_in_host_ram)
+{ av::VramLedger vram;
+  HostRamRig rig;
+  rig.add_bar();
+  vram.learn(16ull << 30);
+  const std::uint64_t others = vram.cap() - 3u * page;
+  CHECK(vram.take(others));
+  rig.source.use_vram_ledger(&vram);
+  rig.ledger.budget(64u * page);
+  CHECK_STATUS(rig.allocate(1u, upload, 2u * page), Status::ok);
+  CHECK_EQ(vram.used(), others + 2u * page);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  SourceMemory *const lent = rig.source.acquire(domain, 1u);
+  CHECK(lent != nullptr);
+  CHECK(lent->charged_device());
+  CHECK_EQ(lent->charged(), 2u * page);
+  rig.source.release(*lent);
+  CHECK_STATUS(rig.allocate(2u, upload, 2u * page), Status::ok);
+  CHECK_EQ(vram.used(), others + 2u * page);
+  CHECK_EQ(rig.ledger.used(), 2u * page);
+  SourceMemory *const fallen = rig.source.acquire(domain, 2u);
+  CHECK(fallen != nullptr);
+  CHECK(!fallen->charged_device());
+  rig.source.release(*fallen);
+  rig.source.free(domain, 2u);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  rig.source.free(domain, 1u);
+  CHECK_EQ(vram.used(), others);
+  rig.source.free_domain(domain);
+  vram.give(others); }
+
+TEST(host_memory_source_vram, an_upload_with_no_room_on_the_card_falls_back_to_host_ram)
+{ av::VramLedger vram;
+  HostRamRig rig;
+  rig.add_bar();
+  vram.learn(16ull << 30);
+  const std::uint64_t others = vram.cap() - page;
+  CHECK(vram.take(others));
+  rig.source.use_vram_ledger(&vram);
+  rig.ledger.budget(64u * page);
+  CHECK_STATUS(rig.allocate(1u, upload, 2u * page), Status::ok);
+  CHECK_EQ(vram.used(), others);
+  CHECK_EQ(rig.ledger.used(), 2u * page);
+  rig.source.free_domain(domain);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  vram.give(others); }
+
+TEST(host_memory_source_vram, binding_the_same_vram_ledger_again_keeps_what_it_holds_and_a_new_one_returns_it)
+{ av::VramLedger vram;
+  av::VramLedger other;
+  HostRamRig rig;
+  rig.add_bar();
+  vram.learn(16u * page);
+  other.learn(16u * page);
+  rig.source.use_vram_ledger(&vram);
+  CHECK_STATUS(rig.allocate(1u, upload, 4u * page), Status::ok);
+  rig.source.use_vram_ledger(&vram);
+  CHECK_EQ(vram.used(), 4u * page);
+  rig.source.use_vram_ledger(&other);
+  CHECK_EQ(vram.used(), 0u);
+  rig.source.free_domain(domain); }
+
+TEST(host_memory_source_imports_heaps, every_mappable_type_must_import_alike_through_the_exporter)
+{ Rig rig;
+  rig.exporter.add_type(local, true);
+  const std::uint32_t uncached = rig.exporter.add_type(visible | coherent, true);
+  const std::uint32_t cached_type = rig.exporter.add_type(visible | coherent | cached, true);
+  av::MemoryExporter &exporter = rig.exporter;
+  CHECK(exporter.imports_alike(uncached));
+  CHECK(exporter.imports_alike(cached_type));
+  CHECK(rig.source.imports_heaps());
+  Rig half;
+  half.exporter.add_type(visible | coherent, true);
+  const std::uint32_t unalike = half.exporter.add_type(visible | coherent | cached, true);
+  half.exporter.refuse_alike(unalike);
+  av::MemoryExporter &refusing = half.exporter;
+  CHECK(!refusing.imports_alike(unalike));
+  CHECK(!half.source.imports_heaps()); }

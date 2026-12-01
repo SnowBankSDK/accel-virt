@@ -570,3 +570,34 @@ TEST(host_shares, the_retired_list_is_reached_under_the_lock_and_holds_what_was_
   taken[0]->Release();
   CHECK_EQ(object.references(), 1u);
   f.shares.with_retired([](av::D3dRetired &retired) { CHECK_EQ(retired.live(), 0u); }); }
+
+TEST(host_shares, a_leaked_session_drops_every_hold_without_asking_its_backend_to_release_anything)
+{ Fixture f;
+  f.published(0x2Au);
+  f.published(0x2Bu);
+  (void)f.opened(0x2Au, f.reader);
+  (void)f.opened(0x2Bu, f.reader);
+  f.shares.release(domain, 0x2Au);
+  f.shares.session_leaked(f.reader);
+  CHECK_EQ(f.reader.released_objects(), 0u);
+  CHECK_EQ(f.shares.live(), 1u);
+  std::uint64_t made = 0u;
+  CHECK_STATUS(f.shares.open(domain, 0x2Bu, kind, size, f.reader, 0u, made), Status::ok);
+  CHECK(f.shares.invariants_hold()); }
+
+TEST(host_shares, a_leaked_publisher_publishes_nothing_more_and_its_readers_keep_their_holds)
+{ Fixture f;
+  f.published(0x2Au);
+  const std::uint64_t made = f.opened(0x2Au, f.reader);
+  f.shares.session_leaked(f.publisher);
+  CHECK_EQ(f.publisher.released_objects(), 0u);
+  CHECK(reports(f.shares, "published=false"));
+  CHECK_STATUS(f.shares.publish(domain, 0x2Au, kind, size, f.publisher, handle), Status::conflict);
+  CHECK_EQ(f.shares.live(), 1u);
+  f.shares.release(domain, 0x2Au);
+  CHECK_EQ(f.shares.live(), 1u);
+  f.shares.close(domain, 0x2Au, f.reader, made);
+  CHECK_EQ(f.reader.released_objects(), 1u);
+  CHECK_EQ(f.shares.live(), 0u);
+  f.shares.session_leaked(f.other);
+  CHECK(f.shares.invariants_hold()); }

@@ -410,3 +410,23 @@ TEST(gl_texture_slices, a_view_of_a_placed_texture_keeps_the_memory_after_the_or
   CHECK(!rig.memories.holds(7u));
   CHECK(rig.memories.invariants_hold()); }
 
+
+TEST(gl_texture_slices, a_texture_imaged_on_any_of_the_six_cube_faces_is_known_as_a_cube_map_and_a_flat_one_by_its_own_target)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  for (GLuint face = 0u; face < 6u; face++) {
+      const GLuint texture = 20u + face;
+      rig.slices.on_texture_imaged(texture, 0x8515u + face);
+      CHECK(!rig.slices.on_texture_storage_mem_2d(texture, 1, rgba8, 32, 32, 7u, 0u));
+  }
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.word.count(1u), 6u);
+  rig.slices.on_texture_imaged(30u, texture_2d);
+  CHECK(!rig.slices.on_texture_storage_mem_2d(30u, 1, rgba8, 32, 32, 7u, 0u));
+  CHECK_EQ(stored, 1u);
+  rig.slices.on_texture_imaged(31u, 0x851Bu);
+  rig.slices.on_texture_imaged(32u, 0x8514u);
+  CHECK(!rig.slices.on_texture_storage_mem_2d(31u, 1, rgba8, 32, 32, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d(32u, 1, rgba8, 32, 32, 7u, 0u));
+  CHECK_EQ(stored, 3u);
+  CHECK_EQ(rig.word.count(1u), 6u); }

@@ -206,3 +206,49 @@ TEST(vram_gate_relief, a_host_ram_refusal_asks_the_holders_that_charge_host_ram)
   CHECK(session.take(8 * gib));
   CHECK_EQ(rig.apis.host_ram().used(), 8 * gib);
   abi.close(abi.self, holder); }
+
+TEST(gate_account, it_charges_only_the_card_and_host_ledgers_it_was_opened_on)
+{ av::VramLedger vram;
+  av::VramLedger stranger;
+  av::HostRamLedger host;
+  av::GateAccount account(vram, &host);
+  CHECK(account.charges(vram));
+  CHECK(account.charges(host));
+  CHECK(!account.charges(stranger));
+  av::GateAccount card_only(vram, nullptr);
+  CHECK(card_only.charges(vram));
+  CHECK(!card_only.charges(host)); }
+
+TEST(gate_account, a_wanted_relief_is_reported_once_however_often_it_was_asked_for)
+{ av::VramLedger vram;
+  av::GateAccount account(vram, nullptr);
+  CHECK(!account.relief_wanted());
+  account.want_relief();
+  account.want_relief();
+  CHECK(account.relief_wanted());
+  CHECK(!account.relief_wanted()); }
+
+TEST(vram_gate_relief, opening_an_account_makes_the_gate_the_relief_of_the_card_and_host_ledgers)
+{ Rig rig;
+  CHECK(rig.apis.ledger().relief() == nullptr);
+  void *const account = rig.gate.abi().open(rig.gate.abi().self, card);
+  CHECK(rig.apis.ledger().relief() == &rig.gate);
+  CHECK(rig.apis.host_ram().relief() == &rig.gate);
+  rig.gate.abi().close(rig.gate.abi().self, account); }
+
+TEST(vram_gate_relief, relieving_a_ledger_asks_the_accounts_charging_it_except_the_taker)
+{ Rig rig;
+  av::GateAccount *const taker = rig.gate.open(card);
+  av::GateAccount *const holder = rig.gate.open(card);
+  av::VramLedger stranger;
+  rig.gate.relieve(stranger, nullptr);
+  CHECK(!taker->relief_wanted());
+  CHECK(!holder->relief_wanted());
+  rig.gate.relieve(rig.apis.ledger(), &taker->vram());
+  CHECK(!taker->relief_wanted());
+  CHECK(holder->relief_wanted());
+  rig.gate.relieve(rig.apis.host_ram(), &holder->host());
+  CHECK(taker->relief_wanted());
+  CHECK(!holder->relief_wanted());
+  rig.gate.close(holder);
+  rig.gate.close(taker); }

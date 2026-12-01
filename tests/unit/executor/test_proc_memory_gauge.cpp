@@ -1,3 +1,4 @@
+#include "executor/host_memory_gauge.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "executor/proc_memory_gauge.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -30,3 +31,25 @@ TEST(proc_memory_gauge, a_floor_above_everything_the_host_has_refuses_and_a_floo
   roomy.watch(&gauge);
   roomy.floor(4096u);
   CHECK(roomy.take(4096u)); }
+
+TEST(proc_memory_gauge, relieving_the_host_through_the_gauge_interface_keeps_its_reads_and_clock_working)
+{ ProcMemoryGauge       gauge;
+  av::HostMemoryGauge  &host = gauge;
+  const std::uint64_t   before = host.now_ms();
+  host.relieve();
+  host.relieve();
+  std::uint64_t free_bytes = 0u;
+  CHECK(host.available(free_bytes));
+  CHECK(free_bytes > 1ull << 20);
+  CHECK(host.now_ms() >= before); }
+
+TEST(proc_memory_gauge, a_ledger_refused_for_its_floor_relieves_the_real_host_and_still_admits_once_the_floor_is_lowered)
+{ ProcMemoryGauge   gauge;
+  av::HostRamLedger ledger;
+  ledger.watch(&gauge);
+  ledger.floor(1ull << 62);
+  CHECK(!ledger.take(4096u));
+  CHECK(!ledger.take(4096u));
+  ledger.floor(4096u);
+  CHECK(ledger.take(4096u));
+  CHECK_EQ(ledger.used(), 4096u); }

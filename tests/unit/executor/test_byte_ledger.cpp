@@ -1,5 +1,7 @@
 #include "executor/byte_ledger.hpp"
 #include "executor/host_ram_ledger.hpp"
+#include "executor/ledger_relief.hpp"
+#include "executor/vram_account.hpp"
 #include "executor/vram_ledger.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -12,6 +14,28 @@ using av::VramLedger;
 namespace {
 
 constexpr std::uint64_t gib = 1ull << 30;
+
+class GivingRelief final : public av::LedgerRelief {
+public:
+    GivingRelief(ByteLedger &held, std::uint64_t bytes) : held_(held), bytes_(bytes), asked_(0u), ledger_(nullptr), taker_(nullptr) {}
+
+    void relieve(const ByteLedger &ledger, const av::VramAccount *taker) override
+    { asked_++;
+      ledger_ = &ledger;
+      taker_ = taker;
+      held_.give(bytes_); }
+
+    std::uint32_t asked() const { return asked_; }
+    const ByteLedger *ledger() const { return ledger_; }
+    const av::VramAccount *taker() const { return taker_; }
+
+private:
+    ByteLedger             &held_;
+    std::uint64_t           bytes_;
+    std::uint32_t           asked_;
+    const ByteLedger       *ledger_;
+    const av::VramAccount  *taker_;
+};
 
 }
 
@@ -61,3 +85,41 @@ TEST(byte_ledger, a_cap_lowered_below_what_is_used_refuses_everything_until_enou
   CHECK_EQ(base.free_bytes(), 0u);
   base.give(40u);
   CHECK(base.take(10u)); }
+
+TEST(byte_ledger, a_new_ledger_has_no_relief_and_relieve_by_installs_or_clears_one)
+{ VramLedger ledger;
+  GivingRelief relief(ledger, 0u);
+  CHECK(ledger.relief() == nullptr);
+  ledger.relieve_by(&relief);
+  CHECK(ledger.relief() == &relief);
+  ledger.relieve_by(nullptr);
+  CHECK(ledger.relief() == nullptr); }
+
+TEST(byte_ledger, a_take_refused_on_a_relieved_ledger_asks_the_relief_once_and_is_retried)
+{ HostRamLedger ledger;
+  ledger.budget(10 * gib);
+  CHECK(ledger.take(8 * gib));
+  GivingRelief relief(ledger, 4 * gib);
+  ledger.relieve_by(&relief);
+  av::VramAccount account(ledger);
+  CHECK(account.take(5 * gib));
+  CHECK_EQ(relief.asked(), 1u);
+  CHECK(relief.ledger() == &ledger);
+  CHECK(relief.taker() == &account);
+  CHECK_EQ(ledger.used(), 9 * gib);
+  CHECK(account.take(gib));
+  CHECK_EQ(relief.asked(), 1u); }
+
+TEST(byte_ledger, a_relief_that_frees_too_little_leaves_the_take_refused_and_without_a_relief_nobody_is_asked)
+{ HostRamLedger ledger;
+  ledger.budget(10 * gib);
+  CHECK(ledger.take(8 * gib));
+  GivingRelief relief(ledger, gib);
+  av::VramAccount account(ledger);
+  CHECK(!account.take(4 * gib));
+  CHECK_EQ(relief.asked(), 0u);
+  ledger.relieve_by(&relief);
+  CHECK(!account.take(4 * gib));
+  CHECK_EQ(relief.asked(), 1u);
+  CHECK_EQ(ledger.used(), 7 * gib);
+  CHECK_EQ(account.held(), 0u); }

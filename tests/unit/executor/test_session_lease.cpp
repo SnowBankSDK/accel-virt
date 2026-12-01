@@ -271,3 +271,44 @@ TEST(session_lease, create_and_destroy_loops_on_several_threads_return_the_ledge
   for (const std::unique_ptr<Session> &session : sessions) static_cast<void>(session->lease.close());
   CHECK_EQ(ledger.used(), start);
   for (const std::unique_ptr<Session> &session : sessions) CHECK_EQ(session->account.held(), 0u); }
+
+TEST(session_lease, the_reservation_for_a_ledger_is_the_kind_bound_to_it_and_none_for_a_stranger_or_nothing)
+{ VramLedger    card;
+  HostRamLedger ram;
+  VramLedger    stranger;
+  SessionLease  lease;
+  CHECK(lease.reservation_for(&card) == nullptr);
+  lease.bind(&card, &ram);
+  CHECK(lease.reservation_for(&card) == &lease.of(LeaseRecord::Kind::device));
+  CHECK(lease.reservation_for(&ram) == &lease.of(LeaseRecord::Kind::host));
+  CHECK(lease.reservation_for(&stranger) == nullptr);
+  CHECK(lease.reservation_for(nullptr) == nullptr);
+  SessionLease half;
+  half.bind(&card, nullptr);
+  CHECK(half.reservation_for(nullptr) == nullptr);
+  CHECK(half.reservation_for(&ram) == nullptr); }
+
+TEST(session_lease, an_account_draws_only_on_the_reservation_of_the_ledger_it_charges)
+{ VramLedger    card;
+  HostRamLedger ram;
+  card.learn(4 * gib);
+  ram.budget(4 * gib);
+  SessionLease lease;
+  lease.bind(&card, &ram);
+  CHECK_EQ(lease.extend(device, gib, 0u), gib);
+  CHECK_EQ(lease.extend(host, 2 * gib, 0u), 2 * gib);
+  VramAccount on_ram(ram);
+  on_ram.reserve_from(&lease);
+  CHECK(on_ram.take(gib));
+  CHECK_EQ(lease.idle(LeaseRecord::Kind::host), gib);
+  CHECK_EQ(lease.idle(LeaseRecord::Kind::device), gib);
+  CHECK_EQ(ram.used(), 2 * gib);
+  VramAccount stranger_account(card);
+  SessionLease unbound;
+  stranger_account.reserve_from(&unbound);
+  CHECK(stranger_account.take(gib));
+  CHECK_EQ(card.used(), 2 * gib);
+  CHECK_EQ(lease.idle(LeaseRecord::Kind::device), gib);
+  on_ram.give(gib);
+  stranger_account.give(gib);
+  static_cast<void>(lease.close()); }

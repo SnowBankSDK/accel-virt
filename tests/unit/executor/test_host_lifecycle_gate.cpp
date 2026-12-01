@@ -1,3 +1,4 @@
+#include "executor/egl_entry_gate.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/host_lifecycle_gates.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -222,3 +223,59 @@ TEST(host_lifecycle_gate, the_embedder_table_finds_the_gate_of_a_gpu_and_enters_
   CHECK(destroyed.load());
   CHECK_EQ(gate->entries(), 1u);
   CHECK_EQ(gate->shares(), 1u); }
+
+TEST(host_lifecycle_gate, a_gate_that_guards_egl_on_the_compile_sharing_driver_needs_egl_and_excludes_it_while_inside)
+{ av::EglEntryGate egl;
+  HostLifecycleGate  gate(short_wait_ns);
+  gate.guard_egl(egl);
+  CHECK(!egl.needed());
+  CHECK(!gate.excludes_egl());
+  gate.driven_by(VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+  CHECK(egl.needed());
+  CHECK(gate.excludes_egl());
+  CHECK(gate.enter());
+  CHECK_EQ(egl.exclusions(), 1u);
+  gate.leave();
+  CHECK(gate.enter());
+  CHECK_EQ(egl.exclusions(), 2u);
+  gate.leave(); }
+
+TEST(host_lifecycle_gate, guarding_egl_after_the_driver_is_known_needs_it_at_once_and_another_driver_never_excludes_it)
+{ av::EglEntryGate egl;
+  HostLifecycleGate  vendor(short_wait_ns);
+  vendor.driven_by(VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+  CHECK(!vendor.excludes_egl());
+  vendor.guard_egl(egl);
+  CHECK(egl.needed());
+  CHECK(vendor.excludes_egl());
+  av::EglEntryGate  untouched;
+  HostLifecycleGate mesa(short_wait_ns);
+  mesa.driven_by(VK_DRIVER_ID_MESA_RADV);
+  mesa.guard_egl(untouched);
+  CHECK(!untouched.needed());
+  CHECK(!mesa.excludes_egl());
+  CHECK(mesa.enter());
+  CHECK_EQ(untouched.exclusions(), 0u);
+  mesa.leave(); }
+
+TEST(host_lifecycle_gate, a_lifecycle_call_is_refused_and_counted_while_a_thread_stays_inside_the_guarded_egl)
+{ av::EglEntryGate egl;
+  HostLifecycleGate  gate(short_wait_ns);
+  gate.driven_by(VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+  gate.guard_egl(egl);
+  std::atomic<bool> inside{false};
+  std::atomic<bool> release{false};
+  std::thread       caller([&] {
+      const av::EglEntry entry(egl);
+      inside = true;
+      while (!release.load()) std::this_thread::yield();
+  });
+  while (!inside.load()) std::this_thread::yield();
+  CHECK(!gate.enter());
+  CHECK_EQ(gate.refusals(), 1u);
+  CHECK_EQ(gate.entries(), 0u);
+  release = true;
+  caller.join();
+  CHECK(gate.enter());
+  gate.leave();
+  CHECK_EQ(gate.entries(), 1u); }
