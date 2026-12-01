@@ -10,7 +10,7 @@
 namespace av {
 
 ScanoutBinding::ScanoutBinding(Host &host, BlobTable &blobs, uint32_t head)
-    : host_(host), blobs_(blobs), head_(head), blob_(0u), shown_(false), frames_(0u)
+    : host_(host), blobs_(blobs), head_(head), blob_(0u), pinned_(nullptr), shown_(false), frames_(0u)
 {
     AV_SCOPE("ScanoutBinding::ScanoutBinding");
 }
@@ -26,19 +26,21 @@ Status ScanoutBinding::show(uint32_t blob, const ScanoutFramebuffer &framebuffer
     AV_SCOPE("ScanoutBinding::show");
     host_.require_main_loop("ScanoutBinding::show");
     if (shown_ && blob == blob_ && framebuffer_.same_picture(framebuffer)) return Status::ok;
-    const Status pinned = blobs_.pin(blob, framebuffer.end());
-    if (pinned != Status::ok) return pinned;
+    BlobResource *pinned = nullptr;
+    const Status  pinning = blobs_.pin(blob, framebuffer.end(), pinned);
+    if (pinning != Status::ok) return pinning;
     bool       kept = false;
-    ScopeExit  unpin([this, blob, &kept] {
-        if (!kept) blobs_.unpin(blob);
+    ScopeExit  unpin([this, pinned, &kept] {
+        if (!kept) blobs_.unpin(pinned);
     });
     const uint8_t *base = nullptr;
     const Status   viewed = blobs_.view(blob, base);
     if (viewed != Status::ok) return viewed;
     const Status shown = host_.show_scanout(head_, base, framebuffer);
     if (shown != Status::ok) return shown;
-    if (shown_) blobs_.unpin(blob_);
+    if (shown_) blobs_.unpin(pinned_);
     blob_ = blob;
+    pinned_ = pinned;
     framebuffer_ = framebuffer;
     shown_ = true;
     frames_++;
@@ -52,9 +54,10 @@ void ScanoutBinding::hide()
     host_.require_main_loop("ScanoutBinding::hide");
     if (!shown_) return;
     host_.hide_scanout(head_);
-    blobs_.unpin(blob_);
+    blobs_.unpin(pinned_);
     framebuffer_.forget();
     blob_ = 0u;
+    pinned_ = nullptr;
     shown_ = false;
 }
 

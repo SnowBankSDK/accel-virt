@@ -9,6 +9,7 @@
 
 namespace av {
 
+class BlobResource;
 class BlobTable;
 class BlobWindow;
 class FenceWindow;
@@ -52,6 +53,9 @@ private:
     uint32_t        fence_resource_;
     uint32_t        doorbell_;
     uint32_t        reply_resource_;
+    BlobResource   *ring_blob_;
+    BlobResource   *fence_blob_;
+    BlobResource   *reply_blob_;
     bool            bound_;
 };
 

@@ -27,8 +27,9 @@ public:
     [[nodiscard]] Status initialize();
     [[nodiscard]] Status create_guest(uint32_t id, uint64_t size, ControlRequest &request, size_t offset,
                                       uint32_t entries);
-    [[nodiscard]] Status pin(uint32_t id, uint64_t minimum_size);
-    void                 unpin(uint32_t id);
+    [[nodiscard]] Status pin(uint32_t id, uint64_t minimum_size, BlobResource *&pinned);
+    void                 unpin(BlobResource *pinned);
+    bool                 names(uint32_t id, const BlobResource *pinned);
     [[nodiscard]] Status window(uint32_t id, BlobWindow &window);
     [[nodiscard]] Status view(uint32_t id, const uint8_t *&base);
     [[nodiscard]] Status release(uint32_t id);
@@ -52,6 +53,7 @@ private:
     };
 
     Entry *entry_of(uint32_t id);
+    bool   named(const BlobResource &blob) const;
     void   sweep_retired();
     void   answer(Entry &entry);
 

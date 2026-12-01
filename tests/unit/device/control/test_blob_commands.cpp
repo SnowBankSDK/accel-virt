@@ -419,12 +419,13 @@ TEST(blob_commands_unref, a_blob_a_context_is_bound_to_is_refused_and_kept)
   GpuRequestBuilder request = create_blob(2u, guest, 0u, 1u, 0u, 0x1000u);
   request.u64(ram).u32(0x1000u).u32(0u);
   CHECK_EQ(fixture.send(request), ok_nodata);
-  CHECK_STATUS(fixture.blobs().pin(2u, 0u), Status::ok);
+  av::BlobResource *pinned = nullptr;
+  CHECK_STATUS(fixture.blobs().pin(2u, 0u, pinned), Status::ok);
   GpuRequestBuilder unref(BlobCommands::resource_unref);
   unref.u32(2u).u32(0u);
   CHECK_EQ(fixture.send(unref), err_invalid_parameter);
   CHECK(fixture.blobs().contains(2u));
-  fixture.blobs().unpin(2u);
+  fixture.blobs().unpin(pinned);
   CHECK_EQ(fixture.send(unref), ok_nodata); }
 
 TEST(blob_commands, create_2d_on_a_blob_id_is_refused_and_everything_else_is_the_base_class_s)

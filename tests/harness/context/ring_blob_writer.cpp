@@ -12,10 +12,11 @@ void RingBlobWriter::write_header(std::uint32_t id, std::uint8_t order)
 {
     std::uint8_t bytes[RingHeader::encoded_size] = {};
     static_cast<void>(RingHeader(order, 0u, 0u).encode(bytes, sizeof bytes));
-    if (blobs_.pin(id, 0u) != Status::ok) return;
+    BlobResource *pinned = nullptr;
+    if (blobs_.pin(id, 0u, pinned) != Status::ok) return;
     BlobWindow window;
     if (blobs_.window(id, window) == Status::ok) static_cast<void>(window.write(0u, bytes, sizeof bytes));
-    blobs_.unpin(id);
+    blobs_.unpin(pinned);
 }
 
 }

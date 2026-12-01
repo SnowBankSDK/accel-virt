@@ -8,6 +8,7 @@
 
 namespace av {
 
+class BlobResource;
 class BlobTable;
 class GpuRect;
 class Host;
@@ -42,6 +43,7 @@ private:
     BlobTable         &blobs_;
     uint32_t           head_;
     uint32_t           blob_;
+    BlobResource      *pinned_;
     ScanoutFramebuffer framebuffer_;
     bool               shown_;
     uint64_t           frames_;

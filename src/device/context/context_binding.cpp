@@ -16,7 +16,8 @@ namespace av {
 
 ContextBinding::ContextBinding(Host &host, BlobTable &blobs)
     : host_(host), blobs_(blobs), version_(0u, 0u), sub_api_(SubApi::vulkan), ring_resource_(0u), ring_order_(0u),
-      fence_resource_(0u), doorbell_(0u), reply_resource_(0u), bound_(false)
+      fence_resource_(0u), doorbell_(0u), reply_resource_(0u), ring_blob_(nullptr), fence_blob_(nullptr),
+      reply_blob_(nullptr), bound_(false)
       {
           AV_SCOPE("ContextBinding::ContextBinding");
       }
@@ -34,14 +35,18 @@ Status ContextBinding::bind(const ContextSetup &setup, const CapsetInfo &capset)
     if (bound_) return Status::invalid_state;
     if (setup.validate_against(capset) != Status::ok) return Status::not_supported;
     const uint64_t ring_bytes = RingHeader::encoded_size + (uint64_t{1} << setup.ring_order());
-    const Status ring = blobs_.pin(setup.ring_resource(), ring_bytes);
+    BlobResource *ring_blob = nullptr;
+    const Status  ring = blobs_.pin(setup.ring_resource(), ring_bytes, ring_blob);
     if (ring != Status::ok) return ring;
-    ScopeExit release_ring([this, &setup] { blobs_.unpin(setup.ring_resource()); });
-    const Status fence = blobs_.pin(setup.fence_resource(), FencePage::encoded_size);
+    ScopeExit     release_ring([this, ring_blob] { blobs_.unpin(ring_blob); });
+    BlobResource *fence_blob = nullptr;
+    const Status  fence = blobs_.pin(setup.fence_resource(), FencePage::encoded_size, fence_blob);
     if (fence != Status::ok) return fence;
-    ScopeExit    release_fence([this, &setup] { blobs_.unpin(setup.fence_resource()); });
-    const Status reply = setup.reply_resource() != 0u ? blobs_.pin(setup.reply_resource(), min_reply_bytes)
-                                                      : Status::ok;
+    ScopeExit     release_fence([this, fence_blob] { blobs_.unpin(fence_blob); });
+    BlobResource *reply_blob = nullptr;
+    const Status  reply = setup.reply_resource() != 0u
+                              ? blobs_.pin(setup.reply_resource(), min_reply_bytes, reply_blob)
+                              : Status::ok;
     if (reply != Status::ok) return reply;
     release_fence.dismiss();
     release_ring.dismiss();
@@ -52,6 +57,9 @@ Status ContextBinding::bind(const ContextSetup &setup, const CapsetInfo &capset)
     fence_resource_ = setup.fence_resource();
     doorbell_ = setup.doorbell();
     reply_resource_ = setup.reply_resource();
+    ring_blob_ = ring_blob;
+    fence_blob_ = fence_blob;
+    reply_blob_ = reply_blob;
     bound_ = true;
     return Status::ok;
 }
@@ -61,9 +69,12 @@ void ContextBinding::unbind()
     AV_SCOPE("ContextBinding::unbind");
     host_.require_main_loop("ContextBinding::unbind");
     if (!bound_) return;
-    blobs_.unpin(ring_resource_);
-    blobs_.unpin(fence_resource_);
-    if (reply_resource_ != 0u) blobs_.unpin(reply_resource_);
+    blobs_.unpin(ring_blob_);
+    blobs_.unpin(fence_blob_);
+    if (reply_blob_ != nullptr) blobs_.unpin(reply_blob_);
+    ring_blob_ = nullptr;
+    fence_blob_ = nullptr;
+    reply_blob_ = nullptr;
     bound_ = false;
 }
 
@@ -71,7 +82,8 @@ bool ContextBinding::pins(uint32_t resource) const
 {
     AV_SCOPE("ContextBinding::pins");
     return bound_ && resource != 0u &&
-           (resource == ring_resource_ || resource == fence_resource_ || resource == reply_resource_);
+           (blobs_.names(resource, ring_blob_) || blobs_.names(resource, fence_blob_) ||
+            blobs_.names(resource, reply_blob_));
 }
 
 bool ContextBinding::bound() const

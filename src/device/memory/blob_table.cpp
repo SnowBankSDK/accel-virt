@@ -17,7 +17,8 @@ BlobTable::BlobTable(Host &host)
 BlobTable::~BlobTable()
 {
     AV_SCOPE("BlobTable::~BlobTable");
-    release_all();
+    blobs_.destroy_all();
+    ids_.clear();
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
 }
 
@@ -54,16 +55,33 @@ Status BlobTable::create_guest(uint32_t id, uint64_t size, ControlRequest &reque
     return backed;
 }
 
-Status BlobTable::pin(uint32_t id, uint64_t minimum_size)
+Status BlobTable::pin(uint32_t id, uint64_t minimum_size, BlobResource *&pinned)
 {
     AV_SCOPE("BlobTable::pin");
     host_.require_main_loop("BlobTable::pin");
+    pinned = nullptr;
     Entry *const entry = entry_of(id);
     if (entry == nullptr) return Status::not_found;
     if (entry->blob_->size() < minimum_size) return Status::invalid_parameter;
     if (entry->retiring_) return Status::invalid_state;
     entry->blob_->pin();
+    pinned = entry->blob_;
     return Status::ok;
+}
+
+bool BlobTable::names(uint32_t id, const BlobResource *pinned)
+{
+    AV_SCOPE("BlobTable::names");
+    host_.require_main_loop("BlobTable::names");
+    const Entry *const entry = entry_of(id);
+    return entry != nullptr && entry->blob_ == pinned;
+}
+
+bool BlobTable::named(const BlobResource &blob) const
+{
+    AV_SCOPE("BlobTable::named");
+    const Entry *const entry = ids_.find(blob.id());
+    return entry != nullptr && entry->blob_ == &blob;
 }
 
 Status BlobTable::backing(uint32_t id, BlobWindow &pages)
@@ -98,16 +116,17 @@ Status BlobTable::view(uint32_t id, const uint8_t *&base)
     return entry->blob_->view(base);
 }
 
-void BlobTable::unpin(uint32_t id)
+void BlobTable::unpin(BlobResource *pinned)
 {
     AV_SCOPE("BlobTable::unpin");
     host_.require_main_loop("BlobTable::unpin");
-    Entry *const entry = entry_of(id);
-    if (entry == nullptr) return;
-    entry->blob_->unpin();
-    if (!entry->retiring_) return;
+    pinned->unpin();
+    const Entry *const entry = entry_of(pinned->id());
+    const bool         kept = entry != nullptr && entry->blob_ == pinned;
+    if (kept && !entry->retiring_) return;
     host_.lock_mutex(lock_);
-    sweep_retired();
+    if (kept) sweep_retired();
+    else if (!pinned->pinned()) static_cast<void>(blobs_.destroy(pinned));
     host_.unlock_mutex(lock_);
 }
 
@@ -183,8 +202,9 @@ void BlobTable::release_all()
     host_.require_main_loop("BlobTable::release_all");
     if (lock_ == nullptr) return;
     host_.lock_mutex(lock_);
-    blobs_.destroy_all();
     ids_.clear();
+    // A context worker past the teardown budget still maps what it pinned; that blob goes with its last unpin.
+    blobs_.destroy_if([](const BlobResource &blob) { return !blob.pinned(); });
     host_.unlock_mutex(lock_);
 }
 
@@ -215,12 +235,12 @@ bool BlobTable::invariants_hold() const
 {
     AV_SCOPE("BlobTable::invariants_hold");
     if (lock_ == nullptr && live() != 0u) return false;
-    if (!ids_.invariants_hold() || !blobs_.invariants_hold() || blobs_.live() != ids_.count()) return false;
-    bool named = true;
-    ids_.for_each([this, &named](uint32_t id, const Entry &entry) {
-        named = named && blobs_.find(entry.blob_) == entry.blob_ && entry.blob_->id() == id;
+    if (!ids_.invariants_hold() || !blobs_.invariants_hold() || blobs_.live() < ids_.count()) return false;
+    bool owned = true;
+    ids_.for_each([this, &owned](uint32_t id, const Entry &entry) {
+        owned = owned && blobs_.find(entry.blob_) == entry.blob_ && entry.blob_->id() == id;
     });
-    return named;
+    return owned && blobs_.all_of([this](const BlobResource &blob) { return named(blob) || blob.pinned(); });
 }
 
 }
