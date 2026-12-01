@@ -1,6 +1,7 @@
 #ifndef AV_D3D12_INDIRECT_SIGNATURE_HPP
 #define AV_D3D12_INDIRECT_SIGNATURE_HPP
 
+#include "executor/d3d/d3d12_indirect_stride.hpp"
 #include "proto/generated/d3d12/d3d12_wire_types.h"
 
 #include <stdint.h>
@@ -23,7 +24,8 @@ public:
 
     bool                    addressed() const;
     bool                    holds(const D3d12RootLayout *root, bool mesh_shaders = false) const;
-    ID3D12CommandSignature *make(ID3D12Device *device, ID3D12RootSignature *root) const;
+    D3d12IndirectStride     stride(const D3d12RootLayout *root) const;
+    ID3D12CommandSignature *make(ID3D12Device *device, ID3D12RootSignature *root, const D3d12RootLayout *layout) const;
 
 private:
     enum : uint32_t {

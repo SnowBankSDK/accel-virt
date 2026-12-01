@@ -1146,7 +1146,8 @@ bool D3d12Session::on_CreateCommandSignature12(uint32_t signature, uint32_t root
     const D3d12IndirectSignature made(arguments, argument_count, byte_stride);
     if (made.addressed() && !device_->translates_indirect_addresses()) return false;
     if (!made.holds(rooted != nullptr ? &layout : nullptr, device_->capabilities().caps().mesh_shader_tier != 0u)) return false;
-    return kept(signature, D3dObjectKind::command_signature12, made.make(device_->device(), rooted));
+    return kept(signature, D3dObjectKind::command_signature12,
+                made.make(device_->device(), rooted, rooted != nullptr ? &layout : nullptr));
 }
 
 bool D3d12Session::on_CreateGraphicsPipeline12(uint32_t pipeline, uint32_t root, const d3d12proto::GraphicsState &state,

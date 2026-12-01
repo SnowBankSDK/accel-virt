@@ -61,7 +61,7 @@ public:
         heap_object.desc.NumDescriptors = 8u;
         heap_object.desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         const RootParameter table = {};
-        CHECK(av::D3d12RootLayout(&table, 1u).attach(&root_signature));
+        CHECK(av::D3d12RootLayout(&table, 1u, 1u).attach(&root_signature));
         rtv_heap.desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtv_heap.desc.NumDescriptors = 4u;
         insert(list, D3dObjectKind::list12, &commands);

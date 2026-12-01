@@ -4,6 +4,7 @@
 #include "harness/executor/fake_command_list.hpp"
 #include "harness/executor/fake_descriptor_heap.hpp"
 #include "harness/executor/fake_device.hpp"
+#include "harness/executor/fake_resource.hpp"
 #include "harness/executor/private_data_object.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -21,11 +22,16 @@ constexpr std::uint32_t allocator = 3u;
 constexpr std::uint32_t shader_heap_id = 4u;
 constexpr std::uint32_t wide_root = 5u;
 constexpr std::uint32_t narrow_root = 6u;
+constexpr std::uint32_t twin_root = 8u;
+constexpr std::uint32_t arguments_id = 9u;
+constexpr std::uint32_t rooted_draws = 10u, rooted_dispatches = 11u, plain_draws = 12u;
 constexpr std::uint32_t graphics = 0u;
 constexpr std::uint32_t compute = 1u;
 constexpr std::uint32_t table = 0u, constants = 1u, cbv = 2u, srv = 3u;
 constexpr std::uint32_t view_constant = 0u, view_resource = 1u, view_unordered = 2u;
 constexpr std::uint32_t wide_constants = 8u;
+constexpr std::uint32_t draw_argument = 0u, dispatch_argument = 2u, constant_argument = 5u;
+constexpr std::uint32_t draw_bytes = 16u, dispatch_bytes = 12u, word_bytes = 4u;
 
 RootParameter parameter(std::uint32_t type, std::uint32_t values)
 {
@@ -43,8 +49,11 @@ public:
         const RootParameter wide[] = {parameter(constants, wide_constants), parameter(cbv, 0u),
                                       parameter(table, 0u), parameter(srv, 0u)};
         const RootParameter narrow[] = {parameter(constants, 1u)};
-        CHECK(D3d12RootLayout(wide, 4u).attach(&wide_signature));
-        CHECK(D3d12RootLayout(narrow, 1u).attach(&narrow_signature));
+        CHECK(D3d12RootLayout(wide, 4u, 1u).attach(&wide_signature));
+        CHECK(D3d12RootLayout(narrow, 1u, 2u).attach(&narrow_signature));
+        CHECK(D3d12RootLayout(wide, 4u, 3u).attach(&twin_signature));
+        arguments.desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        arguments.desc.Width = 256u;
         shader_heap.desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         shader_heap.desc.NumDescriptors = 8u;
         shader_heap.desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
@@ -55,6 +64,17 @@ public:
         insert(shader_heap_id, D3dObjectKind::descriptor_heap12, &shader_heap);
         insert(wide_root, D3dObjectKind::root_signature12, &wide_signature);
         insert(narrow_root, D3dObjectKind::root_signature12, &narrow_signature);
+        insert(twin_root, D3dObjectKind::root_signature12, &twin_signature);
+        insert(arguments_id, D3dObjectKind::resource12, &arguments);
+        const IndirectArgument constant_then_draw[] = {{constant_argument, 0u, 0u, 1u}, {draw_argument, 0u, 0u, 0u}};
+        const IndirectArgument constant_then_dispatch[] = {{constant_argument, 0u, 0u, 1u},
+                                                           {dispatch_argument, 0u, 0u, 0u}};
+        const IndirectArgument draw_only[] = {{draw_argument, 0u, 0u, 0u}};
+        CHECK(session().on_CreateCommandSignature12(rooted_draws, wide_root, word_bytes + draw_bytes, 2u,
+                                                    constant_then_draw));
+        CHECK(session().on_CreateCommandSignature12(rooted_dispatches, narrow_root, word_bytes + dispatch_bytes, 2u,
+                                                    constant_then_dispatch));
+        CHECK(session().on_CreateCommandSignature12(plain_draws, 0u, draw_bytes, 1u, draw_only));
     }
 
     void insert(std::uint32_t id, D3dObjectKind kind, IUnknown *object)
@@ -70,11 +90,17 @@ public:
         return session().on_SetRootConstants12(list, pipeline, index, first, count, values);
     }
 
+    bool indirect(std::uint32_t on, std::uint32_t signature)
+    {
+        return session().on_ExecuteIndirect12(on, signature, 1u, arguments_id, 0u, 0u, 0u);
+    }
+
     av::FakeDevice                               device;
     av::FakeCommandList                          commands, bundle;
     av::FakeAllocator                            alloc;
     av::FakeDescriptorHeap                       shader_heap;
-    av::PrivateDataObject<ID3D12RootSignature>   wide_signature, narrow_signature, unlabelled_signature;
+    av::PrivateDataObject<ID3D12RootSignature>   wide_signature, narrow_signature, twin_signature, unlabelled_signature;
+    av::FakeResource                             arguments;
     av::D3d12SessionLoopback                     rig;
 };
 
@@ -172,3 +198,58 @@ TEST(d3d12_session_recording, a_bundle_that_binds_nothing_keeps_the_callers_root
   CHECK(scene.session().on_SetRootSignature12(list, graphics, wide_root));
   CHECK(scene.session().on_ExecuteBundle12(list, bundle_id));
   CHECK(scene.constants_at(graphics, 0u, 0u, wide_constants)); }
+
+TEST(d3d12_session_recording, an_indirect_draw_that_sets_root_arguments_runs_only_under_the_graphics_root_signature_it_was_made_for)
+{ Scene scene;
+  const std::uint32_t before = scene.commands.recorded;
+  CHECK(!scene.indirect(list, rooted_draws));
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, narrow_root));
+  CHECK(!scene.indirect(list, rooted_draws));
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, twin_root));
+  CHECK(!scene.indirect(list, rooted_draws));
+  CHECK(scene.session().on_SetRootSignature12(list, compute, wide_root));
+  CHECK(!scene.indirect(list, rooted_draws));
+  CHECK_EQ(scene.commands.recorded, before + 3u);
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, wide_root));
+  CHECK(scene.indirect(list, rooted_draws));
+  CHECK_EQ(scene.commands.recorded, before + 5u);
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, narrow_root));
+  CHECK(!scene.indirect(list, rooted_draws));
+  CHECK_EQ(scene.commands.recorded, before + 6u);
+  CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_recording, an_indirect_dispatch_that_sets_root_arguments_runs_only_under_the_compute_root_signature_it_was_made_for)
+{ Scene scene;
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, narrow_root));
+  const std::uint32_t before = scene.commands.recorded;
+  CHECK(!scene.indirect(list, rooted_dispatches));
+  CHECK(scene.session().on_SetRootSignature12(list, compute, wide_root));
+  CHECK(!scene.indirect(list, rooted_dispatches));
+  CHECK(scene.session().on_SetRootSignature12(list, compute, narrow_root));
+  CHECK(scene.indirect(list, rooted_dispatches));
+  CHECK_EQ(scene.commands.recorded, before + 3u); }
+
+TEST(d3d12_session_recording, an_indirect_signature_that_sets_no_root_arguments_runs_under_any_root_signature)
+{ Scene scene;
+  CHECK(scene.indirect(list, plain_draws));
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, narrow_root));
+  CHECK(scene.indirect(list, plain_draws)); }
+
+TEST(d3d12_session_recording, an_indirect_call_after_a_reset_needs_its_root_signature_bound_again)
+{ Scene scene;
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, wide_root));
+  CHECK(scene.indirect(list, rooted_draws));
+  CHECK(scene.session().on_ResetCommandList12(list, allocator, 0u));
+  CHECK(!scene.indirect(list, rooted_draws));
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, wide_root));
+  CHECK(scene.indirect(list, rooted_draws)); }
+
+TEST(d3d12_session_recording, a_bundle_runs_an_indirect_call_that_sets_root_arguments_only_under_a_root_signature_it_binds_itself)
+{ Scene scene;
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, wide_root));
+  CHECK(!scene.indirect(bundle_id, rooted_draws));
+  CHECK(scene.session().on_SetRootSignature12(bundle_id, graphics, wide_root));
+  CHECK(scene.indirect(bundle_id, rooted_draws));
+  CHECK(scene.session().on_SetRootSignature12(list, graphics, narrow_root));
+  CHECK(scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK(scene.indirect(list, rooted_draws)); }

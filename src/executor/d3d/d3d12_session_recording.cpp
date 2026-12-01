@@ -440,6 +440,11 @@ bool D3d12Session::on_ExecuteIndirect12(uint32_t id, uint32_t signature, uint32_
     if (recorded == nullptr || signed_by == nullptr || arguments == nullptr || (count_buffer != 0u && counts == nullptr) ||
         !stride.read(signed_by))
         return false;
+    if (!stride.runs_under(roots_.bound(id, stride.pipeline()))) {
+        LogLine(lines_).text("ExecuteIndirect12 on list ").number(id).text(" with signature ").number(signature)
+            .text(" whose root signature is not the one bound").write();
+        return false;
+    }
     const D3D12_RESOURCE_DESC argument_desc = arguments->GetDesc();
     if (argument_desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
         !stride.reaches(argument_offset, max_count, argument_desc.Width))

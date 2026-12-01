@@ -18,7 +18,7 @@ D3d12RootLayout constants_of(std::uint32_t values)
     RootParameter parameter = {};
     parameter.type = constants;
     parameter.values = values;
-    return D3d12RootLayout(&parameter, 1u);
+    return D3d12RootLayout(&parameter, 1u, 1u);
 }
 
 }

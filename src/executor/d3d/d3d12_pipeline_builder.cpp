@@ -72,7 +72,7 @@ uint32_t gather(const d3d12proto::SignatureEntry *signatures, uint32_t count, ui
 
 }
 
-D3d12PipelineBuilder::D3d12PipelineBuilder(const D3dObjectTable &objects) : objects_(objects), device_(nullptr)
+D3d12PipelineBuilder::D3d12PipelineBuilder(const D3dObjectTable &objects) : objects_(objects), device_(nullptr), roots_made_(0u)
 {
     AV_SCOPE("D3d12PipelineBuilder::D3d12PipelineBuilder");
 }
@@ -87,7 +87,7 @@ ID3D12RootSignature *D3d12PipelineBuilder::root_signature(uint32_t flags, const 
                                                           uint32_t parameter_count,
                                                           const d3d12proto::DescriptorRange *ranges,
                                                           uint32_t range_count, const d3d12proto::StaticSampler *samplers,
-                                                          uint32_t sampler_count) const
+                                                          uint32_t sampler_count)
 {
     AV_SCOPE("D3d12PipelineBuilder::root_signature");
     if (device_ == nullptr || parameter_count > max_parameters || sampler_count > max_samplers) return nullptr;
@@ -141,7 +141,7 @@ ID3D12RootSignature *D3d12PipelineBuilder::root_signature(uint32_t flags, const 
     desc.Desc_1_1 = {parameter_count, made_parameters, sampler_count, made_samplers,
                      static_cast<D3D12_ROOT_SIGNATURE_FLAGS>(flags)};
     ID3D12RootSignature *const made = device_->root_signature(&desc);
-    if (made == nullptr || D3d12RootLayout(parameters, parameter_count).attach(made)) return made;
+    if (made == nullptr || D3d12RootLayout(parameters, parameter_count, ++roots_made_).attach(made)) return made;
     made->Release();
     return nullptr;
 }

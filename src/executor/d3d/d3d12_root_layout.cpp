@@ -15,9 +15,11 @@ D3d12RootLayout::D3d12RootLayout() : stored_{}
     AV_SCOPE("D3d12RootLayout::D3d12RootLayout");
 }
 
-D3d12RootLayout::D3d12RootLayout(const d3d12proto::RootParameter *parameters, uint32_t count) : stored_{}
+D3d12RootLayout::D3d12RootLayout(const d3d12proto::RootParameter *parameters, uint32_t count, uint64_t identity)
+    : stored_{}
 {
     AV_SCOPE("D3d12RootLayout::D3d12RootLayout");
+    stored_.identity_ = identity;
     stored_.count_ = count < max_parameters ? count : max_parameters;
     for (uint32_t index = 0u; index < stored_.count_; index++) {
         stored_.types_[index] = parameters[index].type;
@@ -54,6 +56,12 @@ bool D3d12RootLayout::has_descriptor(uint32_t index, uint32_t type) const
 {
     AV_SCOPE("D3d12RootLayout::has_descriptor");
     return index < stored_.count_ && stored_.types_[index] == type && type != constants_type;
+}
+
+uint64_t D3d12RootLayout::identity() const
+{
+    AV_SCOPE("D3d12RootLayout::identity");
+    return stored_.identity_;
 }
 
 }

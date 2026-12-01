@@ -26,9 +26,11 @@ TEST(d3d12_root_layout, kept_on_a_signature_it_judges_each_parameter_by_its_kind
 { const RootParameter parameters[] = {parameter(constants, 4u), parameter(cbv, 0u), parameter(table, 0u),
                                       parameter(srv, 0u), parameter(uav, 0u)};
   PrivateDataObject<ID3D12RootSignature> root;
-  CHECK(D3d12RootLayout(parameters, 5u).attach(&root));
+  CHECK(D3d12RootLayout(parameters, 5u, 7u).attach(&root));
   D3d12RootLayout layout;
+  CHECK_EQ(layout.identity(), 0u);
   CHECK(layout.read(&root));
+  CHECK_EQ(layout.identity(), 7u);
   CHECK(layout.has_constants(0u, 0u, 4u));
   CHECK(layout.has_constants(0u, 3u, 1u));
   CHECK(!layout.has_constants(0u, 3u, 2u));
@@ -53,7 +55,7 @@ TEST(d3d12_root_layout, parameters_past_the_most_are_cut)
 { RootParameter parameters[D3d12RootLayout::max_parameters + 1u] = {};
   for (RootParameter &each : parameters) each = parameter(cbv, 0u);
   PrivateDataObject<ID3D12RootSignature> root;
-  CHECK(D3d12RootLayout(parameters, D3d12RootLayout::max_parameters + 1u).attach(&root));
+  CHECK(D3d12RootLayout(parameters, D3d12RootLayout::max_parameters + 1u, 1u).attach(&root));
   D3d12RootLayout layout;
   CHECK(layout.read(&root));
   CHECK(layout.has_descriptor(D3d12RootLayout::max_parameters - 1u, cbv));
@@ -63,11 +65,11 @@ TEST(d3d12_root_layout, a_signature_that_keeps_none_gives_none_back)
 { const RootParameter parameters[] = {parameter(cbv, 0u)};
   PrivateDataObject<ID3D12RootSignature> refusing;
   refusing.refuse();
-  CHECK(!D3d12RootLayout(parameters, 1u).attach(&refusing));
+  CHECK(!D3d12RootLayout(parameters, 1u, 1u).attach(&refusing));
   D3d12RootLayout layout;
   CHECK(!layout.read(&refusing));
   PrivateDataObject<ID3D12RootSignature> other;
-  CHECK(D3d12RootLayout(parameters, 1u).attach(&other));
+  CHECK(D3d12RootLayout(parameters, 1u, 1u).attach(&other));
   other.resize(8u);
   CHECK(!layout.read(&other));
   CHECK(!layout.has_descriptor(0u, cbv)); }

@@ -68,7 +68,21 @@ uint64_t D3d12IndirectSignature::bytes_of(const d3d12proto::IndirectArgument &ar
     }
 }
 
-ID3D12CommandSignature *D3d12IndirectSignature::make(ID3D12Device *device, ID3D12RootSignature *root) const
+D3d12IndirectStride D3d12IndirectSignature::stride(const D3d12RootLayout *root) const
+{
+    AV_SCOPE("D3d12IndirectSignature::stride");
+    bool     rebinds = false;
+    uint32_t pipeline = 0u;
+    for (uint32_t index = 0u; index < count_; index++) {
+        const uint32_t type = arguments_[index].type;
+        rebinds = rebinds || (type >= constant && type <= unordered_access_view);
+        if (type == dispatch || type == dispatch_rays) pipeline = 1u;
+    }
+    return D3d12IndirectStride(stride_, addressed(), pipeline, rebinds && root != nullptr ? root->identity() : 0u);
+}
+
+ID3D12CommandSignature *D3d12IndirectSignature::make(ID3D12Device *device, ID3D12RootSignature *root,
+                                                     const D3d12RootLayout *layout) const
 {
     AV_SCOPE("D3d12IndirectSignature::make");
     D3D12_INDIRECT_ARGUMENT_DESC descs[max_arguments] = {};
@@ -83,7 +97,7 @@ ID3D12CommandSignature *D3d12IndirectSignature::make(ID3D12Device *device, ID3D1
     if (FAILED(device->CreateCommandSignature(&desc, root, __uuidof(ID3D12CommandSignature),
                                               reinterpret_cast<void **>(&made))))
         return nullptr;
-    if (D3d12IndirectStride(stride_, addressed()).stamp(made)) return made;
+    if (stride(layout).stamp(made)) return made;
     made->Release();
     return nullptr;
 }

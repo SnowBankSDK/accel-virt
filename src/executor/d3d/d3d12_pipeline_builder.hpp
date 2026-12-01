@@ -28,7 +28,7 @@ public:
     ID3D12RootSignature *root_signature(uint32_t flags, const d3d12proto::RootParameter *parameters,
                                         uint32_t parameter_count, const d3d12proto::DescriptorRange *ranges,
                                         uint32_t range_count, const d3d12proto::StaticSampler *samplers,
-                                        uint32_t sampler_count) const;
+                                        uint32_t sampler_count);
     [[nodiscard]] bool graphics(uint32_t id, uint32_t root, const d3d12proto::GraphicsState &state,
                                 const d3d12proto::InputElement *elements, uint32_t element_count,
                                 const d3d12proto::SignatureEntry *signatures, uint32_t signature_count,
@@ -54,6 +54,7 @@ private:
 
     const D3dObjectTable &objects_;
     D3d12HostDevice      *device_;
+    uint64_t              roots_made_;
 };
 
 }

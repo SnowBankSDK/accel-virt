@@ -5,6 +5,7 @@
 #include <cstdint>
 
 using av::D3d12IndirectSignature;
+using av::D3d12IndirectStride;
 using av::D3d12RootLayout;
 using av::d3d12proto::IndirectArgument;
 using av::d3d12proto::RootParameter;
@@ -25,7 +26,7 @@ D3d12RootLayout rooted()
     parameters[2].type = 3u;
     parameters[3].type = 4u;
     parameters[4].type = 0u;
-    return D3d12RootLayout(parameters, 5u);
+    return D3d12RootLayout(parameters, 5u, 1u);
 }
 
 bool holds(const IndirectArgument *arguments, std::uint32_t count, std::uint32_t stride,
@@ -130,3 +131,36 @@ TEST(d3d12_indirect_signature, a_mesh_dispatch_is_three_words_and_ray_dispatch_o
 TEST(d3d12_indirect_signature, an_action_that_is_not_the_last_argument_is_refused)
 { const IndirectArgument misplaced[] = {{draw, 0u, 0u, 0u}, {dispatch, 0u, 0u, 0u}};
   CHECK(!holds(misplaced, 2u, 64u, nullptr)); }
+
+TEST(d3d12_indirect_signature, only_a_signature_that_sets_root_arguments_carries_its_root_and_dispatches_name_the_compute_pipeline)
+{ const D3d12RootLayout root = rooted();
+  const av::d3d12proto::RootParameter none = {};
+  const D3d12RootLayout other(&none, 1u, 2u);
+  const IndirectArgument draws[] = {{draw, 0u, 0u, 0u}};
+  const D3d12IndirectStride plain = D3d12IndirectSignature(draws, 1u, 16u).stride(&root);
+  CHECK_EQ(plain.pipeline(), 0u);
+  CHECK(plain.runs_under(nullptr));
+  CHECK(plain.runs_under(&other));
+  const IndirectArgument kinds[][2] = {{{constant, 0u, 0u, 1u}, {draw_indexed, 0u, 0u, 0u}},
+                                       {{constant_buffer_view, 1u, 0u, 0u}, {draw, 0u, 0u, 0u}},
+                                       {{shader_resource_view, 2u, 0u, 0u}, {dispatch_mesh, 0u, 0u, 0u}},
+                                       {{unordered_access_view, 3u, 0u, 0u}, {draw, 0u, 0u, 0u}}};
+  for (const auto &each : kinds) {
+      const D3d12IndirectStride stride = D3d12IndirectSignature(each, 2u, 32u).stride(&root);
+      CHECK_EQ(stride.pipeline(), 0u);
+      CHECK(stride.runs_under(&root));
+      CHECK(!stride.runs_under(&other));
+      CHECK(!stride.runs_under(nullptr));
+  }
+  const IndirectArgument dispatches[] = {{constant, 0u, 0u, 1u}, {dispatch, 0u, 0u, 0u}};
+  const D3d12IndirectStride compute = D3d12IndirectSignature(dispatches, 2u, 16u).stride(&root);
+  CHECK_EQ(compute.pipeline(), 1u);
+  CHECK(compute.runs_under(&root));
+  CHECK(!compute.runs_under(&other));
+  const IndirectArgument rays[] = {{dispatch_rays, 0u, 0u, 0u}};
+  CHECK_EQ(D3d12IndirectSignature(rays, 1u, 64u).stride(nullptr).pipeline(), 1u);
+  const IndirectArgument vertex[] = {{vertex_buffer_view, 0u, 0u, 0u}, {index_buffer_view, 0u, 0u, 0u}, {draw, 0u, 0u, 0u}};
+  const D3d12IndirectStride addressed = D3d12IndirectSignature(vertex, 3u, 64u).stride(nullptr);
+  CHECK(addressed.addressed());
+  CHECK(addressed.runs_under(&other));
+  CHECK(D3d12IndirectSignature(dispatches, 2u, 16u).stride(nullptr).runs_under(&other)); }

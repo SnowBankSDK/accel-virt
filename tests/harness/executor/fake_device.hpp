@@ -3,6 +3,7 @@
 
 #include "harness/executor/counted_child.hpp"
 #include "harness/executor/fake_fence.hpp"
+#include "harness/executor/private_data_object.hpp"
 
 #include <cstdint>
 
@@ -11,6 +12,7 @@ namespace av {
 class FakeDevice final : public CountedBase<ID3D12Device> {
 public:
     static constexpr std::uint32_t fences_capacity = 8u;
+    static constexpr std::uint32_t signatures_capacity = 4u;
 
     void (*compiling)(void *context) = nullptr;
     void  *compiling_context = nullptr;
@@ -66,7 +68,12 @@ public:
     void STDMETHODCALLTYPE GetCopyableFootprints(const D3D12_RESOURCE_DESC *, UINT, UINT, UINT64, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *, UINT *, UINT64 *, UINT64 *) override {}
     HRESULT STDMETHODCALLTYPE CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *, REFIID, void **) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE SetStablePowerState(WINBOOL) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *, ID3D12RootSignature *, REFIID, void **) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *, ID3D12RootSignature *, REFIID, void **signature) override
+    {
+        if (signatures_made >= signatures_capacity) return E_OUTOFMEMORY;
+        *signature = &signatures[signatures_made++];
+        return S_OK;
+    }
     void STDMETHODCALLTYPE GetResourceTiling(ID3D12Resource *, UINT *tiles, D3D12_PACKED_MIP_INFO *packed, D3D12_TILE_SHAPE *, UINT *subresources, UINT, D3D12_SUBRESOURCE_TILING *tiling) override
     {
         if (tiles != nullptr) *tiles = 16u;
@@ -77,6 +84,8 @@ public:
 
     FakeFence     fences[fences_capacity];
     std::uint32_t fences_made = 0u;
+    PrivateDataObject<ID3D12CommandSignature> signatures[signatures_capacity];
+    std::uint32_t signatures_made = 0u;
     std::uint32_t views = 0u;
     std::uint32_t copies = 0u;
     bool          refuse_fence = false;
