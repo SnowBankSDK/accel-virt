@@ -13,14 +13,19 @@ public:
 class ImplicitLayerGate {
 public:
     ImplicitLayerGate();
+    ImplicitLayerGate(const ImplicitLayerGate &) = delete;
+    ImplicitLayerGate &operator=(const ImplicitLayerGate &) = delete;
 
     void close_implicit_layers();
 
 private:
-    void read_manifests(VulkanLayerFilter &filter) const;
-    void read_directory(VulkanLayerFilter &filter, const char *directory, uint32_t length) const;
-    void read_file(VulkanLayerFilter &filter, const char *path) const;
-    void read_list(VulkanLayerFilter &filter, const char *list, const char *suffix) const;
+    void read_manifests();
+    void read_directory(const char *directory, uint32_t length);
+    void read_file(const char *path);
+    void read_list(const char *list, const char *suffix);
+
+    ProcessEnvironment environment_;
+    VulkanLayerFilter  filter_;
 };
 
 }

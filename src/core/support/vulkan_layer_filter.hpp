@@ -29,8 +29,8 @@ public:
 
 private:
     struct Assignment {
-        char name[max_text];
-        char value[max_text];
+        char name_[max_text];
+        char value_[max_text];
     };
 
     bool chosen(const char *name) const;

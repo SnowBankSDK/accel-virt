@@ -32,12 +32,13 @@ public:
 
 private:
     struct Chain {
+        void    append(Errand &errand);
+        Errand *take();
+
         Errand *first_;
         Errand *last_;
     };
 
-    static void     append(Chain &chain, Errand &errand);
-    static Errand  *take(Chain &chain);
     Errand         *next_queued();
     void            finished(Errand &errand);
     void            release();

@@ -38,22 +38,22 @@ Status ServiceThread::start()
     return status;
 }
 
-void ServiceThread::append(Chain &chain, Errand &errand)
+void ServiceThread::Chain::append(Errand &errand)
 {
-    AV_SCOPE("ServiceThread::append");
+    AV_SCOPE("ServiceThread::Chain::append");
     errand.follow(nullptr);
-    if (chain.last_ != nullptr) chain.last_->follow(&errand);
-    else chain.first_ = &errand;
-    chain.last_ = &errand;
+    if (last_ != nullptr) last_->follow(&errand);
+    else first_ = &errand;
+    last_ = &errand;
 }
 
-Errand *ServiceThread::take(Chain &chain)
+Errand *ServiceThread::Chain::take()
 {
-    AV_SCOPE("ServiceThread::take");
-    Errand *const first = chain.first_;
+    AV_SCOPE("ServiceThread::Chain::take");
+    Errand *const first = first_;
     if (first == nullptr) return nullptr;
-    chain.first_ = first->next();
-    if (chain.first_ == nullptr) chain.last_ = nullptr;
+    first_ = first->next();
+    if (first_ == nullptr) last_ = nullptr;
     first->follow(nullptr);
     return first;
 }
@@ -66,7 +66,7 @@ Status ServiceThread::post(Errand &errand)
     host_.lock_mutex(lock_);
     const bool open = !stopping_;
     if (open) {
-        append(queued_, errand);
+        queued_.append(errand);
         __atomic_fetch_add(&outstanding_, 1u, __ATOMIC_ACQ_REL);
     }
     host_.unlock_mutex(lock_);
@@ -84,7 +84,7 @@ Errand *ServiceThread::next_queued()
         host_.wait_event(wake_);
         host_.lock_mutex(lock_);
     }
-    Errand *const next = take(queued_);
+    Errand *const next = queued_.take();
     host_.unlock_mutex(lock_);
     return next;
 }
@@ -93,7 +93,7 @@ void ServiceThread::finished(Errand &errand)
 {
     AV_SCOPE("ServiceThread::finished");
     host_.lock_mutex(lock_);
-    append(done_, errand);
+    done_.append(errand);
     const bool schedule = !concluding_ && !stopping_;
     concluding_ = concluding_ || schedule;
     host_.unlock_mutex(lock_);
@@ -128,7 +128,7 @@ void ServiceThread::conclude_done()
     for (Errand *errand = done.first_; errand != nullptr; errand = errand->next())
         __atomic_fetch_sub(&outstanding_, 1u, __ATOMIC_ACQ_REL);
     host_.unlock_mutex(lock_);
-    for (Errand *errand = take(done); errand != nullptr; errand = take(done)) errand->conclude();
+    for (Errand *errand = done.take(); errand != nullptr; errand = done.take()) errand->conclude();
 }
 
 void ServiceThread::stop()

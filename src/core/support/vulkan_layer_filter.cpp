@@ -90,14 +90,14 @@ void VulkanLayerFilter::add_manifest(const char *json)
         at = skip_space(at + 1);
         while (*at == '"' && manifest_count_ < max_assignments) {
             Assignment &entry = manifest_[manifest_count_];
-            at = read_string(at, entry.name, max_text);
+            at = read_string(at, entry.name_, max_text);
             if (at == nullptr) return;
             at = skip_space(at);
             if (*at != ':') break;
             at = skip_space(at + 1);
-            at = read_string(at, entry.value, max_text);
+            at = read_string(at, entry.value_, max_text);
             if (at == nullptr) return;
-            if (entry.name[0] != '\0' && !chosen(entry.name)) ++manifest_count_;
+            if (entry.name_[0] != '\0' && !chosen(entry.name_)) ++manifest_count_;
             at = skip_space(at);
             if (*at != ',') break;
             at = skip_space(at + 1);
@@ -112,8 +112,8 @@ void VulkanLayerFilter::plan()
     if (set_by_user(disable_filter) || set_by_user(enable_filter)) return;
     add(disable_filter, implicit_group);
     for (uint32_t i = 0u; i < manifest_count_; ++i) {
-        if (set_by_user(manifest_[i].name)) continue;
-        add(manifest_[i].name, manifest_[i].value[0] != '\0' ? manifest_[i].value : "1");
+        if (set_by_user(manifest_[i].name_)) continue;
+        add(manifest_[i].name_, manifest_[i].value_[0] != '\0' ? manifest_[i].value_ : "1");
     }
 }
 
@@ -126,20 +126,20 @@ uint32_t VulkanLayerFilter::count() const
 const char *VulkanLayerFilter::name(uint32_t index) const
 {
     AV_SCOPE("VulkanLayerFilter::name");
-    return index < count_ ? planned_[index].name : "";
+    return index < count_ ? planned_[index].name_ : "";
 }
 
 const char *VulkanLayerFilter::value(uint32_t index) const
 {
     AV_SCOPE("VulkanLayerFilter::value");
-    return index < count_ ? planned_[index].value : "";
+    return index < count_ ? planned_[index].value_ : "";
 }
 
 bool VulkanLayerFilter::chosen(const char *name) const
 {
     AV_SCOPE("VulkanLayerFilter::chosen");
     for (uint32_t i = 0u; i < manifest_count_; ++i)
-        if (same(manifest_[i].name, name)) return true;
+        if (same(manifest_[i].name_, name)) return true;
     return false;
 }
 
@@ -147,8 +147,8 @@ void VulkanLayerFilter::add(const char *name, const char *value)
 {
     AV_SCOPE("VulkanLayerFilter::add");
     if (count_ >= max_assignments) return;
-    copy(planned_[count_].name, name, max_text);
-    copy(planned_[count_].value, value, max_text);
+    copy(planned_[count_].name_, name, max_text);
+    copy(planned_[count_].value_, value, max_text);
     ++count_;
 }
 
