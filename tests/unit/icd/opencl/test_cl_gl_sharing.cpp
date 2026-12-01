@@ -497,12 +497,11 @@ TEST(cl_gl_sharing, a_context_that_cannot_be_made_names_the_share_group_when_it_
       ClIcdRig rig;
       Found    found(rig);
       rig.gl_share().make_current(current_gl, gl_share_name);
-      rig.host().arena_import(0x78u, 3u);
       rig.platform().fail_allocation_at(nth);
       cl_int error = CL_SUCCESS;
-      cl_device_id named = found.device();
-      const cl_context context = rig.loader().dispatch_of(found.device())->clCreateContext(
-          sharing_properties, 1u, &named, nullptr, nullptr, &error);
+      const cl_context context = found.create(sharing_properties, error);
+      // A silent host costs each release of the teardown the transport's whole silence wait.
+      rig.kmt().answer_waits(nullptr, 0u);
       if (context != nullptr) continue;
       memory = memory || error == CL_OUT_OF_HOST_MEMORY;
       CHECK(rig.root().invariants_hold());
@@ -513,12 +512,10 @@ TEST(cl_gl_sharing, a_context_that_cannot_be_made_names_the_share_group_when_it_
               ClIcdRig rig;
               Found    found(rig);
               rig.gl_share().make_current(current_gl, gl_share_name);
-              rig.host().arena_import(0x78u, 3u);
               rig.kmt().fail_at(static_cast<av::MockKmt::Call>(call), nth, 0xC0000001u);
               cl_int error = CL_SUCCESS;
-              cl_device_id named = found.device();
-              const cl_context context = rig.loader().dispatch_of(found.device())->clCreateContext(
-                  shared != 0 ? sharing_properties : nullptr, 1u, &named, nullptr, nullptr, &error);
+              const cl_context context = found.create(shared != 0 ? sharing_properties : nullptr, error);
+              rig.kmt().answer_waits(nullptr, 0u);
               if (context != nullptr) continue;
               share_group = share_group || (shared != 0 && error == CL_INVALID_GL_SHAREGROUP_REFERENCE_KHR);
               device = device || (shared == 0 && error == CL_DEVICE_NOT_AVAILABLE);
