@@ -293,14 +293,20 @@ TEST(remote_context_lose, a_page_that_does_not_decode_is_reported_from_nothing)
   CHECK_EQ(page.progress(), 1u);
   CHECK_EQ(page.fault_code(), 7u); }
 
-TEST(remote_context_lose, an_unbound_context_has_nothing_to_lose)
+TEST(remote_context_lose, an_unbound_context_is_lost_without_a_fence_to_fault_and_is_never_bound_after)
 { Fixture fixture;
+  const std::uint32_t events = fixture.host().live_events();
   fixture.context().lose();
-  CHECK(!fixture.context().lost());
+  CHECK(fixture.context().lost());
+  CHECK(!fixture.context().bound());
   CHECK_EQ(fixture.host().raised(doorbell), 0u);
-  Status outcome = Status::invalid_state;
+  CHECK_EQ(fixture.host().live_events(), events);
+  CHECK(fixture.context().invariants_hold());
+  Status outcome = Status::ok;
   CHECK_STATUS(fixture.bind(outcome), Status::ok);
-  CHECK_STATUS(outcome, Status::ok); }
+  CHECK_STATUS(outcome, Status::invalid_state);
+  CHECK(!fixture.pinned(ring));
+  CHECK_EQ(fixture.peer().delivered(), 0u); }
 
 TEST(remote_context_unbind, releases_pins_and_doorbell_and_sends_nothing)
 { Fixture fixture;

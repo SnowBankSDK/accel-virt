@@ -2391,3 +2391,25 @@ TEST(renderer_context_plane_invariants, a_create_held_with_no_renderer_coming_is
   RendererContextPlaneProbe::corrupt_held_creates(fixture.plane(), 7u);
   CHECK(!fixture.plane().invariants_hold());
   RendererContextPlaneProbe::corrupt_held_creates(fixture.plane(), 0u); }
+
+TEST(renderer_context_plane_renderer_lost, a_context_the_dead_renderer_made_but_never_bound_is_lost_with_it)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.rings();
+  CHECK_STATUS(create_unheld(fixture.plane(), 8u, "never bound"), Status::ok);
+  fixture.qemu().renderer_gone();
+  fixture.plane().renderer_lost();
+  fixture.plane().take_answers();
+  CHECK(fixture.plane().alive());
+  CHECK(fixture.plane().holds(8u));
+  const std::uint32_t sent = fixture.peer().delivered();
+  CHECK_STATUS(fixture.plane().bind(8u, setup(5u), capset()), Status::invalid_state);
+  CHECK_EQ(fixture.peer().delivered(), sent);
+  CHECK(!fixture.plane().holds_doorbell(5u));
+  CHECK_EQ(fixture.qemu().live_doorbells(), 0u);
+  CHECK_STATUS(fixture.plane().destroy(8u), Status::ok);
+  CHECK_EQ(fixture.peer().delivered(), sent);
+  CHECK_EQ(fixture.plane().reaping(), 0u);
+  CHECK_EQ(fixture.plane().live(), 0u);
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().invariants_hold()); }

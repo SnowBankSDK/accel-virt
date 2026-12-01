@@ -90,8 +90,10 @@ void RemoteContext::lose()
 {
     AV_SCOPE("RemoteContext::lose");
     host_.require_main_loop("RemoteContext::lose");
-    if (!binding_.bound() || lost_) return;
+    if (lost_) return;
+    // A context the dead renderer made is unknown to the next one, bound or not.
     lost_ = true;
+    if (!binding_.bound()) return;
     disconnect_doorbell();
     const FenceWindow window = binding_.fence_window();
     FencePage         last;
