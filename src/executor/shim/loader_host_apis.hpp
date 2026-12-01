@@ -4,6 +4,7 @@
 #include "executor/shim/vulkan_vram_budget.hpp"
 #include "device/shim/posix_lock.hpp"
 #include "executor/host_apis.hpp"
+#include "executor/host_gpu_pin.hpp"
 #include "executor/host_gpu_set.hpp"
 #include "executor/shim/compositor_device.hpp"
 #include "executor/shim/compositor_memory.hpp"
@@ -36,6 +37,7 @@ class ExecutorLog;
 class LoaderHostApis final : public HostApis {
 public:
     explicit LoaderHostApis(ExecutorLog &log);
+    LoaderHostApis(ExecutorLog &log, const char *pinned_gpu);
     ~LoaderHostApis();
 
     void open();
@@ -61,6 +63,7 @@ public:
 private:
     void enumerate();
 
+    HostGpuPin pin_;
     void    *instance_;
     DeviceUuid uuids_[HostGpuSet::max_gpus];
     uint32_t sub_apis_[HostGpuSet::max_gpus];

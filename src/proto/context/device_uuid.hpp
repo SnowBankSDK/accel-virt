@@ -28,6 +28,7 @@ public:
 
 private:
     static constexpr uint32_t text_length = 36u;
+    static constexpr uint32_t compact_length = 32u;
 
     int32_t digit(char c) const;
     bool    separator_at(uint32_t position) const;

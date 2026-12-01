@@ -378,7 +378,8 @@ foreach(src ${AV_UNIT_TESTS})
      name STREQUAL "test_d3d9_session_device" OR
      name STREQUAL "test_d3d_vulkan_interop_device" OR name STREQUAL "test_d3d_device_loss_device" OR
      name MATCHES "^test_fullstack_" OR name STREQUAL "test_vulkan_backend" OR
-     name STREQUAL "test_compositor_memory_device" OR name STREQUAL "test_executor_root")
+     name STREQUAL "test_compositor_memory_device" OR name STREQUAL "test_executor_root" OR
+     name STREQUAL "test_loader_host_apis" OR name STREQUAL "test_loader_host_apis_device")
     set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT
       "ASAN_OPTIONS=detect_leaks=0;AV_D3D_PATH=${AV_D3D_RUNTIME_DIR};DXVK_LOG_PATH=${CMAKE_BINARY_DIR}")
   endif()

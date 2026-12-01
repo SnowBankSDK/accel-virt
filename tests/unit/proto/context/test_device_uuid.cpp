@@ -27,6 +27,14 @@ TEST(device_uuid_parse, reads_the_canonical_text_in_either_case)
   CHECK_STATUS(upper.parse("7B7AD2C5-4219-8C80-C4FD-A64B8775AEDB"), Status::ok);
   CHECK(upper.equals(nvidia)); }
 
+TEST(device_uuid_parse, reads_the_compact_text_without_dashes)
+{ DeviceUuid uuid;
+  CHECK_STATUS(uuid.parse("7b7ad2c542198c80c4fda64b8775aedb"), Status::ok);
+  CHECK(uuid.equals(nvidia));
+  DeviceUuid upper;
+  CHECK_STATUS(upper.parse("7B7AD2C542198C80C4FDA64B8775AEDB"), Status::ok);
+  CHECK(upper.equals(nvidia)); }
+
 TEST(device_uuid_parse, anything_else_is_refused_and_leaves_the_uuid_unchanged)
 { const char *const refused[] = {
       "",
@@ -41,6 +49,11 @@ TEST(device_uuid_parse, anything_else_is_refused_and_leaves_the_uuid_unchanged)
       "7b7ad2c5-4219-8c80-c4fd-a64b8775ae@b",
       "7b7ad2c5-4219-8c80-c4fd-a64b8775ae`b",
       "7b7ad2c5-4219-8c80-c4fd-a64b8775aeGb",
+      "7b7ad2c542198c80c4fda64b8775aed",
+      "7b7ad2c542198c80c4fda64b8775aedbb",
+      "7b7ad2c542198c80c4fda64b8775ae-b",
+      "7b7ad2c542198c80c4fda64b8775aegb",
+      "7b7ad2c5-4219-8c80c4fda64b8775aedb",
   };
   for (const char *text : refused) {
       DeviceUuid uuid;
