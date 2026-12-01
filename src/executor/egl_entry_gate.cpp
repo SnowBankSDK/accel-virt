@@ -16,6 +16,7 @@ struct EglEntrySlotHold {
 
     ~EglEntrySlotHold()
     {
+        AV_SCOPE("EglEntrySlotHold::~EglEntrySlotHold");
         if (slot_ != nullptr && slot_ != &gate_->overflow_) __atomic_store_n(&slot_->claimed_, 0u, __ATOMIC_RELEASE);
     }
 };
@@ -26,6 +27,7 @@ thread_local EglEntrySlotHold thread_slot;
 
 uint64_t monotonic_ns()
 {
+    AV_SCOPE("monotonic_ns");
     timespec now = {};
     clock_gettime(CLOCK_MONOTONIC, &now);
     return static_cast<uint64_t>(now.tv_sec) * 1000000000ull + static_cast<uint64_t>(now.tv_nsec);

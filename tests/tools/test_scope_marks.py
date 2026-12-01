@@ -161,6 +161,36 @@ class ScopeMarks(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("WireReader::read_u8 has no scope mark", result.stderr)
 
+    def test_the_egl_entry_path_is_never_marked_and_the_rest_of_its_gate_is(self):
+        relative = "src/executor/egl_entry_gate.cpp"
+        plain = ("struct EglEntryGate {\n    void enter();\n    void wait_out();\n    int n_;\n};\n"
+                 "struct EglEntry {\n    EglEntry();\n    ~EglEntry();\n    int n_;\n};\n"
+                 "void EglEntryGate::enter()\n{\n    n_ = 1;\n}\n"
+                 "void EglEntryGate::wait_out()\n{\n    n_ = 2;\n}\n"
+                 "EglEntry::EglEntry()\n{\n    n_ = 1;\n}\n"
+                 "EglEntry::~EglEntry()\n{\n    n_ = 0;\n}\n")
+        self.tree.write(relative, plain)
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{relative}:15: EglEntryGate::wait_out has no scope mark", result.stderr)
+        self.assertNotIn("EglEntryGate::enter", result.stderr)
+        self.assertNotIn("EglEntry::EglEntry", result.stderr)
+        self.assertNotIn("EglEntry::~EglEntry", result.stderr)
+        self.assertEqual(self.apply().returncode, 0)
+        text = self.read(relative)
+        self.assertIn('void EglEntryGate::wait_out()\n{\n    AV_SCOPE("EglEntryGate::wait_out");\n', text)
+        self.assertIn("void EglEntryGate::enter()\n{\n    n_ = 1;\n}\n", text)
+        self.assertIn("EglEntry::EglEntry()\n{\n    n_ = 1;\n}\n", text)
+        self.assertIn("EglEntry::~EglEntry()\n{\n    n_ = 0;\n}\n", text)
+        self.tree.write(relative, text.replace("void EglEntryGate::enter()\n{\n",
+                                               'void EglEntryGate::enter()\n{\n    AV_SCOPE("EglEntryGate::enter");\n'))
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("EglEntryGate::enter is exempt and must not be marked", result.stderr)
+        self.tree.write("src/executor/other_gate.cpp", plain)
+        result = self.check()
+        self.assertIn("src/executor/other_gate.cpp:11: EglEntryGate::enter has no scope mark", result.stderr)
+
     def test_file_local_helpers_are_marked_with_their_bare_names(self):
         self.tree.write("src/core/local.cpp",
                         "namespace av {\n\nnamespace {\n\nint length_of(const char *text)\n{\n    return text != 0;\n}\n\n"

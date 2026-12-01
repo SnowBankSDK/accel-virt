@@ -28,6 +28,13 @@ EXCLUDED_FILES = ("src/km/ddi_record_layout.cpp", "src/km/ddi_table_layout.cpp",
                   "src/proto/wire/wire_writer.cpp", "src/proto/wire/wire_writer.hpp",
                   "src/proto/wire/wire_arena.cpp", "src/proto/wire/wire_arena.hpp")
 EXCLUDED_SUFFIXES = ("_trace_host.cpp", "_trace_host.hpp")
+# Every EGL call the executor makes enters and leaves the EGL entry gate, which
+# promises a few nanoseconds per entry; two scopes per call cost hundreds. A
+# blocked entry still shows, in EglEntryGate::wait_out.
+EXCLUDED_FUNCTIONS = {
+    "src/executor/egl_entry_gate.cpp": ("EglEntryGate::enter", "EglEntryGate::leave",
+                                        "EglEntry::EglEntry", "EglEntry::~EglEntry"),
+}
 SOURCE_SUFFIXES = (".cpp", ".hpp")
 DEFINITION_KINDS = {
     ci.CursorKind.FUNCTION_DECL, ci.CursorKind.CXX_METHOD, ci.CursorKind.CONSTRUCTOR,
@@ -170,8 +177,9 @@ class Definition:
         self.exempt = exempt_from_marks
 
 
-def definitions(path, flags):
+def definitions(path, flags, relative):
     text = path.read_bytes().decode("latin-1")
+    unmarked = EXCLUDED_FUNCTIONS.get(relative, ())
     index = ci.Index.create()
     unit = index.parse(str(path), args=flags,
                        options=ci.TranslationUnit.PARSE_INCOMPLETE)
@@ -196,8 +204,9 @@ def definitions(path, flags):
         close_at = body.extent.end.offset - 1
         if text[open_at:open_at + 1] != "{" or text[close_at:close_at + 1] != "}":
             return
-        found[open_at] = Definition(qualified_name(cursor), cursor.location.line, open_at, close_at,
-                                    exempt(cursor, text, open_at))
+        name = qualified_name(cursor)
+        found[open_at] = Definition(name, cursor.location.line, open_at, close_at,
+                                    name in unmarked or exempt(cursor, text, open_at))
 
     visit(unit.cursor)
     fatal = [str(diagnostic.spelling) for diagnostic in unit.diagnostics
@@ -313,7 +322,7 @@ def add_include(text, relative):
 
 def examine(job):
     root, path, relative, flags, apply = job
-    text, found, fatal = definitions(path, flags)
+    text, found, fatal = definitions(path, flags, relative)
     if apply and not fatal:
         edited = text
         for definition in reversed(found):
@@ -322,7 +331,7 @@ def examine(job):
         if edited != text:
             edited = add_include(edited, relative)
             path.write_bytes(edited.encode("latin-1"))
-            text, found, fatal = definitions(path, flags)
+            text, found, fatal = definitions(path, flags, relative)
     findings, marks = judge(text, relative, found, fatal)
     return relative, findings, marks
 

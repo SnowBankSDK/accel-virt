@@ -133,7 +133,10 @@ as written. `tools/scope_marks.py --apply` writes them;
 one-line ABI entry points, `constexpr` functions, `src/core/trace/` itself,
 every `TraceHost` and the clock it reads (a scope there recurses), and the
 wire's per-member primitives in `src/proto/wire/` (they cannot block, and
-their scopes tripled a traced decode); a mark in an exempt file fails too.
+their scopes tripled a traced decode), and the EGL entry path in
+`src/executor/egl_entry_gate.cpp` (`EglEntry` and `EglEntryGate::enter` /
+`leave`, which every EGL call crosses and which must cost a few nanoseconds);
+a mark in an exempt file or on an exempt function fails too.
 
 **Names**: classes `PascalCase`, methods and locals `snake_case`, private data
 members trailing underscore. No `Manager`, `Helper`, `Utils`, `Handler`,
