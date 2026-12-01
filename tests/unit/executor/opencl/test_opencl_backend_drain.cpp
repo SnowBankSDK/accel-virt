@@ -29,12 +29,14 @@ cl_command_queue marked[most_marked];
 std::uint32_t    marked_count = 0u;
 cl_int           marker_answer = CL_SUCCESS;
 cl_int           marker_status = CL_COMPLETE;
+cl_int           set_answer = CL_SUCCESS;
 
 void forget_marked()
 {
     marked_count = 0u;
     marker_answer = CL_SUCCESS;
     marker_status = CL_COMPLETE;
+    set_answer = CL_SUCCESS;
     made_events = 0u;
     for (FakeEvent &event : events) event = FakeEvent();
 }
@@ -98,6 +100,7 @@ extern "C" cl_event clCreateUserEvent(cl_context, cl_int *error)
 
 extern "C" cl_int clSetUserEventStatus(cl_event event, cl_int status)
 {
+    if (set_answer != CL_SUCCESS) return set_answer;
     FakeEvent *const set = as_event(event);
     set->was_set = true;
     set->set_to = status;
@@ -229,6 +232,38 @@ TEST(opencl_backend_drain, three_hundred_user_events_are_all_tracked_and_all_fai
       CHECK(events[at].was_set);
       CHECK_EQ(events[at].retains, 1);
   } }
+
+TEST(opencl_backend_drain, on_clSetUserEventStatus_lets_go_of_an_event_the_guest_set_so_a_drain_fails_only_the_rest)
+{ forget_marked();
+  OpenClBackend backend(executor_log.opencl());
+  cl_int error = CL_INVALID_VALUE;
+  const cl_event set = backend.on_clCreateUserEvent(nullptr, &error);
+  const cl_event left = backend.on_clCreateUserEvent(nullptr, &error);
+  CHECK_EQ(as_event(set)->retains, 2);
+  CHECK_EQ(backend.on_clSetUserEventStatus(set, CL_COMPLETE), CL_SUCCESS);
+  CHECK_EQ(as_event(set)->retains, 1);
+  CHECK_EQ(as_event(set)->set_to, CL_COMPLETE);
+  av::GenerousBudget budget;
+  CHECK(backend.drain(budget.budget()));
+  CHECK_EQ(as_event(set)->set_to, CL_COMPLETE);
+  CHECK_EQ(as_event(set)->retains, 1);
+  CHECK_EQ(as_event(left)->set_to, CL_INVALID_OPERATION);
+  CHECK_EQ(as_event(left)->retains, 1); }
+
+TEST(opencl_backend_drain, a_status_the_icd_refused_keeps_the_event_tracked_and_the_drain_still_fails_it)
+{ forget_marked();
+  OpenClBackend backend(executor_log.opencl());
+  cl_int error = CL_INVALID_VALUE;
+  const cl_event refused = backend.on_clCreateUserEvent(nullptr, &error);
+  set_answer = CL_INVALID_VALUE;
+  CHECK_EQ(backend.on_clSetUserEventStatus(refused, 7), CL_INVALID_VALUE);
+  set_answer = CL_SUCCESS;
+  CHECK_EQ(as_event(refused)->retains, 2);
+  CHECK(!as_event(refused)->was_set);
+  av::GenerousBudget budget;
+  CHECK(backend.drain(budget.budget()));
+  CHECK_EQ(as_event(refused)->set_to, CL_INVALID_OPERATION);
+  CHECK_EQ(as_event(refused)->retains, 1); }
 
 TEST(opencl_backend_drain, a_lost_backend_with_a_queue_that_never_finishes_reports_the_drain_unfinished)
 { forget_marked();
