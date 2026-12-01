@@ -5,6 +5,8 @@
 #include "device/fence/fence_interrupts.hpp"
 #include "device/memory/blob_table.hpp"
 #include "device/memory/host_blob_table.hpp"
+#include "device/threading/errand.hpp"
+#include "device/threading/service_thread.hpp"
 #include "harness/context/guest_blob_maker.hpp"
 #include "device/recording/wire_recorder.hpp"
 #include "proto/resources/surface_pair.hpp"
@@ -434,3 +436,46 @@ TEST(local_context_plane, reads_a_surface_texture_through_its_library_once_it_ha
   CHECK(!fixture.plane().map_surface(uuid, 6u, 50u, view));
   fixture.plane().unmap_surface(uuid, 5u);
   CHECK_EQ(fixture.ops().texture_unmaps(), 1u); }
+
+namespace {
+
+class WitnessedErrand final : public av::Errand {
+public:
+    explicit WitnessedErrand(MockHost &host) : host_(host) {}
+
+    std::uint32_t runs = 0u;
+    std::uint32_t finishes = 0u;
+    bool          ran_on_main_loop = true;
+    bool          finished_on_main_loop = false;
+
+private:
+    void run() override
+    {
+        runs++;
+        ran_on_main_loop = host_.holds_main_loop();
+    }
+    void finish(bool) override
+    {
+        finishes++;
+        finished_on_main_loop = host_.holds_main_loop();
+    }
+
+    MockHost &host_;
+};
+
+}
+
+TEST(local_context_plane_hand_off, an_errand_runs_on_the_service_thread_and_concludes_on_the_main_loop)
+{ Fixture           fixture;
+  av::ServiceThread service(fixture.host());
+  WitnessedErrand   errand(fixture.host());
+  CHECK_STATUS(fixture.plane().hand_off(errand, service), Status::invalid_state);
+  CHECK_EQ(errand.runs, 0u);
+  CHECK_STATUS(service.start(), Status::ok);
+  CHECK_STATUS(fixture.plane().hand_off(errand, service), Status::ok);
+  service.stop();
+  CHECK_EQ(errand.runs, 1u);
+  CHECK(!errand.ran_on_main_loop);
+  CHECK_EQ(errand.finishes, 1u);
+  CHECK(errand.finished_on_main_loop);
+  CHECK_EQ(service.outstanding(), 0u); }

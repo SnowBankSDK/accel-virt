@@ -9,10 +9,12 @@
 #include "device/fence/fence_interrupts.hpp"
 #include "harness/executor/mock_executor_ops.hpp"
 #include "device/control/control_request.hpp"
+#include "device/control/held_requests.hpp"
 #include "device/fence/fence_reporter.hpp"
 #include "device/fence/fence_window.hpp"
 #include "device/memory/blob_table.hpp"
 #include "device/memory/blob_window.hpp"
+#include "device/memory/host_blob_errand.hpp"
 #include "device/memory/host_blob_table.hpp"
 #include "harness/context/guest_blob_maker.hpp"
 #include "harness/context/recording_context_plane.hpp"
@@ -132,6 +134,7 @@ public:
     BlobTable     &blobs() { return blobs_; }
     av::HostBlobTable &host_blobs() { return host_blobs_; }
     av::HostBlobMaker &host_maker() { return host_maker_; }
+    av::RecordingContextPlane &plane() { return plane_; }
     DeviceContext &context() { return context_; }
     av::DevicePulse &pulse() { return pulse_; }
     av::FenceInterrupts &interrupts() { return interrupts_; }
@@ -458,3 +461,29 @@ TEST(device_context_bind, records_the_setup_it_bound_and_nothing_for_a_bind_it_r
   }
   CHECK_EQ(file.remaining(), 0u);
   fixture.recorder().close(); }
+
+TEST(device_context_hand_placement, an_unbound_context_takes_no_placement_and_a_bound_one_places_on_its_worker_through_its_executor)
+{ Fixture fixture;
+  const av::HostMemoryRequest placed(av::HostMemoryRequest::Kind::placed, 0u);
+  av::HostBlobErrand errand(fixture.host_blobs(), fixture.plane(), av::HostBlobErrand::Kind::create, av::HostBlobId::first,
+                            1u);
+  errand.ask(5u, placed, 0x2000u, av::HeldRequests::no_ticket);
+  CHECK_STATUS(fixture.context().hand_placement(errand), Status::invalid_state);
+  CHECK_EQ(fixture.ops().placements(), 0u);
+  GuestRing guest = fixture.guest();
+  CHECK_STATUS(fixture.context().bind(setup(), capset()), Status::ok);
+  guest.write_batch(1u, 8u);
+  guest.publish();
+  CHECK(fixture.host().ring_doorbell(3u));
+  CHECK(fixture.published(guest.tail()));
+  CHECK_EQ(fixture.ops().created(), 1u);
+  static_cast<void>(fixture.host().run_main_loop());
+  CHECK_STATUS(fixture.context().hand_placement(errand), Status::ok);
+  CHECK(fixture.host().wait_for_main_loop_work(1u, av::HostBlobMaker::patience_ms));
+  CHECK_EQ(fixture.ops().placements(), 1u);
+  CHECK_EQ(fixture.ops().last_placement().size, 0x2000u);
+  CHECK_EQ(fixture.ops().last_placement().request, placed.encoded());
+  CHECK_EQ(fixture.plane().memory_allocations(), 0u);
+  CHECK_STATUS(errand.status(), Status::ok);
+  CHECK(fixture.host().run_main_loop() >= 1u);
+  CHECK_EQ(fixture.host().unclaimed_violations(), 0u); }

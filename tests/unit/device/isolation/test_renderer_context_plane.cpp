@@ -2125,3 +2125,38 @@ TEST(renderer_context_plane_destroy, a_reply_to_a_destroy_with_a_garbled_body_en
   CHECK_EQ(scripted.qemu().renderer_kills(), 1u);
   CHECK_EQ(scripted.plane().reaping(), 0u);
   CHECK_EQ(scripted.qemu().live_descriptors(), 0u); }
+
+namespace {
+
+class WitnessedErrand final : public av::Errand {
+public:
+    explicit WitnessedErrand(MockHost &host) : host_(host) {}
+
+    std::uint32_t runs = 0u;
+    std::uint32_t finishes = 0u;
+    bool          ran_here = false;
+
+private:
+    void run() override
+    {
+        runs++;
+        ran_here = host_.holds_main_loop();
+    }
+    void finish(bool) override { finishes++; }
+
+    MockHost &host_;
+};
+
+}
+
+TEST(renderer_context_plane_hand_off, runs_and_concludes_an_errand_where_it_stands_without_the_service_thread)
+{ Fixture           fixture;
+  av::ServiceThread service(fixture.qemu());
+  WitnessedErrand   errand(fixture.qemu());
+  CHECK(!service.running());
+  CHECK_STATUS(fixture.plane().hand_off(errand, service), Status::ok);
+  CHECK_EQ(errand.runs, 1u);
+  CHECK_EQ(errand.finishes, 1u);
+  CHECK(errand.ran_here);
+  CHECK_EQ(service.outstanding(), 0u);
+  CHECK_EQ(fixture.qemu().run_main_loop(), 0u); }

@@ -1418,3 +1418,25 @@ TEST(ring_consumer_watchdog, with_the_watchdog_off_a_full_queue_behind_a_stuck_g
       CHECK(fixture.host().peek_clock() >= abandoned_at);
   }
   unsetenv("AV_SUBMIT_WATCHDOG_MS"); }
+
+TEST(ring_consumer_thread, a_worker_that_attached_hands_its_executor_library_a_token_to_get_back_once_joined)
+{ Fixture fixture;
+  CHECK(fixture.consumer().leave_thread() == nullptr);
+  CHECK_EQ(fixture.ops().threads_left(), 0u);
+  fixture.bind();
+  void *const left = fixture.consumer().leave_thread();
+  CHECK(left != nullptr);
+  CHECK_EQ(fixture.ops().threads_left(), 1u);
+  CHECK_EQ(fixture.ops().threads_joined(), 0u);
+  fixture.consumer().thread_joined(left);
+  CHECK_EQ(fixture.ops().threads_joined(), 1u); }
+
+TEST(ring_consumer_thread, a_worker_whose_executor_could_not_be_made_still_entered_the_library_and_leaves_it)
+{ Fixture fixture;
+  fixture.ops().fail_create_at(1u);
+  fixture.bind();
+  CHECK(fixture.consumer().faulted());
+  void *const left = fixture.consumer().leave_thread();
+  CHECK(left != nullptr);
+  fixture.consumer().thread_joined(left);
+  CHECK_EQ(fixture.ops().threads_joined(), 1u); }

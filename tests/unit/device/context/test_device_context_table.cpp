@@ -407,3 +407,58 @@ TEST(device_context_table_settle_d3d, a_table_with_no_direct3d_stream_does_not_w
   CHECK_EQ(table.live(), 1u);
   CHECK(table.invariants_hold());
   tear_down(host, table); }
+
+TEST(device_context_table_finish_reaped, frees_a_destroyed_busy_context_s_slot_and_pins_only_once_its_worker_is_joined)
+{ MockHost host; BlobTable blobs(host); av::HostBlobTable owners(host); FenceInterrupts interrupts(host); ExecutorLibrary library; av::WireRecorder recorder(host);
+  DeviceContextTable table(host, blobs, owners, interrupts, library, recorder);
+  host.set_hostmem_size(0x10000u);
+  CHECK_STATUS(blobs.initialize(), Status::ok);
+  CHECK_STATUS(table.initialize(), Status::ok);
+  av::GuestBlobMaker maker(host, blobs);
+  CHECK_STATUS(maker.create(1u, 0x2000u), Status::ok);
+  CHECK_STATUS(maker.create(2u, 0x1000u), Status::ok);
+  av::RingBlobWriter(blobs).write_header(1u, 12u);
+  CHECK_STATUS(table.create(2u, "test"), Status::ok);
+  const std::uint8_t uuid[av::GpuIdentity::uuid_bytes] = {};
+  const av::CapsetInfo capset(av::ProtocolVersion(1u, 0u), 1u, 64u, 12u, 24u, 0u,
+                              av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, ""));
+  const av::ContextSetup setup(av::ProtocolVersion(1u, 0u), av::SubApi::vulkan, 1u, 12u, 2u, 5u, 0u);
+  CHECK_STATUS(table.find(2u)->bind(setup, capset), Status::ok);
+  Gate gate{&host, nullptr};
+  CHECK_STATUS(host.create_event(gate.event), Status::ok);
+  CHECK_STATUS(table.find(2u)->post(WorkItem([](void *held) {
+                                                 auto *const g = static_cast<Gate *>(held);
+                                                 g->host->wait_event(g->event);
+                                             },
+                                             nullptr, &gate)),
+               Status::ok);
+  while (table.find(2u)->worker().pending() != 0u) sched_yield();
+  CHECK_STATUS(table.destroy(2u), Status::ok);
+  CHECK_EQ(table.reaping(), 1u);
+  table.finish_reaped();
+  CHECK_EQ(table.reaping(), 1u);
+  CHECK(table.retiring_pins(1u));
+  host.signal_event(gate.event);
+  for (int round = 0; round < 5000 && table.reaping() != 0u; round++) {
+      table.finish_reaped();
+      if (table.reaping() != 0u) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK_EQ(table.reaping(), 0u);
+  CHECK(!table.retiring_pins(1u));
+  CHECK(!table.retiring_pins(2u));
+  CHECK(table.invariants_hold());
+  static_cast<void>(host.run_main_loop());
+  CHECK_EQ(table.reaping(), 0u);
+  tear_down(host, table);
+  host.destroy_event(gate.event); }
+
+TEST(device_context_table_finish_reaped, is_main_loop_only)
+{ MockHost host; BlobTable blobs(host); av::HostBlobTable owners(host); FenceInterrupts interrupts(host); ExecutorLibrary library; av::WireRecorder recorder(host);
+  DeviceContextTable table(host, blobs, owners, interrupts, library, recorder);
+  void *thread = nullptr;
+  CHECK_STATUS(host.start_thread([](void *context) { static_cast<DeviceContextTable *>(context)->finish_reaped(); }, &table,
+                                 thread),
+               Status::ok);
+  host.join_thread(thread);
+  CHECK(host.claim(HostViolation::main_loop_required));
+  CHECK(host.claim(HostViolation::main_loop_required)); }
