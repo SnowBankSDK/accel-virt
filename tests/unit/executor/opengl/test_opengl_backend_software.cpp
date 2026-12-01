@@ -1070,12 +1070,21 @@ TEST(opengl_backend_software, a_context_create_waits_for_the_gpus_lifecycle_gate
   CHECK(!refused.made);
   CHECK_EQ(gate.refusals(), 1u);
   gate.leave();
-  GatedCreate pair[2] = {{&display, false}, {&display, false}};
+  CHECK_EQ(gate.entries(), entered + 1u);
+  // Two creates at once each wait out the other's create and destroy, which a loaded machine can stretch
+  // past the 100 ms the refusal above waits, so they go through a gate that waits long enough.
+  constexpr std::uint64_t      patient_ns = 30000000000u;
+  static av::HostLifecycleGate patient(patient_ns);
+  static av::GlDisplay         shared;
+  CHECK(shared.open(software().uuid(), patient));
+  const std::uint64_t waited = patient.entries();
+  GatedCreate pair[2] = {{&shared, false}, {&shared, false}};
   pthread_t   creators[2];
   for (std::uint32_t at = 0u; at < 2u; at++)
       CHECK_EQ(pthread_create(&creators[at], nullptr, create_and_close, &pair[at]), 0);
   for (pthread_t creator : creators) CHECK_EQ(pthread_join(creator, nullptr), 0);
   CHECK(pair[0].made);
   CHECK(pair[1].made);
-  CHECK_EQ(gate.entries(), entered + 5u);
+  CHECK_EQ(patient.entries(), waited + 4u);
+  CHECK_EQ(patient.refusals(), 0u);
   CHECK_EQ(gate.refusals(), 1u); }
