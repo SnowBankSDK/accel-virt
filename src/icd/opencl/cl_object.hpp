@@ -8,6 +8,7 @@
 #include <CL/cl.h>
 #include <CL/cl_icd.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace av {
@@ -89,6 +90,8 @@ public:
     uint32_t        command_type() const;
     void            keep_traits(uint32_t traits);
     uint32_t        traits() const;
+    void            keep_element_bytes(size_t bytes);
+    size_t          element_bytes() const;
 
     void     retain();
     bool     release();
@@ -131,6 +134,7 @@ private:
     ClMemExtent            extent_;
     uint32_t               command_type_;
     uint32_t               traits_;
+    size_t                 element_bytes_;
     uint32_t               references_;
     uint32_t               children_;
     Kind                   kind_;

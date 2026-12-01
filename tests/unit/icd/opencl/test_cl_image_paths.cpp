@@ -385,7 +385,6 @@ TEST(cl_image_paths, an_image_copied_from_memory_is_written_on_a_queue_of_the_ic
   std::uint32_t texels[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
   const std::uint32_t sent = rig.kmt().commands();
   rig.host().cl_handle(host_image, CL_SUCCESS);
-  run.element_is(4u);
   rig.host().cl_handle(own_queue, CL_SUCCESS);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_result(CL_SUCCESS);
@@ -394,15 +393,14 @@ TEST(cl_image_paths, an_image_copied_from_memory_is_written_on_a_queue_of_the_ic
       rig.root().create_image(run.context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, &format, &desc, texels, &error);
   CHECK(image != nullptr);
   CHECK_EQ(error, CL_SUCCESS);
-  CHECK_EQ(rig.kmt().commands(), sent + 5u);
+  CHECK_EQ(rig.kmt().commands(), sent + 4u);
   CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clCreateImage);
-  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clGetImageInfo);
-  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clCreateCommandQueueWithProperties);
-  CHECK_EQ(rig.kmt().command_id(sent + 3u), av::clproto::kCmd_clEnqueueWriteImage);
-  CHECK_EQ(rig.kmt().command_id(sent + 4u), av::clproto::kCmd_clReleaseCommandQueue);
-  CHECK(carries(rig.kmt(), sent + 3u, own_queue));
-  CHECK(carries(rig.kmt(), sent + 3u, host_image));
-  CHECK(carries(rig.kmt(), sent + 3u, 0x0000000200000001ull));
+  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clCreateCommandQueueWithProperties);
+  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clEnqueueWriteImage);
+  CHECK_EQ(rig.kmt().command_id(sent + 3u), av::clproto::kCmd_clReleaseCommandQueue);
+  CHECK(carries(rig.kmt(), sent + 2u, own_queue));
+  CHECK(carries(rig.kmt(), sent + 2u, host_image));
+  CHECK(carries(rig.kmt(), sent + 2u, 0x0000000200000001ull));
   av::WireReader payload = payload_of(rig.kmt(), sent);
   std::uint64_t  context = 0u, flags = 0u;
   CHECK(payload.read_pod(context) && payload.read_varint(flags));
@@ -422,17 +420,18 @@ TEST(cl_image_paths, an_image_whose_bytes_could_not_be_written_is_given_back_to_
   std::uint32_t texels[8] = {};
   cl_int        error = CL_SUCCESS;
 
+  const cl_image_format unsized = {CL_sRGB, CL_UNORM_INT8};
   std::uint32_t sent = rig.kmt().commands();
   rig.host().cl_handle(host_image, CL_SUCCESS);
   rig.host().cl_info(CL_INVALID_MEM_OBJECT, "", 0u);
   rig.host().cl_result(CL_SUCCESS);
-  CHECK(rig.root().create_image(run.context(), CL_MEM_COPY_HOST_PTR, &format, &desc, texels, &error) == nullptr);
+  CHECK(rig.root().create_image(run.context(), CL_MEM_COPY_HOST_PTR, &unsized, &desc, texels, &error) == nullptr);
   CHECK_EQ(error, CL_INVALID_IMAGE_DESCRIPTOR);
+  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clGetImageInfo);
   CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), av::clproto::kCmd_clReleaseMemObject);
   CHECK(carries(rig.kmt(), rig.kmt().commands() - 1u, host_image));
 
   rig.host().cl_handle(host_image, CL_SUCCESS);
-  run.element_is(4u);
   rig.host().cl_handle(0u, CL_OUT_OF_HOST_MEMORY);
   rig.host().cl_result(CL_SUCCESS);
   CHECK(rig.root().create_image(run.context(), CL_MEM_COPY_HOST_PTR, &format, &desc, texels, &error) == nullptr);
@@ -441,15 +440,14 @@ TEST(cl_image_paths, an_image_whose_bytes_could_not_be_written_is_given_back_to_
 
   sent = rig.kmt().commands();
   rig.host().cl_handle(host_image, CL_SUCCESS);
-  run.element_is(4u);
   rig.host().cl_handle(own_queue, CL_SUCCESS);
   rig.host().cl_result(CL_INVALID_OPERATION);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_result(CL_SUCCESS);
   CHECK(rig.root().create_image(run.context(), CL_MEM_COPY_HOST_PTR, &format, &desc, texels, &error) == nullptr);
   CHECK_EQ(error, CL_INVALID_OPERATION);
-  CHECK_EQ(rig.kmt().command_id(sent + 4u), av::clproto::kCmd_clReleaseCommandQueue);
-  CHECK_EQ(rig.kmt().command_id(sent + 5u), av::clproto::kCmd_clReleaseMemObject);
+  CHECK_EQ(rig.kmt().command_id(sent + 3u), av::clproto::kCmd_clReleaseCommandQueue);
+  CHECK_EQ(rig.kmt().command_id(sent + 4u), av::clproto::kCmd_clReleaseMemObject);
 
   desc.image_type = CL_MEM_OBJECT_IMAGE1D_ARRAY;
   desc.image_array_size = 2u;
@@ -478,7 +476,6 @@ TEST(cl_image_paths, every_image_layout_made_of_rows_and_slices_can_be_copied_fr
       desc.image_depth = 2u;
       desc.image_array_size = 2u;
       rig.host().cl_handle(host_image + index, CL_SUCCESS);
-      run.element_is(1u);
       rig.host().cl_handle(own_queue, CL_SUCCESS);
       for (std::uint64_t slice = 0u; slice < slices[index]; ++slice) rig.host().cl_result(CL_SUCCESS);
       rig.host().cl_result(CL_SUCCESS);
@@ -486,8 +483,8 @@ TEST(cl_image_paths, every_image_layout_made_of_rows_and_slices_can_be_copied_fr
       cl_int              error = CL_INVALID_VALUE;
       CHECK(rig.root().create_image(run.context(), CL_MEM_COPY_HOST_PTR, &format, &desc, texels, &error) != nullptr);
       CHECK_EQ(error, CL_SUCCESS);
-      CHECK_EQ(rig.kmt().commands(), sent + 4u + static_cast<std::uint32_t>(slices[index]));
-      av::WireReader payload = payload_of(rig.kmt(), sent + 3u);
+      CHECK_EQ(rig.kmt().commands(), sent + 3u + static_cast<std::uint32_t>(slices[index]));
+      av::WireReader payload = payload_of(rig.kmt(), sent + 2u);
       std::uint64_t  queue = 0u, image = 0u, blocking = 0u, count = 0u, origin[3] = {}, region[3] = {};
       std::uint8_t   present = 0u;
       CHECK(payload.read_pod(queue) && payload.read_pod(image) && payload.read_varint(blocking));
@@ -513,7 +510,6 @@ TEST(cl_image_paths, an_image_read_waits_for_its_queue_and_hands_back_the_rows_i
                                       17u, 18u, 19u, 20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u};
   unsigned char       into[32] = {};
   run.leaves_work();
-  run.element_is(4u);
   run.drains();
   rig.host().cl_bytes(CL_SUCCESS, answered, sizeof answered);
   rig.host().cl_enqueued(CL_SUCCESS, host_event);
@@ -523,10 +519,9 @@ TEST(cl_image_paths, an_image_read_waits_for_its_queue_and_hands_back_the_rows_i
                                                                    into, 0u, nullptr, &event),
            CL_SUCCESS);
   for (std::size_t index = 0u; index < sizeof into; ++index) CHECK_EQ(into[index], answered[index]);
-  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clGetImageInfo);
-  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
-  CHECK_EQ(rig.kmt().command_id(sent + 5u), av::clproto::kCmd_clEnqueueReadImage);
-  CHECK_EQ(rig.kmt().command_id(sent + 6u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
+  CHECK_EQ(rig.kmt().command_id(sent + 4u), av::clproto::kCmd_clEnqueueReadImage);
+  CHECK_EQ(rig.kmt().command_id(sent + 5u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
   CHECK(event != nullptr);
   CHECK(rig.root().invariants_hold()); }
 
@@ -540,19 +535,17 @@ TEST(cl_image_paths, an_image_write_waits_for_its_queue_and_asks_for_an_event_on
   const size_t        origin[3] = {0u, 0u, 0u}, region[3] = {16u, 8u, 1u};
   std::uint32_t       texels[128] = {};
   run.leaves_work();
-  run.element_is(4u);
   run.drains();
   rig.host().cl_result(CL_SUCCESS);
   const std::uint32_t sent = rig.kmt().commands();
   CHECK_EQ(table_of(run.queue())->clEnqueueWriteImage(run.queue(), image, CL_TRUE, origin, region, 0u, 0u,
                                                                     texels, 0u, nullptr, nullptr),
            CL_SUCCESS);
-  CHECK_EQ(rig.kmt().commands(), sent + 6u);
-  CHECK_EQ(rig.kmt().command_id(sent + 5u), av::clproto::kCmd_clEnqueueWriteImage);
-  CHECK(carries(rig.kmt(), sent + 5u, host_image));
+  CHECK_EQ(rig.kmt().commands(), sent + 5u);
+  CHECK_EQ(rig.kmt().command_id(sent + 4u), av::clproto::kCmd_clEnqueueWriteImage);
+  CHECK(carries(rig.kmt(), sent + 4u, host_image));
 
   run.leaves_work();
-  run.element_is(4u);
   run.drains();
   rig.host().cl_result(CL_INVALID_OPERATION);
   cl_event event = nullptr;
@@ -561,17 +554,14 @@ TEST(cl_image_paths, an_image_write_waits_for_its_queue_and_asks_for_an_event_on
   CHECK(event == nullptr);
 
   run.leaves_work();
-  run.element_is(4u);
   rig.host().cl_enqueued(CL_OUT_OF_RESOURCES, 0u);
   CHECK_EQ(rig.root().enqueue_write_image(run.queue(), image, origin, region, 0u, 0u, texels, nullptr),
            CL_OUT_OF_RESOURCES);
   run.leaves_work();
-  run.element_is(4u);
   rig.host().cl_enqueued(CL_OUT_OF_RESOURCES, 0u);
   CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, texels, nullptr),
            CL_OUT_OF_RESOURCES);
   run.leaves_work();
-  run.element_is(4u);
   run.drains();
   rig.host().cl_bytes(CL_INVALID_OPERATION, texels, 0u);
   CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, texels, &event),
@@ -579,7 +569,7 @@ TEST(cl_image_paths, an_image_write_waits_for_its_queue_and_asks_for_an_event_on
   CHECK(event == nullptr);
   CHECK(rig.root().invariants_hold()); }
 
-TEST(cl_image_paths, an_image_transfer_the_api_would_refuse_asks_the_host_at_most_its_texel_size)
+TEST(cl_image_paths, an_image_transfer_the_api_would_refuse_asks_the_host_nothing)
 { ClIcdRig rig;
   Running  run(rig);
   CHECK(run.made());
@@ -612,13 +602,11 @@ TEST(cl_image_paths, an_image_transfer_the_api_would_refuse_asks_the_host_at_mos
   CHECK_EQ(rig.root().enqueue_write_image(run.queue(), image, origin, region, 0u, 0u, nullptr, nullptr),
            CL_INVALID_VALUE);
   CHECK_EQ(rig.kmt().commands(), sent);
-  run.element_is(4u);
   CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, empty, 0u, 0u, texels, nullptr),
            CL_INVALID_VALUE);
-  run.element_is(4u);
   CHECK_EQ(rig.root().enqueue_write_image(run.queue(), image, origin, region, 8u, 0u, texels, nullptr),
            CL_INVALID_VALUE);
-  CHECK(rig.kmt().commands() <= sent + 2u); }
+  CHECK_EQ(rig.kmt().commands(), sent); }
 
 TEST(cl_image_paths, a_sampler_is_made_from_the_three_properties_and_nothing_else)
 { ClIcdRig rig;
@@ -1000,6 +988,91 @@ TEST(cl_image_paths, a_transfer_to_a_queue_known_idle_drains_nothing)
   CHECK_EQ(rig.kmt().queued_answers(), 0u);
   CHECK(rig.root().invariants_hold()); }
 
+TEST(cl_image_paths, an_image_of_a_format_the_driver_can_size_moves_texels_without_asking_the_host_their_size)
+{ ClIcdRig rig;
+  Running  run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  const cl_mem image = run.image();
+  CHECK(image != nullptr);
+  const size_t  origin[3] = {0u, 0u, 0u}, region[3] = {2u, 2u, 1u};
+  unsigned char answered[16] = {};
+  for (std::size_t index = 0u; index < sizeof answered; ++index) answered[index] = static_cast<unsigned char>(index + 3u);
+  unsigned char into[16] = {};
+  rig.host().cl_bytes(CL_SUCCESS, answered, sizeof answered);
+  std::uint32_t sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, into, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), sent + 1u);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clEnqueueReadImage);
+  for (std::size_t index = 0u; index < sizeof into; ++index) CHECK_EQ(into[index], answered[index]);
+  rig.host().cl_result(CL_SUCCESS);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_write_image(run.queue(), image, origin, region, 0u, 0u, into, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), sent + 1u);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clEnqueueWriteImage);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_image_paths, an_image_of_a_format_the_driver_cannot_size_asks_the_host_once_and_remembers)
+{ ClIcdRig rig;
+  Running  run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  const cl_image_format format = {CL_sRGB, CL_UNORM_INT8};
+  cl_image_desc         desc = {};
+  desc.image_type = CL_MEM_OBJECT_IMAGE2D;
+  desc.image_width = 4u;
+  desc.image_height = 2u;
+  rig.host().cl_handle(host_image, CL_SUCCESS);
+  const cl_mem image = rig.root().create_image(run.context(), CL_MEM_READ_WRITE, &format, &desc, nullptr, nullptr);
+  CHECK(image != nullptr);
+  const size_t  origin[3] = {0u, 0u, 0u}, region[3] = {2u, 2u, 1u};
+  unsigned char answered[12] = {};
+  for (std::size_t index = 0u; index < sizeof answered; ++index) answered[index] = static_cast<unsigned char>(index + 5u);
+  unsigned char into[12] = {};
+  run.element_is(3u);
+  rig.host().cl_bytes(CL_SUCCESS, answered, sizeof answered);
+  std::uint32_t sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, into, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), sent + 2u);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clGetImageInfo);
+  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueReadImage);
+  for (std::size_t index = 0u; index < sizeof into; ++index) CHECK_EQ(into[index], answered[index]);
+  rig.host().cl_bytes(CL_SUCCESS, answered, sizeof answered);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, into, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), sent + 1u);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clEnqueueReadImage);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_image_paths, a_texel_size_the_host_will_not_give_is_asked_again_next_time)
+{ ClIcdRig rig;
+  Running  run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  const cl_image_format format = {CL_sRGB, CL_UNORM_INT8};
+  cl_image_desc         desc = {};
+  desc.image_type = CL_MEM_OBJECT_IMAGE2D;
+  desc.image_width = 4u;
+  desc.image_height = 2u;
+  rig.host().cl_handle(host_image, CL_SUCCESS);
+  const cl_mem image = rig.root().create_image(run.context(), CL_MEM_READ_WRITE, &format, &desc, nullptr, nullptr);
+  CHECK(image != nullptr);
+  const size_t  origin[3] = {0u, 0u, 0u}, region[3] = {2u, 2u, 1u};
+  unsigned char into[12] = {};
+  rig.host().cl_info(CL_INVALID_MEM_OBJECT, "", 0u);
+  std::uint32_t sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, into, nullptr), CL_INVALID_VALUE);
+  CHECK_EQ(rig.kmt().commands(), sent + 1u);
+  run.element_is(3u);
+  rig.host().cl_bytes(CL_SUCCESS, into, sizeof into);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_read_image(run.queue(), image, origin, region, 0u, 0u, into, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), sent + 2u);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clGetImageInfo);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u); }
+
 TEST(cl_image_paths, work_left_on_a_queue_is_drained_before_the_next_transfer_and_only_once)
 { ClIcdRig rig;
   Running  run(rig);
@@ -1167,7 +1240,6 @@ TEST(cl_image_paths, an_image_copied_from_memory_whose_queue_the_host_does_not_m
   desc.image_height = 2u;
   std::uint32_t texels[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
   rig.host().cl_handle(host_image, CL_SUCCESS);
-  run.element_is(4u);
   rig.host().cl_handle(0u, CL_SUCCESS);
   rig.host().cl_result(CL_SUCCESS);
   cl_int error = CL_SUCCESS;

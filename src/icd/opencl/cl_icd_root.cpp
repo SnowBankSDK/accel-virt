@@ -2,6 +2,7 @@
 
 #include "core/support/extension_words.hpp"
 
+#include "icd/opencl/cl_format_bytes.hpp"
 #include "icd/opencl/cl_extension_policy.hpp"
 
 #include "icd/opencl/d3d11_bridge.hpp"
@@ -2193,9 +2194,19 @@ cl_int ClIcdRoot::marker_event(ClientTransport &wire, ClObject &queue, cl_event 
     return CL_SUCCESS;
 }
 
-size_t ClIcdRoot::element_bytes(ClientTransport &wire, uint64_t image)
+size_t ClIcdRoot::element_bytes(ClientTransport &wire, ClObject &image)
 {
     AV_SCOPE("ClIcdRoot::element_bytes");
+    const size_t known = image.element_bytes();
+    if (known != 0u) return known;
+    const size_t asked = asked_element_bytes(wire, image.wire());
+    image.keep_element_bytes(asked);
+    return asked;
+}
+
+size_t ClIcdRoot::asked_element_bytes(ClientTransport &wire, uint64_t image)
+{
+    AV_SCOPE("ClIcdRoot::asked_element_bytes");
     size_t element = 0u;
     if (av::clproto::av_clGetImageInfo(wire, image, CL_IMAGE_ELEMENT_SIZE, sizeof element,
                                         &element, nullptr) != CL_SUCCESS)
@@ -2403,8 +2414,7 @@ cl_int ClIcdRoot::enqueue_copy_image(cl_command_queue queue, cl_mem from, cl_mem
 }
 
 cl_int ClIcdRoot::fill_image(ClientTransport &wire, ClArenaBlocks &blocks, uint64_t context, uint64_t device,
-                             uint64_t image,
-                             const cl_image_desc &desc, const void *from)
+                             uint64_t image, const cl_image_desc &desc, size_t element, const void *from)
 {
     AV_SCOPE("ClIcdRoot::fill_image");
     size_t extent[3] = {desc.image_width, 1u, 1u};
@@ -2422,8 +2432,7 @@ cl_int ClIcdRoot::fill_image(ClientTransport &wire, ClArenaBlocks &blocks, uint6
     default: return CL_INVALID_OPERATION;
     }
     const size_t        origin[3] = {0u, 0u, 0u};
-    const ClImageRegion region(origin, extent, desc.image_row_pitch, desc.image_slice_pitch,
-                               element_bytes(wire, image));
+    const ClImageRegion region(origin, extent, desc.image_row_pitch, desc.image_slice_pitch, element);
     if (!region.valid()) return CL_INVALID_IMAGE_DESCRIPTOR;
     cl_int         made = CL_SUCCESS;
     const uint64_t queue = own_queue(wire, context, device, made);
@@ -2598,9 +2607,11 @@ cl_mem ClIcdRoot::create_image(cl_context context, cl_mem_flags flags,
         report_error(error, host_error != CL_SUCCESS ? host_error : CL_OUT_OF_RESOURCES);
         return nullptr;
     }
+    size_t element = ClFormatBytes(*format).bytes();
     if (copies) {
+        if (element == 0u) element = asked_element_bytes(*wire, image);
         const cl_int filled = fill_image(*wire, context_of(*held)->staging(), held->wire(), host_device_of(*held),
-                                         image, *desc, host_pointer);
+                                         image, *desc, element, host_pointer);
         if (filled != CL_SUCCESS) {
             give_back_to_host(*wire, ClObject::Kind::mem, image);
             report_error(error, filled);
@@ -2615,6 +2626,7 @@ cl_mem ClIcdRoot::create_image(cl_context context, cl_mem_flags flags,
         object->extent().as_image(desc->image_type, desc->image_width, desc->image_height, desc->image_depth,
                                   desc->image_array_size, *format);
         object->extent().with_pitches(desc->image_row_pitch, desc->image_slice_pitch);
+        object->keep_element_bytes(element);
     }
     return static_cast<cl_mem>(made);
 }
@@ -2646,7 +2658,7 @@ cl_int ClIcdRoot::enqueue_read_image(cl_command_queue queue, cl_mem image, const
     ClientTransport *const wire = wire_of(*held);
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     const ClImageRegion described(origin, region, row_pitch, slice_pitch,
-                                  element_bytes(*wire, named->wire()));
+                                  element_bytes(*wire, *named));
     if (!described.valid()) return CL_INVALID_VALUE;
     const cl_int drained = settle(*wire, *held, waits);
     if (drained != CL_SUCCESS) return drained;
@@ -2683,7 +2695,7 @@ cl_int ClIcdRoot::enqueue_write_image(cl_command_queue queue, cl_mem image, cons
     ClientTransport *const wire = wire_of(*held);
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     const ClImageRegion described(origin, region, row_pitch, slice_pitch,
-                                  element_bytes(*wire, named->wire()));
+                                  element_bytes(*wire, *named));
     if (!described.valid()) return CL_INVALID_VALUE;
     const cl_int drained = settle(*wire, *held, waits);
     if (drained != CL_SUCCESS) return drained;

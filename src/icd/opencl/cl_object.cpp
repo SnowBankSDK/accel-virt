@@ -6,7 +6,7 @@ namespace av::clicd {
 
 ClObject::ClObject(const cl_icd_dispatch &table, BlockSource &memory, Kind kind, uint64_t wire,
                    GuestClContext *context, ClObject *parent)
-    : dispatch_(&table), context_(context), parent_(parent), wire_(wire), backing_offset_(0u), backing_bytes_(0u), application_memory_(nullptr), lent_(nullptr), sliced_from_(nullptr), shape_(nullptr), replicas_(nullptr), args_(nullptr), last_queue_(0u), source_(nullptr), companion_(nullptr), flags_(0u), extent_(), command_type_(0u), traits_(0u), references_(1u), children_(0u), kind_(kind), idle_(true), ordinals_(), ordinal_(0u), fixed_(memory)
+    : dispatch_(&table), context_(context), parent_(parent), wire_(wire), backing_offset_(0u), backing_bytes_(0u), application_memory_(nullptr), lent_(nullptr), sliced_from_(nullptr), shape_(nullptr), replicas_(nullptr), args_(nullptr), last_queue_(0u), source_(nullptr), companion_(nullptr), flags_(0u), extent_(), command_type_(0u), traits_(0u), element_bytes_(0u), references_(1u), children_(0u), kind_(kind), idle_(true), ordinals_(), ordinal_(0u), fixed_(memory)
 {
     AV_SCOPE("ClObject::ClObject");
 }
@@ -301,6 +301,19 @@ uint32_t ClObject::command_type() const
 {
     AV_SCOPE("ClObject::command_type");
     return command_type_;
+}
+
+// An image's texel size can be learnt from the host by whichever thread transfers first; others read it meanwhile.
+void ClObject::keep_element_bytes(size_t bytes)
+{
+    AV_SCOPE("ClObject::keep_element_bytes");
+    __atomic_store_n(&element_bytes_, bytes, __ATOMIC_RELAXED);
+}
+
+size_t ClObject::element_bytes() const
+{
+    AV_SCOPE("ClObject::element_bytes");
+    return __atomic_load_n(&element_bytes_, __ATOMIC_RELAXED);
 }
 
 void ClObject::keep_traits(uint32_t traits)

@@ -471,9 +471,10 @@ private:
     using PointCommand = cl_int (*)(ClientTransport &, uint64_t, cl_uint, const uint64_t *, uint64_t *);
     cl_int           enqueue_point(PointCommand command, cl_command_queue queue, cl_uint count,
                                    const cl_event *events, cl_event *event);
-    size_t           element_bytes(ClientTransport &wire, uint64_t image);
+    size_t           element_bytes(ClientTransport &wire, ClObject &image);
+    size_t           asked_element_bytes(ClientTransport &wire, uint64_t image);
     cl_int           fill_image(ClientTransport &wire, ClArenaBlocks &blocks, uint64_t context, uint64_t device,
-                                uint64_t image, const cl_image_desc &desc, const void *from);
+                                uint64_t image, const cl_image_desc &desc, size_t element, const void *from);
     cl_int           fill_buffer(ClientTransport &wire, ClArenaBlocks &blocks, uint64_t context, uint64_t device,
                                  uint64_t buffer, size_t bytes, const void *from);
     uint64_t         own_queue(ClientTransport &wire, uint64_t context, uint64_t device, cl_int &error);

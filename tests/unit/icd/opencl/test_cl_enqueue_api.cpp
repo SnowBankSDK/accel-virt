@@ -526,7 +526,6 @@ TEST(cl_enqueue_api, an_image_map_is_staged_packed_and_written_back_at_its_unmap
                                       12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u,
                                       23u, 24u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u};
   run.answers(static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
-  run.answers(std::size_t{4u});
   rig.host().cl_bytes(CL_SUCCESS, answered, sizeof answered);
   rig.host().cl_enqueued(CL_SUCCESS, host_event + 1u);
   std::size_t row_pitch = 0u, slice_pitch = 99u;
@@ -543,7 +542,7 @@ TEST(cl_enqueue_api, an_image_map_is_staged_packed_and_written_back_at_its_unmap
   CHECK_EQ(row_pitch, 16u);
   CHECK_EQ(slice_pitch, 0u);
   for (std::size_t index = 0u; index < sizeof answered; ++index) CHECK_EQ(mapped[index], answered[index]);
-  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clEnqueueReadImage);
+  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueReadImage);
 
   mapped[0] = 0xEEu;
   sent = rig.kmt().commands();
@@ -557,13 +556,12 @@ TEST(cl_enqueue_api, an_image_map_is_staged_packed_and_written_back_at_its_unmap
   CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
   CHECK_EQ(rig.root().unmap(run.queue(), image, mapped, nullptr), CL_INVALID_VALUE);
 
-  run.answers(std::size_t{4u});
   sent = rig.kmt().commands();
   void *const fresh = rig.root().map_image(run.queue(), image, CL_TRUE, CL_MAP_WRITE_INVALIDATE_REGION, origin,
                                            region, &row_pitch, nullptr, nullptr, &error);
   CHECK_EQ(error, CL_SUCCESS);
   CHECK(fresh != nullptr);
-  CHECK_EQ(rig.kmt().commands(), sent + 1u);
+  CHECK_EQ(rig.kmt().commands(), sent);
   CHECK_EQ(static_cast<unsigned char *>(fresh)[0], 0u);
 
   run.answers(static_cast<cl_mem_object_type>(CL_MEM_OBJECT_BUFFER));

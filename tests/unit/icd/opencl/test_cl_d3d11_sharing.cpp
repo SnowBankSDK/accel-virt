@@ -139,11 +139,6 @@ public:
             queue_, count, objects, waits, events, event);
     }
 
-    void element_is(std::size_t bytes)
-    {
-        rig_.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&bytes), sizeof bytes);
-    }
-
 private:
     ClIcdRig        &rig_;
     bool             ten_;
@@ -206,7 +201,6 @@ TEST(cl_d3d11_sharing, an_acquire_copies_each_resource_in_and_a_release_copies_i
   CHECK_EQ(rig.d3d11().references(shared.texture()), 1);
   const cl_mem both[2] = {buffer, image};
 
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_enqueued(CL_SUCCESS, host_event);
   const std::uint32_t sent = rig.kmt().commands();
@@ -216,15 +210,13 @@ TEST(cl_d3d11_sharing, an_acquire_copies_each_resource_in_and_a_release_copies_i
   CHECK_EQ(rig.d3d11().reads(), 2u);
   CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clEnqueueWriteBuffer);
   CHECK(carries(rig.kmt(), sent, shared.buffer_bytes(), 64u));
-  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clGetImageInfo);
-  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clEnqueueWriteImage);
-  CHECK(carries(rig.kmt(), sent + 2u, shared.texture_bytes(), 32u));
-  CHECK_EQ(rig.kmt().command_id(sent + 3u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
+  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueWriteImage);
+  CHECK(carries(rig.kmt(), sent + 1u, shared.texture_bytes(), 32u));
+  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
 
   std::uint8_t written[64] = {};
   for (std::size_t index = 0u; index < sizeof written; ++index) written[index] = static_cast<std::uint8_t>(index);
   rig.host().cl_bytes(CL_SUCCESS, written, 64u);
-  shared.element_is(4u);
   rig.host().cl_bytes(CL_SUCCESS, written, 32u);
   CHECK_EQ(shared.release(2u, both), CL_SUCCESS);
   CHECK_EQ(rig.d3d11().writes(), 2u);
@@ -368,7 +360,6 @@ TEST(cl_d3d11_sharing, acquire_and_release_take_turns_and_copy_only_what_each_si
   const cl_mem read_only = shared.from_texture2d(CL_MEM_READ_ONLY, shared.texture(), 0u, error);
   CHECK(written_only != nullptr && read_only != nullptr);
   CHECK_EQ(shared.release(1u, &written_only), -1009);
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   const cl_mem both[2] = {written_only, read_only};
   CHECK_EQ(shared.acquire(2u, both), CL_SUCCESS);
@@ -379,7 +370,6 @@ TEST(cl_d3d11_sharing, acquire_and_release_take_turns_and_copy_only_what_each_si
   CHECK_EQ(rig.d3d11().writes(), 1u);
   rig.d3d11().refuse_next();
   CHECK_EQ(shared.acquire(1u, &read_only), CL_OUT_OF_RESOURCES);
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   CHECK_EQ(shared.acquire(1u, &read_only), CL_SUCCESS);
   CHECK_EQ(shared.release(1u, &written_only), -1009);
@@ -467,7 +457,6 @@ TEST(cl_d3d11_sharing, an_object_says_its_resource_and_subresource)
                                                            sizeof subresource, &subresource, &answered),
            CL_SUCCESS);
   CHECK_EQ(subresource, 5u);
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   CHECK_EQ(shared.acquire(1u, &image), CL_SUCCESS);
   CHECK_EQ(rig.d3d11().subresource(), 5u);
@@ -734,7 +723,6 @@ TEST(cl_d3d11_sharing, a_twin_that_cannot_be_opened_leaves_the_object_to_cross_t
   CHECK(image != nullptr);
   CHECK_EQ(rig.d3d11().closed(), 1u);
   CHECK_EQ(rig.d3d11().references(&twin), 0);
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_enqueued(CL_SUCCESS, host_event);
   CHECK_EQ(shared.acquire(1u, &image), CL_SUCCESS);
@@ -761,7 +749,6 @@ TEST(cl_d3d11_sharing, a_twin_the_host_opened_as_bytes_is_given_back_and_the_obj
   if (image == nullptr) return;
   CHECK_EQ(rig.d3d11().references(&twin), 0);
   CHECK_EQ(rig.d3d11().references(shared.texture()), 1);
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_enqueued(CL_SUCCESS, host_event);
   CHECK_EQ(shared.acquire(1u, &image), CL_SUCCESS);
@@ -792,7 +779,6 @@ TEST(cl_d3d11_sharing, an_srgb_texture_is_never_twinned_and_crosses_through_memo
   if (image == nullptr) return;
   CHECK(rig.kmt().command_id(sent) != av::CommandHeader::open_shared_object_id);
   CHECK_EQ(rig.d3d11().references(&twin), 0);
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_enqueued(CL_SUCCESS, host_event);
   CHECK_EQ(shared.acquire(1u, &image), CL_SUCCESS);
@@ -924,7 +910,6 @@ TEST(cl_d3d10_sharing, an_acquire_copies_each_resource_in_and_a_release_copies_i
   if (buffer == nullptr || image == nullptr) return;
   const cl_mem both[2] = {buffer, image};
 
-  shared.element_is(4u);
   rig.host().cl_result(CL_SUCCESS);
   rig.host().cl_enqueued(CL_SUCCESS, host_event);
   cl_event acquired = nullptr;
@@ -941,7 +926,6 @@ TEST(cl_d3d10_sharing, an_acquire_copies_each_resource_in_and_a_release_copies_i
   std::uint8_t written[64] = {};
   for (std::size_t index = 0u; index < sizeof written; ++index) written[index] = static_cast<std::uint8_t>(index);
   rig.host().cl_bytes(CL_SUCCESS, written, 64u);
-  shared.element_is(4u);
   rig.host().cl_bytes(CL_SUCCESS, written, 32u);
   CHECK_EQ(shared.release(2u, both), CL_SUCCESS);
   CHECK_EQ(rig.d3d11().writes(), 2u);

@@ -551,7 +551,6 @@ void map_of_type(cl_mem_object_type type, std::size_t expect_row, std::size_t ex
     if (!run.made()) return;
     const cl_mem image = run.image();
     host_says(rig, type);
-    host_says(rig, std::size_t{4u});
     rig.host().cl_bytes(CL_SUCCESS, texels, sizeof texels);
     std::size_t row_pitch = 0u, slice_pitch = 99u;
     cl_int      error = CL_INVALID_VALUE;
@@ -625,10 +624,8 @@ TEST(cl_icd_root_enqueue, a_map_the_host_the_layout_or_the_staging_room_refuses_
 
   Mapping flat(run, 0x7A04u);
   host_says(rig, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
-  host_says(rig, std::size_t{4u});
   CHECK(flat.map(origin, empty, &row_pitch, &slice_pitch) == nullptr);
   CHECK_EQ(flat.error_, CL_INVALID_VALUE);
-  host_says(rig, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
   CHECK(flat.map(origin, region, &row_pitch, &slice_pitch, ClWaitList(1u, &stray)) == nullptr);
   CHECK_EQ(flat.error_, CL_INVALID_EVENT_WAIT_LIST);
   CHECK_EQ(rig.kmt().queued_answers(), 0u);
@@ -645,7 +642,6 @@ void map_refused_after_the_layout(std::uint32_t starved_at, bool read_refused, c
     std::size_t row_pitch = 0u, slice_pitch = 0u;
     Mapping     flat(run, 0x7A05u);
     host_says(rig, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
-    host_says(rig, std::size_t{4u});
     if (read_refused) rig.host().cl_bytes(CL_INVALID_OPERATION, nullptr, 0u);
     if (starved_at != 0u) rig.platform().fail_allocation_at(starved_at);
     CHECK(flat.map(origin, region, &row_pitch, &slice_pitch) == nullptr);
@@ -667,7 +663,6 @@ TEST(cl_icd_root_enqueue, a_map_with_no_staging_room_or_whose_rows_the_host_refu
       Mapping flat(run, 0x7A06u);
       std::size_t row_pitch = 0u, slice_pitch = 0u;
       host_says(rig, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
-      host_says(rig, std::size_t{4u});
       rig.platform().fail_allocation_at(nth);
       CHECK(flat.map(origin, region, &row_pitch, &slice_pitch) == nullptr);
       CHECK(flat.error_ == CL_OUT_OF_HOST_MEMORY || flat.error_ == CL_OUT_OF_RESOURCES);
@@ -683,7 +678,6 @@ TEST(cl_icd_root_enqueue, an_image_mapped_to_read_only_is_unmapped_without_a_wri
     if (!run.made()) return;
     const cl_mem image = run.image();
     host_says(rig, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
-    host_says(rig, std::size_t{4u});
     rig.host().cl_bytes(CL_SUCCESS, texels, sizeof texels);
     std::size_t row_pitch = 0u;
     cl_int      error = CL_INVALID_VALUE;
@@ -700,7 +694,6 @@ TEST(cl_icd_root_enqueue, an_image_mapped_to_read_only_is_unmapped_without_a_wri
     if (!run.made()) return;
     const cl_mem image = run.image();
     host_says(rig, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE2D));
-    host_says(rig, std::size_t{4u});
     rig.host().cl_bytes(CL_SUCCESS, texels, sizeof texels);
     std::size_t row_pitch = 0u;
     cl_int      error = CL_INVALID_VALUE;

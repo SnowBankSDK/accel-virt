@@ -420,7 +420,7 @@ void *ClIcdRoot::map_image(cl_command_queue queue, cl_mem image, cl_bool blockin
         report_error(error, CL_INVALID_VALUE);
         return nullptr;
     }
-    const ClImageRegion layout(origin, region, 0u, 0u, element_bytes(*wire, named->wire()));
+    const ClImageRegion layout(origin, region, 0u, 0u, element_bytes(*wire, *named));
     if (!layout.valid()) {
         report_error(error, CL_INVALID_VALUE);
         return nullptr;

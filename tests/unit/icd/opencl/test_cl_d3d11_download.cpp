@@ -96,13 +96,11 @@ TEST(cl_d3d11_download, an_image_s_rows_cross_with_the_mapping_s_pitches)
   Opened   opened(rig);
   CHECK(opened.queue() != nullptr);
   if (opened.queue() == nullptr) return;
-  const std::size_t element = 4u;
   std::uint8_t      rows[256] = {};
   const cl_mem      flat = opened.image(CL_MEM_OBJECT_IMAGE2D, 0u);
   const D3d11Object flat_object(flat, &resource, 0u,
                                 D3d11Resource(D3d11Resource::Kind::texture2d, 28u, 0u, 4u, 2u, 1u, 1u, 1u, 1u),
                                 CL_MEM_READ_WRITE);
-  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&element), sizeof element);
   rig.host().cl_bytes(CL_SUCCESS, rows, 32u);
   ClD3d11Download flat_download(rig.root(), opened.queue(), flat, flat_object);
   CHECK_EQ(flat_download.visit(rows, 32u, 64u), CL_SUCCESS);
@@ -110,12 +108,10 @@ TEST(cl_d3d11_download, an_image_s_rows_cross_with_the_mapping_s_pitches)
   const D3d11Object volume_object(volume, &resource, 0u,
                                   D3d11Resource(D3d11Resource::Kind::texture3d, 28u, 0u, 4u, 2u, 2u, 1u, 1u, 1u),
                                   CL_MEM_READ_WRITE);
-  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&element), sizeof element);
   rig.host().cl_bytes(CL_SUCCESS, rows, 32u);
   rig.host().cl_bytes(CL_SUCCESS, rows, 32u);
   const std::uint32_t sent = rig.kmt().commands();
   ClD3d11Download       volume_download(rig.root(), opened.queue(), volume, volume_object);
   CHECK_EQ(volume_download.visit(rows, 16u, 64u), CL_SUCCESS);
   CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueReadImage);
-  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&element), sizeof element);
   CHECK_EQ(volume_download.visit(rows, 4u, 64u), CL_INVALID_VALUE); }
