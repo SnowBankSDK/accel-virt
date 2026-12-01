@@ -3,6 +3,7 @@
 #include "executor/host_driver.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/host_lifecycle_gates.hpp"
+#include "executor/vulkan/guest_device.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
@@ -288,3 +289,11 @@ TEST(vulkan_device_slots, a_driver_without_the_pool_is_not_bounded_and_pays_noth
   CHECK_EQ(gate.devices().refusals(), 0u);
   for (std::uint32_t at = 0u; at < many; at++) rig.destroy(made[at]);
   CHECK_EQ(driver.device_destroys, many); }
+
+TEST(vulkan_device_slots, a_guest_device_gives_back_no_room_until_it_is_told_what_it_holds_and_then_exactly_that)
+{ av::GuestDevice device;
+  CHECK_EQ(device.slots(), 0u);
+  device.hold_slots(every_family_device);
+  CHECK_EQ(device.slots(), every_family_device);
+  device.hold_slots(plain_device);
+  CHECK_EQ(device.slots(), plain_device); }

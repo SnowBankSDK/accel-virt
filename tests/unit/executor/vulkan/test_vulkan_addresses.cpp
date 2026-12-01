@@ -184,6 +184,10 @@ TEST(vulkan_addresses, destroying_a_buffer_takes_its_address_away_and_a_structur
   CHECK(rig.addresses().structure_bytes(device, 0x77u, bytes));
   CHECK_EQ(bytes, std::uint64_t{1024u});
   CHECK(!rig.addresses().structure_bytes(device + 1u, 0x77u, bytes));
+  CHECK(rig.addresses().note_structure(device, 0x78u, 512u));
+  rig.addresses().forget_structure(0x78u);
+  CHECK(!rig.addresses().structure_bytes(device, 0x78u, bytes));
+  CHECK(rig.addresses().structure_bytes(device, 0x77u, bytes));
   rig.addresses().forget_device(device);
   CHECK(!rig.addresses().structure_bytes(device, 0x77u, bytes));
   CHECK_EQ(rig.addresses().ranges(), 0u);

@@ -177,3 +177,19 @@ TEST(vulkan_parked_submits, servicing_again_from_inside_a_replay_does_nothing)
   rig.parked.service();
   rig.parked.service();
   CHECK_EQ(rig.host.replayed, 1u); }
+
+TEST(vulkan_parked_submits, a_batch_ages_on_the_clock_it_was_last_given)
+{ Rig rig;
+  Clock later;
+  rig.host.unset[5] = true;
+  CHECK(rig.park(1u, 1u, 5u) == av::Status::ok);
+  rig.parked.clock_from(later);
+  rig.clock.now = av::VulkanParkedSubmits::park_nanoseconds * 2u;
+  later.now = av::VulkanParkedSubmits::park_nanoseconds - 1u;
+  rig.parked.service();
+  CHECK_EQ(rig.host.lost, 0u);
+  CHECK(rig.parked.pending());
+  later.now = av::VulkanParkedSubmits::park_nanoseconds;
+  rig.parked.service();
+  CHECK_EQ(rig.host.lost, 1u);
+  CHECK(!rig.parked.pending()); }

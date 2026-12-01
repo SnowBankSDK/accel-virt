@@ -38,19 +38,20 @@ public:
     void               forget_device(uint64_t device);
 
     bool covers(uint64_t device, uint64_t address, uint64_t bytes) const;
-    bool region_admitted(uint64_t device, const VkStridedDeviceAddressRegionKHR &region) const;
     bool trace_admitted(uint64_t device, const VkStridedDeviceAddressRegionKHR *regions, uint32_t width,
                         uint32_t height, uint32_t depth) const;
     bool geometry_admitted(uint64_t device, const VkAccelerationStructureGeometryKHR &geometry,
                            const VkAccelerationStructureBuildRangeInfoKHR &range, uint32_t primitives) const;
     bool descriptor_admitted(uint64_t device, const VkDescriptorGetInfoEXT &info) const;
     bool generated_admitted(uint64_t device, const VkGeneratedCommandsInfoEXT &info) const;
-    bool address_info_admitted(uint64_t device, const VkDescriptorAddressInfoEXT *info) const;
 
     uint32_t ranges() const;
     bool     invariants_hold() const;
 
 private:
+    bool region_admitted(uint64_t device, const VkStridedDeviceAddressRegionKHR &region) const;
+    bool address_info_admitted(uint64_t device, const VkDescriptorAddressInfoEXT *info) const;
+
     struct Buffer {
         uint64_t device_;
         uint64_t bytes_;

@@ -4,6 +4,12 @@
 #include "harness/executor/vulkan_backend_probe.hpp"
 #include "harness/executor/vulkan_wire_rig.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/generated/vulkan/vk_protocol_ids.h"
+#include "proto/generated/vulkan/vk_serialize.h"
+
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
 
 namespace {
 
@@ -15,15 +21,56 @@ public:
     std::uint64_t now = 1000u;
 };
 
+struct Submit2Driver {
+    std::uint32_t   submits = 0u;
+    VkFence         fence = VK_NULL_HANDLE;
+    VkCommandBuffer buffer = VK_NULL_HANDLE;
+    VkResult        result = VK_SUCCESS;
+};
+
+Submit2Driver submit2_driver;
+
 struct Rig : av::VulkanWireRig {
     Rig() : probe(backend())
     {
         av::fake_vulkan = av::FakeVulkanDriver{};
         av::fake_vulkan.families = 1u;
         av::fake_vulkan.family_flags[0] = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+        submit2_driver = Submit2Driver{};
         probe.use_clock(clock);
         recorder = command_buffer(pool(0u));
     }
+
+    bool submit2(std::uint64_t on_queue, std::uint64_t command_buffer_handle, std::uint64_t guest_fence)
+    {
+        av::WireWriter writer = frame();
+        writer.write_pod(on_queue);
+        writer.write_pod<std::uint32_t>(1u);
+        VkCommandBufferSubmitInfo buffer = {};
+        buffer.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        buffer.commandBuffer = reinterpret_cast<VkCommandBuffer>(command_buffer_handle);
+        VkSubmitInfo2 info = {};
+        info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        info.commandBufferInfoCount = 1u;
+        info.pCommandBufferInfos = &buffer;
+        av::vkproto::serialize_VkSubmitInfo2(writer, identity(), info);
+        writer.write_pod(guest_fence);
+        return send(av::vkproto::kCmd_vkQueueSubmit2, writer) && result() == VK_SUCCESS;
+    }
+
+    VkSubmitInfo2 direct_submit(std::uint64_t command_buffer_handle)
+    {
+        direct_buffer = {};
+        direct_buffer.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        direct_buffer.commandBuffer = reinterpret_cast<VkCommandBuffer>(command_buffer_handle);
+        VkSubmitInfo2 info = {};
+        info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        info.commandBufferInfoCount = 1u;
+        info.pCommandBufferInfos = &direct_buffer;
+        return info;
+    }
+
+    VkCommandBufferSubmitInfo direct_buffer = {};
 
     std::uint64_t waiting(std::uint64_t on_event, VkPipelineStageFlags source = VK_PIPELINE_STAGE_HOST_BIT)
     {
@@ -53,6 +100,18 @@ struct Armed : Rig {
 
     std::uint64_t event_handle = 0u;
 };
+
+}
+
+extern "C" {
+
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue, uint32_t count, const VkSubmitInfo2 *submits, VkFence fence)
+{ submit2_driver.submits++;
+  submit2_driver.fence = fence;
+  submit2_driver.buffer = count != 0u && submits[0].commandBufferInfoCount != 0u
+                              ? submits[0].pCommandBufferInfos[0].commandBuffer
+                              : VK_NULL_HANDLE;
+  return submit2_driver.result; }
 
 }
 
@@ -210,3 +269,49 @@ TEST(vulkan_event_parking, beginning_a_buffer_again_forgets_the_events_it_waited
   CHECK(!rig.probe.host_waits().waits(buffer, rig.event_handle));
   CHECK(rig.submit(rig.queue, buffer, rig.fence()));
   CHECK_EQ(av::fake_vulkan.submits, 1u); }
+
+TEST(vulkan_event_parking, setting_the_event_through_the_backend_releases_the_parked_batch_and_answers_the_driver_s_code)
+{ Armed rig;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle);
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(rig.probe.parked().count(), 1u);
+  const VkResult set = rig.backend().on_vkSetEvent(reinterpret_cast<VkDevice>(av::VulkanWireRig::device),
+                                                   reinterpret_cast<VkEvent>(rig.event_handle));
+  CHECK_EQ(static_cast<int>(set), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(av::fake_vulkan.events_set, 1u);
+  CHECK_EQ(av::fake_vulkan.submits, 1u);
+  CHECK(av::fake_vulkan.submitted_buffer[0] == reinterpret_cast<VkCommandBuffer>(buffer));
+  CHECK_EQ(rig.probe.parked().count(), 0u); }
+
+TEST(vulkan_event_parking, a_second_style_submit_that_waits_on_a_reset_host_event_parks_and_goes_with_its_fence_once_set)
+{ Armed rig;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle);
+  const std::uint64_t fence = rig.fence();
+  CHECK(rig.submit2(rig.queue, buffer, fence));
+  CHECK_EQ(submit2_driver.submits, 0u);
+  CHECK_EQ(rig.probe.parked().count(), 1u);
+  CHECK(rig.set_event(rig.event_handle));
+  CHECK_EQ(submit2_driver.submits, 1u);
+  CHECK(submit2_driver.fence == reinterpret_cast<VkFence>(fence));
+  CHECK(submit2_driver.buffer == reinterpret_cast<VkCommandBuffer>(buffer));
+  CHECK_EQ(rig.probe.parked().count(), 0u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_event_parking, a_second_style_submit_with_no_host_wait_reaches_the_driver_at_once_and_its_failure_is_answered)
+{ Armed rig;
+  const VkQueue       queue = reinterpret_cast<VkQueue>(av::VulkanWireRig::queue);
+  const VkFence       fence = reinterpret_cast<VkFence>(rig.fence());
+  const VkSubmitInfo2 info = rig.direct_submit(rig.recorder);
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkQueueSubmit2(queue, 1u, &info, fence)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(submit2_driver.submits, 1u);
+  CHECK(submit2_driver.fence == fence);
+  CHECK(submit2_driver.buffer == reinterpret_cast<VkCommandBuffer>(rig.recorder));
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkQueueSubmit2KHR(queue, 1u, &info, fence)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(submit2_driver.submits, 2u);
+  submit2_driver.result = VK_ERROR_DEVICE_LOST;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkQueueSubmit2(queue, 1u, &info, fence)),
+           static_cast<int>(VK_ERROR_DEVICE_LOST));
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkQueueSubmit2KHR(queue, 1u, &info, fence)),
+           static_cast<int>(VK_ERROR_DEVICE_LOST));
+  CHECK_EQ(submit2_driver.submits, 4u);
+  CHECK_EQ(rig.probe.parked().count(), 0u); }

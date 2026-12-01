@@ -370,3 +370,16 @@ TEST(vulkan_lifetimes, letting_everything_go_destroys_the_children_asked_for_bef
   CHECK(rig.destroyer.destroyed(pool));
   CHECK(!rig.destroyer.destroyed(view));
   CHECK_EQ(rig.lifetimes.nodes(), 0u); }
+
+TEST(vulkan_lifetimes, a_pool_reset_waiting_for_the_gpu_is_pending_and_a_waiting_destroy_is_not_a_reset)
+{ Rig rig;
+  CHECK(!rig.lifetimes.reset_pending(pool));
+  CHECK_STATUS(rig.destroy(VulkanDestroyKind::descriptor_pool_reset, pool, 1u, 0u), av::Status::ok);
+  CHECK(rig.lifetimes.reset_pending(pool));
+  CHECK(!rig.lifetimes.reset_pending(other_list));
+  CHECK_STATUS(rig.destroy(VulkanDestroyKind::descriptor_pool, memory, 1u, 0u), av::Status::ok);
+  CHECK(!rig.lifetimes.reset_pending(memory));
+  rig.lifetimes.reap(1u);
+  CHECK(!rig.lifetimes.reset_pending(pool));
+  CHECK(rig.destroyer.destroyed(pool));
+  CHECK(rig.lifetimes.invariants_hold()); }

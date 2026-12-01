@@ -1064,3 +1064,19 @@ TEST(vulkan_guard, sparse_bound_completes_a_mark_on_the_fence_or_on_the_timeline
   CHECK_EQ(rig.progress.committed, timed);
   CHECK_EQ(rig.progress.committed_value, 7u);
   CHECK_EQ(rig.progress.commits, 2u); }
+
+TEST(vulkan_guard, a_pool_reset_is_pending_only_for_its_own_pool_and_device_until_the_gpu_is_past_it)
+{ Rig rig;
+  CHECK(!rig.guard.reset_pending(pool, device));
+  CHECK(rig.record(cb, Named{HandleKind::descriptor_set, set, pool}));
+  CHECK_EQ(rig.submit(cb), 1u);
+  rig.guard.defer_pool_reset(pool, device, 1u);
+  CHECK(rig.guard.reset_pending(pool, device));
+  CHECK(!rig.guard.reset_pending(command_pool, device));
+  CHECK(!rig.guard.reset_pending(pool, other_device));
+  rig.guard.orphan_children(pool, device);
+  CHECK(rig.guard.reset_pending(pool, device));
+  rig.progress.reach(device, 1u);
+  rig.guard.reap();
+  CHECK(!rig.guard.reset_pending(pool, device));
+  CHECK(rig.guard.invariants_hold()); }

@@ -1,6 +1,7 @@
 #include "executor/monotonic_clock.hpp"
 #include "harness/executor/generous_budget.hpp"
 #include "executor/teardown_budget.hpp"
+#include "executor/vulkan/vulkan_queue_timelines.hpp"
 #include "executor/vulkan/vulkan_submit_progress.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
@@ -648,3 +649,60 @@ TEST(vulkan_timeline_progress, forgetting_a_device_destroys_its_idle_timelines_a
   CHECK_EQ(timeline_driver.destroyed, 1u);
   CHECK(!rig.progress.timelined(device));
   CHECK(rig.progress.invariants_hold()); }
+
+namespace {
+
+struct TimelinesRig {
+    TimelinesRig() { timeline_driver = TimelineDriver{}; }
+
+    bool issue(std::uint64_t mark, std::uint64_t on_queue)
+    {
+        VkSemaphore   semaphore = VK_NULL_HANDLE;
+        std::uint64_t value = 0u;
+        return timelines.open(mark, device) == av::Status::ok &&
+               timelines.acquire(device, on_queue, semaphore, value) && timelines.commit(mark, on_queue, value);
+    }
+
+    av::FailingBlocks        blocks;
+    av::VulkanQueueTimelines timelines{blocks};
+};
+
+}
+
+TEST(vulkan_queue_timelines, settling_marks_waits_for_the_newest_value_each_queue_needs_for_them_and_nothing_else)
+{ TimelinesRig rig;
+  CHECK(rig.timelines.enable(device_of(device)) == av::Status::ok);
+  CHECK(rig.issue(1u, queue));
+  CHECK(rig.issue(2u, queue));
+  CHECK(rig.issue(3u, queue + 8u));
+  const std::uint64_t first[] = {2u};
+  CHECK(!rig.timelines.settle_marks(device, first, 1u, 7u));
+  CHECK_EQ(timeline_driver.waits, 1u);
+  CHECK_EQ(timeline_driver.last_wait_ns, 7u);
+  timeline_of(reinterpret_cast<VkSemaphore>(std::uintptr_t{1u})).counter = 2u;
+  CHECK(rig.timelines.settle_marks(device, first, 1u, 7u));
+  CHECK_EQ(timeline_driver.waits, 2u);
+  CHECK_EQ(rig.timelines.floor(device, 100u), 2u);
+  CHECK(rig.timelines.invariants_hold()); }
+
+TEST(vulkan_queue_timelines, settling_a_mark_still_open_refuses_without_waiting_and_settling_unknown_marks_waits_for_nothing)
+{ TimelinesRig rig;
+  CHECK(rig.timelines.enable(device_of(device)) == av::Status::ok);
+  CHECK(rig.issue(1u, queue));
+  CHECK(rig.timelines.open(2u, device) == av::Status::ok);
+  const std::uint64_t open[] = {2u};
+  CHECK(!rig.timelines.settle_marks(device, open, 1u, 7u));
+  CHECK_EQ(timeline_driver.waits, 0u);
+  CHECK(rig.timelines.settle_marks(other_device, open, 1u, 7u));
+  const std::uint64_t unknown[] = {9u};
+  CHECK(rig.timelines.settle_marks(device, unknown, 1u, 7u));
+  CHECK_EQ(timeline_driver.waits, 0u); }
+
+TEST(vulkan_queue_timelines, a_settle_that_finds_the_device_lost_fails_and_reports_it)
+{ TimelinesRig rig;
+  CHECK(rig.timelines.enable(device_of(device)) == av::Status::ok);
+  CHECK(rig.issue(1u, queue));
+  timeline_driver.lose = true;
+  const std::uint64_t marks[] = {1u};
+  CHECK(!rig.timelines.settle_marks(device, marks, 1u, 7u));
+  CHECK(rig.timelines.lost()); }

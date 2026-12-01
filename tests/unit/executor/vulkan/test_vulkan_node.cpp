@@ -120,3 +120,18 @@ TEST(vulkan_node, an_orphan_remembers_it_and_a_node_that_was_asked_to_be_destroy
   CHECK(child.pool() == nullptr);
   CHECK_EQ(pool.references(), 1u);
   CHECK_EQ(child.references(), 2u); }
+
+TEST(vulkan_node, a_node_is_scheduled_only_between_a_schedule_and_an_unschedule)
+{ av::MockPlatform platform;
+  CountingDestroyer destroyer;
+  av::VulkanLifetimes lifetimes(platform, destroyer);
+  VulkanNode node(lifetimes, 20u, 7u, 0u);
+  CHECK(!node.scheduled());
+  node.schedule();
+  CHECK(node.scheduled());
+  node.schedule();
+  CHECK(node.scheduled());
+  node.unschedule();
+  CHECK(!node.scheduled());
+  CHECK_EQ(node.references(), 1u);
+  CHECK(node.invariants_hold()); }
