@@ -10,6 +10,7 @@
 #include "executor/vulkan/vulkan_addresses.hpp"
 #include "proto/vulkan/host_copy_images.hpp"
 #include "executor/vulkan/spirv_validator.hpp"
+#include "executor/vulkan/allocation_refusals.hpp"
 #include "executor/vulkan/bindable_memory.hpp"
 #include "executor/vulkan/dedicated_imports.hpp"
 #include "executor/vulkan/vram_budget.hpp"
@@ -461,6 +462,13 @@ private:
     [[nodiscard]] bool import_payload(int fd, uint64_t into, uint64_t &wire_handle, uint64_t &detail);
     bool               imports_nothing(const void *next) const;
     bool               exports_memory(const void *next) const;
+    bool               replays_capture(const void *next) const;
+    VkResult           keep_allocation(VkDevice device, const VkMemoryAllocateInfo &asked, uint32_t heap,
+                                       GuestDevice *placing, VkDeviceMemory *pMemory);
+    VkResult           refuse_allocation(VkDevice device, const VkMemoryAllocateInfo &asked, uint32_t host_type,
+                                         uint32_t heap, VkResult made);
+    void               diagnose_refusal(VkDevice device, uint64_t size, uint32_t host_type, uint32_t heap);
+    void               probe_every_type(VkDevice device, uint32_t type_count);
     [[nodiscard]] bool place_exported(GuestDevice &device, uint32_t guest_type, uint64_t memory, uint64_t size);
 
     static constexpr uint64_t guest_semaphore = 1u;
@@ -533,6 +541,7 @@ private:
     HostCopyImages       copies_;
     VramBudget           vram_;
     BindableMemory       bindable_;
+    AllocationRefusals   allocation_refusals_;
     DedicatedImports     dedicated_;
     VulkanSubmitProgress progress_;
     VulkanTimelineSubmit timeline_submit_;

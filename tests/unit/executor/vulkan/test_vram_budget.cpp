@@ -84,9 +84,10 @@ public:
           if ((known.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0u) return type;
       return 0u; }
 
-    VkResult allocate(std::uint32_t type, std::uint64_t size, VkDeviceMemory &made)
+    VkResult allocate(std::uint32_t type, std::uint64_t size, VkDeviceMemory &made, const void *chain = nullptr)
     { VkMemoryAllocateInfo info = {};
       info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+      info.pNext = chain;
       info.allocationSize = size;
       info.memoryTypeIndex = type;
       return backend_.on_vkAllocateMemory(device(), &info, nullptr, &made); }
@@ -330,6 +331,54 @@ TEST(vulkan_vram_cap, a_refusal_is_logged_with_clean_probes_and_a_clean_retry_th
   CHECK_EQ(rig.lines().holding("on stub gpu"), 1u);
   CHECK_EQ(rig.lines().holding("without the guest's chain is answered 0"), 1u);
   CHECK_EQ(rig.lines().holding("a clean 4096 byte allocation by type: 0=0 1=0"), 1u); }
+
+TEST(vulkan_vram_cap, a_looping_refusal_is_probed_once_and_its_repeats_speak_on_the_log_cadence)
+{ Rig rig;
+  static_cast<void>(rig.properties());
+  driver.allocate_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  VkDeviceMemory made = VK_NULL_HANDLE;
+  for (std::uint32_t round = 0u; round < 256u; round++)
+      CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made)), static_cast<int>(VK_ERROR_OUT_OF_DEVICE_MEMORY));
+  CHECK_EQ(rig.ledger().used(), std::uint64_t{0});
+  CHECK_EQ(driver.allocations, 4u + 255u);
+  CHECK_EQ(rig.lines().holding("on stub gpu"), 1u);
+  CHECK_EQ(rig.lines().holding("without the guest's chain is answered"), 1u);
+  CHECK_EQ(rig.lines().holding("a clean 4096 byte allocation by type"), 1u);
+  CHECK_EQ(rig.lines().holding("host heap 0 budget"), 1u);
+  CHECK_EQ(rig.lines().holding("the host driver refused an allocation"), 6u);
+  CHECK_EQ(rig.lines().holding("refusal 256 of this kind"), 1u); }
+
+TEST(vulkan_vram_cap, a_refusal_names_a_guest_chain_that_asks_for_no_captured_address)
+{ Rig rig;
+  static_cast<void>(rig.properties());
+  VkMemoryOpaqueCaptureAddressAllocateInfo unplaced = {};
+  unplaced.sType = VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO;
+  VkMemoryAllocateFlagsInfo flags = {};
+  flags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+  flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+  flags.pNext = &unplaced;
+  driver.allocate_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  VkDeviceMemory made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made, &flags)), static_cast<int>(VK_ERROR_OUT_OF_DEVICE_MEMORY));
+  CHECK_EQ(rig.lines().holding(", chain 1000060000 1000257003"), 1u);
+  CHECK_EQ(rig.ledger().used(), std::uint64_t{0}); }
+
+TEST(vulkan_vram_cap, a_new_failure_code_or_memory_type_is_still_diagnosed)
+{ Rig rig;
+  static_cast<void>(rig.properties());
+  VkDeviceMemory made = VK_NULL_HANDLE;
+  driver.allocate_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made)), static_cast<int>(VK_ERROR_OUT_OF_DEVICE_MEMORY));
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made)), static_cast<int>(VK_ERROR_OUT_OF_DEVICE_MEMORY));
+  CHECK_EQ(rig.lines().holding("on stub gpu"), 1u);
+  driver.allocate_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made)), static_cast<int>(VK_ERROR_OUT_OF_HOST_MEMORY));
+  CHECK_EQ(rig.lines().holding("on stub gpu"), 2u);
+  driver.allocate_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.host_visible_type(), gib, made)), static_cast<int>(VK_ERROR_OUT_OF_DEVICE_MEMORY));
+  CHECK_EQ(rig.lines().holding("on stub gpu"), 3u);
+  CHECK_EQ(rig.lines().holding("a clean 4096 byte allocation by type"), 3u);
+  CHECK_EQ(driver.allocations, 3u * 4u + 1u); }
 
 TEST(vulkan_vram_cap, an_allocation_the_host_cannot_record_is_given_back_to_the_ledger)
 { Rig rig;

@@ -90,7 +90,7 @@ VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
       application_(), devices_(blocks), adopting_(nullptr), lifecycle_(nullptr), physical_(VK_NULL_HANDLE),
       memory_import_(false), handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
-      frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), dedicated_(blocks), progress_(blocks),
+      frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
       timeline_submit_(blocks), fence_targets_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
 {
     AV_SCOPE("VulkanBackend::VulkanBackend");
@@ -1047,14 +1047,7 @@ VkResult VulkanBackend::on_vkAllocateMemory(VkDevice device, const VkMemoryAlloc
 {
     AV_SCOPE("VulkanBackend::on_vkAllocateMemory");
     if (!imports_nothing(pAllocateInfo->pNext)) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-    for (auto *node = static_cast<const VkBaseInStructure *>(pAllocateInfo->pNext); node != nullptr; node = node->pNext) {
-        const bool replays =
-            (node->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO &&
-             (reinterpret_cast<const VkMemoryAllocateFlagsInfo *>(node)->flags &
-              VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT) != 0u) ||
-            (node->sType == VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO &&
-             reinterpret_cast<const VkMemoryOpaqueCaptureAddressAllocateInfo *>(node)->opaqueCaptureAddress != 0u);
-        if (!replays) continue;
+    if (replays_capture(pAllocateInfo->pNext)) {
         lines_.write("a memory allocation asked to be placed at a captured address; refused");
         return VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS;
     }
@@ -1076,56 +1069,103 @@ VkResult VulkanBackend::on_vkAllocateMemory(VkDevice device, const VkMemoryAlloc
                                             VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
     if (placing && !exports_memory(pAllocateInfo->pNext)) allocate.pNext = &exporting;
     const VkResult made = RealVulkanDispatch::on_vkAllocateMemory(device, &allocate, nullptr, pMemory);
-    if (made != VK_SUCCESS) {
-        LogLine refusal(lines_);
-        refusal.text("the host driver refused an allocation of ").number(pAllocateInfo->allocationSize).text(" bytes in host type ").number(allocate.memoryTypeIndex).text(" for guest type ").number(pAllocateInfo->memoryTypeIndex).text(": ").number(static_cast<uint64_t>(static_cast<int64_t>(made))).text(", chain");
-        for (auto *node = static_cast<const VkBaseInStructure *>(pAllocateInfo->pNext); node != nullptr; node = node->pNext) refusal.text(" ").number(static_cast<uint64_t>(node->sType));
-        refusal.write();
-        VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
-        budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-        VkPhysicalDeviceMemoryProperties2 asked = {};
-        asked.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-        asked.pNext = &budget;
-        RealVulkanDispatch::on_vkGetPhysicalDeviceMemoryProperties2(physical_, &asked);
-        VkPhysicalDeviceProperties named = {};
-        RealVulkanDispatch::on_vkGetPhysicalDeviceProperties(physical_, &named);
-        const VkMemoryType &kind = asked.memoryProperties.memoryTypes[allocate.memoryTypeIndex < VK_MAX_MEMORY_TYPES ? allocate.memoryTypeIndex : 0u];
-        LogLine(lines_).text("on ").text(named.deviceName).text(", host type flags ").number(kind.propertyFlags).text(" heap ").number(kind.heapIndex).text(" of ").number(asked.memoryProperties.memoryTypeCount).text(" types, committed ").number(vram_.used(heap)).write();
-        LogLine(lines_).text("host heap 0 budget ").number(budget.heapBudget[0]).text(" usage ").number(budget.heapUsage[0]).text(", heap 1 budget ").number(budget.heapBudget[1]).text(" usage ").number(budget.heapUsage[1]).write();
-        VkMemoryAllocateInfo clean = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, pAllocateInfo->allocationSize, allocate.memoryTypeIndex};
-        VkDeviceMemory       retried = VK_NULL_HANDLE;
-        const VkResult       again = RealVulkanDispatch::on_vkAllocateMemory(device, &clean, nullptr, &retried);
-        if (retried != VK_NULL_HANDLE) RealVulkanDispatch::on_vkFreeMemory(device, retried, nullptr);
-        LogLine(lines_).text("the same allocation without the guest's chain is answered ").number(static_cast<uint64_t>(static_cast<int64_t>(again))).write();
-        LogLine every(lines_);
-        every.text("a clean 4096 byte allocation by type:");
-        for (uint32_t type = 0u; type < asked.memoryProperties.memoryTypeCount; type++) {
-            const VkMemoryAllocateInfo probe = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, 4096u, type};
-            VkDeviceMemory             probed = VK_NULL_HANDLE;
-            const VkResult             verdict = RealVulkanDispatch::on_vkAllocateMemory(device, &probe, nullptr, &probed);
-            every.text(" ").number(type).text("=").number(static_cast<uint64_t>(static_cast<int64_t>(verdict)));
-            if (probed != VK_NULL_HANDLE) RealVulkanDispatch::on_vkFreeMemory(device, probed, nullptr);
-        }
-        every.write();
-        vram_.refund(heap, pAllocateInfo->allocationSize);
-        return made;
+    if (made != VK_SUCCESS) return refuse_allocation(device, *pAllocateInfo, allocate.memoryTypeIndex, heap, made);
+    return keep_allocation(device, *pAllocateInfo, heap, placing ? placing_device : nullptr, pMemory);
+}
+
+bool VulkanBackend::replays_capture(const void *next) const
+{
+    AV_SCOPE("VulkanBackend::replays_capture");
+    for (auto *node = static_cast<const VkBaseInStructure *>(next); node != nullptr; node = node->pNext) {
+        if (node->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO &&
+            (reinterpret_cast<const VkMemoryAllocateFlagsInfo *>(node)->flags &
+             VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT) != 0u)
+            return true;
+        if (node->sType == VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO &&
+            reinterpret_cast<const VkMemoryOpaqueCaptureAddressAllocateInfo *>(node)->opaqueCaptureAddress != 0u)
+            return true;
     }
-    if (vram_.commit(heap, reinterpret_cast<uint64_t>(*pMemory), pAllocateInfo->allocationSize) == Status::ok) {
-        const uint64_t handle = reinterpret_cast<uint64_t>(*pMemory);
-        if (bindable_.note(handle, pAllocateInfo->allocationSize) == Status::ok &&
-            (!placing || place_exported(*placing_device, pAllocateInfo->memoryTypeIndex, handle,
-                                        pAllocateInfo->allocationSize)))
-            return made;
+    return false;
+}
+
+VkResult VulkanBackend::keep_allocation(VkDevice device, const VkMemoryAllocateInfo &asked, uint32_t heap,
+                                        GuestDevice *placing, VkDeviceMemory *pMemory)
+{
+    AV_SCOPE("VulkanBackend::keep_allocation");
+    const uint64_t handle = reinterpret_cast<uint64_t>(*pMemory);
+    if (vram_.commit(heap, handle, asked.allocationSize) == Status::ok) {
+        if (bindable_.note(handle, asked.allocationSize) == Status::ok &&
+            (placing == nullptr || place_exported(*placing, asked.memoryTypeIndex, handle, asked.allocationSize)))
+            return VK_SUCCESS;
         bindable_.forget(handle);
         vram_.release(handle);
         RealVulkanDispatch::on_vkFreeMemory(device, *pMemory, nullptr);
         *pMemory = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
-    vram_.refund(heap, pAllocateInfo->allocationSize);
+    vram_.refund(heap, asked.allocationSize);
     RealVulkanDispatch::on_vkFreeMemory(device, *pMemory, nullptr);
     *pMemory = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+VkResult VulkanBackend::refuse_allocation(VkDevice device, const VkMemoryAllocateInfo &asked, uint32_t host_type,
+                                          uint32_t heap, VkResult made)
+{
+    AV_SCOPE("VulkanBackend::refuse_allocation");
+    uint64_t seen = 0u;
+    // A guest can loop a refused allocation; the host is probed once per memory type and answer, and the
+    // repeats speak only on the log cadence, so the loop reaches neither the host driver nor the log.
+    if (!allocation_refusals_.hear(host_type, static_cast<int32_t>(made), seen)) {
+        vram_.refund(heap, asked.allocationSize);
+        return made;
+    }
+    LogLine refusal(lines_);
+    refusal.text("the host driver refused an allocation of ").number(asked.allocationSize).text(" bytes in host type ").number(host_type).text(" for guest type ").number(asked.memoryTypeIndex).text(": ").number(static_cast<uint64_t>(static_cast<int64_t>(made))).text(", chain");
+    for (auto *node = static_cast<const VkBaseInStructure *>(asked.pNext); node != nullptr; node = node->pNext) refusal.text(" ").number(static_cast<uint64_t>(node->sType));
+    refusal.text(", refusal ").number(seen).text(" of this kind").write();
+    // The probe's full-size retry runs while the ledger still holds the refused bytes, so it is charged.
+    if (seen == 1u) diagnose_refusal(device, asked.allocationSize, host_type, heap);
+    vram_.refund(heap, asked.allocationSize);
+    return made;
+}
+
+void VulkanBackend::diagnose_refusal(VkDevice device, uint64_t size, uint32_t host_type, uint32_t heap)
+{
+    AV_SCOPE("VulkanBackend::diagnose_refusal");
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+    budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+    VkPhysicalDeviceMemoryProperties2 asked = {};
+    asked.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+    asked.pNext = &budget;
+    RealVulkanDispatch::on_vkGetPhysicalDeviceMemoryProperties2(physical_, &asked);
+    VkPhysicalDeviceProperties named = {};
+    RealVulkanDispatch::on_vkGetPhysicalDeviceProperties(physical_, &named);
+    const VkMemoryType &kind = asked.memoryProperties.memoryTypes[host_type < VK_MAX_MEMORY_TYPES ? host_type : 0u];
+    LogLine(lines_).text("on ").text(named.deviceName).text(", host type flags ").number(kind.propertyFlags).text(" heap ").number(kind.heapIndex).text(" of ").number(asked.memoryProperties.memoryTypeCount).text(" types, committed ").number(vram_.used(heap)).write();
+    LogLine(lines_).text("host heap 0 budget ").number(budget.heapBudget[0]).text(" usage ").number(budget.heapUsage[0]).text(", heap 1 budget ").number(budget.heapBudget[1]).text(" usage ").number(budget.heapUsage[1]).write();
+    VkMemoryAllocateInfo clean = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, size, host_type};
+    VkDeviceMemory       retried = VK_NULL_HANDLE;
+    const VkResult       again = RealVulkanDispatch::on_vkAllocateMemory(device, &clean, nullptr, &retried);
+    if (retried != VK_NULL_HANDLE) RealVulkanDispatch::on_vkFreeMemory(device, retried, nullptr);
+    LogLine(lines_).text("the same allocation without the guest's chain is answered ").number(static_cast<uint64_t>(static_cast<int64_t>(again))).write();
+    probe_every_type(device, asked.memoryProperties.memoryTypeCount);
+}
+
+void VulkanBackend::probe_every_type(VkDevice device, uint32_t type_count)
+{
+    AV_SCOPE("VulkanBackend::probe_every_type");
+    static constexpr VkDeviceSize probe_bytes = 4096u;
+    LogLine every(lines_);
+    every.text("a clean 4096 byte allocation by type:");
+    for (uint32_t type = 0u; type < type_count; type++) {
+        const VkMemoryAllocateInfo probe = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, probe_bytes, type};
+        VkDeviceMemory             probed = VK_NULL_HANDLE;
+        const VkResult             verdict = RealVulkanDispatch::on_vkAllocateMemory(device, &probe, nullptr, &probed);
+        every.text(" ").number(type).text("=").number(static_cast<uint64_t>(static_cast<int64_t>(verdict)));
+        if (probed != VK_NULL_HANDLE) RealVulkanDispatch::on_vkFreeMemory(device, probed, nullptr);
+    }
+    every.write();
 }
 
 bool VulkanBackend::exports_memory(const void *next) const
