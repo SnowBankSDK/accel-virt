@@ -270,6 +270,125 @@ TEST(d3d_backend_device, a_triangle_drawn_from_ddi_shaders_reads_back_where_it_w
     backend.shut_down();
 }
 
+namespace {
+
+struct ReadTarget {
+    std::uint32_t id;
+    std::uint32_t subresource;
+    std::uint32_t width;
+    std::uint32_t height;
+    std::uint32_t depth;
+    bool          buffer;
+
+    std::uint64_t bytes() const { return buffer ? width : std::uint64_t{width} * height * depth * 4u; }
+};
+
+std::uint8_t written[64u * 64u * 4u];
+std::uint8_t read_back[64u * 64u * 4u];
+
+void pattern(std::uint64_t bytes, std::uint32_t seed)
+{
+    for (std::uint64_t at = 0u; at < bytes; at++)
+        written[at] = static_cast<std::uint8_t>(at * 131u + (at >> 8u) * 7u + seed * 29u + 1u);
+}
+
+void write_target(av::D3dLoopback &wire, const ReadTarget &target, std::uint32_t seed)
+{
+    pattern(target.bytes(), seed);
+    const std::uint32_t row = target.buffer ? 0u : target.width * 4u;
+    CHECK(av_d3d_UpdateSubresource(wire, target.id, target.subresource, 0u, Box{}, row, row * target.height, 0u,
+                                   written, target.bytes()));
+}
+
+void read_target(av::D3dLoopback &wire, const ReadTarget &target, std::uint32_t seed)
+{
+    pattern(target.bytes(), seed);
+    std::uint32_t hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t read = 0u;
+    std::memset(read_back, 0, sizeof read_back);
+    CHECK(av_d3d_ReadSubresource(wire, target.id, target.subresource, &hresult, &row_pitch, &depth_pitch, read_back,
+                                 sizeof read_back, &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(read, target.bytes());
+    CHECK(std::memcmp(read_back, written, target.bytes()) == 0);
+}
+
+void create_target(av::D3dLoopback &wire, const ReadTarget &target, std::uint32_t mips)
+{
+    constexpr std::uint32_t format_r8g8b8a8 = 28u;
+    ResourceDesc desc = {};
+    desc.dimension = target.buffer ? 1u : target.depth > 1u ? 4u : 3u;
+    desc.width = target.buffer ? target.width : target.width << target.subresource;
+    desc.height = target.buffer ? 1u : target.height << target.subresource;
+    desc.depth_or_array = target.depth;
+    desc.mip_levels = target.buffer ? 0u : mips;
+    desc.format = target.buffer ? 0u : format_r8g8b8a8;
+    desc.sample_count = target.buffer ? 0u : 1u;
+    CHECK(av_d3d_CreateResource(wire, target.id, desc, 0u, 0u, 0u));
+}
+
+}
+
+TEST(d3d_backend_device, a_read_returns_what_its_resource_holds_now_at_every_shape_and_in_two_pieces)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+
+    const ReadTarget twin_a = {1u, 0u, 64u, 64u, 1u, false};
+    const ReadTarget twin_b = {2u, 0u, 64u, 64u, 1u, false};
+    const ReadTarget buffer = {3u, 0u, 4096u, 1u, 1u, true};
+    const ReadTarget mip = {4u, 1u, 16u, 16u, 1u, false};
+    const ReadTarget volume = {5u, 0u, 8u, 8u, 4u, false};
+    const ReadTarget *const targets[] = {&twin_a, &twin_b, &buffer, &mip, &volume};
+    for (const ReadTarget *target : targets) create_target(wire, *target, target == &mip ? 2u : 1u);
+    CHECK_EQ(wire.refused(), 0u);
+
+    for (std::uint32_t round = 0u; round < 4u; round++) {
+        for (std::uint32_t index = 0u; index < 5u; index++) write_target(wire, *targets[index], round * 8u + index);
+        for (std::uint32_t index = 0u; index < 5u; index++) read_target(wire, *targets[index], round * 8u + index);
+    }
+
+    ReadTarget others[6] = {};
+    for (std::uint32_t index = 0u; index < 6u; index++) {
+        others[index] = {10u + index, 0u, 8u + 4u * index, 8u, 1u, false};
+        create_target(wire, others[index], 1u);
+        write_target(wire, others[index], 100u + index);
+        read_target(wire, others[index], 100u + index);
+    }
+    write_target(wire, twin_a, 200u);
+    read_target(wire, twin_a, 200u);
+    read_target(wire, others[0], 100u);
+
+    write_target(wire, twin_b, 300u);
+    read_target(wire, twin_b, 300u);
+    pattern(twin_b.bytes(), 300u);
+    constexpr std::uint64_t first_piece = 64u * 4u * 9u + 3u;
+    std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t first_read = 0u, second_read = 0u;
+    std::memset(read_back, 0, sizeof read_back);
+    CHECK(av_d3d_ReadSubresourceRange(wire, twin_b.id, 0u, 0u, &hresult, &row_pitch, &depth_pitch, read_back,
+                                      first_piece, &first_read));
+    CHECK(av_d3d_ReadSubresourceRange(wire, twin_b.id, 0u, first_piece, &hresult, &row_pitch, &depth_pitch,
+                                      read_back + first_piece, sizeof read_back - first_piece, &second_read));
+    CHECK_EQ(first_read + second_read, twin_b.bytes());
+    CHECK(std::memcmp(read_back, written, twin_b.bytes()) == 0);
+    CHECK_EQ(wire.refused(), 0u);
+
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+}
+
 TEST(d3d_backend_device, a_tile_mapped_and_filled_reads_back_through_a_copy_to_a_buffer)
 {
     av::ExecutorLogRig rig;
