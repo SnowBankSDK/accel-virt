@@ -11,7 +11,7 @@ namespace av {
 template <typename T>
 class ObjectStorage {
 public:
-    ObjectStorage() = default;
+    constexpr ObjectStorage() : bytes_(), constructed_(false) {}
     ObjectStorage(const ObjectStorage &) = delete;
     ObjectStorage &operator=(const ObjectStorage &) = delete;
 
@@ -66,8 +66,10 @@ public:
     }
 
 private:
-    alignas(T) unsigned char bytes_[sizeof(T)] = {};
-    bool constructed_ = false;
+    // Zeroed by value-initializing in the constructor, not by `= {}`: an unoptimized build turns `= {}` into
+    // a checked byte loop, and an ExecutorRoot's 800 MB of slots then took seconds to construct.
+    alignas(T) unsigned char bytes_[sizeof(T)];
+    bool constructed_;
 };
 
 }
