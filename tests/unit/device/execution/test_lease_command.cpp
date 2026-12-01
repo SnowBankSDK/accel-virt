@@ -4,6 +4,7 @@
 #include "device/execution/context_executor.hpp"
 #include "device/execution/executor_library.hpp"
 #include "device/execution/executor_shares.hpp"
+#include "device/execution/lease_command.hpp"
 #include "device/execution/transport_command.hpp"
 #include "device/memory/host_blob_table.hpp"
 #include "device/recording/wire_recorder.hpp"
@@ -69,6 +70,17 @@ public:
         const CommandHeader header(id, static_cast<std::uint32_t>(CommandHeader::encoded_size + length),
                                    reply ? CommandHeader::generate_reply : std::uint8_t{0u});
         return av::TransportCommand(imports_, executor_, header, body).run(reply_, sizeof reply_, produced_);
+    }
+
+    Status lease_into(const LeaseRecord &record, std::uint8_t *reply, std::size_t capacity)
+    {
+        std::uint8_t body[LeaseRecord::encoded_size] = {};
+        static_cast<void>(record.encode(body, sizeof body));
+        const CommandHeader header(CommandHeader::extend_lease_id,
+                                   static_cast<std::uint32_t>(CommandHeader::encoded_size + sizeof body),
+                                   CommandHeader::generate_reply);
+        produced_ = 99u;
+        return av::LeaseCommand(executor_, header, body).run(reply, capacity, produced_);
     }
 
     std::size_t   produced() const { return produced_; }
@@ -149,3 +161,19 @@ TEST(lease_command_run, a_wrong_reply_flag_a_bad_record_or_a_return_naming_a_lea
   });
   CHECK_EQ(fixture.ops().lease_extensions(), 0u);
   CHECK_EQ(fixture.ops().lease_returned(), 0u); }
+
+TEST(lease_command_run, an_extension_with_no_room_for_its_answer_names_the_answer_size_and_writes_nothing)
+{ Fixture fixture;
+  fixture.ops().set_lease_room(8 * mib);
+  fixture.on_worker([](Fixture &f) {
+      CHECK_STATUS(f.executor().create(), Status::ok);
+      std::uint8_t short_reply[LeaseRecord::answer_size - 1u];
+      for (std::uint8_t &byte : short_reply) byte = 0xEEu;
+      CHECK_STATUS(f.lease_into(LeaseRecord(LeaseRecord::Kind::device, 4 * mib, mib), short_reply, sizeof short_reply),
+                   Status::ok);
+      CHECK_EQ(f.produced(), LeaseRecord::answer_size);
+      for (const std::uint8_t byte : short_reply) CHECK_EQ(byte, 0xEEu);
+      CHECK_STATUS(f.lease_into(LeaseRecord(LeaseRecord::Kind::device, 4 * mib, mib), nullptr, 0u), Status::ok);
+      CHECK_EQ(f.produced(), LeaseRecord::answer_size);
+      f.executor().destroy();
+  }); }

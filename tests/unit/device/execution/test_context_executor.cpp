@@ -444,3 +444,111 @@ TEST(context_executor_idle, a_context_with_no_executor_polls_idle_and_has_no_pro
   fixture.executor().end_batch();
   CHECK_EQ(fixture.ops().created(), 0u);
   CHECK(fixture.executor().invariants_hold()); }
+
+TEST(context_executor_lease, an_extension_or_a_return_before_the_executor_exists_reaches_nothing)
+{ Fixture fixture;
+  fixture.executor().configure(SubApi::vulkan, uuid, GlContextOptions());
+  fixture.on_worker([](ContextExecutor &executor) {
+      std::uint64_t granted = 7u;
+      CHECK_STATUS(executor.extend_lease(0u, 1u << 20, 1u << 20, granted), Status::invalid_state);
+      CHECK_EQ(granted, 0u);
+      executor.return_lease(0u, 1u << 20);
+  });
+  CHECK_EQ(fixture.ops().lease_extensions(), 0u);
+  CHECK_EQ(fixture.ops().lease_returned(), 0u); }
+
+TEST(context_executor_lease, an_extension_answers_what_the_library_granted_and_a_return_gives_it_back)
+{ Fixture fixture;
+  fixture.ops().set_lease_room(8u << 20);
+  fixture.executor().configure(SubApi::vulkan, uuid, GlContextOptions());
+  fixture.on_worker([](ContextExecutor &executor) {
+      CHECK_STATUS(executor.create(), Status::ok);
+      std::uint64_t granted = 0u;
+      CHECK_STATUS(executor.extend_lease(1u, 16u << 20, 4u << 20, granted), Status::ok);
+      CHECK_EQ(granted, 4ull << 20);
+      executor.return_lease(1u, 4u << 20);
+      executor.destroy();
+  });
+  CHECK_EQ(fixture.ops().lease_extensions(), 1u);
+  CHECK_EQ(fixture.ops().lease_returned(), 4ull << 20);
+  CHECK_EQ(fixture.ops().last_lease_kind(), 1u);
+  CHECK_EQ(fixture.host().unclaimed_violations(), 0u); }
+
+TEST(context_executor_lease, runs_on_a_worker)
+{ Fixture fixture;
+  fixture.executor().configure(SubApi::vulkan, uuid, GlContextOptions());
+  std::uint64_t granted = 0u;
+  static_cast<void>(fixture.executor().extend_lease(0u, 1u, 1u, granted));
+  CHECK(fixture.host().claim(HostViolation::worker_required)); }
+
+TEST(context_executor_thread, a_thread_that_never_made_an_executor_leaves_the_library_nothing_to_hand_back)
+{ Fixture fixture;
+  fixture.executor().configure(SubApi::vulkan, uuid, GlContextOptions());
+  CHECK(fixture.executor().leave_thread() == nullptr);
+  CHECK_EQ(fixture.ops().threads_left(), 0u);
+  fixture.on_worker([](ContextExecutor &executor) {
+      CHECK_STATUS(executor.create(), Status::ok);
+      executor.destroy();
+  });
+  void *const left = fixture.executor().leave_thread();
+  CHECK(left != nullptr);
+  CHECK_EQ(fixture.ops().threads_left(), 1u);
+  fixture.executor().thread_joined(left);
+  CHECK_EQ(fixture.ops().threads_joined(), 1u); }
+
+TEST(context_executor_session, a_context_that_is_not_a_lane_has_always_reached_its_session_and_never_loses_it)
+{ Fixture fixture;
+  fixture.executor().configure(SubApi::vulkan, uuid, GlContextOptions());
+  CHECK(fixture.executor().session_reached(UINT64_MAX, 0u));
+  CHECK(!fixture.executor().session_gone());
+  fixture.on_worker([](ContextExecutor &executor) {
+      CHECK_STATUS(executor.create(), Status::ok);
+      CHECK(executor.session_reached(UINT64_MAX, 0u));
+      CHECK(!executor.session_gone());
+      executor.destroy();
+  }); }
+
+TEST(context_executor_session, a_lane_reaches_only_what_its_session_consumed_and_loses_the_session_once_it_is_withdrawn)
+{ MockHost        host;
+  MockExecutorOps ops(AV_EXECUTOR_SUB_API_D3D);
+  ExecutorLibrary library;
+  ExecutorShares  shares(host, library);
+  CHECK_STATUS(library.accept(&ops.table()), Status::ok);
+  CHECK_STATUS(library.open_domain(uuid, 0u, 0u, 0u, 0u), Status::ok);
+  CHECK_STATUS(shares.initialize(), Status::ok);
+  ContextExecutor session(host, library, shares, 7u);
+  ContextExecutor lane(host, library, shares, 8u);
+  session.configure(SubApi::d3d, uuid, GlContextOptions());
+  lane.configure(SubApi::d3d, uuid, GlContextOptions(0u, 0u, GlContextOptions::Profile::none, 0u, 7u));
+  struct Pair {
+      ContextExecutor *session;
+      ContextExecutor *lane;
+  } pair{&session, &lane};
+  void *thread = nullptr;
+  CHECK_STATUS(host.start_thread([](void *context) {
+                   auto *const p = static_cast<Pair *>(context);
+                   CHECK_STATUS(p->session->create(), Status::ok);
+                   CHECK_STATUS(p->lane->create(), Status::ok);
+               },
+                                 &pair, thread),
+               Status::ok);
+  host.join_thread(thread);
+  CHECK_EQ(ops.created(), 1u);
+  CHECK(lane.lane());
+  CHECK(!lane.session_gone());
+  CHECK(!lane.session_reached(64u, 0u));
+  session.consumed(64u);
+  CHECK(lane.session_reached(64u, 0u));
+  CHECK(!lane.session_reached(65u, 0u));
+  session.withdraw();
+  CHECK(lane.session_gone());
+  CHECK(!lane.session_reached(65u, UINT64_MAX));
+  CHECK_STATUS(host.start_thread([](void *context) {
+                   auto *const p = static_cast<Pair *>(context);
+                   p->lane->destroy();
+                   p->session->destroy();
+               },
+                                 &pair, thread),
+               Status::ok);
+  host.join_thread(thread);
+  CHECK_EQ(ops.live(), 0u); }

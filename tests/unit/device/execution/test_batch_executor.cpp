@@ -824,3 +824,25 @@ TEST(batch_executor_run, pieces_the_host_has_no_memory_for_fault_the_context)
   CHECK_STATUS(fixture.run(1u, commands), Status::malformed);
   CHECK(fixture.batches().fault() == FaultCode::undecodable);
   CHECK_EQ(fixture.ops().executed(), 0u); }
+
+TEST(batch_executor_session, a_context_that_is_not_a_lane_has_its_session_reached_until_it_is_abandoned)
+{ Fixture fixture;
+  fixture.on_worker([](void *context) {
+      auto *const f = static_cast<Fixture *>(context);
+      CHECK_STATUS(f->batches().start(), Status::ok);
+      CHECK(f->batches().session_reached(UINT64_MAX, 0u));
+      f->batches().abandon();
+      CHECK(!f->batches().session_reached(0u, UINT64_MAX));
+  }, &fixture); }
+
+TEST(batch_executor_thread, a_worker_that_ran_the_executor_hands_its_library_a_token_and_gets_it_back_once_joined)
+{ Fixture fixture;
+  CHECK(fixture.batches().leave_thread() == nullptr);
+  CHECK_EQ(fixture.ops().threads_left(), 0u);
+  fixture.on_worker([](void *context) { CHECK_STATUS(static_cast<Fixture *>(context)->batches().start(), Status::ok); },
+                    &fixture);
+  void *const left = fixture.batches().leave_thread();
+  CHECK(left != nullptr);
+  CHECK_EQ(fixture.ops().threads_left(), 1u);
+  fixture.batches().thread_joined(left);
+  CHECK_EQ(fixture.ops().threads_joined(), 1u); }

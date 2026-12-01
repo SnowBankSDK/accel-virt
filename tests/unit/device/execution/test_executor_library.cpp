@@ -526,3 +526,52 @@ TEST(executor_library_surfaces, are_read_in_the_device_s_domain_and_let_go)
   CHECK(!library.map_surface(0x52u, 10u, view));
   library.unmap_surface(0x51u);
   CHECK_EQ(ops.texture_unmaps(), 1u); }
+
+TEST(executor_library_lease, an_extension_answers_what_the_library_granted_and_a_return_reaches_it)
+{ Opened opened(AV_EXECUTOR_SUB_API_VULKAN);
+  AvExecutor *const executor = opened.library.create(SubApi::vulkan, AvContextOptions{}, nullptr);
+  CHECK(executor != nullptr);
+  opened.ops.set_lease_room(24ull << 20);
+  CHECK_EQ(opened.library.extend_lease(executor, 0u, 32ull << 20, 16ull << 20), 16ull << 20);
+  CHECK_EQ(opened.ops.lease_extensions(), 1u);
+  CHECK_EQ(opened.ops.last_lease_least(), 16ull << 20);
+  opened.library.return_lease(executor, 1u, 16ull << 20);
+  CHECK_EQ(opened.ops.lease_returned(), 16ull << 20);
+  CHECK_EQ(opened.ops.last_lease_kind(), 1u);
+  opened.library.destroy(executor); }
+
+TEST(executor_library_lease, a_table_without_leases_grants_every_byte_asked_and_takes_no_return)
+{ Opened opened(AV_EXECUTOR_SUB_API_VULKAN);
+  AvExecutor *const executor = opened.library.create(SubApi::vulkan, AvContextOptions{}, nullptr);
+  CHECK(executor != nullptr);
+  opened.ops.set_lease_room(0u);
+  opened.ops.editable().extend_lease = nullptr;
+  opened.ops.editable().return_lease = nullptr;
+  CHECK_EQ(opened.library.extend_lease(executor, 0u, 64ull << 20, 1u), 64ull << 20);
+  opened.library.return_lease(executor, 0u, 8ull << 20);
+  CHECK_EQ(opened.ops.lease_extensions(), 0u);
+  CHECK_EQ(opened.ops.lease_returned(), 0u);
+  opened.library.destroy(executor); }
+
+TEST(executor_library_thread, what_a_leaving_thread_hands_the_library_comes_back_to_it_once_the_thread_is_joined)
+{ Opened opened(AV_EXECUTOR_SUB_API_VULKAN);
+  void *const left = opened.library.leave_thread();
+  CHECK(left != nullptr);
+  CHECK_EQ(opened.ops.threads_left(), 1u);
+  CHECK_EQ(opened.ops.threads_joined(), 0u);
+  opened.library.thread_joined(nullptr);
+  CHECK_EQ(opened.ops.threads_joined(), 0u);
+  opened.library.thread_joined(left);
+  CHECK_EQ(opened.ops.threads_joined(), 1u); }
+
+TEST(executor_library_thread, without_a_table_or_its_thread_operations_a_thread_leaves_nothing_to_hand_back)
+{ ExecutorLibrary none;
+  CHECK(none.leave_thread() == nullptr);
+  none.thread_joined(&none);
+  Opened opened(AV_EXECUTOR_SUB_API_VULKAN);
+  opened.ops.editable().leave_thread = nullptr;
+  opened.ops.editable().thread_joined = nullptr;
+  CHECK(opened.library.leave_thread() == nullptr);
+  opened.library.thread_joined(&opened);
+  CHECK_EQ(opened.ops.threads_left(), 0u);
+  CHECK_EQ(opened.ops.threads_joined(), 0u); }
