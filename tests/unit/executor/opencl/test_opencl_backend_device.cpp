@@ -340,6 +340,66 @@ TEST(opencl_backend_device, an_import_with_no_guest_context_is_refused_and_costs
       CHECK(backend.handle_for(av::clproto::HandleKind::mem, made) != nullptr);
   backend.shut_down(); }
 
+TEST(opencl_backend_device, an_import_after_the_guest_released_its_only_context_is_refused)
+{ Hosts hosts;
+  if (hosts.count() == 0u) return;
+  Lines lines;
+  OpenClBackend backend(lines.log);
+  CHECK(backend.initialize(hosts.device(0u), hosts.display(0u), nullptr, lines.imports));
+  Exported written;
+  if (!written.make(hosts.uuid(0u))) { backend.shut_down(); return; }
+  cl_context const context = guest_context(backend, *hosts.device(0u));
+  std::uint64_t    made = 9u;
+  if (context == nullptr || !backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page,
+                                                   av::SharedImageShape(), 0u, made, detail)) {
+      std::fprintf(stderr, "this host imports no shared object into OpenCL\n");
+      backend.shut_down();
+      return;
+  }
+  backend.release_object(AV_SHARED_MEMORY, made, detail);
+  CHECK_EQ(backend.on_clReleaseContext(context), CL_SUCCESS);
+  backend.released(av::clproto::HandleKind::context, context);
+
+  made = 9u;
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+                               0u, made, detail));
+  CHECK_EQ(made, 0u);
+  CHECK(::fcntl(written.handle(), F_GETFD) != -1);
+  backend.shut_down(); }
+
+TEST(opencl_backend_device, an_import_while_a_second_guest_context_is_live_is_refused)
+{ Hosts hosts;
+  if (hosts.count() == 0u) return;
+  Lines lines;
+  OpenClBackend backend(lines.log);
+  CHECK(backend.initialize(hosts.device(0u), hosts.display(0u), nullptr, lines.imports));
+  Exported written;
+  if (!written.make(hosts.uuid(0u))) { backend.shut_down(); return; }
+  std::uint64_t made = 9u;
+  if (guest_context(backend, *hosts.device(0u)) == nullptr ||
+      !backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+                             0u, made, detail)) {
+      std::fprintf(stderr, "this host imports no shared object into OpenCL\n");
+      backend.shut_down();
+      return;
+  }
+  backend.release_object(AV_SHARED_MEMORY, made, detail);
+  cl_context const second = guest_context(backend, *hosts.device(0u));
+  CHECK(second != nullptr);
+
+  made = 9u;
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+                               0u, made, detail));
+  CHECK_EQ(made, 0u);
+
+  CHECK_EQ(backend.on_clReleaseContext(second), CL_SUCCESS);
+  backend.released(av::clproto::HandleKind::context, second);
+  CHECK(backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+                              0u, made, detail));
+  CHECK(backend.handle_for(av::clproto::HandleKind::mem, made) != nullptr);
+  backend.release_object(AV_SHARED_MEMORY, made, detail);
+  backend.shut_down(); }
+
 TEST(opencl_backend_device, a_property_list_longer_than_the_drivers_own_is_refused)
 { Hosts hosts;
   if (hosts.count() == 0u) return;

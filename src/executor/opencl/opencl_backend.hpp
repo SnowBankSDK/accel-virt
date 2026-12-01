@@ -260,6 +260,7 @@ private:
     [[nodiscard]] bool copy_gl_objects();
     void               close_vehicle();
     void *acquire_queue();
+    bool  imports_into_guest_context() const;
     void  pace(cl_command_queue queue);
     void  look_at_marker();
     void  stop_pacing();

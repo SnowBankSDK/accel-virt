@@ -381,6 +381,15 @@ void *OpenClBackend::acquire_queue()
     return queue_;
 }
 
+// One guest session holds one host context (the ICD opens a session per context), so an import has exactly one
+// context it can belong to; with none, or a second beside it, the guest would get a cl_mem of the wrong context.
+bool OpenClBackend::imports_into_guest_context() const
+{
+    AV_SCOPE("OpenClBackend::imports_into_guest_context");
+    return context_ != nullptr && handles_.find(number_of(context_), clproto::HandleKind::context) != nullptr &&
+           handles_.count_kinds(clproto::HandleKind::context, clproto::HandleKind::context) == 1u;
+}
+
 cl_context OpenClBackend::on_clCreateContext(const cl_context_properties *properties, cl_uint num_devices,
                                              const cl_device_id *devices, cl_int *errcode_ret)
 {
@@ -565,7 +574,9 @@ void OpenClBackend::made(clproto::HandleKind kind, void *object)
 {
     AV_SCOPE("OpenClBackend::made");
     if (hold(kind, object) == Status::conflict) lost_ = true;
-    if (kind == clproto::HandleKind::context && context_ == nullptr) context_ = object;
+    if (kind == clproto::HandleKind::context && context_ == nullptr &&
+        ::clRetainContext(static_cast<cl_context>(object)) == CL_SUCCESS)
+        context_ = object;
 }
 
 void OpenClBackend::retained(clproto::HandleKind kind, void *object)
@@ -714,6 +725,7 @@ void OpenClBackend::shut_down()
         static_cast<void>(::clReleaseCommandQueue(static_cast<cl_command_queue>(queue_)));
         queue_ = nullptr;
     }
+    if (context_ != nullptr) static_cast<void>(::clReleaseContext(static_cast<cl_context>(context_)));
     context_ = nullptr;
     events_.shut_down();
     close_vehicle();
@@ -1365,7 +1377,7 @@ bool OpenClBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, u
     detail = 0u;
     if (kind != AV_SHARED_MEMORY || handle_kind != AV_SHARED_HANDLE_DMA_BUF || fd < 0 || size == 0u || into != 0u)
         return false;
-    if (!imports_ || context_ == nullptr) return false;
+    if (!imports_ || !imports_into_guest_context()) return false;
     if (acquire_queue() == nullptr) { AV_UNTESTABLE("no host beside a test here refuses a command queue"); return false; }
     uint32_t memory = 0u, buffer = 0u;
     if (!buffers_.make(fd, size, memory, buffer)) return false;
