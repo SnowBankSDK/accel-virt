@@ -370,6 +370,17 @@ TEST(d3d_backend_device, a_tile_mapped_and_filled_reads_back_through_a_copy_to_a
     backend.shut_down();
 }
 
+namespace {
+
+// A driver may reuse a vertex shader invocation for a vertex it already shaded (NVIDIA shades a triangle once
+// across a draw and its instances), so VSInvocations is bounded by IAVertices rather than equal to it.
+bool vertex_shader_ran_within(const std::uint64_t *counts)
+{
+    return counts[2] >= 1u && counts[2] <= counts[0];
+}
+
+}
+
 TEST(d3d_backend_device, a_pipeline_statistics_query_counts_the_vertices_and_primitives_of_the_draw_it_brackets)
 {
     av::ExecutorLogRig rig;
@@ -399,7 +410,7 @@ TEST(d3d_backend_device, a_pipeline_statistics_query_counts_the_vertices_and_pri
     CHECK_EQ(answered, 88u);
     CHECK_EQ(counts[0], 3u);
     CHECK_EQ(counts[1], 1u);
-    CHECK_EQ(counts[2], 3u);
+    CHECK(vertex_shader_ran_within(counts));
     std::uint32_t removed = 1u;
     CHECK(av_d3d_Finish11(wire, &removed));
     CHECK_EQ(removed, 0u);
@@ -435,7 +446,7 @@ TEST(d3d_backend_device, a_pipeline_statistics_query_counts_every_draw_it_bracke
     CHECK_EQ(ready, 1u);
     CHECK_EQ(counts[0], 9u);
     CHECK_EQ(counts[1], 3u);
-    CHECK_EQ(counts[2], 9u);
+    CHECK(vertex_shader_ran_within(counts));
     backend.shut_down();
 }
 
