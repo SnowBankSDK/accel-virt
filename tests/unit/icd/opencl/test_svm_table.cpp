@@ -283,6 +283,42 @@ TEST(svm_allocation, maps_nest_as_the_api_says_they_do)
   CHECK(!allocation.unmapped());
   CHECK(allocation.invariants_hold()); }
 
+TEST(svm_allocation, a_mapped_region_is_taken_back_once_by_its_offset_with_its_length_and_access)
+{ SvmAllocation allocation;
+  std::uint8_t bytes[256] = {};
+  allocation.take(host_base, bytes, sizeof bytes);
+  allocation.note_region(16u, 32u, true);
+  allocation.note_region(64u, 8u, false);
+  std::uint64_t length = 0u;
+  bool          writes = false;
+  CHECK(!allocation.take_region(8u, length, writes));
+  CHECK(allocation.take_region(64u, length, writes));
+  CHECK_EQ(length, 8u);
+  CHECK(!writes);
+  CHECK(allocation.take_region(16u, length, writes));
+  CHECK_EQ(length, 32u);
+  CHECK(writes);
+  CHECK(!allocation.take_region(16u, length, writes));
+  CHECK(allocation.invariants_hold()); }
+
+TEST(svm_allocation, a_region_past_the_most_it_tracks_widens_the_first_to_the_whole_allocation_and_keeps_any_write)
+{ SvmAllocation allocation;
+  std::uint8_t bytes[256] = {};
+  allocation.take(host_base, bytes, sizeof bytes);
+  for (std::uint32_t region = 0u; region < SvmAllocation::most_regions; region++)
+      allocation.note_region(8u * (region + 1u), 4u, region == 0u);
+  allocation.note_region(200u, 4u, false);
+  std::uint64_t length = 0u;
+  bool          writes = false;
+  CHECK(!allocation.take_region(8u, length, writes));
+  CHECK(!allocation.take_region(200u, length, writes));
+  CHECK(allocation.take_region(0u, length, writes));
+  CHECK_EQ(length, sizeof bytes);
+  CHECK(writes);
+  CHECK(allocation.take_region(16u, length, writes));
+  CHECK_EQ(length, 4u);
+  CHECK(!writes); }
+
 TEST(svm_allocation, one_that_is_held_by_nothing_covers_nothing)
 { SvmAllocation allocation;
   CHECK(!allocation.held());

@@ -86,3 +86,36 @@ TEST(cl_kernel_args, memory_that_runs_out_leaves_the_record_as_it_was)
       CHECK(args.invariants_hold());
   }
   CHECK(refused); }
+
+TEST(cl_kernel_args, each_arg_says_its_index_kind_and_where_its_bytes_are_in_the_order_they_were_first_set)
+{ av::MockPlatform memory;
+  ClKernelArgs     args(memory);
+  const std::uint16_t first = 0x1234u;
+  const std::uint32_t second = 0xCAFEF00Du;
+  CHECK_STATUS(args.set_value(4u, &first, sizeof first), Status::ok);
+  CHECK_STATUS(args.set_object(1u, object(2u)), Status::ok);
+  CHECK_STATUS(args.set_value(3u, &second, sizeof second), Status::ok);
+  CHECK_STATUS(args.set_local(0u, 64u), Status::ok);
+  CHECK_EQ(args.count(), 4u);
+  const ClKernelArgs::Arg &value = args.at(0u);
+  CHECK_EQ(value.index, 4u);
+  CHECK(value.kind == ClKernelArgs::Kind::value);
+  CHECK_EQ(value.offset, 0u);
+  CHECK_EQ(value.bytes, sizeof first);
+  CHECK(value.object == nullptr);
+  const ClKernelArgs::Arg &held = args.at(1u);
+  CHECK_EQ(held.index, 1u);
+  CHECK(held.kind == ClKernelArgs::Kind::object);
+  CHECK(held.object == object(2u));
+  const ClKernelArgs::Arg &later = args.at(2u);
+  CHECK_EQ(later.index, 3u);
+  CHECK_EQ(later.offset, sizeof first);
+  CHECK_EQ(later.bytes, sizeof second);
+  CHECK(std::memcmp(args.bytes_of(later), &second, sizeof second) == 0);
+  const ClKernelArgs::Arg &local = args.at(3u);
+  CHECK_EQ(local.index, 0u);
+  CHECK(local.kind == ClKernelArgs::Kind::local);
+  CHECK_EQ(local.bytes, 64u);
+  CHECK(local.object == nullptr);
+  CHECK(args.bytes_of(local) == nullptr);
+  CHECK(args.invariants_hold()); }

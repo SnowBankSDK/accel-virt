@@ -2,7 +2,9 @@
 #include "harness/icd/lock_trace.hpp"
 #include "harness/icd/recording_thread_lock.hpp"
 #include "harness/platform/mock_platform.hpp"
+#include "icd/opencl/cl_kernel_args.hpp"
 #include "icd/opencl/cl_object_table.hpp"
+#include "icd/opencl/cl_replicas.hpp"
 
 #include <cstdint>
 
@@ -140,6 +142,41 @@ TEST(cl_object, an_object_keeps_the_notes_the_icd_makes_about_it)
   kernel->rewire(0x905u);
   CHECK_EQ(kernel->wire(), 0x905u);
   CHECK(kernel->invariants_hold()); }
+
+TEST(cl_object, a_kernel_and_a_buffer_hold_the_records_the_icd_gives_them_until_it_takes_them_back)
+{ Table rig;
+  ClObject *const context = rig.make(ClObject::Kind::context, 0x900u);
+  ClObject *const kernel = rig.make(ClObject::Kind::kernel, 0x904u, context);
+  ClObject *const buffer = rig.make(ClObject::Kind::mem, 0x905u, context);
+  av::clicd::ClKernelArgs args(rig.platform());
+  av::clicd::ClReplicas   replicas;
+  CHECK(kernel->args() == nullptr);
+  kernel->keep_args(&args);
+  CHECK(kernel->args() == &args);
+  CHECK(buffer->args() == nullptr);
+  CHECK(buffer->replicas() == nullptr);
+  buffer->keep_replicas(&replicas);
+  CHECK(buffer->replicas() == &replicas);
+  CHECK(kernel->replicas() == nullptr);
+  kernel->keep_args(nullptr);
+  buffer->keep_replicas(nullptr);
+  CHECK(kernel->args() == nullptr);
+  CHECK(buffer->replicas() == nullptr);
+  CHECK(kernel->invariants_hold());
+  CHECK(buffer->invariants_hold()); }
+
+TEST(cl_object, an_images_texel_size_is_unknown_until_kept_and_then_answered_without_asking_again)
+{ Table rig;
+  ClObject *const context = rig.make(ClObject::Kind::context, 0x900u);
+  ClObject *const image = rig.make(ClObject::Kind::mem, 0x906u, context);
+  ClObject *const other = rig.make(ClObject::Kind::mem, 0x907u, context);
+  CHECK_EQ(image->element_bytes(), 0u);
+  image->keep_element_bytes(16u);
+  CHECK_EQ(image->element_bytes(), 16u);
+  CHECK_EQ(other->element_bytes(), 0u);
+  image->keep_element_bytes(4u);
+  CHECK_EQ(image->element_bytes(), 4u);
+  CHECK(image->invariants_hold()); }
 
 TEST(cl_object_table, an_object_of_another_kind_is_not_that_object)
 { Table rig;
