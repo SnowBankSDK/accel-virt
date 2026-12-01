@@ -42,7 +42,9 @@ These are the rules that keep the directory layout true.
   nothing outside `src/km` includes `miniport`; nothing in `device` includes
   `executor`; `icd` never includes `guest/suite` or `guest/probe`.
 - **Directory names are rules.** A directory named `shim` is exempt from the
-  coverage gate and holds translation only; `generated` holds generator
+  coverage gate, the symbol test gate and `tools/check_design.py`'s class
+  rules (its headers mirror platform and SDK types field for field) and holds
+  translation only; `generated` holds generator
   output; `src/miniport/ddi/`, `src/icd/d3d/ddi/` and `src/icd/vendor/ddi/`
   are record directories. Never reuse those names for anything else.
 - **Moving files** is `git mv` plus every path the build and gates name,

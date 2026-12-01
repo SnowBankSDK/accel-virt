@@ -3,7 +3,7 @@ import os
 import re
 import sys
 
-from header_scan import SOURCE_DIRECTORIES, declared_classes, is_generated
+from header_scan import SOURCE_DIRECTORIES, declared_classes, is_generated, is_shim
 
 IN_PLACE_CONSTRUCTORS = ("src/core/support/object_storage.hpp", "src/core/support/object_pool.hpp")
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
@@ -39,6 +39,8 @@ def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     violations = []
     for declared in declared_classes(root):
+        if is_shim(declared.header):
+            continue
         for method in declared.static_methods:
             violations.append(f"{declared.header}: {declared.name}::{method} is static")
         if declared.is_record and declared.method_count:

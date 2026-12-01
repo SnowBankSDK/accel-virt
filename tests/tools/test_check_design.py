@@ -118,6 +118,23 @@ class DesignRules(unittest.TestCase):
         result = run(CHECK, self.tree.root)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_shim_header_mirroring_a_platform_type_is_not_judged_by_the_class_rules(self):
+        self.tree.write("src/executor/shim/platform_types.hpp",
+                        "struct PlatformDesc {\n    unsigned Width;\n    unsigned Height;\n};\n"
+                        "class Thunk {\npublic:\n    static int f();\n};\n")
+        self.tree.write("src/executor/plain/platform_types.hpp",
+                        "struct PlatformDesc {\n    unsigned Width;\n};\n")
+        result = run(CHECK, self.tree.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip().splitlines(),
+                         ["src/executor/plain/platform_types.hpp: class PlatformDesc has no data members"])
+
+    def test_a_shim_source_still_may_not_allocate(self):
+        self.tree.write("src/device/shim/entry.cpp", "int *g() { return new int; }\n")
+        result = run(CHECK, self.tree.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("src/device/shim/entry.cpp:1: new expression outside", result.stderr)
+
     def test_the_repository_passes(self):
         result = run(CHECK, ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)
