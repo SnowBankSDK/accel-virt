@@ -14,7 +14,7 @@ namespace av {
 FenceReporter::FenceReporter(Host &host, FenceInterrupts &interrupts, WireRecorder &recorder,
                              uint32_t context)
     : host_(host), interrupts_(interrupts), recorder_(recorder), context_(context), page_(), pulse_(nullptr), line_(0u), completed_(0u), progress_(0u),
-      raised_(0u), beats_(0u), attach_deadline_(0u), attach_(static_cast<uint32_t>(AttachState::none)),
+      raised_(0u), beats_(0u), work_turns_(0u), attach_deadline_(0u), attach_(static_cast<uint32_t>(AttachState::none)),
       fault_(FaultCode::none), prepared_(false), faulted_(false), pending_(false),
       working_(false), quiet_(true)
       {
@@ -95,7 +95,7 @@ void FenceReporter::fault(FaultCode code)
     fault_ = code;
     pending_ = true;
     __atomic_store_n(&quiet_, true, __ATOMIC_RELEASE);
-    __atomic_store_n(&working_, false, __ATOMIC_RELEASE);
+    if (__atomic_exchange_n(&working_, false, __ATOMIC_RELEASE)) __atomic_add_fetch(&work_turns_, 1u, __ATOMIC_RELAXED);
     static_cast<void>(page_.publish(FencePage(completed_, progress_, static_cast<uint32_t>(code)).raising(raised_)));
 }
 
@@ -111,8 +111,19 @@ void FenceReporter::signal()
 void FenceReporter::at_work(bool working)
 {
     AV_SCOPE("FenceReporter::at_work");
-    __atomic_store_n(&working_, working, __ATOMIC_SEQ_CST);
-    if (working && pulse_ != nullptr) pulse_->stir();
+    // Only this worker sets working_; another thread only clears it in a fault, after which false is wanted
+    // anyway, so skipping a store on a stale read never loses a value that matters.
+    if (__atomic_load_n(&working_, __ATOMIC_RELAXED) == working) return;
+    __atomic_add_fetch(&work_turns_, 1u, __ATOMIC_RELAXED);
+    if (!working) {
+        // A pulse that reads a stale true beats once more and looks again; nothing waits on this store.
+        __atomic_store_n(&working_, false, __ATOMIC_RELAXED);
+        return;
+    }
+    // Pairs with DevicePulse::rest (store dormant_, then load working_): seq_cst on both sides is what
+    // stops the pulse going to sleep on a false it read before this store while stir saw it awake.
+    __atomic_store_n(&working_, true, __ATOMIC_SEQ_CST);
+    if (pulse_ != nullptr) pulse_->stir();
 }
 
 void FenceReporter::beat_by(DevicePulse &pulse)
@@ -186,6 +197,12 @@ uint64_t FenceReporter::beats() const
 {
     AV_SCOPE("FenceReporter::beats");
     return beats_;
+}
+
+uint64_t FenceReporter::work_turns() const
+{
+    AV_SCOPE("FenceReporter::work_turns");
+    return __atomic_load_n(&work_turns_, __ATOMIC_RELAXED);
 }
 
 uint64_t FenceReporter::device_completions() const

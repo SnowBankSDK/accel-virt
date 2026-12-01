@@ -750,6 +750,41 @@ TEST(ring_consumer_service, the_worker_is_at_work_for_the_whole_of_a_batch_and_n
   CHECK_EQ(fixture.page().completed_fence(), 1u);
   CHECK(!fixture.fences().working()); }
 
+TEST(ring_consumer_service, a_run_of_batches_turns_the_worker_to_work_once_and_back_once)
+{ Fixture fixture;
+  fixture.bind();
+  for (std::uint64_t fence = 1u; fence <= 5u; fence++) fixture.ring().write_batch(fence, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.consumer().batches(), 5u);
+  CHECK(!fixture.fences().working());
+  CHECK_EQ(fixture.fences().work_turns(), 2u);
+  fixture.serve();
+  CHECK_EQ(fixture.fences().work_turns(), 2u);
+  fixture.ring().write_batch(6u, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.fences().work_turns(), 4u);
+  CHECK(fixture.consumer().invariants_hold()); }
+
+TEST(ring_consumer_service, a_worker_still_watching_the_gpu_stays_at_work_through_its_batches)
+{ Fixture fixture;
+  fixture.ops().editable().poll = scripted_poll;
+  fixture.bind();
+  publishing_answer = 1u;
+  CHECK(fixture.poll());
+  CHECK_EQ(fixture.fences().work_turns(), 1u);
+  for (std::uint64_t fence = 1u; fence <= 3u; fence++) fixture.ring().write_batch(fence, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.consumer().batches(), 3u);
+  CHECK(fixture.fences().working());
+  CHECK_EQ(fixture.fences().work_turns(), 1u);
+  publishing_answer = 0u;
+  CHECK(!fixture.poll());
+  CHECK(!fixture.fences().working());
+  CHECK_EQ(fixture.fences().work_turns(), 2u); }
+
 TEST(ring_consumer_poll, keeping_watch_on_the_gpu_is_work_and_sleeping_is_not)
 { Fixture fixture;
   fixture.ops().editable().poll = scripted_poll;

@@ -39,6 +39,7 @@ public:
     uint64_t             attach_due() const;
     [[nodiscard]] bool   refuse_late_attach(uint64_t now);
     uint64_t             beats() const;
+    uint64_t             work_turns() const;
     uint64_t             device_completions() const;
     bool                 faulted() const;
 
@@ -62,6 +63,7 @@ private:
     uint64_t         progress_;
     uint64_t         raised_;
     uint64_t         beats_;
+    uint64_t         work_turns_;
     uint64_t         attach_deadline_;
     uint32_t         attach_;
     FaultCode        fault_;

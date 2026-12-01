@@ -2,7 +2,6 @@
 
 #include "device/context/d3d_ordering.hpp"
 
-#include "core/support/scope_exit.hpp"
 #include "core/trace/function_scope.hpp"
 #include "device/host/env_setting.hpp"
 #include "device/execution/batch_executor.hpp"
@@ -136,6 +135,9 @@ void RingConsumer::serve()
     if (progress_.observe(RingHeader(snapshot.order(), snapshot.tail(), head_)) != Status::ok)
         return fault(FaultCode::ring_tail, "ring tail inconsistent with what was consumed:", snapshot.tail());
     while (!executor_.abandoned() && consume_next() == Status::ok) {}
+    if (!serving_) return;
+    serving_ = false;
+    note_work();
 }
 
 Status RingConsumer::consume_next()
@@ -158,12 +160,10 @@ Status RingConsumer::consume_next()
         return Status::malformed;
     }
     if (published < batch.span()) return Status::no_space;
-    serving_ = true;
-    note_work();
-    ScopeExit served([this] {
-        serving_ = false;
+    if (!serving_) {
+        serving_ = true;
         note_work();
-    });
+    }
     if (batch.after() != 0u &&
         !executor_.session_reached(batch.after(), session_deadline())) {
         if (!executor_.abandoned())

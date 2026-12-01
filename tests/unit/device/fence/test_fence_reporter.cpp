@@ -282,6 +282,32 @@ TEST(fence_reporter_at_work, says_what_the_worker_last_said_until_a_fault)
   });
   CHECK(!fixture.reporter().working()); }
 
+TEST(fence_reporter_at_work, saying_the_same_thing_again_is_not_a_turn)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
+  CHECK_EQ(fixture.reporter().work_turns(), 0u);
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.at_work(false);
+      reporter.at_work(true);
+      reporter.at_work(true);
+  });
+  CHECK(fixture.reporter().working());
+  CHECK_EQ(fixture.reporter().work_turns(), 1u);
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.at_work(false);
+      reporter.at_work(false);
+  });
+  CHECK(!fixture.reporter().working());
+  CHECK_EQ(fixture.reporter().work_turns(), 2u);
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.at_work(true);
+      reporter.fault(FaultCode::device_lost);
+      reporter.at_work(true);
+  });
+  CHECK(fixture.reporter().working());
+  CHECK_EQ(fixture.reporter().work_turns(), 5u);
+  CHECK(fixture.reporter().invariants_hold()); }
+
 TEST(fence_reporter_heartbeat, moves_progress_without_an_interrupt)
 { Fixture fixture;
   CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
