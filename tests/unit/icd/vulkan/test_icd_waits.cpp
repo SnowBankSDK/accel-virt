@@ -35,6 +35,7 @@ using WaitForFences = VkResult (*)(VkDevice, std::uint32_t, const VkFence *, VkB
 using WaitSemaphores = VkResult (*)(VkDevice, const VkSemaphoreWaitInfo *, std::uint64_t);
 using QueueWaitIdle = VkResult (*)(VkQueue);
 using DeviceWaitIdle = VkResult (*)(VkDevice);
+using DestroyDevice = void (*)(VkDevice, const VkAllocationCallbacks *);
 
 constexpr std::uint64_t ms = 1000000u;
 constexpr std::uint64_t slice_ticks = MockKmt::ticks_per_second / 2u;
@@ -264,6 +265,18 @@ TEST(icd_waits, a_queue_waits_idle_on_a_fence_submitted_with_nothing_in_slices)
   const std::uint32_t idle = rig.kmt().commands();
   CHECK_EQ(rig.entry<QueueWaitIdle>("vkQueueWaitIdle")(queue), VK_SUCCESS);
   CHECK_EQ(rig.kmt().commands(), idle); }
+
+TEST(icd_waits, a_destroyed_device_logs_how_many_idle_waits_it_answered_itself_and_how_many_it_sent)
+{ WaitRig rig;
+  const VkQueue queue = rig.queue(queue_host);
+  rig.rig().host().vk_handle(0, fence_host);
+  rig.answer(VK_SUCCESS, 1u);
+  CHECK_EQ(rig.rig().root().queue_wait_idle(queue), VK_SUCCESS);
+  CHECK_EQ(rig.rig().root().queue_wait_idle(queue), VK_SUCCESS);
+  CHECK_EQ(rig.rig().root().queue_wait_idle(queue), VK_SUCCESS);
+  rig.entry<DestroyDevice>("vkDestroyDevice")(rig.device(), nullptr);
+  CHECK_EQ(rig.rig().log().holding("queue idle waits answered without the host 2"), 1u);
+  CHECK_EQ(rig.rig().log().holding("queue idle waits sent to the host 1"), 1u); }
 
 TEST(icd_waits, a_queue_idle_after_a_send_resets_the_fence_it_kept)
 { WaitRig rig;

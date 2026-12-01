@@ -1155,8 +1155,8 @@ void IcdRoot::destroy_device(VkDevice device, const VkAllocationCallbacks *alloc
     presentation_.forget_device(device);
     release_device_memory(*made);
     release_idle_fences(*made);
-    lines_.note("queue idle waits answered without the host", idle_skipped_);
-    lines_.note("queue idle waits sent to the host", idle_waited_);
+    lines_.note("queue idle waits answered without the host", __atomic_load_n(&idle_skipped_, __ATOMIC_RELAXED));
+    lines_.note("queue idle waits sent to the host", __atomic_load_n(&idle_waited_, __ATOMIC_RELAXED));
     vkicd::generated::Wrap_vkDestroyDevice(device, allocator);
     destroy_wrapper(device, LoaderHandle::Kind::device);
 }
@@ -1653,10 +1653,10 @@ VkResult IcdRoot::queue_wait_idle(VkQueue queue)
     if (made->connection()->refuses("vkQueueWaitIdle")) return VK_ERROR_DEVICE_LOST;
     Connection &connection = *made->connection();
     if (made->idle_at() == connection.submissions()) {
-        idle_skipped_++;
+        __atomic_fetch_add(&idle_skipped_, 1u, __ATOMIC_RELAXED);
         return VK_SUCCESS;
     }
-    idle_waited_++;
+    __atomic_fetch_add(&idle_waited_, 1u, __ATOMIC_RELAXED);
     const auto        device = static_cast<VkDevice>(static_cast<void *>(made->parent()));
     ClientTransport  &transport = connection.transport();
     VkFence fence = HandleBits(made->idle_fence()).as<VkFence>();
