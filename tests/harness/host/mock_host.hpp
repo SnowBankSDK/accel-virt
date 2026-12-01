@@ -25,7 +25,7 @@ public:
     static constexpr std::uint32_t max_mutexes = 1024u;
     static constexpr std::uint32_t max_gpus = 8u;
     static constexpr std::uint32_t max_main_loop_work = 1024u;
-    static constexpr std::uint32_t max_doorbells = ContextCapacity::contexts;
+    static constexpr std::uint32_t max_doorbells = context_capacity::contexts;
     static constexpr std::uint32_t interrupt_lines = max_doorbells + 2u;
     static constexpr std::uint32_t max_scanout_heads = 16u;
 

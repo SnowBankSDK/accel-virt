@@ -9,7 +9,12 @@ namespace av {
 
 class PlacedMemoryTypes {
 public:
-    static uint32_t mask(const VkPhysicalDeviceMemoryProperties &properties);
+    explicit PlacedMemoryTypes(const VkPhysicalDeviceMemoryProperties &properties);
+
+    uint32_t mask() const;
+
+private:
+    uint32_t mask_;
 };
 
 }

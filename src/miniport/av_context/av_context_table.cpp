@@ -117,7 +117,7 @@ Status AvContextTable::resolve_share(uint32_t slot, SubApi asking, uint32_t hand
         if (!same_owner) return Status::invalid_parameter;
         if (asking == SubApi::d3d) {
             if (binding.sub_api() != SubApi::d3d || lanes_[other] || lost(other)) return Status::invalid_parameter;
-            if (lanes_of(other) >= ContextCapacity::lanes) return Status::no_space;
+            if (lanes_of(other) >= context_capacity::lanes) return Status::no_space;
             parent = other;
         } else if (binding.sub_api() != SubApi::opengl) {
             return Status::invalid_parameter;

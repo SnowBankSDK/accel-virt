@@ -10,7 +10,7 @@ namespace av {
 
 class FakeDoorbellPages final : public RegisterWindow {
 public:
-    static constexpr std::uint32_t pages = ContextCapacity::contexts;
+    static constexpr std::uint32_t pages = context_capacity::contexts;
     static constexpr std::uint64_t page_bytes = 4096u;
 
     FakeDoorbellPages();

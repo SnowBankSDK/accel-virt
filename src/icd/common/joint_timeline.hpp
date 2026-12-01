@@ -17,7 +17,7 @@ class LaneProgress;
 
 class JointTimeline final : public GpuTimeline {
 public:
-    static constexpr uint32_t most_lanes = ContextCapacity::lanes;
+    static constexpr uint32_t most_lanes = context_capacity::lanes;
     static constexpr uint32_t marks = 256u;
     static constexpr uint64_t patience_seconds = 30u;
 

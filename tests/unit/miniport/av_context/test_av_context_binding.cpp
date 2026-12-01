@@ -60,7 +60,7 @@ constexpr std::uint8_t  uuid[GpuIdentity::uuid_bytes] = {};
 
 CapsetInfo capset()
 {
-    return CapsetInfo(ProtocolVersion(1u, 0u), 0x7u, av::ContextCapacity::contexts, 12u, 20u, 0u,
+    return CapsetInfo(ProtocolVersion(1u, 0u), 0x7u, av::context_capacity::contexts, 12u, 20u, 0u,
                       GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, "gpu"));
 }
 

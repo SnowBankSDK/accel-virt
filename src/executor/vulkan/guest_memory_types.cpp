@@ -38,7 +38,7 @@ void GuestMemoryTypes::learn(const VkPhysicalDeviceMemoryProperties &host, uint3
         }
     }
     order();
-    placed_ = PlacedMemoryTypes::mask(properties_);
+    placed_ = PlacedMemoryTypes(properties_).mask();
 }
 
 uint32_t GuestMemoryTypes::twin_origins(const VkPhysicalDeviceMemoryProperties &host, uint32_t backed) const

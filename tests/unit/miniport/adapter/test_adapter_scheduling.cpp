@@ -426,12 +426,12 @@ public:
         const std::int32_t session = processes_[static_cast<std::size_t>(process)].session;
         std::vector<std::int32_t> lanes;
         for (step_ = 0u; step_ < rounds && !failed(); step_++) {
-            const bool         grow = lanes.size() <= av::ContextCapacity::lanes && random_.chance(70u);
+            const bool         grow = lanes.size() <= av::context_capacity::lanes && random_.chance(70u);
             const std::int32_t lane = grow ? add_lane(static_cast<std::uint32_t>(process)) : -1;
             if (failed()) return false;
-            if (grow && lane < 0 && lanes.size() < av::ContextCapacity::lanes)
+            if (grow && lane < 0 && lanes.size() < av::context_capacity::lanes)
                 return fail("a lane was refused below the session's bound");
-            if (grow && lane >= 0 && lanes.size() >= av::ContextCapacity::lanes)
+            if (grow && lane >= 0 && lanes.size() >= av::context_capacity::lanes)
                 return fail("a lane was bound past the session's bound");
             if (lane >= 0) lanes.push_back(lane);
             write_batch_on(session);
@@ -914,12 +914,12 @@ private:
         const auto ring = static_cast<std::int32_t>(rings_.size() - 1u);
         processes_[process].rings.push_back(ring);
         if (handle == nullptr) {
-            if (session >= 0 && lanes_of(session) >= av::ContextCapacity::lanes) return -1;
+            if (session >= 0 && lanes_of(session) >= av::context_capacity::lanes) return -1;
             std::snprintf(detail_, sizeof detail_, "(%u refusals by the device, %u rings live)", device_.refusals(), live_rings());
             fail("an av context was refused with doorbells free and the device answering");
             return -1;
         }
-        if (session >= 0 && lanes_of(session) > av::ContextCapacity::lanes) {
+        if (session >= 0 && lanes_of(session) > av::context_capacity::lanes) {
             fail("a session was given a lane past its bound");
             return -1;
         }

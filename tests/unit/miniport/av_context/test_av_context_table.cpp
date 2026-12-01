@@ -139,7 +139,7 @@ constexpr std::uint8_t  uuid[av::GpuIdentity::uuid_bytes] = {};
 
 CapsetInfo capset()
 {
-    return CapsetInfo(av::ProtocolVersion(1u, 0u), 0x7u, av::ContextCapacity::contexts, 12u, 20u, 0u,
+    return CapsetInfo(av::ProtocolVersion(1u, 0u), 0x7u, av::context_capacity::contexts, 12u, 20u, 0u,
                       av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, "gpu"));
 }
 
@@ -823,7 +823,7 @@ TEST(av_context_table_bind, a_record_the_capset_forbids_is_refused_before_the_de
 { Fixture fixture;
   Host host(fixture.mapped());
   const AvContextRecord opengl(SubApi::opengl, 12u, fixture.ring().handle(), page);
-  const CapsetInfo vulkan_only(av::ProtocolVersion(1u, 0u), 0x1u, av::ContextCapacity::contexts, 12u, 20u, 0u,
+  const CapsetInfo vulkan_only(av::ProtocolVersion(1u, 0u), 0x1u, av::context_capacity::contexts, 12u, 20u, 0u,
                                av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, "gpu"));
   CHECK_STATUS(fixture.table().bind(&first_context, opengl, fixture.device(),
                                     fixture.mapped().function().doorbells(), vulkan_only),
@@ -1978,7 +1978,7 @@ constexpr std::size_t options_offset = setup_offset + 32u;
 
 CapsetInfo current_capset()
 {
-    return CapsetInfo(av::ProtocolVersion(av::ProtocolVersion::current_major, av::ProtocolVersion::current_minor), 0x7u, av::ContextCapacity::contexts, 12u, 20u, 0u,
+    return CapsetInfo(av::ProtocolVersion(av::ProtocolVersion::current_major, av::ProtocolVersion::current_minor), 0x7u, av::context_capacity::contexts, 12u, 20u, 0u,
                       av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, "gpu"));
 }
 
@@ -2396,7 +2396,7 @@ void owned(ProcessAllocation &ring, void *process = &lane_process)
 CapsetInfo d3d_capset()
 {
     return CapsetInfo(av::ProtocolVersion(av::ProtocolVersion::current_major, av::ProtocolVersion::current_minor), 0xFu,
-                      av::ContextCapacity::contexts, 12u, 20u, 0u, av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, "gpu"));
+                      av::context_capacity::contexts, 12u, 20u, 0u, av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, "gpu"));
 }
 
 Status bind_d3d(Fixture &fixture, void *context, const AvContextRecord &record)
@@ -2423,8 +2423,8 @@ TEST(av_context_table_lane, a_session_has_at_most_its_lanes_and_the_next_is_refu
   owned(fixture.ring());
   const GlContextOptions lane = GlContextOptions().sharing(fixture.ring().handle());
   std::vector<std::unique_ptr<Transport>> rings;
-  int                                     handles[av::ContextCapacity::lanes + 1u] = {};
-  for (std::uint32_t index = 0u; index < av::ContextCapacity::lanes; index++) {
+  int                                     handles[av::context_capacity::lanes + 1u] = {};
+  for (std::uint32_t index = 0u; index < av::context_capacity::lanes; index++) {
       rings.push_back(std::make_unique<Transport>(fixture));
       owned(rings.back()->ring());
       CHECK_STATUS(bind_d3d(fixture, &handles[index], rings.back()->record(SubApi::d3d, lane)), Status::ok);
@@ -2433,14 +2433,14 @@ TEST(av_context_table_lane, a_session_has_at_most_its_lanes_and_the_next_is_refu
   const std::uint32_t sent = host.count_of(submit_3d_type);
   rings.push_back(std::make_unique<Transport>(fixture));
   owned(rings.back()->ring());
-  CHECK_STATUS(bind_d3d(fixture, &handles[av::ContextCapacity::lanes], rings.back()->record(SubApi::d3d, lane)),
+  CHECK_STATUS(bind_d3d(fixture, &handles[av::context_capacity::lanes], rings.back()->record(SubApi::d3d, lane)),
                Status::no_space);
   CHECK_EQ(host.count_of(submit_3d_type), sent);
   CHECK(fixture.table().invariants_hold());
   CHECK_STATUS(fixture.table().unbind(&handles[0], &fixture.device()), Status::ok);
-  CHECK_STATUS(bind_d3d(fixture, &handles[av::ContextCapacity::lanes], rings.back()->record(SubApi::d3d, lane)),
+  CHECK_STATUS(bind_d3d(fixture, &handles[av::context_capacity::lanes], rings.back()->record(SubApi::d3d, lane)),
                Status::ok);
-  for (std::uint32_t index = 1u; index <= av::ContextCapacity::lanes; index++)
+  for (std::uint32_t index = 1u; index <= av::context_capacity::lanes; index++)
       CHECK_STATUS(fixture.table().unbind(&handles[index], &fixture.device()), Status::ok);
   CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok);
   CHECK(fixture.table().invariants_hold()); }

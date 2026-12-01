@@ -32,9 +32,7 @@ HRESULT D3d12Device::create_descriptor_heap(const D3D12DDIARG_CREATE_DESCRIPTOR_
 {
     AV_SCOPE("D3d12Device::create_descriptor_heap");
     if (args == nullptr || handle.pDrvPrivate == nullptr) return E_INVALIDARG;
-    if (!DescriptorHeapRules::admits_type(static_cast<uint32_t>(args->Type)) ||
-        !DescriptorHeapRules::admits_count(args->NumDescriptors))
-        return E_INVALIDARG;
+    if (!DescriptorHeapRules(static_cast<uint32_t>(args->Type), args->NumDescriptors).admits()) return E_INVALIDARG;
     DescriptorHeapRecord &heap = *static_cast<DescriptorHeapRecord *>(handle.pDrvPrivate);
     heap = DescriptorHeapRecord{};
     stamp(heap.header, DescriptorHeapRecord::tag, next_id());

@@ -55,7 +55,7 @@ public:
 private:
     enum : uint16_t { config_source = 0u, control_source = 1u, cursor_source = 2u, source_count = 3u };
     enum : uint16_t { control_queue = 0u, cursor_queue = 1u, first_fence_queue = 2u };
-    static constexpr uint32_t doorbells = ContextCapacity::contexts;
+    static constexpr uint32_t doorbells = context_capacity::contexts;
     static constexpr uint16_t no_vector = 0xFFFFu;
     static constexpr uint64_t num_scanouts_offset = 8u;
     static constexpr uint64_t events_clear_offset = 4u;

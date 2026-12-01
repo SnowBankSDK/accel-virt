@@ -25,7 +25,7 @@ struct DeviceContextTableProbe;
 
 class DeviceContextTable {
 public:
-    static constexpr uint32_t max_contexts = ContextCapacity::contexts;
+    static constexpr uint32_t max_contexts = context_capacity::contexts;
     static constexpr uint64_t teardown_budget_nanoseconds = 2000000000u;
 
     DeviceContextTable(Host &host, BlobTable &blobs, HostBlobOwners &owners, FenceInterrupts &interrupts,

@@ -17,8 +17,8 @@ struct RingSubmitterProbe;
 
 class RingSubmitter {
 public:
-    static constexpr uint32_t doorbell_pages = ContextCapacity::contexts;
-    static constexpr uint64_t doorbell_page_bytes = ContextCapacity::doorbell_page_bytes;
+    static constexpr uint32_t doorbell_pages = context_capacity::contexts;
+    static constexpr uint64_t doorbell_page_bytes = context_capacity::doorbell_page_bytes;
 
     RingSubmitter(Platform &platform, RegisterWindow &doorbells, FenceProgress &fences);
 

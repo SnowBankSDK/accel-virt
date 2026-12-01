@@ -4,16 +4,15 @@
 
 namespace av {
 
-bool DescriptorHeapRules::admits_type(uint32_t type)
+DescriptorHeapRules::DescriptorHeapRules(uint32_t type, uint32_t count) : type_(type), count_(count)
 {
-    AV_SCOPE("DescriptorHeapRules::admits_type");
-    return type < types;
+    AV_SCOPE("DescriptorHeapRules::DescriptorHeapRules");
 }
 
-bool DescriptorHeapRules::admits_count(uint32_t count)
+bool DescriptorHeapRules::admits() const
 {
-    AV_SCOPE("DescriptorHeapRules::admits_count");
-    return count <= most_descriptors;
+    AV_SCOPE("DescriptorHeapRules::admits");
+    return type_ < types && count_ <= most_descriptors;
 }
 
 }

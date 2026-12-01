@@ -1036,9 +1036,7 @@ bool D3d12Session::placed(uint32_t resource, ID3D12Heap *in, uint64_t offset, co
 bool D3d12Session::on_CreateDescriptorHeap12(uint32_t heap, uint32_t type, uint32_t count, uint32_t flags)
 {
     AV_SCOPE("D3d12Session::on_CreateDescriptorHeap12");
-    if (device_ == nullptr || !DescriptorHeapRules::admits_type(type) || count == 0u ||
-        !DescriptorHeapRules::admits_count(count))
-        return false;
+    if (device_ == nullptr || count == 0u || !DescriptorHeapRules(type, count).admits()) return false;
     constexpr uint32_t visible_samplers = 2048u;
     const bool         capped = type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER &&
                         (flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0u && count > visible_samplers;

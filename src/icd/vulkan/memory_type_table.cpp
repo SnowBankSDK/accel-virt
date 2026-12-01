@@ -54,7 +54,7 @@ Status MemoryTypeTable::build(const VkPhysicalDeviceMemoryProperties &host)
         properties_.memoryHeaps[heap].size = capped ? shared_segment : host.memoryHeaps[heap].size;
     }
     shared_budget_ = memory_.budget(MemorySegmentGroup::non_local);
-    placed_ = PlacedMemoryTypes::mask(properties_);
+    placed_ = PlacedMemoryTypes(properties_).mask();
     return Status::ok;
 }
 

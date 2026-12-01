@@ -18,7 +18,7 @@ struct ExecutorSharesProbe;
 
 class ExecutorShares {
 public:
-    static constexpr uint32_t capacity = ContextCapacity::contexts;
+    static constexpr uint32_t capacity = context_capacity::contexts;
     static constexpr uint32_t uuid_bytes = DeviceUuid::bytes;
 
     ExecutorShares(Host &host, const ExecutorLibrary &library);

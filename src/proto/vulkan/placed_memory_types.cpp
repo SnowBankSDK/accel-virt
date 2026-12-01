@@ -4,10 +4,9 @@
 
 namespace av {
 
-uint32_t PlacedMemoryTypes::mask(const VkPhysicalDeviceMemoryProperties &properties)
+PlacedMemoryTypes::PlacedMemoryTypes(const VkPhysicalDeviceMemoryProperties &properties) : mask_(0u)
 {
-    AV_SCOPE("PlacedMemoryTypes::mask");
-    uint32_t placed = 0u;
+    AV_SCOPE("PlacedMemoryTypes::PlacedMemoryTypes");
     const uint32_t count = properties.memoryTypeCount < VK_MAX_MEMORY_TYPES ? properties.memoryTypeCount : VK_MAX_MEMORY_TYPES;
     for (uint32_t type = 0u; type < count; type++) {
         const VkMemoryType &kind = properties.memoryTypes[type];
@@ -16,12 +15,17 @@ uint32_t PlacedMemoryTypes::mask(const VkPhysicalDeviceMemoryProperties &propert
             if (other == type) continue;
             const VkMemoryType &twin = properties.memoryTypes[other];
             if (twin.heapIndex == kind.heapIndex && twin.propertyFlags == kind.propertyFlags) {
-                placed |= 1u << type;
+                mask_ |= 1u << type;
                 break;
             }
         }
     }
-    return placed;
+}
+
+uint32_t PlacedMemoryTypes::mask() const
+{
+    AV_SCOPE("PlacedMemoryTypes::mask");
+    return mask_;
 }
 
 }

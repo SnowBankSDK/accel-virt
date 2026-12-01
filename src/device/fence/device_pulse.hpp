@@ -14,7 +14,7 @@ struct DevicePulseProbe;
 
 class DevicePulse {
 public:
-    static constexpr uint32_t capacity = ContextCapacity::contexts;
+    static constexpr uint32_t capacity = context_capacity::contexts;
     static constexpr uint64_t period_ns = 250000000u;
 
     explicit DevicePulse(Host &host);

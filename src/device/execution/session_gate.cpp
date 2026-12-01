@@ -110,10 +110,10 @@ Status SessionGate::attend(void *wake)
     if (!ready() || wake == nullptr) return Status::invalid_state;
     host_.lock_mutex(listeners_lock_);
     uint32_t slot = 0u;
-    while (slot < ContextCapacity::lanes && waiters_[slot] != nullptr) slot++;
-    if (slot < ContextCapacity::lanes) __atomic_store_n(&waiters_[slot], wake, __ATOMIC_SEQ_CST);
+    while (slot < context_capacity::lanes && waiters_[slot] != nullptr) slot++;
+    if (slot < context_capacity::lanes) __atomic_store_n(&waiters_[slot], wake, __ATOMIC_SEQ_CST);
     host_.unlock_mutex(listeners_lock_);
-    return slot < ContextCapacity::lanes ? Status::ok : Status::no_space;
+    return slot < context_capacity::lanes ? Status::ok : Status::no_space;
 }
 
 void SessionGate::depart(const void *wake)

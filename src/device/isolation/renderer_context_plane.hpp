@@ -32,7 +32,7 @@ struct RendererContextPlaneProbe;
 
 class RendererContextPlane final : public ContextPlane, private LateAnswers {
 public:
-    static constexpr uint32_t max_contexts = ContextCapacity::contexts;
+    static constexpr uint32_t max_contexts = context_capacity::contexts;
     static constexpr uint32_t max_path = HelloMessage::max_path_length;
     static constexpr uint32_t max_losses = 3u;
     static constexpr uint64_t loss_window_ns = 60000000000u;

@@ -14,7 +14,7 @@ struct SessionGateProbe;
 
 class SessionGate {
 public:
-    static constexpr uint32_t most_listeners = ContextCapacity::lanes + 1u;
+    static constexpr uint32_t most_listeners = context_capacity::lanes + 1u;
 
     explicit SessionGate(Host &host);
     ~SessionGate();
@@ -52,7 +52,7 @@ private:
     bool           closed_;
     ContextSignal *listeners_[most_listeners];
     uint32_t       listening_;
-    void          *waiters_[ContextCapacity::lanes];
+    void          *waiters_[context_capacity::lanes];
 
     friend struct SessionGateProbe;
 };

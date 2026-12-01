@@ -14,7 +14,7 @@ struct WorkerReaperProbe;
 
 class WorkerReaper {
 public:
-    static constexpr uint32_t capacity = ContextCapacity::contexts;
+    static constexpr uint32_t capacity = context_capacity::contexts;
 
     WorkerReaper(Host &host, HostRoutine reaped, void *owner);
     ~WorkerReaper();

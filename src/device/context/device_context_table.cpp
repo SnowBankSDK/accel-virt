@@ -60,7 +60,7 @@ bool DeviceContextTable::can_share(uint32_t asking, uint32_t share)
         lanes += live_at(index) && slots_[index].object().binding().bound() && slots_[index].object().lane_of() == share
                      ? 1u
                      : 0u;
-    return lanes < ContextCapacity::lanes;
+    return lanes < context_capacity::lanes;
 }
 
 ObjectStorage<DeviceContext> *DeviceContextTable::slot_of(uint32_t id)

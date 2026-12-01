@@ -13,7 +13,7 @@ struct FenceInterruptsProbe;
 
 class FenceInterrupts {
 public:
-    static constexpr uint32_t display_line = ContextCapacity::contexts;
+    static constexpr uint32_t display_line = context_capacity::contexts;
     static constexpr uint32_t present_line = display_line + 1u;
     static constexpr uint32_t lines = present_line + 1u;
 

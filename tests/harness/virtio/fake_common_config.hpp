@@ -10,7 +10,7 @@ namespace av {
 
 class FakeCommonConfig final : public RegisterWindow {
 public:
-    static constexpr std::uint16_t max_queues = ContextCapacity::queues;
+    static constexpr std::uint16_t max_queues = context_capacity::queues;
     static constexpr std::uint32_t history_capacity = 16u;
 
     struct Queue {
