@@ -21,6 +21,7 @@ public:
     [[nodiscard]] Status gather(const uint8_t *body, size_t length);
     bool                 gathering() const;
     [[nodiscard]] Status close(const uint8_t *body, size_t length, const uint8_t *&payload, size_t &size);
+    void                 finish();
     void                 clear();
 
     bool invariants_hold() const;

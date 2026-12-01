@@ -9,6 +9,7 @@ namespace av {
 class CommandPieces {
 public:
     static constexpr size_t least_piece = 4096u;
+    static constexpr size_t most_gathered = size_t{256} << 20u;
 
     CommandPieces(uint32_t command_id, uint8_t flags, const uint8_t *body, size_t length);
     CommandPieces(const CommandPieces &) = delete;

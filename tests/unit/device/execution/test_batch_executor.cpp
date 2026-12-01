@@ -27,6 +27,7 @@
 #include "proto/submission/blob_import_answer.hpp"
 #include "proto/submission/blob_import_request.hpp"
 #include "proto/submission/command_header.hpp"
+#include "proto/submission/command_pieces.hpp"
 #include "proto/submission/fault_code.hpp"
 #include "proto/submission/fence_page.hpp"
 #include "proto/submission/reply_header.hpp"
@@ -58,6 +59,15 @@ struct BatchExecutorProbe {
     static void overcount(BatchExecutor &executor) { executor.skipped_ = 1u; executor.commands_ = 0u; executor.batches_ = 0u; }
     static void run_without_batch(BatchExecutor &executor) { executor.commands_ = 1u; executor.batches_ = 0u; }
     static void break_reply(BatchExecutor &executor) { executor.reply_ = BlobWindow(nullptr, nullptr, 1u, 64u); }
+    static GatheredCommand &gathered(BatchExecutor &executor) { return executor.gathered_; }
+};
+
+struct GatheredCommandProbe {
+    static void claim_most(GatheredCommand &gathered, std::size_t used)
+    {
+        gathered.capacity_ = CommandPieces::most_gathered;
+        gathered.used_ = used;
+    }
 };
 
 }
@@ -754,6 +764,34 @@ TEST(batch_executor_run, pieces_across_batches_run_as_one_command_and_its_answer
   CHECK_STATUS(fixture.run(20u, past), Status::ok);
   CHECK_EQ(fixture.reply_header().size(), 8u);
   CHECK_EQ(fixture.ops().executed(), 1u);
+  CHECK(fixture.batches().fault() == FaultCode::none); }
+
+TEST(batch_executor_run, pieces_past_the_protocol_most_fault_the_context_as_misframed)
+{ Fixture fixture;
+  Commands first;
+  first.add(CommandHeader::piece_id, 16u);
+  CHECK_STATUS(fixture.run(1u, first), Status::ok);
+  av::GatheredCommandProbe::claim_most(av::BatchExecutorProbe::gathered(fixture.batches()),
+                                       av::CommandPieces::most_gathered - 4u);
+  Commands past;
+  past.add(CommandHeader::piece_id, 10u).add(0x10001u, 4u);
+  CHECK_STATUS(fixture.run(2u, past), Status::malformed);
+  CHECK(fixture.batches().fault() == FaultCode::command_framing);
+  CHECK_EQ(fixture.ops().executed(), 0u);
+  CHECK(!av::BatchExecutorProbe::gathered(fixture.batches()).gathering()); }
+
+TEST(batch_executor_run, a_second_gathered_command_reuses_the_first_ones_block_without_allocating)
+{ Fixture fixture;
+  Commands first;
+  first.add(CommandHeader::piece_id, 100u, 0u, 0x01u).add(0x10001u, 4u, 0u, 0x02u);
+  CHECK_STATUS(fixture.run(1u, first), Status::ok);
+  CHECK_EQ(fixture.ops().executed(), 1u);
+  fixture.host().fail_allocation_at(1u);
+  Commands second;
+  second.add(CommandHeader::piece_id, 60u, 0u, 0x03u).add(0x10002u, 4u, 0u, 0x04u);
+  CHECK_STATUS(fixture.run(2u, second), Status::ok);
+  CHECK_EQ(fixture.ops().executed(), 2u);
+  CHECK_EQ(fixture.ops().size_at(1u), 64u);
   CHECK(fixture.batches().fault() == FaultCode::none); }
 
 TEST(batch_executor_run, pieces_not_closed_by_their_command_fault_the_context_as_misframed)

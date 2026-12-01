@@ -2,11 +2,15 @@
 
 #include "core/trace/function_scope.hpp"
 #include "device/host/host.hpp"
+#include "proto/submission/command_pieces.hpp"
 
 namespace av {
 
 namespace {
 constexpr size_t least_block = size_t{1} << 20;
+constexpr size_t most_block = CommandPieces::most_gathered;
+static_assert(most_block % least_block == 0u && ((most_block / least_block) & (most_block / least_block - 1u)) == 0u,
+              "doubling from the least block must land on the most one");
 
 }
 
@@ -49,13 +53,13 @@ Status GatheredCommand::append(const uint8_t *body, size_t length)
 {
     AV_SCOPE("GatheredCommand::append");
     if (length == 0u) return Status::ok;
-    if (length > ~size_t{0} - used_) {
+    if (length > most_block - used_) {
         clear();
-        return Status::no_memory;
+        return Status::too_large;
     }
     if (used_ + length > capacity_) {
         size_t bytes = capacity_ > least_block ? capacity_ : least_block;
-        while (bytes < used_ + length) bytes = bytes > ~size_t{0} / 2u ? used_ + length : bytes * 2u;
+        while (bytes < used_ + length) bytes *= 2u;
         auto *const grown = static_cast<uint8_t *>(host_.allocate(bytes, Pool::paged));
         if (grown == nullptr) {
             clear();
@@ -71,6 +75,12 @@ Status GatheredCommand::append(const uint8_t *body, size_t length)
     return Status::ok;
 }
 
+void GatheredCommand::finish()
+{
+    AV_SCOPE("GatheredCommand::finish");
+    used_ = 0u;
+}
+
 void GatheredCommand::clear()
 {
     AV_SCOPE("GatheredCommand::clear");
@@ -83,7 +93,7 @@ void GatheredCommand::clear()
 bool GatheredCommand::invariants_hold() const
 {
     AV_SCOPE("GatheredCommand::invariants_hold");
-    return used_ <= capacity_ && (block_ == nullptr) == (capacity_ == 0u);
+    return used_ <= capacity_ && capacity_ <= most_block && (block_ == nullptr) == (capacity_ == 0u);
 }
 
 }

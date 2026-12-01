@@ -183,12 +183,12 @@ Status BatchExecutor::run_command(const CommandHeader &header, const uint8_t *pa
         size_t         size = 0u;
         const Status   held = piece ? gathered_.gather(payload, length) : gathered_.close(payload, length, whole, size);
         if (held != Status::ok) {
-            fault_ = FaultCode::undecodable;
+            fault_ = held == Status::too_large ? FaultCode::command_framing : FaultCode::undecodable;
             return Status::malformed;
         }
         if (piece) return Status::ok;
         const Status ran = run_whole(header, whole, size, answered, answer);
-        gathered_.clear();
+        gathered_.finish();
         return ran;
     }
     return run_whole(header, payload, length, answered, answer);
