@@ -363,6 +363,24 @@ void judge_triangle(const av::D3dLoopback &wire)
 
 }
 
+TEST(d3d12_session_device, every_gpu_dxvk_opens_a_device_on_opens_a_vkd3d_proton_device_too)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
+    apis.open();
+    const char *const wanted = std::getenv("AV_TEST_HOST_GPU");
+    for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
+        std::uint8_t uuid[16] = {};
+        apis.gpu_uuid(index, uuid);
+        char text[33] = {};
+        for (std::uint32_t at = 0u; at < 16u; at++) std::snprintf(text + 2u * at, 3u, "%02x", uuid[at]);
+        if (wanted != nullptr && std::strcmp(text, wanted) != 0) continue;
+        if (apis.d3d11_device(index) == nullptr) continue;
+        CHECK(apis.d3d12_device(index) != nullptr);
+    }
+}
+
 TEST(d3d12_session_device, a_cleared_target_reads_back_through_guest_memory)
 {
     av::ExecutorLogRig rig;

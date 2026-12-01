@@ -17,8 +17,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern "C" const char *__asan_default_options();
-extern "C" const char *__asan_default_options() { return "handle_segv=0:use_sigaltstack=0:detect_stack_use_after_return=0"; }
+extern "C" const char *av_test_asan_options();
+extern "C" const char *av_test_asan_options() { return "handle_segv=0:use_sigaltstack=0:detect_stack_use_after_return=0"; }
 
 namespace {
 

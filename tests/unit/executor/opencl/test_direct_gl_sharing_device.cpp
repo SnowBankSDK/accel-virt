@@ -13,10 +13,10 @@
 #include <cstdio>
 #include <cstring>
 
-extern "C" const char *__asan_default_options(void);
-extern "C" const char *__asan_default_options(void)
+extern "C" const char *av_test_asan_options(void);
+extern "C" const char *av_test_asan_options(void)
 {
-    return "detect_leaks=0";
+    return "protect_shadow_gap=0:detect_leaks=0";
 }
 
 extern "C" const char *__lsan_default_suppressions(void);
