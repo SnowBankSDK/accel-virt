@@ -162,7 +162,7 @@ TEST(lease_command_run, a_wrong_reply_flag_a_bad_record_or_a_return_naming_a_lea
   CHECK_EQ(fixture.ops().lease_extensions(), 0u);
   CHECK_EQ(fixture.ops().lease_returned(), 0u); }
 
-TEST(lease_command_run, an_extension_with_no_room_for_its_answer_names_the_answer_size_and_writes_nothing)
+TEST(lease_command_run, an_extension_with_no_room_for_its_answer_names_the_answer_size_and_takes_no_grant)
 { Fixture fixture;
   fixture.ops().set_lease_room(8 * mib);
   fixture.on_worker([](Fixture &f) {
@@ -175,5 +175,11 @@ TEST(lease_command_run, an_extension_with_no_room_for_its_answer_names_the_answe
       for (const std::uint8_t byte : short_reply) CHECK_EQ(byte, 0xEEu);
       CHECK_STATUS(f.lease_into(LeaseRecord(LeaseRecord::Kind::device, 4 * mib, mib), nullptr, 0u), Status::ok);
       CHECK_EQ(f.produced(), LeaseRecord::answer_size);
+      std::uint8_t whole[LeaseRecord::answer_size] = {};
+      CHECK_STATUS(f.lease_into(LeaseRecord(LeaseRecord::Kind::device, 8 * mib, mib), whole, sizeof whole), Status::ok);
+      std::uint64_t granted = 0u;
+      for (std::uint32_t byte = 0u; byte < 8u; byte++) granted |= static_cast<std::uint64_t>(whole[byte]) << (8u * byte);
+      CHECK_EQ(granted, 8 * mib);
       f.executor().destroy();
-  }); }
+  });
+  CHECK_EQ(fixture.ops().lease_extensions(), 1u); }

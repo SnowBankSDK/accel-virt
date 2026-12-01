@@ -26,10 +26,10 @@ Status LeaseCommand::run(uint8_t *reply, size_t capacity, size_t &produced)
         executor_.return_lease(kind, record.bytes());
         return Status::ok;
     }
-    uint64_t granted = 0u;
-    if (executor_.extend_lease(kind, record.bytes(), record.least(), granted) != Status::ok) granted = 0u;
     produced = LeaseRecord::answer_size;
     if (reply == nullptr || capacity < produced) return Status::ok;
+    uint64_t granted = 0u;
+    if (executor_.extend_lease(kind, record.bytes(), record.least(), granted) != Status::ok) granted = 0u;
     for (uint32_t byte = 0u; byte < produced; byte++) reply[byte] = static_cast<uint8_t>(granted >> (8u * byte));
     return Status::ok;
 }
