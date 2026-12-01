@@ -265,7 +265,9 @@ TEST(device_context_table_destroy_all, a_worker_stuck_past_the_budget_is_left_ru
   std::atomic<bool>   torn{false};
   std::thread         clock([&] {
       std::uint64_t deadline = 0u;
-      while (!torn.load() && !(host.next_deadline(deadline) && deadline >= budget_ends && host.live_threads() == 2u))
+      // The pulse's wait for the context's attach deadline also lies past the budget, so only the drain's own
+      // deadline may move the clock.
+      while (!torn.load() && !(host.next_deadline(deadline) && deadline == budget_ends && host.live_threads() == 2u))
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
       if (!torn.load()) host.set_clock(deadline);
   });
@@ -320,7 +322,9 @@ TEST(device_context_table_destroy_all, a_reset_past_a_stuck_worker_keeps_what_it
   std::atomic<bool>   torn{false};
   std::thread         clock([&] {
       std::uint64_t deadline = 0u;
-      while (!torn.load() && !(host.next_deadline(deadline) && deadline >= budget_ends && host.live_threads() == 2u))
+      // The pulse's wait for the context's attach deadline also lies past the budget, so only the drain's own
+      // deadline may move the clock.
+      while (!torn.load() && !(host.next_deadline(deadline) && deadline == budget_ends && host.live_threads() == 2u))
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
       if (!torn.load()) host.set_clock(deadline);
   });
