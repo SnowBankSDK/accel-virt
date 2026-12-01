@@ -70,6 +70,19 @@ TEST(client_array_state, pixel_stores_are_kept_by_name_for_pack_and_unpack)
   CHECK_EQ(state.pixel_bytes(rgba, ubyte, 2, 1, 1, true), 24u);
   CHECK(state.invariants_hold()); }
 
+TEST(client_array_state, a_bitmap_is_sized_by_the_unpack_or_pack_store_it_moves_through)
+{ av::MockPlatform platform;
+  ClientArrayState state(platform);
+  CHECK_EQ(state.bitmap_bytes(10, 3, false), 10u);
+  CHECK_EQ(state.bitmap_bytes(10, 3, true), 10u);
+  CHECK(state.store_pixel(0x0CF5u, 1));
+  CHECK_EQ(state.bitmap_bytes(10, 3, false), 6u);
+  CHECK_EQ(state.bitmap_bytes(10, 3, true), 10u);
+  CHECK(state.store_pixel(0x0D02u, 64));
+  CHECK_EQ(state.bitmap_bytes(10, 3, true), 2u * 8u + 2u);
+  CHECK_EQ(state.bitmap_bytes(10, 3, false), 6u);
+  CHECK_EQ(state.bitmap_bytes(0, 3, false), 0u); }
+
 TEST(client_array_state, a_compressed_upload_is_its_image_size)
 { av::MockPlatform       platform;
   const ClientArrayState state(platform);

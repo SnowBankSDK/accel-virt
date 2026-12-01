@@ -265,6 +265,24 @@ TEST(mapped_buffers, only_persistent_writers_are_flushed)
                     "dirty_to=0") != nullptr);
   CHECK(rig.mappings.invariants_hold()); }
 
+TEST(mapped_buffers, sub_data_is_refused_into_immutable_storage_without_dynamic_storage_and_into_a_non_persistent_map)
+{ Rig rig;
+  constexpr std::uint32_t dynamic_storage = 0x0100u;
+  CHECK(!rig.mappings.refuses_subdata(1u));
+  rig.mappings.keep_flags(2u, dynamic_storage | persistent | write);
+  CHECK(!rig.mappings.refuses_subdata(2u));
+  rig.mappings.keep_flags(3u, persistent | write);
+  CHECK(rig.mappings.refuses_subdata(3u));
+  rig.mappings.keep_flags(3u, dynamic_storage);
+  CHECK(!rig.mappings.refuses_subdata(3u));
+  CHECK(rig.map(4u, 8, 0, 8, write, no_error) != nullptr);
+  CHECK(rig.mappings.refuses_subdata(4u));
+  CHECK_EQ(rig.mappings.unmap(rig.wire(), 4u), no_error);
+  CHECK(!rig.mappings.refuses_subdata(4u));
+  CHECK(rig.map(5u, 8, 0, 8, write | persistent | coherent, no_error) != nullptr);
+  CHECK(!rig.mappings.refuses_subdata(5u));
+  CHECK(rig.mappings.invariants_hold()); }
+
 TEST(mapped_buffers, forget_and_release_give_up_ranges_without_writing)
 { Rig rig;
   CHECK(rig.map(1u, 4, 0, 4, write | persistent, no_error) != nullptr);

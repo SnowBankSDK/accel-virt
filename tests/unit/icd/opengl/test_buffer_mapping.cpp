@@ -385,6 +385,25 @@ TEST(buffer_mapping, a_persistent_map_is_a_persistent_writer_only_when_it_writes
     CHECK_EQ(rig.mapping->persistent_writes(), row.writes);
   } }
 
+TEST(buffer_mapping, only_a_persistent_write_map_that_is_coherent_or_flushed_explicitly_has_writes_other_readers_see)
+{ constexpr struct {
+      std::uint32_t access;
+      bool          seen;
+  } cases[] = {
+      {BufferMapping::map_persistent | BufferMapping::map_write | BufferMapping::map_coherent, true},
+      {BufferMapping::map_persistent | explicit_write, true},
+      {BufferMapping::map_persistent | read_write | BufferMapping::map_coherent, true},
+      {BufferMapping::map_persistent | BufferMapping::map_write, false},
+      {BufferMapping::map_persistent | read_only | BufferMapping::map_coherent, false},
+      {write_only | BufferMapping::map_coherent, false},
+      {explicit_write, false},
+  };
+  for (const auto &row : cases) {
+    const BufferMapping mapping(buffer, 0u, 16u, row.access);
+    CHECK_EQ(mapping.writes_readers_see(), row.seen);
+    CHECK(!row.seen || mapping.persistent_writes());
+  } }
+
 TEST(buffer_mapping, a_range_larger_than_the_arena_crosses_in_leases_and_waits_for_room_between)
 { Rig rig;
   const std::uint64_t mib = std::uint64_t{1} << 20u;

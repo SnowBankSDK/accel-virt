@@ -37,6 +37,37 @@ TEST(client_vertex_state, a_client_array_counts_only_while_enabled)
   CHECK_EQ(state.host_slots(), std::uint64_t{1} << ClientVertexState::vertex_slot);
   CHECK(state.invariants_hold()); }
 
+TEST(client_vertex_state, the_current_arrays_are_the_bound_vertex_arrays_slots_and_masks)
+{ av::MockPlatform platform;
+  ClientVertexState state(platform);
+  state.set_pointer(ClientVertexState::color_slot, 4, gl_unsigned_byte, true, 0, 0x2000u, Mode::client);
+  state.set_enabled(ClientVertexState::color_slot, true);
+  state.set_host_enabled(ClientVertexState::normal_slot, true);
+  const ClientVertexState::Arrays &first = state.current();
+  CHECK_EQ(first.slots_[ClientVertexState::color_slot].pointer_, 0x2000u);
+  CHECK_EQ(first.slots_[ClientVertexState::color_slot].size_, 4);
+  CHECK_EQ(first.client_, std::uint64_t{1} << ClientVertexState::color_slot);
+  CHECK_EQ(first.host_, std::uint64_t{1} << ClientVertexState::normal_slot);
+  CHECK_STATUS(state.bind(5u), av::Status::ok);
+  const ClientVertexState::Arrays &other = state.current();
+  CHECK(&other != &first);
+  CHECK_EQ(other.client_, 0u);
+  CHECK_EQ(other.slots_[ClientVertexState::color_slot].pointer_, 0u);
+  CHECK_STATUS(state.bind(0u), av::Status::ok);
+  CHECK(&state.current() == &first);
+  CHECK(state.invariants_hold()); }
+
+TEST(client_vertex_state, the_program_length_the_host_reports_is_kept_and_a_negative_one_is_none)
+{ av::MockPlatform platform;
+  ClientVertexState state(platform);
+  CHECK_EQ(state.program_length(), 0u);
+  state.set_program_length(321);
+  CHECK_EQ(state.program_length(), 321u);
+  state.set_program_length(-1);
+  CHECK_EQ(state.program_length(), 0u);
+  state.set_program_length(0);
+  CHECK_EQ(state.program_length(), 0u); }
+
 TEST(client_vertex_state, every_vertex_array_object_keeps_its_own_arrays)
 { av::MockPlatform platform;
   ClientVertexState state(platform);

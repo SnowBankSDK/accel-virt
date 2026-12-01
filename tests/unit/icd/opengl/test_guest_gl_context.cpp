@@ -206,6 +206,36 @@ TEST(guest_gl_context, a_make_learns_the_profile_the_host_granted)
   CHECK_EQ(context->profile().mask(), 2u);
   CHECK(context->profile().legacy_calls_live()); }
 
+TEST(guest_gl_context, pixel_stores_and_from_gl_3_the_window_framebuffer_bindings_are_known_without_the_host)
+{ GlContextRig rig;
+  Context context(rig);
+  rig.host().gl_make_profile(renderer, "4.6.0 NVIDIA 580", 4, 6, 2);
+  rig.host().gl_slices();
+  CHECK_STATUS(context->make(), Status::ok);
+  std::int32_t value = -1;
+  CHECK(context->known_integer(0x0CF5u, value));
+  CHECK_EQ(value, 4);
+  CHECK(!context->known_integer(0x0BA2u, value));
+  context->framebuffers().bound(0x8D40u, 0u);
+  value = -1;
+  CHECK(context->known_integer(0x8CA6u, value));
+  CHECK_EQ(value, 0);
+  context->framebuffers().bound(0x8CA9u, 7u);
+  CHECK(!context->known_integer(0x8CA6u, value));
+  value = -1;
+  CHECK(context->known_integer(0x8CAAu, value));
+  CHECK_EQ(value, 0);
+
+  GlContextRig old;
+  Context old_context(old);
+  old.host().gl_make_profile(renderer, "2.1", 2, 1, 2);
+  old.host().gl_slices();
+  CHECK_STATUS(old_context->make(), Status::ok);
+  old_context->framebuffers().bound(0x8D40u, 0u);
+  CHECK(!old_context->known_integer(0x8CA6u, value));
+  CHECK(old_context->known_integer(0x0D05u, value));
+  CHECK_EQ(value, 4); }
+
 TEST(guest_gl_context, a_core_or_silent_host_leaves_the_legacy_calls_shut)
 { GlContextRig core;
   Context core_context(core);

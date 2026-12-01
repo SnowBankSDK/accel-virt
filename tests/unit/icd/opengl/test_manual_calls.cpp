@@ -13,6 +13,7 @@
 #include "harness/icd/scripted_thread_slot.hpp"
 #include "icd/opengl/buffer_pieces.hpp"
 #include "icd/opengl/buffer_shadows.hpp"
+#include "icd/opengl/client_vertex_state.hpp"
 #include "icd/opengl/current_contexts.hpp"
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/gl_extension_policy.hpp"
@@ -958,6 +959,171 @@ TEST(manual_calls, interleaved_arrays_set_every_array_of_the_format)
   CHECK_EQ(enables, 3u);
   CHECK_EQ(pointers, 3u); }
 
+TEST(manual_calls, client_array_calls_keep_the_arrays_in_the_guest_and_refuse_what_gl_refuses_without_the_host)
+{ Current current;
+  ManualCalls &calls = current.rig().root().manual();
+  const float positions[8] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+  calls.client_state(0x8074u, true);
+  calls.array_pointer(av::glicd::ClientVertexState::vertex_slot, 2, gl_float, 0, positions);
+  CHECK(current.context().vertex().client_active());
+  CHECK_EQ(current.sent(), 0u);
+  calls.client_state(0x1234u, true);
+  CHECK_EQ(current.error(), gl_invalid_enum);
+  calls.array_pointer(av::glicd::ClientVertexState::vertex_slot, 1, gl_float, 0, positions);
+  CHECK_EQ(current.error(), gl_invalid_value);
+  calls.client_active_texture(0x1234u);
+  CHECK_EQ(current.error(), gl_invalid_enum);
+  calls.interleaved_arrays(0x1234u, 0, positions);
+  CHECK_EQ(current.error(), gl_invalid_enum);
+  calls.array_element(-1);
+  CHECK_EQ(current.error(), gl_invalid_value);
+  CHECK_EQ(current.sent(), 0u);
+  calls.client_active_texture(0x84C1u);
+  CHECK_EQ(current.context().vertex().texcoord_unit(), 1u);
+  CHECK_EQ(current.sent(), 1u);
+  CHECK_EQ(current.sent_since(0u), ids::kCmd_glClientActiveTexture);
+  const GLuint scratch = 7u;
+  current.rig().host().gl_bytes(reinterpret_cast<const std::uint8_t *>(&scratch), sizeof scratch);
+  CHECK(calls.stage_arrays(0, 4));
+  std::uint32_t subdata = 0u;
+  for (std::uint32_t index = 1u; index < current.sent(); index++)
+    if (current.sent_since(index) == ids::kCmd_glBufferSubData) {
+      subdata++;
+      CHECK_EQ(current.argument_since(index, 2u), 32u);
+    }
+  CHECK_EQ(subdata, 1u);
+  const std::uint32_t staged = current.sent();
+  calls.finish_client_draw();
+  CHECK_EQ(current.sent(), staged); }
+
+TEST(manual_calls, immediate_mode_reads_each_client_array_by_element_and_turns_off_what_a_draw_turned_on)
+{ Current current;
+  ManualCalls &calls = current.rig().root().manual();
+  const float data[8] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+  calls.interleaved_arrays(0x2A20u, 0, data);
+  CHECK_EQ(current.context().vertex().client_slots(),
+           std::uint64_t{1} << av::glicd::ClientVertexState::vertex_slot);
+  CHECK_EQ(current.sent(), 0u);
+  calls.array_element(2);
+  CHECK_EQ(current.sent(), 1u);
+  CHECK_EQ(current.sent_since(0u), ids::kCmd_glVertex4fv);
+  calls.begin_primitives();
+  CHECK_EQ(current.sent(), 1u);
+  const GLuint scratch = 7u;
+  current.rig().host().gl_bytes(reinterpret_cast<const std::uint8_t *>(&scratch), sizeof scratch);
+  CHECK(calls.stage_arrays(0, 4));
+  calls.finish_client_draw();
+  const std::uint32_t before = current.sent();
+  calls.begin_primitives();
+  CHECK_EQ(current.sent(), before + 1u);
+  CHECK_EQ(current.sent_since(before), ids::kCmd_glDisableClientState);
+  CHECK_EQ(current.argument_since(before, 0u), 0x8074u); }
+
+TEST(manual_calls, client_indices_are_staged_into_the_scratch_buffer_whose_binding_the_finished_draw_lets_go_of)
+{ Current current;
+  ManualCalls &calls = current.rig().root().manual();
+  CHECK(!calls.refuse_indirect_draw());
+  const std::uint16_t indices[] = {0, 1, 2};
+  const void        *at = indices;
+  const GLuint       scratch = 7u;
+  current.rig().host().gl_bytes(reinterpret_cast<const std::uint8_t *>(&scratch), sizeof scratch);
+  CHECK(calls.stage_elements(gl_unsigned_short, 3, at, 0));
+  CHECK(at != static_cast<const void *>(indices));
+  CHECK(current.context().vertex().indexed());
+  const std::uint32_t before = current.sent();
+  calls.finish_client_draw();
+  CHECK_EQ(current.sent(), before + 1u);
+  CHECK_EQ(current.sent_since(before), ids::kCmd_glBindBuffer);
+  CHECK_EQ(current.argument_since(before, 0u), element_array_buffer);
+  CHECK_EQ(current.argument_since(before, 1u), 0u);
+  CHECK(!current.context().vertex().indexed());
+  calls.finish_client_draw();
+  CHECK_EQ(current.sent(), before + 1u);
+  const float positions[8] = {};
+  calls.client_state(0x8074u, true);
+  calls.array_pointer(av::glicd::ClientVertexState::vertex_slot, 2, gl_float, 0, positions);
+  CHECK(calls.refuse_indirect_draw());
+  CHECK_EQ(current.error(), gl_invalid_operation);
+  const GLint firsts[] = {0, 2}, counts[] = {2, 2};
+  CHECK(calls.stage_multi_arrays(firsts, counts, 2));
+  const void *wrong = indices;
+  CHECK(!calls.stage_elements(gl_float, 3, wrong, 0));
+  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK(wrong == static_cast<const void *>(indices)); }
+
+TEST(manual_calls, a_texture_handle_is_usable_once_given_and_forgotten_when_its_texture_is_deleted)
+{ Current current;
+  ManualCalls      &calls = current.rig().root().manual();
+  av::ScriptedHost &host = current.rig().host();
+  const GLuint64    stranger = 0x77u;
+  CHECK(!calls.handle_resident(stranger, false));
+  CHECK_EQ(current.error(), gl_invalid_operation);
+  calls.make_handle_resident(stranger, false, true, 0u);
+  CHECK_EQ(current.error(), gl_invalid_operation);
+  CHECK_EQ(current.sent(), 0u);
+  host.gl_varint(0x1234u);
+  const GLuint64 handle = calls.texture_handle(9u, 0u, false);
+  CHECK_EQ(handle, 0x1234u);
+  CHECK_EQ(current.sent_since(0u), ids::kCmd_glGetTextureHandleARB);
+  host.gl_varint(0x5678u);
+  CHECK_EQ(calls.texture_handle(9u, 3u, true), 0x5678u);
+  CHECK_EQ(current.sent_since(1u), ids::kCmd_glGetTextureSamplerHandleARB);
+  calls.make_handle_resident(handle, false, true, 0u);
+  CHECK_EQ(current.sent_since(2u), ids::kCmd_glMakeTextureHandleResidentARB);
+  host.gl_varint(1u);
+  CHECK(calls.handle_resident(handle, false));
+  CHECK_EQ(current.sent_since(3u), ids::kCmd_glIsTextureHandleResidentARB);
+  calls.make_handle_resident(handle, false, false, 0u);
+  CHECK_EQ(current.sent_since(4u), ids::kCmd_glMakeTextureHandleNonResidentARB);
+  calls.make_handle_resident(handle, true, true, 0x88B9u);
+  CHECK_EQ(current.error(), gl_invalid_operation);
+  CHECK_EQ(current.sent(), 5u);
+  const GLuint deleted = 9u;
+  calls.delete_textures(1, &deleted);
+  CHECK_EQ(current.sent_since(5u), ids::kCmd_glDeleteTextures);
+  CHECK(!calls.handle_resident(handle, false));
+  CHECK_EQ(current.error(), gl_invalid_operation);
+  CHECK_EQ(current.sent(), 6u); }
+
+TEST(manual_calls, a_program_string_is_read_into_as_many_bytes_as_the_host_says_the_program_has)
+{ Current current;
+  ManualCalls      &calls = current.rig().root().manual();
+  av::ScriptedHost &host = current.rig().host();
+  const char text[] = "!!ARBvp1.0";
+  host.gl_integer(static_cast<std::int32_t>(sizeof text));
+  host.gl_bytes(reinterpret_cast<const std::uint8_t *>(text), sizeof text);
+  char program[32] = {};
+  calls.program_string(0x8620u, 0x8628u, program);
+  CHECK(std::strcmp(program, text) == 0);
+  CHECK_EQ(current.context().vertex().program_length(), sizeof text);
+  CHECK_EQ(current.sent(), 2u);
+  CHECK_EQ(current.sent_since(0u), ids::kCmd_glGetProgramivARB);
+  CHECK_EQ(current.argument_since(0u, 1u), 0x8627u);
+  CHECK_EQ(current.sent_since(1u), ids::kCmd_glGetProgramStringARB);
+  CHECK_EQ(current.argument_since(1u, 3u), sizeof text); }
+
+TEST(manual_calls, a_program_replaced_without_a_link_asks_for_its_locations_again_and_sends_nothing_itself)
+{ Current current;
+  ManualCalls      &calls = current.rig().root().manual();
+  av::ScriptedHost &host = current.rig().host();
+  host.gl_varint(4u);
+  host.gl_varint(0u);
+  host.gl_resource_property(0x8B5C);
+  CHECK_EQ(calls.uniform_location(5u, "transform"), 4);
+  CHECK_EQ(current.context().uniforms().values(5u, 4), 16u);
+  const std::uint32_t sent = current.sent();
+  calls.program_replaced(5u);
+  CHECK_EQ(current.sent(), sent);
+  CHECK_EQ(current.context().uniforms().values(5u, 4), 0u);
+  host.gl_varint(6u);
+  host.gl_varint(0u);
+  host.gl_resource_property(0x8B5C);
+  CHECK_EQ(calls.uniform_location(5u, "transform"), 6);
+  CHECK_EQ(current.sent(), sent + 3u);
+  calls.program_replaced(8u);
+  CHECK_EQ(calls.uniform_location(5u, "transform"), 6);
+  CHECK_EQ(current.sent(), sent + 3u); }
+
 TEST(manual_calls, with_nothing_current_nothing_is_sent_or_answered)
 { GlIcdRig rig;
   rig.load_with_format();
@@ -1030,6 +1196,27 @@ TEST(manual_calls, with_nothing_current_nothing_is_sent_or_answered)
   calls.bind_buffers_indexed(0x90D2u);
   calls.shaders_write_buffers();
   calls.client_attributes_popped();
+  char program[4] = {};
+  calls.program_string(0x8620u, 0x8628u, program);
+  calls.array_pointer(av::glicd::ClientVertexState::vertex_slot, 2, gl_float, 0, &value);
+  calls.client_state(0x8074u, true);
+  calls.client_active_texture(0x84C1u);
+  calls.interleaved_arrays(0x2A20u, 0, &value);
+  calls.array_element(0);
+  calls.begin_primitives();
+  const void *indices = &value;
+  const GLint firsts[1] = {0}, counts[1] = {1};
+  CHECK(calls.stage_arrays(0, 1));
+  CHECK(calls.stage_elements(gl_unsigned_short, 1, indices, 0));
+  CHECK(indices == &value);
+  CHECK(calls.stage_multi_arrays(firsts, counts, 1));
+  CHECK(!calls.refuse_indirect_draw());
+  calls.finish_client_draw();
+  CHECK_EQ(calls.texture_handle(1u, 0u, false), 0u);
+  calls.make_handle_resident(1u, false, true, 0u);
+  CHECK(!calls.handle_resident(1u, false));
+  calls.delete_textures(1, &name);
+  calls.program_replaced(1u);
   CHECK_EQ(rig.kmt().commands(), 0u); }
 
 TEST(manual_calls, a_lost_context_sends_nothing_but_still_answers_what_it_kept)

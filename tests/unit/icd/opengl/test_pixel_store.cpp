@@ -190,6 +190,28 @@ TEST(pixel_store_invariants, fail_for_an_alignment_or_skip_no_set_accepts)
   av::glicd::PixelStoreProbe::break_skip(skip);
   CHECK(!skip.invariants_hold()); }
 
+TEST(pixel_store, a_bitmap_is_a_bit_per_pixel_with_rows_padded_to_the_alignment)
+{ PixelStore store;
+  CHECK_EQ(store.bitmap_span(10, 3), 4u + 4u + 2u);
+  CHECK_EQ(store.bitmap_span(32, 32), 31u * 4u + 4u);
+  CHECK(store.set(Field::alignment, 1));
+  CHECK_EQ(store.bitmap_span(10, 3), 2u + 2u + 2u);
+  CHECK_EQ(store.bitmap_span(8, 1), 1u);
+  CHECK_EQ(store.bitmap_span(9, 1), 2u);
+  CHECK_EQ(store.bitmap_span(0, 3), 0u);
+  CHECK_EQ(store.bitmap_span(10, 0), 0u);
+  CHECK_EQ(store.bitmap_span(-1, 3), 0u); }
+
+TEST(pixel_store, a_bitmaps_row_length_and_skips_move_where_it_ends)
+{ PixelStore store;
+  CHECK(store.set(Field::alignment, 1));
+  CHECK(store.set(Field::row_length, 24));
+  CHECK_EQ(store.bitmap_span(10, 3), 3u + 3u + 2u);
+  CHECK(store.set(Field::skip_rows, 2));
+  CHECK_EQ(store.bitmap_span(10, 3), 4u * 3u + 2u);
+  CHECK(store.set(Field::skip_pixels, 7));
+  CHECK_EQ(store.bitmap_span(10, 3), 4u * 3u + 3u); }
+
 TEST(pixel_store, the_layout_names_the_start_the_row_bytes_and_the_stride)
 { PixelStore store;
   std::uint64_t start = 0u, row = 0u, stride = 0u;
