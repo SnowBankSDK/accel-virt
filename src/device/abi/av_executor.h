@@ -95,6 +95,7 @@ typedef struct AvScanoutPlane {
 
 #define AV_EXPORT_OTHER_GPU 0x1u
 #define AV_EXPORT_UNAVAILABLE 2u
+#define AV_EXPORT_SLOTS 2u
 
 typedef struct AvFrameView {
     const uint8_t *pixels;

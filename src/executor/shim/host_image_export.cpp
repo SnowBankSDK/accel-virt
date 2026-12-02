@@ -90,7 +90,7 @@ bool HostImageExport::free_slot(uint32_t &slot)
 {
     AV_SCOPE("HostImageExport::free_slot");
     for (int pass = 0; pass < 2; pass++) {
-        for (slot = 0u; slot < RetiredSlots::capacity; slot++)
+        for (slot = 0u; slot < AV_EXPORT_SLOTS; slot++)
             if (vacant(slot)) return true;
         vulkan_.idle();
         for (uint32_t held = 0u; held < RetiredSlots::capacity; held++) {
