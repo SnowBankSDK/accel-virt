@@ -936,6 +936,50 @@ TEST(renderer_service_export_image, sends_a_slots_dma_buf_only_when_the_image_ch
   CHECK(is_open(image_fd));
   ::close(image_fd); }
 
+TEST(renderer_service_export_image, sends_a_new_image_that_took_the_last_ones_descriptor_number)
+{ Rig rig;
+  rig.ops().editable().export_image = &export_published;
+  CHECK_STATUS(rig.hello(), Status::ok);
+  const int image_fd = fresh_descriptor();
+  published = Published{true, AvExportedImage{image_fd, 0u, 1920u, 1080u, 7680u, 0u, 0x34325258u, 0u, 0u}};
+  std::uint8_t body[av::ExportImageMessage::encoded_size] = {};
+  CHECK_STATUS(av::ExportImageMessage(0x77u).encode(body, sizeof body), Status::ok);
+  const auto fresh_with = [&rig, &body](std::uint64_t sequence, int descriptor) {
+      RendererMessageHeader    header;
+      av::ExportedImageMessage message;
+      return rig.send(Kind::export_image, sequence, body, sizeof body) == Status::ok &&
+             header.decode(rig.answer(), rig.answer_length()) == Status::ok &&
+             message.decode(rig.answer() + RendererMessageHeader::encoded_size, header.body_length(),
+                            rig.answer_descriptor() >= 0 ? 1u : 0u) == Status::ok &&
+             message.found() && message.fresh() == (descriptor >= 0) && rig.answer_descriptor() == descriptor;
+  };
+  CHECK(fresh_with(80u, image_fd));
+  CHECK(fresh_with(81u, -1));
+  const int replacement = fresh_descriptor();
+  CHECK(::dup2(replacement, image_fd) == image_fd);
+  ::close(replacement);
+  CHECK(fresh_with(82u, image_fd));
+  CHECK(fresh_with(83u, -1));
+  ::close(image_fd); }
+
+TEST(renderer_service_export_image, answers_not_found_for_an_image_whose_descriptor_is_closed)
+{ Rig rig;
+  rig.ops().editable().export_image = &export_published;
+  CHECK_STATUS(rig.hello(), Status::ok);
+  const int image_fd = fresh_descriptor();
+  published = Published{true, AvExportedImage{image_fd, 0u, 1920u, 1080u, 7680u, 0u, 0x34325258u, 0u, 0u}};
+  CHECK_STATUS(rig.export_key(0x77u, 90u), Status::ok);
+  CHECK(rig.exported(90u).found());
+  CHECK_EQ(rig.answer_descriptor(), image_fd);
+  const int closed = ::fcntl(image_fd, F_DUPFD_CLOEXEC, 900);
+  CHECK(closed >= 900);
+  ::close(closed);
+  published.image.fd = closed;
+  CHECK_STATUS(rig.export_key(0x77u, 91u), Status::ok);
+  CHECK(!rig.exported(91u).found());
+  CHECK_EQ(rig.answer_descriptor(), -1);
+  ::close(image_fd); }
+
 TEST(renderer_service_shut_down, leaves_no_context_blob_line_or_offer)
 { Rig rig;
   CHECK_STATUS(rig.hello(), Status::ok);

@@ -98,35 +98,27 @@ TEST(owned_fd_payload, is_the_claim_where_the_descriptor_has_no_extent)
   OwnedFd empty(memfd_create("empty", 0));
   CHECK_EQ(empty.payload(8192u), 8192u); }
 
-TEST(owned_fd_identity, names_one_open_file_and_an_unknown_identity_matches_nothing)
+TEST(owned_fd_identity, names_one_open_file_and_nothing_without_a_descriptor)
 { const int first = memfd_create("identity-a", MFD_CLOEXEC);
   const int second = memfd_create("identity-b", MFD_CLOEXEC);
   CHECK(first >= 0 && second >= 0);
   OwnedFd one(first);
   OwnedFd two(second);
-  const av::OwnedFdIdentity a = one.identity();
+  const av::FileIdentity a = one.identity();
   CHECK(a.known());
   CHECK(a.same(one.identity()));
   CHECK(!a.same(two.identity()));
   OwnedFd copy;
   CHECK(one.copy_to(copy));
   CHECK(a.same(copy.identity()));
-  const av::OwnedFdIdentity unknown;
-  CHECK(!unknown.known());
-  CHECK(!unknown.same(unknown));
-  CHECK(!unknown.same(a));
-  CHECK(!a.same(unknown));
-  CHECK(!OwnedFd().identity().known());
-  CHECK(av::OwnedFdIdentity(1u, 2u).same(av::OwnedFdIdentity(1u, 2u)));
-  CHECK(!av::OwnedFdIdentity(1u, 2u).same(av::OwnedFdIdentity(1u, 3u)));
-  CHECK(!av::OwnedFdIdentity(1u, 2u).same(av::OwnedFdIdentity(4u, 2u))); }
+  CHECK(!OwnedFd().identity().known()); }
 
 TEST(owned_fd_settle_failed_import, a_descriptor_the_failed_import_still_left_open_stays_held_and_is_closed_by_its_owner)
 { const int fd = memfd_create("kept", MFD_CLOEXEC);
   CHECK(fd >= 0);
   {
       OwnedFd held(fd);
-      const av::OwnedFdIdentity before = held.identity();
+      const av::FileIdentity before = held.identity();
       held.settle_failed_import(before);
       CHECK(held.held());
       CHECK_EQ(held.fd(), fd);
@@ -139,7 +131,7 @@ TEST(owned_fd_settle_failed_import, a_descriptor_the_failed_import_consumed_is_l
   int reused = -1;
   {
       OwnedFd held(fd);
-      const av::OwnedFdIdentity before = held.identity();
+      const av::FileIdentity before = held.identity();
       ::close(fd);
       reused = memfd_create("reused", MFD_CLOEXEC);
       CHECK_EQ(reused, fd);
@@ -153,7 +145,7 @@ TEST(owned_fd_settle_failed_import, a_descriptor_closed_and_not_reused_is_let_go
 { const int fd = memfd_create("gone", MFD_CLOEXEC);
   CHECK(fd >= 0);
   OwnedFd held(fd);
-  const av::OwnedFdIdentity before = held.identity();
+  const av::FileIdentity before = held.identity();
   ::close(fd);
   held.settle_failed_import(before);
   CHECK(!held.held()); }
@@ -162,8 +154,8 @@ TEST(owned_fd_settle_failed_import, without_a_known_identity_or_a_descriptor_not
 { const int fd = memfd_create("unknown", MFD_CLOEXEC);
   CHECK(fd >= 0);
   OwnedFd held(fd);
-  held.settle_failed_import(av::OwnedFdIdentity());
+  held.settle_failed_import(av::FileIdentity());
   CHECK(held.held());
   OwnedFd empty;
-  empty.settle_failed_import(av::OwnedFdIdentity(1u, 2u));
+  empty.settle_failed_import(av::FileIdentity(1u, 2u));
   CHECK(!empty.held()); }

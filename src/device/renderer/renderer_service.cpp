@@ -41,7 +41,6 @@ RendererService::RendererService(Host &host, RendererResources &resources, Guest
       exports_(host), allocations_(host)
 {
     AV_SCOPE("RendererService::RendererService");
-    for (AvExportedImage &sent : sent_) sent.fd = -1;
 }
 
 RendererService::~RendererService()
@@ -345,18 +344,18 @@ void RendererService::exported(ImageExport &errand, bool ran)
     const AvExportedImage &image = errand.image();
     ExportedImageMessage   exported;
     int                    descriptor = -1;
-    if (ran && errand.found() && image.fd >= 0 && image.slot < image_slots) {
-        AvExportedImage &sent = sent_[image.slot];
-        const bool       fresh = sent.fd != image.fd || sent.width != image.width || sent.height != image.height ||
-                           sent.stride != image.stride || sent.offset != image.offset || sent.fourcc != image.fourcc ||
-                           sent.modifier != image.modifier;
+    const bool             answerable = ran && errand.found() && image.fd >= 0 && image.slot < image_slots;
+    const FileIdentity     identity = answerable ? resources_.descriptor_identity(image.fd) : FileIdentity();
+    if (answerable && identity.known()) {
+        SentImage &sent = sent_[image.slot];
+        const bool fresh = sent.fresh(image, identity);
         const ExportedImageMessage described(fresh, image.slot, image.width, image.height, image.stride, image.offset,
                                              image.fourcc, image.modifier);
         if (described.encode(late_ + RendererMessageHeader::encoded_size, ExportedImageMessage::encoded_size) ==
             Status::ok) {
             exported = described;
             descriptor = fresh ? image.fd : -1;
-            sent = image;
+            sent.record(image, identity);
         }
     }
     static_cast<void>(exported.encode(late_ + RendererMessageHeader::encoded_size, ExportedImageMessage::encoded_size));
@@ -411,6 +410,27 @@ bool RendererService::invariants_hold() const
     AV_SCOPE("RendererService::invariants_hold");
     return plane_.invariants_hold() && blobs_.invariants_hold() && interrupts_.invariants_hold() &&
            memory_.invariants_hold() && doorbells_.invariants_hold() && (ready_ || plane_.live() == 0u);
+}
+
+RendererService::SentImage::SentImage() : image_{}, identity_()
+{
+    AV_SCOPE("RendererService::SentImage::SentImage");
+    image_.fd = -1;
+}
+
+bool RendererService::SentImage::fresh(const AvExportedImage &image, const FileIdentity &identity) const
+{
+    AV_SCOPE("RendererService::SentImage::fresh");
+    return image_.fd != image.fd || !identity_.same(identity) || image_.width != image.width ||
+           image_.height != image.height || image_.stride != image.stride || image_.offset != image.offset ||
+           image_.fourcc != image.fourcc || image_.modifier != image.modifier;
+}
+
+void RendererService::SentImage::record(const AvExportedImage &image, const FileIdentity &identity)
+{
+    AV_SCOPE("RendererService::SentImage::record");
+    image_ = image;
+    identity_ = identity;
 }
 
 }

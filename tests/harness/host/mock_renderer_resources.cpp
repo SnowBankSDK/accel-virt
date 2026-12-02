@@ -1,5 +1,6 @@
 #include "harness/host/mock_renderer_resources.hpp"
 
+#include "device/shim/posix_renderer_descriptor.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/host/mock_host.hpp"
 
@@ -50,6 +51,11 @@ void MockRendererResources::unmap_region(void *, std::uint64_t)
         return;
     }
     mappings_--;
+}
+
+FileIdentity MockRendererResources::descriptor_identity(int descriptor)
+{
+    return PosixRendererDescriptor(descriptor).identity();
 }
 
 void MockRendererResources::close_descriptor(int descriptor)

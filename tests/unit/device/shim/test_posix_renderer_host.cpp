@@ -1,3 +1,4 @@
+#include "core/support/file_identity.hpp"
 #include "core/support/status.hpp"
 #include "device/abi/av_executor.h"
 #include "device/display/scanout_framebuffer.hpp"
@@ -22,6 +23,7 @@
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -427,6 +429,40 @@ TEST(posix_renderer_host_region, maps_qemus_memfd_shared_and_refuses_what_does_n
   rig.host().close_descriptor(region);
   CHECK(!is_open(region));
   rig.host().close_descriptor(-1); }
+
+TEST(posix_renderer_host_descriptor, is_known_by_its_file_so_a_reused_number_names_another_one)
+{ Rig rig;
+  const int              first = memfd(page);
+  const int              copy = ::dup(first);
+  const av::FileIdentity identity = rig.host().descriptor_identity(first);
+  CHECK(identity.known());
+  CHECK(rig.host().descriptor_identity(copy).same(identity));
+  const int replacement = memfd(page);
+  CHECK(::dup2(replacement, first) == first);
+  rig.host().close_descriptor(replacement);
+  CHECK(rig.host().descriptor_identity(first).known());
+  CHECK(!rig.host().descriptor_identity(first).same(identity));
+  CHECK(rig.host().descriptor_identity(copy).same(identity));
+  rig.host().close_descriptor(copy);
+  CHECK(!rig.host().descriptor_identity(copy).known());
+  CHECK(!rig.host().descriptor_identity(-1).known());
+  rig.host().close_descriptor(first); }
+
+TEST(posix_renderer_host_descriptor, tells_apart_files_on_two_filesystems_that_share_an_inode_number)
+{ Rig rig;
+  const int   proc = ::open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  const int   proc_again = ::open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  const int   sys = ::open("/sys", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  struct stat proc_file = {};
+  struct stat sys_file = {};
+  CHECK(::fstat(proc, &proc_file) == 0 && ::fstat(sys, &sys_file) == 0);
+  CHECK_EQ(proc_file.st_ino, sys_file.st_ino);
+  CHECK(proc_file.st_dev != sys_file.st_dev);
+  CHECK(rig.host().descriptor_identity(proc).same(rig.host().descriptor_identity(proc_again)));
+  CHECK(!rig.host().descriptor_identity(proc).same(rig.host().descriptor_identity(sys)));
+  rig.host().close_descriptor(sys);
+  rig.host().close_descriptor(proc_again);
+  rig.host().close_descriptor(proc); }
 
 TEST(posix_renderer_host_guest, maps_extents_and_aliases_runs_through_the_regions)
 { Rig rig;
