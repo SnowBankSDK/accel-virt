@@ -26,6 +26,7 @@ public:
     [[nodiscard]] Status map_region(int descriptor, std::uint64_t size, void *&base) override;
     void                 unmap_region(void *base, std::uint64_t size) override;
     void                 close_descriptor(int descriptor) override;
+    FileIdentity         descriptor_identity(int descriptor) override;
     void                 take_interrupt_lines(const int *descriptors, std::uint32_t count) override;
     void                 drop_interrupt_lines() override;
     [[nodiscard]] Status load_executor(const char *path, std::uint32_t length, const AvExecutorOps *&ops) override;

@@ -1,6 +1,7 @@
 #ifndef AV_RENDERER_SERVICE_HPP
 #define AV_RENDERER_SERVICE_HPP
 
+#include "core/support/file_identity.hpp"
 #include "core/support/object_pool.hpp"
 #include "core/support/status.hpp"
 #include "device/context/local_context_plane.hpp"
@@ -72,6 +73,18 @@ private:
                                    int descriptor);
     void                 close_all(const int *descriptors, uint32_t count);
 
+    class SentImage {
+    public:
+        SentImage();
+
+        bool fresh(const AvExportedImage &image, const FileIdentity &identity) const;
+        void record(const AvExportedImage &image, const FileIdentity &identity);
+
+    private:
+        AvExportedImage image_;
+        FileIdentity    identity_;
+    };
+
     Host              &host_;
     RendererResources &resources_;
     GuestMemoryTable  &memory_;
@@ -83,7 +96,7 @@ private:
     LocalContextPlane  plane_;
     CapsetInfo         capset_;
     bool               ready_;
-    AvExportedImage   sent_[image_slots];
+    SentImage          sent_[image_slots];
     RendererExtent     extents_[GuestBlobMessage::max_extents];
     uint8_t            entries_[GuestBlobMessage::max_extents * 16u];
     uint8_t            late_[answer_capacity];

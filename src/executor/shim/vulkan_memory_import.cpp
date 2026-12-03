@@ -175,7 +175,7 @@ bool VulkanMemoryImport::import_semaphore_payload(int fd, uint64_t semaphore)
     OwnedFd copy;
     if (semaphore == 0u || !copy.hold_copy(fd)) return false;
     const auto into = reinterpret_cast<VkSemaphore>(semaphore);
-    const OwnedFdIdentity before = copy.identity();
+    const FileIdentity before = copy.identity();
     if (!table_.import_semaphore_fd(into, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, copy.fd())) {
         copy.settle_failed_import(before);
         return false;

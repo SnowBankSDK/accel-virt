@@ -81,15 +81,15 @@ int OwnedFd::take()
     return taken;
 }
 
-OwnedFdIdentity OwnedFd::identity() const
+FileIdentity OwnedFd::identity() const
 {
     AV_SCOPE("OwnedFd::identity");
     struct stat found = {};
-    if (fd_ < 0 || fstat(fd_, &found) != 0) return OwnedFdIdentity();
-    return OwnedFdIdentity(static_cast<uint64_t>(found.st_dev), static_cast<uint64_t>(found.st_ino));
+    if (fd_ < 0 || fstat(fd_, &found) != 0) return FileIdentity();
+    return FileIdentity(static_cast<uint64_t>(found.st_dev), static_cast<uint64_t>(found.st_ino));
 }
 
-void OwnedFd::settle_failed_import(const OwnedFdIdentity &before)
+void OwnedFd::settle_failed_import(const FileIdentity &before)
 {
     AV_SCOPE("OwnedFd::settle_failed_import");
     if (fd_ < 0 || !before.known()) return;

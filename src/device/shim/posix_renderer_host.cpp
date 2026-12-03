@@ -6,6 +6,7 @@
 #include "device/renderer/forwarded_request.hpp"
 #include "device/renderer/guest_memory_table.hpp"
 #include "device/shim/posix_renderer_channel.hpp"
+#include "device/shim/posix_renderer_descriptor.hpp"
 #include "proto/context/gpu_identity.hpp"
 
 #include <errno.h>
@@ -137,6 +138,12 @@ void PosixRendererHost::close_descriptor(int descriptor)
 {
     AV_SCOPE("PosixRendererHost::close_descriptor");
     if (descriptor >= 0) close(descriptor);
+}
+
+FileIdentity PosixRendererHost::descriptor_identity(int descriptor)
+{
+    AV_SCOPE("PosixRendererHost::descriptor_identity");
+    return PosixRendererDescriptor(descriptor).identity();
 }
 
 Status PosixRendererHost::load_executor(const char *path, uint32_t length, const AvExecutorOps *&ops)
