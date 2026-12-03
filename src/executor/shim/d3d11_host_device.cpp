@@ -26,7 +26,7 @@ namespace av {
 
 
 D3d11HostDevice::D3d11HostDevice(DriverLog &lines)
-    : runtime_(nullptr), uuid_(), tenant_heap_(), renewal_(tenant_heap_, lines), device_(nullptr), device12_(nullptr), compositor_(nullptr), context_(nullptr), active_(nullptr), feature_level_(0u), capabilities_(), shares_(nullptr), vulkan_(*this), slices_(nullptr), exports_(vulkan_), composer_(), images_(vulkan_, lines), copies_(), converter_(), frames_(*this), staging_(nullptr), read_(nullptr), read_mapped_(false), lock_(), owner_(0u), waiting_(0u), taken_(0u), lines_(lines), clock_(), carry_heap_(), carried_(carry_heap_)
+    : runtime_(nullptr), uuid_(), tenant_heap_(), renewal_(tenant_heap_, lines), device_(nullptr), device12_(nullptr), compositor_(nullptr), context_(nullptr), active_(nullptr), feature_level_(0u), capabilities_(), shares_(nullptr), vulkan_(*this), slices_(nullptr), exports_(vulkan_), composer_(), images_(vulkan_, lines), copies_(), converter_(), frames_(*this), staging_(nullptr), read_(nullptr), read_mapped_(false), lock_(), owner_(0u), waiting_(0u), taken_(0u), skipped_for_memory_(0u), lines_(lines), clock_(), carry_heap_(), carried_(carry_heap_)
 {
     AV_SCOPE("D3d11HostDevice::D3d11HostDevice");
 }
@@ -52,6 +52,7 @@ bool D3d11HostDevice::open(const D3dRuntime &runtime, const uint8_t *uuid, HostS
 bool D3d11HostDevice::make()
 {
     AV_SCOPE("D3d11HostDevice::make");
+    __atomic_store_n(&skipped_for_memory_, 0u, __ATOMIC_RELEASE);
     IDXGIAdapter1 *const adapter = runtime_->adapter_for(uuid_.raw());
     if (adapter == nullptr) return false;
     ID3D11Device *device = nullptr;
@@ -435,6 +436,24 @@ bool D3d11HostDevice::refused_memory() const
 {
     AV_SCOPE("D3d11HostDevice::refused_memory");
     return runtime_ != nullptr && runtime_->take_out_of_memory() != 0u;
+}
+
+void D3d11HostDevice::note_skipped_for_memory()
+{
+    AV_SCOPE("D3d11HostDevice::note_skipped_for_memory");
+    if (runtime_ == nullptr || device_ == nullptr) return;
+    const uint32_t counted = runtime_->command_thread_out_of_memory(device_);
+    uint32_t       noted = __atomic_load_n(&skipped_for_memory_, __ATOMIC_ACQUIRE);
+    while (counted > noted) {
+        if (!__atomic_compare_exchange_n(&skipped_for_memory_, &noted, counted, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            continue;
+        LogLine(lines_)
+            .text("operations skipped on the device's command thread for want of memory: ")
+            .number(counted - noted)
+            .text("; no session is faulted for them, so a session's output can be wrong")
+            .write();
+        return;
+    }
 }
 
 bool D3d11HostDevice::present() const
@@ -876,6 +895,7 @@ void D3d11HostDevice::report(StateWriter &writer) const
 {
     AV_SCOPE("D3d11HostDevice::report");
     images_.report(writer);
+    writer.number("skipped_for_memory", __atomic_load_n(&skipped_for_memory_, __ATOMIC_ACQUIRE));
 }
 
 bool D3d11HostDevice::slices() const

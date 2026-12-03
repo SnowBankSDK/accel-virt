@@ -34,7 +34,7 @@ D3dRuntime::D3dRuntime()
       create_device11_(nullptr), get_interface12_(nullptr), create9_(nullptr),
       open_dmabuf_heap_(nullptr), create_exported_heap_(nullptr),
       serialize_root_(nullptr), export_image_(nullptr), export_fence_(nullptr), abandon_waits_(nullptr), set_indirect_table_(nullptr),
-      take_memory11_(nullptr), take_memory9_(nullptr)
+      take_memory11_(nullptr), take_memory9_(nullptr), count_command_memory11_(nullptr)
 {
     AV_SCOPE("D3dRuntime::D3dRuntime");
 }
@@ -61,6 +61,7 @@ bool D3dRuntime::open()
     create_factory_ = reinterpret_cast<CreateFactory>(dlsym(dxgi_, "CreateDXGIFactory1"));
     create_device11_ = reinterpret_cast<CreateDevice11>(dlsym(d3d11_, "D3D11CreateDevice"));
     take_memory11_ = reinterpret_cast<TakeOutOfMemory>(dlsym(d3d11_, "dxvk_take_out_of_memory"));
+    count_command_memory11_ = reinterpret_cast<CountOutOfMemory>(dlsym(d3d11_, "dxvk_cs_out_of_memory"));
     if (create_factory_ == nullptr || create_device11_ == nullptr) {
         close();
         return false;
@@ -94,6 +95,7 @@ void D3dRuntime::close()
     get_interface12_ = nullptr;
     create9_ = nullptr;
     take_memory11_ = nullptr;
+    count_command_memory11_ = nullptr;
     take_memory9_ = nullptr;
     open_dmabuf_heap_ = nullptr;
     create_exported_heap_ = nullptr;
@@ -319,6 +321,12 @@ uint32_t D3dRuntime::take_out_of_memory() const
 {
     AV_SCOPE("D3dRuntime::take_out_of_memory");
     return (take_memory11_ != nullptr ? take_memory11_() : 0u) + (take_memory9_ != nullptr ? take_memory9_() : 0u);
+}
+
+uint32_t D3dRuntime::command_thread_out_of_memory(void *device) const
+{
+    AV_SCOPE("D3dRuntime::command_thread_out_of_memory");
+    return count_command_memory11_ != nullptr && device != nullptr ? count_command_memory11_(device) : 0u;
 }
 
 void D3dRuntime::abandon_waits(void *device) const
