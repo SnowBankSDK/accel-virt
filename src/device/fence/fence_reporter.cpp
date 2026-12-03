@@ -13,7 +13,7 @@ namespace av {
 
 FenceReporter::FenceReporter(Host &host, FenceInterrupts &interrupts, WireRecorder &recorder,
                              uint32_t context)
-    : host_(host), interrupts_(interrupts), recorder_(recorder), context_(context), page_(), pulse_(nullptr), line_(0u), completed_(0u), progress_(0u),
+    : host_(host), interrupts_(interrupts), recorder_(recorder), context_(context), page_(), pulse_(nullptr), line_(0u), completed_(0u), reported_(0u), progress_(0u),
       raised_(0u), beats_(0u), work_turns_(0u), attach_deadline_(0u), attach_(static_cast<uint32_t>(AttachState::none)),
       fault_(FaultCode::none), prepared_(false), faulted_(false), pending_(false),
       working_(false), quiet_(true)
@@ -29,9 +29,11 @@ Status FenceReporter::prepare(const FenceWindow &page, uint32_t line)
     if (!page.invariants_hold() || line >= Doorbell::pages) return Status::invalid_parameter;
     static_cast<void>(page.publish(FencePage(0u, 0u)));
     static_cast<void>(page.publish_beat(0u));
+    static_cast<void>(page.publish_packets(0u));
     page_ = page;
     line_ = line;
     completed_ = 0u;
+    reported_ = 0u;
     progress_ = 0u;
     raised_ = 0u;
     beats_ = 0u;
@@ -59,11 +61,27 @@ void FenceReporter::complete(uint64_t fence)
     host_.require_worker("FenceReporter::complete");
     if (!prepared_ || faulted_) return;
     completed_ = fence;
+    if (reported_ < fence) {
+        reported_ = fence;
+        static_cast<void>(page_.publish_packets(reported_));
+    }
     progress_++;
     if (pulse_ != nullptr) pulse_->note_completion();
     pending_ = true;
     static_cast<void>(page_.publish(FencePage(completed_, progress_).raising(raised_)));
     recorder_.record_fence(context_, fence);
+}
+
+void FenceReporter::report(uint64_t fence)
+{
+    AV_SCOPE("FenceReporter::report");
+    host_.require_worker("FenceReporter::report");
+    if (!prepared_ || faulted_ || fence <= reported_) return;
+    reported_ = fence;
+    progress_++;
+    pending_ = true;
+    static_cast<void>(page_.publish_packets(reported_));
+    static_cast<void>(page_.publish(FencePage(completed_, progress_).raising(raised_)));
 }
 
 void FenceReporter::heartbeat()
@@ -221,6 +239,12 @@ uint64_t FenceReporter::completed() const
     AV_SCOPE("FenceReporter::completed");
     return completed_;
 }
+
+uint64_t FenceReporter::reported() const
+{
+    AV_SCOPE("FenceReporter::reported");
+    return reported_;
+}
 uint64_t FenceReporter::progress() const
 {
     AV_SCOPE("FenceReporter::progress");
@@ -238,6 +262,7 @@ bool FenceReporter::invariants_hold() const
     const bool quiet = __atomic_load_n(&quiet_, __ATOMIC_ACQUIRE);
     if (!prepared_) return !pending_ && !faulted_ && quiet;
     return page_.invariants_hold() && (completed_ == 0u || progress_ != 0u) && raised_ <= progress_ &&
+           completed_ <= reported_ &&
            (!faulted_ || (fault_ != FaultCode::none && quiet));
 }
 

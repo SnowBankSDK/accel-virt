@@ -122,6 +122,17 @@ void MockSessionBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
     reached = reached_;
 }
 
+void MockSessionBackend::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    gpu_progress(marked, reached);
+    if (reported_ > reached) reached = reported_;
+}
+
+void          MockSessionBackend::report_early(std::uint64_t reported)
+{
+    reported_ = reported;
+}
+
 void          MockSessionBackend::set_progress(std::uint64_t marked, std::uint64_t reached)
 {
     marked_ = marked;

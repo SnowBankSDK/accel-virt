@@ -31,6 +31,13 @@ Status FenceWindow::publish_beat(uint64_t beat) const
     return blob_.store_u64(FencePage::beat_at, beat);
 }
 
+Status FenceWindow::publish_packets(uint64_t fence) const
+{
+    AV_SCOPE("FenceWindow::publish_packets");
+    if (blob_.length() < FencePage::extended_size) return Status::not_supported;
+    return blob_.store_u64(FencePage::packets_at, fence);
+}
+
 Status FenceWindow::read(FencePage &page) const
 {
     AV_SCOPE("FenceWindow::read");

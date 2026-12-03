@@ -1418,6 +1418,12 @@ void VulkanBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
     reached = 0u;
 }
 
+void VulkanBackend::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("VulkanBackend::packet_progress");
+    gpu_progress(marked, reached);
+}
+
 bool VulkanBackend::drain(TeardownBudget &budget)
 {
     AV_SCOPE("VulkanBackend::drain");

@@ -216,3 +216,56 @@ TEST(d3d11_batch_progress_defer, issues_the_next_mark_until_a_signal_covers_it)
     CHECK(progress.invariants_hold()); }
   CHECK_EQ(fence.references, 0u); }
 
+
+TEST(d3d11_batch_progress_reported, counts_what_was_issued_while_the_gpu_is_a_few_signals_behind)
+{ ScriptedFence fence;
+  EventfdWake        wake;
+  D3d11BatchProgress progress(wake);
+  progress.adopt(&fence);
+  CHECK(progress.reported() == 0u);
+  for (int signal = 0; signal < 4; signal++) progress.signalled();
+  CHECK(progress.reached() == 0u);
+  CHECK(progress.reported() == 4u);
+  fence.completed = 3u;
+  CHECK(progress.reported() == 4u);
+  CHECK(progress.pending()); }
+
+TEST(d3d11_batch_progress_reported, falls_back_to_what_the_gpu_finished_once_it_is_further_behind)
+{ ScriptedFence fence;
+  EventfdWake        wake;
+  D3d11BatchProgress progress(wake);
+  progress.adopt(&fence);
+  for (int signal = 0; signal < 5; signal++) progress.signalled();
+  CHECK(progress.reported() == 0u);
+  fence.completed = 1u;
+  CHECK(progress.reported() == 5u);
+  for (int signal = 0; signal < 4; signal++) progress.signalled();
+  CHECK(progress.reported() == 1u);
+  fence.completed = 5u;
+  CHECK(progress.reported() == 9u); }
+
+TEST(d3d11_batch_progress_reported, counts_a_deferred_batch_as_issued)
+{ ScriptedFence fence;
+  EventfdWake        wake;
+  D3d11BatchProgress progress(wake);
+  progress.adopt(&fence);
+  progress.signalled();
+  progress.defer();
+  CHECK(progress.issued() == 2u);
+  CHECK(progress.reported() == 2u);
+  for (int signal = 0; signal < 3; signal++) progress.signalled();
+  progress.defer();
+  CHECK(progress.issued() == 5u);
+  CHECK(progress.reported() == 0u);
+  fence.completed = 1u;
+  CHECK(progress.reported() == 5u); }
+
+TEST(d3d11_batch_progress_reported, is_every_mark_once_the_fence_is_released)
+{ ScriptedFence fence;
+  EventfdWake        wake;
+  D3d11BatchProgress progress(wake);
+  progress.adopt(&fence);
+  for (int signal = 0; signal < 6; signal++) progress.signalled();
+  CHECK(progress.reported() == 0u);
+  progress.release();
+  CHECK(progress.reported() == 6u); }

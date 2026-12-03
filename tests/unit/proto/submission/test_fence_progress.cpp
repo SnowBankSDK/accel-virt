@@ -193,3 +193,29 @@ TEST(fence_progress_observe, an_out_of_band_wake_excuses_nothing_else)
   CHECK_STATUS(progress.observe(FencePage(2u, 8u)), Status::invalid_state);
   CHECK(progress.faulted());
   CHECK(progress.progress() == 7u); }
+
+TEST(fence_progress_observe_packets, the_packet_fence_leads_the_completed_one_and_never_goes_back)
+{ FenceProgress progress;
+  CHECK(progress.packet_fence() == 0u);
+  CHECK_STATUS(progress.record_submission(4u), Status::ok);
+  CHECK_STATUS(progress.observe(FencePage(1u, 1u)), Status::ok);
+  CHECK(progress.packet_fence() == 1u);
+  CHECK_STATUS(progress.observe_packets(3u), Status::ok);
+  CHECK(progress.packet_fence() == 3u);
+  CHECK(progress.completed_fence() == 1u);
+  CHECK_STATUS(progress.observe_packets(2u), Status::invalid_state);
+  CHECK(progress.packet_fence() == 3u);
+  CHECK_STATUS(progress.observe(FencePage(4u, 2u)), Status::ok);
+  CHECK(progress.packet_fence() == 4u); }
+
+TEST(fence_progress_observe_packets, a_packet_fence_past_the_submissions_is_rejected_unless_user_mode_submits)
+{ FenceProgress progress;
+  CHECK_STATUS(progress.record_submission(2u), Status::ok);
+  CHECK_STATUS(progress.observe_packets(3u), Status::invalid_state);
+  CHECK(progress.packet_fence() == 0u);
+  progress.user_mode_submits();
+  CHECK_STATUS(progress.observe_packets(9u), Status::ok);
+  CHECK(progress.packet_fence() == 9u);
+  progress.driver_submits();
+  CHECK(progress.highest_submitted() == 9u);
+  CHECK(progress.invariants_hold()); }

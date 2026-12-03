@@ -128,6 +128,13 @@ public:
         return decoded;
     }
 
+    std::uint64_t packets() const
+    {
+        std::uint64_t fence = 0u;
+        std::memcpy(&fence, page_ + FencePage::packets_at, sizeof fence);
+        return fence;
+    }
+
     void bind()
     {
         CHECK_STATUS(fences_.prepare(FenceWindow(BlobWindow(&page_pointer_, &page_length_, 1u, page_length_)), 0u),
@@ -176,7 +183,7 @@ private:
         host_.join_thread(thread);
     }
 
-    std::uint8_t    page_[FencePage::encoded_size];
+    std::uint8_t    page_[FencePage::extended_size];
     void           *page_pointer_;
     std::uint64_t   page_length_;
     MockHost        host_;
@@ -528,6 +535,14 @@ void stamp(GuestRing &ring, std::uint64_t counter, std::uint64_t published_at)
 
 std::uint64_t gpu_marked = 0u;
 std::uint64_t gpu_reached = 0u;
+
+std::uint64_t gpu_reported = 0u;
+
+void scripted_packets(void *, AvExecutor *, std::uint64_t *marked, std::uint64_t *reached)
+{
+    *marked = gpu_marked;
+    *reached = gpu_reported;
+}
 
 void scripted_progress(void *, AvExecutor *, std::uint64_t *marked, std::uint64_t *reached)
 {
@@ -1452,3 +1467,79 @@ TEST(ring_consumer_thread, a_worker_whose_executor_could_not_be_made_still_enter
   CHECK(left != nullptr);
   fixture.consumer().thread_joined(left);
   CHECK_EQ(fixture.ops().threads_joined(), 1u); }
+
+TEST(ring_consumer_complete_or_hold, a_batch_the_executor_reports_early_ends_its_packet_and_stays_held_for_the_gpu)
+{ Fixture fixture;
+  fixture.ops().editable().gpu_progress = scripted_progress;
+  fixture.ops().editable().packet_progress = scripted_packets;
+  gpu_marked = 4u;
+  gpu_reached = 0u;
+  gpu_reported = 4u;
+  fixture.bind();
+  const std::uint32_t raised = fixture.host().raised(0u);
+  fixture.ring().write_batch(1u, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.packets(), 1u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  CHECK(fixture.host().raised(0u) > raised);
+  gpu_marked = 6u;
+  gpu_reported = 4u;
+  fixture.ring().write_batch(2u, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.packets(), 1u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  gpu_reported = 6u;
+  CHECK(!fixture.poll());
+  CHECK_EQ(fixture.packets(), 2u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  CHECK(fixture.consumer().invariants_hold()); }
+
+TEST(ring_consumer_poll, the_gpu_word_reaches_the_last_mark_after_every_packet_was_reported_with_no_new_batch)
+{ Fixture fixture;
+  fixture.ops().editable().gpu_progress = scripted_progress;
+  fixture.ops().editable().packet_progress = scripted_packets;
+  gpu_marked = 3u;
+  gpu_reached = 0u;
+  gpu_reported = 3u;
+  fixture.bind();
+  fixture.ring().write_batch(1u, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  gpu_marked = 5u;
+  gpu_reported = 5u;
+  fixture.ring().write_batch(2u, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.packets(), 2u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  CHECK(fixture.consumer().watchdog_deadline() != 0u);
+  gpu_reached = 3u;
+  std::uint32_t raised = fixture.host().raised(0u);
+  CHECK(!fixture.poll());
+  CHECK_EQ(fixture.page().completed_fence(), 1u);
+  CHECK(fixture.host().raised(0u) > raised);
+  gpu_reached = 5u;
+  raised = fixture.host().raised(0u);
+  CHECK(!fixture.poll());
+  CHECK_EQ(fixture.page().completed_fence(), 2u);
+  CHECK_EQ(fixture.packets(), 2u);
+  CHECK(fixture.host().raised(0u) > raised);
+  CHECK(fixture.consumer().invariants_hold()); }
+
+TEST(ring_consumer_complete_or_hold, an_executor_with_no_packet_progress_ends_packets_with_the_gpu)
+{ Fixture fixture;
+  fixture.ops().editable().gpu_progress = scripted_progress;
+  gpu_marked = 4u;
+  gpu_reached = 0u;
+  fixture.bind();
+  fixture.ring().write_batch(1u, 8u);
+  fixture.ring().publish();
+  fixture.serve();
+  CHECK_EQ(fixture.packets(), 0u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  gpu_reached = 4u;
+  CHECK(!fixture.poll());
+  CHECK_EQ(fixture.packets(), 1u);
+  CHECK_EQ(fixture.page().completed_fence(), 1u); }

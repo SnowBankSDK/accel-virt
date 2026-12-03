@@ -17,6 +17,7 @@ public:
 
     [[nodiscard]] Status publish(const FencePage &page) const;
     [[nodiscard]] Status publish_beat(uint64_t beat) const;
+    [[nodiscard]] Status publish_packets(uint64_t fence) const;
     [[nodiscard]] Status read(FencePage &page) const;
 
     bool invariants_hold() const;

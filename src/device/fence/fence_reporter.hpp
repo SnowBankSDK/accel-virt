@@ -26,6 +26,7 @@ public:
     [[nodiscard]] Status prepare(const FenceWindow &page, uint32_t line);
     void                 withdraw();
     void                 complete(uint64_t fence);
+    void                 report(uint64_t fence);
     void                 heartbeat();
     void                 raise();
     void                 fault(FaultCode code);
@@ -44,6 +45,7 @@ public:
     bool                 faulted() const;
 
     uint64_t completed() const;
+    uint64_t reported() const;
     uint64_t progress() const;
     uint64_t raised() const;
 
@@ -60,6 +62,7 @@ private:
     DevicePulse     *pulse_;
     uint32_t         line_;
     uint64_t         completed_;
+    uint64_t         reported_;
     uint64_t         progress_;
     uint64_t         raised_;
     uint64_t         beats_;

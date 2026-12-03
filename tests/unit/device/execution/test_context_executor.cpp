@@ -441,6 +441,11 @@ TEST(context_executor_idle, a_context_with_no_executor_polls_idle_and_has_no_pro
   fixture.executor().gpu_progress(marked, reached);
   CHECK_EQ(marked, 0u);
   CHECK_EQ(reached, 0u);
+  marked = 7u;
+  reached = 7u;
+  fixture.executor().packet_progress(marked, reached);
+  CHECK_EQ(marked, 0u);
+  CHECK_EQ(reached, 0u);
   fixture.executor().end_batch();
   CHECK_EQ(fixture.ops().created(), 0u);
   CHECK(fixture.executor().invariants_hold()); }

@@ -100,6 +100,12 @@ void BatchExecutor::gpu_progress(uint64_t &marked, uint64_t &reached) const
     executor_.gpu_progress(marked, reached);
 }
 
+void BatchExecutor::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("BatchExecutor::packet_progress");
+    executor_.packet_progress(marked, reached);
+}
+
 bool BatchExecutor::ready() const
 {
     AV_SCOPE("BatchExecutor::ready");

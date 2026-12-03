@@ -48,6 +48,7 @@ public:
     void                 thread_joined(void *left) const;
     HostPoll             poll();
     void                 gpu_progress(uint64_t &marked, uint64_t &reached) const;
+    void                 packet_progress(uint64_t &marked, uint64_t &reached) const;
     [[nodiscard]] Status execute(uint32_t command_id, const uint8_t *payload, size_t size, uint8_t *reply,
                                  size_t reply_capacity, size_t &reply_size);
     [[nodiscard]] Status import(uint64_t blob_id, uint64_t memory_key, uint64_t &device_memory,

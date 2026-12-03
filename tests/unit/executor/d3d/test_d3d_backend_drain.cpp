@@ -14,6 +14,10 @@ namespace av {
 struct D3dBackendProbe {
     static void use(D3dBackend &backend, D3d11HostDevice *device) { backend.device11_ = device; }
     static void lose(D3dBackend &backend) { backend.lost_ = true; }
+    static void end_batch(D3dBackend &backend, uint64_t d3d11)
+    {
+        backend.batches_.end(D3dBatchCounter::Marks{d3d11, 0u, 0u, 0u}, D3dBatchCounter::Marks{});
+    }
     static bool drain_queue(D3dBackend &backend, av::TeardownBudget &budget) { return backend.drain_queue(budget); }
 };
 }
@@ -79,3 +83,19 @@ TEST(d3d_backend_drain, a_lost_backend_is_never_reported_drained_by_its_queue)
   D3dBackendProbe::lose(backend);
   av::GenerousBudget budget;
   CHECK(!D3dBackendProbe::drain_queue(backend, budget.budget())); }
+
+TEST(d3d_backend_progress, a_lost_backend_ends_the_packets_of_every_batch_it_marked)
+{ D3dBackend backend(executor_log);
+  D3d11HostDevice device(executor_log.d3d11());
+  D3dBackendProbe::use(backend, &device);
+  D3dBackendProbe::end_batch(backend, 1u);
+  D3dBackendProbe::end_batch(backend, 2u);
+  std::uint64_t marked = 0u, reached = 9u;
+  backend.packet_progress(marked, reached);
+  CHECK_EQ(marked, 2u);
+  CHECK_EQ(reached, 0u);
+  D3dBackendProbe::lose(backend);
+  backend.packet_progress(marked, reached);
+  CHECK_EQ(marked, 2u);
+  CHECK_EQ(reached, 2u);
+  D3dBackendProbe::use(backend, nullptr); }

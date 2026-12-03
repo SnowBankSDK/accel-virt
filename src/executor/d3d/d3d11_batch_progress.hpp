@@ -29,12 +29,15 @@ public:
     uint64_t issued() const;
     bool     deferred() const;
     uint64_t reached() const override;
+    uint64_t reported() const;
     bool     pending() const;
     bool     polled() const;
 
     bool invariants_hold() const;
 
 private:
+    static constexpr uint64_t most_outstanding = 4u;
+
     EventfdWake &wake_;
     ID3D11Fence *fence_;
     uint64_t     marked_;

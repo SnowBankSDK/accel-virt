@@ -156,6 +156,14 @@ void ContextSession::gpu_progress(uint64_t &marked, uint64_t &reached) const
     if (backend_ != nullptr) backend_->gpu_progress(marked, reached);
 }
 
+void ContextSession::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("ContextSession::packet_progress");
+    marked = 0u;
+    reached = 0u;
+    if (backend_ != nullptr) backend_->packet_progress(marked, reached);
+}
+
 void ContextSession::end_batch()
 {
     AV_SCOPE("ContextSession::end_batch");

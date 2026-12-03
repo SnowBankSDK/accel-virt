@@ -38,6 +38,7 @@ struct FenceReporterProbe {
     static void lose_progress(FenceReporter &reporter) { reporter.completed_ = 5u; reporter.progress_ = 0u; }
     static void lose_page(FenceReporter &reporter) { reporter.page_ = FenceWindow(); }
     static void raise_past_progress(FenceReporter &reporter) { reporter.raised_ = reporter.progress_ + 5u; }
+    static void report_behind(FenceReporter &reporter) { reporter.completed_ = 5u; reporter.progress_ = 1u; reporter.reported_ = 4u; }
     static void fault_without_code(FenceReporter &reporter) { reporter.faulted_ = true; reporter.fault_ = FaultCode::none; }
     static void fault_loudly(FenceReporter &reporter)
     {
@@ -117,7 +118,7 @@ TEST(fence_reporter_prepare, writes_a_fresh_page)
   CHECK(layout.at(24u, 8u) == 0u);
   CHECK(layout.at(32u, 8u) == 0u);
   CHECK(layout.at(FencePage::beat_at, 8u) == 0u);
-  CHECK_EQ(fixture.bytes()[FencePage::encoded_size], 0xEEu);
+  CHECK_EQ(fixture.bytes()[FencePage::extended_size], 0xEEu);
   CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::invalid_state); }
 
 TEST(fence_reporter_prepare, a_blob_too_small_for_a_page_or_a_line_past_the_queues_writes_nothing)
@@ -425,6 +426,10 @@ TEST(fence_reporter_invariants, pending_before_preparing_or_a_completion_without
   CHECK_STATUS(raised.reporter().prepare(raised.window(), line), Status::ok);
   av::FenceReporterProbe::raise_past_progress(raised.reporter());
   CHECK(!raised.reporter().invariants_hold());
+  Fixture behind;
+  CHECK_STATUS(behind.reporter().prepare(behind.window(), line), Status::ok);
+  av::FenceReporterProbe::report_behind(behind.reporter());
+  CHECK(!behind.reporter().invariants_hold());
   Fixture pageless;
   CHECK_STATUS(pageless.reporter().prepare(pageless.window(), line), Status::ok);
   av::FenceReporterProbe::lose_page(pageless.reporter());
@@ -538,3 +543,84 @@ TEST(fence_reporter_attach, arming_is_the_main_loop_s)
 { Fixture fixture;
   fixture.on_worker([](FenceReporter &reporter) { reporter.refuse_attach_after(1u); });
   CHECK(fixture.host().claim(HostViolation::main_loop_required)); }
+
+TEST(fence_reporter_report, publishes_the_packet_fence_ahead_of_the_completed_one_and_signals)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
+  std::uint64_t packets = 1u;
+  std::memcpy(&packets, fixture.bytes() + FencePage::packets_at, sizeof packets);
+  CHECK_EQ(packets, 0u);
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.report(3u);
+      reporter.report(2u);
+      reporter.signal();
+  });
+  std::memcpy(&packets, fixture.bytes() + FencePage::packets_at, sizeof packets);
+  CHECK_EQ(packets, 3u);
+  CHECK_EQ(fixture.reporter().reported(), 3u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  CHECK_EQ(fixture.page().progress(), 1u);
+  CHECK_EQ(fixture.host().raised(line), 1u);
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.complete(2u);
+      reporter.signal();
+  });
+  std::memcpy(&packets, fixture.bytes() + FencePage::packets_at, sizeof packets);
+  CHECK_EQ(packets, 3u);
+  CHECK_EQ(fixture.page().completed_fence(), 2u);
+  CHECK_EQ(fixture.host().raised(line), 2u);
+  fixture.on_worker([](FenceReporter &reporter) { reporter.complete(5u); });
+  std::memcpy(&packets, fixture.bytes() + FencePage::packets_at, sizeof packets);
+  CHECK_EQ(packets, 5u);
+  CHECK_EQ(fixture.reporter().reported(), 5u); }
+
+TEST(fence_reporter_report, an_unprepared_or_faulted_reporter_publishes_no_packet_fence)
+{ Fixture fixture;
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.report(3u);
+      reporter.signal();
+  });
+  CHECK_EQ(fixture.bytes()[FencePage::packets_at], 0xEEu);
+  CHECK_EQ(fixture.reporter().reported(), 0u);
+  CHECK_EQ(fixture.host().raised(line), 0u);
+  CHECK_STATUS(fixture.reporter().prepare(fixture.window(), line), Status::ok);
+  fixture.on_worker([](FenceReporter &reporter) {
+      reporter.fault(FaultCode::device_lost);
+      reporter.report(3u);
+  });
+  CHECK_EQ(fixture.reporter().reported(), 0u);
+  std::uint64_t packets = 1u;
+  std::memcpy(&packets, fixture.bytes() + FencePage::packets_at, sizeof packets);
+  CHECK_EQ(packets, 0u);
+  Fixture prepared;
+  CHECK_STATUS(prepared.reporter().prepare(prepared.window(), line), Status::ok);
+  prepared.on_worker([](FenceReporter &reporter) { reporter.report(3u); });
+  CHECK_EQ(prepared.reporter().reported(), 3u); }
+
+TEST(fence_reporter_report, a_page_with_no_room_for_the_packet_fence_keeps_its_bytes)
+{ std::uint8_t    bytes[FencePage::encoded_size + 8u];
+  std::memset(bytes, 0xEE, sizeof bytes);
+  void           *pointer = bytes;
+  std::uint64_t   length = FencePage::encoded_size;
+  av::MockHost    host;
+  FenceInterrupts interrupts(host);
+  WireRecorder    recorder(host);
+  FenceReporter   reporter(host, interrupts, recorder, 3u);
+  CHECK_STATUS(reporter.prepare(FenceWindow(BlobWindow(&pointer, &length, 1u, length)), line), Status::ok);
+  CHECK_EQ(bytes[FencePage::packets_at], 0xEEu); }
+
+TEST(fence_window_publish_packets, writes_after_the_heartbeat_only_where_the_page_has_room)
+{ std::uint8_t bytes[FencePage::extended_size];
+  std::memset(bytes, 0xEE, sizeof bytes);
+  void               *pointer = bytes;
+  const std::uint64_t short_length = 55u;
+  const std::uint64_t length = 56u;
+  CHECK_STATUS(FenceWindow().publish_packets(7u), Status::not_supported);
+  CHECK_STATUS(FenceWindow(BlobWindow(&pointer, &short_length, 1u, short_length)).publish_packets(7u),
+               Status::not_supported);
+  CHECK_EQ(bytes[48], 0xEEu);
+  CHECK_STATUS(FenceWindow(BlobWindow(&pointer, &length, 1u, length)).publish_packets(7u), Status::ok);
+  const ByteLayout layout(bytes, sizeof bytes);
+  CHECK(layout.at(48u, 8u) == 7u);
+  CHECK_EQ(bytes[40], 0xEEu);
+  CHECK_EQ(bytes[47], 0xEEu); }

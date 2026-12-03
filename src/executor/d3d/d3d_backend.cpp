@@ -334,6 +334,14 @@ D3dBatchCounter::Marks D3dBackend::completed() const
     return D3dBatchCounter::Marks{progress11_.reached(), reached12, d3d9_.reached(), d3d9_.lent_reached()};
 }
 
+D3dBatchCounter::Marks D3dBackend::reported() const
+{
+    AV_SCOPE("D3dBackend::reported");
+    D3dBatchCounter::Marks marks = completed();
+    marks.d3d11_ = progress11_.reported();
+    return marks;
+}
+
 void D3dBackend::finish_d3d11()
 {
     AV_SCOPE("D3dBackend::finish_d3d11");
@@ -416,6 +424,13 @@ void D3dBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
     AV_SCOPE("D3dBackend::gpu_progress");
     marked = batches_.marked();
     reached = lost() ? marked : batches_.reached(completed());
+}
+
+void D3dBackend::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("D3dBackend::packet_progress");
+    marked = batches_.marked();
+    reached = lost() ? marked : batches_.reached(reported());
 }
 
 bool D3dBackend::lost() const

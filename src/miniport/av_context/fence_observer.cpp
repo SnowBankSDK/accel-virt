@@ -42,6 +42,10 @@ Status FenceObserver::observe()
     FencePage page;
     if (page.decode(bytes, sizeof bytes) != Status::ok) return fail("av: the device wrote a malformed fence page");
     if (fences_.observe(page) != Status::ok) return fail("av: the device's fence page contradicts what was seen");
+    uint64_t packets = 0u;
+    platform_.copy(&packets, page_ + FencePage::packets_at, sizeof packets);
+    if (fences_.observe_packets(packets) != Status::ok)
+        return fail("av: the device's packet fence contradicts what was seen");
     fault_code_ = page.fault_code();
     return Status::ok;
 }
@@ -63,6 +67,11 @@ uint64_t FenceObserver::completed() const
 {
     AV_SCOPE("FenceObserver::completed");
     return fences_.completed_fence();
+}
+uint64_t FenceObserver::packets() const
+{
+    AV_SCOPE("FenceObserver::packets");
+    return fences_.packet_fence();
 }
 uint64_t FenceObserver::progress() const
 {

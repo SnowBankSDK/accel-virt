@@ -442,6 +442,12 @@ void OpenClBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
     reached = 0u;
 }
 
+void OpenClBackend::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("OpenClBackend::packet_progress");
+    gpu_progress(marked, reached);
+}
+
 bool OpenClBackend::drain(TeardownBudget &budget)
 {
     AV_SCOPE("OpenClBackend::drain");

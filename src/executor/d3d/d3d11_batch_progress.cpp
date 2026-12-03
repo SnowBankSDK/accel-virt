@@ -94,6 +94,14 @@ uint64_t D3d11BatchProgress::reached() const
     return completed > marked_ ? marked_ : completed;
 }
 
+uint64_t D3d11BatchProgress::reported() const
+{
+    AV_SCOPE("D3d11BatchProgress::reported");
+    const uint64_t done = reached();
+    const uint64_t sent = issued();
+    return sent - done > most_outstanding ? done : sent;
+}
+
 bool D3d11BatchProgress::pending() const
 {
     AV_SCOPE("D3d11BatchProgress::pending");

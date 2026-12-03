@@ -6,7 +6,7 @@
 namespace av {
 
 FenceProgress::FenceProgress()
-    : submitted_(0u), driver_submits_(true), completed_(0u), progress_(0u), raised_(0u), beat_(0u), faulted_(false)
+    : submitted_(0u), driver_submits_(true), completed_(0u), packets_(0u), progress_(0u), raised_(0u), beat_(0u), faulted_(false)
 {
     AV_SCOPE("FenceProgress::FenceProgress");
 }
@@ -22,6 +22,7 @@ void FenceProgress::driver_submits()
     AV_SCOPE("FenceProgress::driver_submits");
     driver_submits_ = true;
     if (completed_ > submitted_) submitted_ = completed_;
+    if (packets_ > submitted_) submitted_ = packets_;
 }
 
 Status FenceProgress::record_submission(uint64_t fence_id)
@@ -47,6 +48,20 @@ Status FenceProgress::observe(const FencePage &page)
     beat_ = page.beat();
     faulted_ = page.faulted();
     return Status::ok;
+}
+
+Status FenceProgress::observe_packets(uint64_t fence)
+{
+    AV_SCOPE("FenceProgress::observe_packets");
+    if (fence < packets_ || (driver_submits_ && fence > submitted_)) return Status::invalid_state;
+    packets_ = fence;
+    return Status::ok;
+}
+
+uint64_t FenceProgress::packet_fence() const
+{
+    AV_SCOPE("FenceProgress::packet_fence");
+    return packets_ > completed_ ? packets_ : completed_;
 }
 
 uint64_t FenceProgress::highest_submitted() const

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define AV_EXECUTOR_ABI_VERSION 36u
+#define AV_EXECUTOR_ABI_VERSION 37u
 #define AV_EXECUTOR_OPS_SYMBOL "av_executor_ops"
 
 #define AV_EXECUTOR_SUB_API_VULKAN 1u
@@ -173,6 +173,7 @@ typedef struct AvExecutorOps {
     void (*return_lease)(void *opaque, AvExecutor *executor, uint32_t kind, uint64_t bytes);
     void *(*leave_thread)(void *opaque);
     void (*thread_joined)(void *opaque, void *left);
+    void (*packet_progress)(void *opaque, AvExecutor *executor, uint64_t *marked, uint64_t *reached);
 } AvExecutorOps;
 
 typedef const AvExecutorOps *(*AvExecutorOpsFunction)(void);

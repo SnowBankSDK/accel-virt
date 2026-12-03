@@ -12,6 +12,8 @@ class FencePage {
 public:
     static constexpr size_t encoded_size = 48u;
     static constexpr size_t beat_at = 40u;
+    static constexpr size_t packets_at = 48u;
+    static constexpr size_t extended_size = 56u;
 
     FencePage();
     FencePage(uint64_t completed_fence, uint64_t progress);

@@ -69,6 +69,7 @@ public:
     bool poll() override;
     void bind_signal(void (*signal)(void *context), void *context) override;
     void gpu_progress(uint64_t &marked, uint64_t &reached) const override;
+    void packet_progress(uint64_t &marked, uint64_t &reached) const override;
     [[nodiscard]] bool adopt(SourceMemory &memory, const BlobRole &role, uint64_t &handle) override;
     void abandon(const SourceMemory &memory, uint64_t handle) override;
     void unbind_arena(const SourceMemory &memory) override;

@@ -241,6 +241,17 @@ void ContextExecutor::gpu_progress(uint64_t &marked, uint64_t &reached) const
     if (gate_ != nullptr) gate_->leave();
 }
 
+void ContextExecutor::packet_progress(uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("ContextExecutor::packet_progress");
+    marked = 0u;
+    reached = 0u;
+    if (executor_ == nullptr) return;
+    if (gate_ != nullptr) static_cast<void>(gate_->enter(nullptr));
+    library_.packet_progress(executor_, marked, reached);
+    if (gate_ != nullptr) gate_->leave();
+}
+
 void ContextExecutor::end_batch()
 {
     AV_SCOPE("ContextExecutor::end_batch");

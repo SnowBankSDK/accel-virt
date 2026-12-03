@@ -647,7 +647,7 @@ bool AvContextTable::completed_already(void *context, uint64_t fence)
     if (slot == no_slot || !live_[slot] || lost(slot)) return true;
     AvContextBinding &binding = bindings_[slot].object();
     static_cast<void>(binding.serve());
-    return binding.completed() >= fence;
+    return binding.packets() >= fence;
 }
 
 void AvContextTable::serve(ExecutionNode &node, HwQueueSubmissions &queues)
@@ -667,7 +667,7 @@ void AvContextTable::serve(ExecutionNode &node, HwQueueSubmissions &queues)
         const bool     lost_now = lost(slot);
         const uint64_t completed = lost_now ? UINT64_MAX : binding.completed();
         wake(slot, binding.raised(), lost_now);
-        node.finish(contexts_[slot], completed);
+        node.finish(contexts_[slot], lost_now ? UINT64_MAX : binding.packets());
         queues.completed_through(contexts_[slot], completed);
     }
 }

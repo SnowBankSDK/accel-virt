@@ -253,6 +253,11 @@ uint64_t            GuestContext::completed() const
     AV_SCOPE("GuestContext::completed");
     return observer_.completed();
 }
+uint64_t            GuestContext::packets() const
+{
+    AV_SCOPE("GuestContext::packets");
+    return observer_.packets();
+}
 uint64_t            GuestContext::raised() const
 {
     AV_SCOPE("GuestContext::raised");

@@ -147,6 +147,15 @@ void ExecutorLibrary::gpu_progress(AvExecutor *executor, uint64_t &marked, uint6
     ops_->gpu_progress(ops_->opaque, executor, &marked, &reached);
 }
 
+void ExecutorLibrary::packet_progress(AvExecutor *executor, uint64_t &marked, uint64_t &reached) const
+{
+    AV_SCOPE("ExecutorLibrary::packet_progress");
+    marked = 0u;
+    reached = 0u;
+    if (ops_->packet_progress == nullptr) return ops_->gpu_progress(ops_->opaque, executor, &marked, &reached);
+    ops_->packet_progress(ops_->opaque, executor, &marked, &reached);
+}
+
 void ExecutorLibrary::set_signal(AvExecutor *executor, void (*signal)(void *context), void *context) const
 {
     AV_SCOPE("ExecutorLibrary::set_signal");

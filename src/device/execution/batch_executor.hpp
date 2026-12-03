@@ -42,6 +42,7 @@ public:
     bool                 ready() const;
     HostPoll             poll();
     void                 gpu_progress(uint64_t &marked, uint64_t &reached) const;
+    void                 packet_progress(uint64_t &marked, uint64_t &reached) const;
     [[nodiscard]] Status run(const RingWindow &ring, uint64_t head, const BatchHeader &batch);
     [[nodiscard]] bool   session_reached(uint64_t end, uint64_t deadline);
     void                 consumed(uint64_t head);

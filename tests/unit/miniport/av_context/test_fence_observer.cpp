@@ -31,6 +31,8 @@ class Fixture {
 public:
     Fixture() : page_{}, observer_(platform_, fences_) { write(FencePage(0u, 0u)); }
 
+    void write_packets(std::uint64_t fence) { std::memcpy(page_ + FencePage::packets_at, &fence, sizeof fence); }
+
     MockPlatform  &platform() { return platform_; }
     FenceProgress &fences() { return fences_; }
     FenceObserver &observer() { return observer_; }
@@ -47,7 +49,7 @@ public:
     }
 
 private:
-    std::uint8_t  page_[FencePage::encoded_size];
+    std::uint8_t  page_[FencePage::extended_size];
     MockPlatform  platform_;
     FenceProgress fences_;
     FenceObserver observer_;
@@ -126,3 +128,18 @@ TEST(fence_observer_invariants, a_failure_without_a_page_is_detected)
 { Fixture fixture;
   av::FenceObserverProbe::fail_unattached(fixture.observer());
   CHECK(!fixture.observer().invariants_hold()); }
+
+TEST(fence_observer_observe, reads_the_packet_fence_beside_the_page_and_falls_back_to_the_completed_one)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.observer().attach(fixture.page()), Status::ok);
+  CHECK_STATUS(fixture.fences().record_submission(5u), Status::ok);
+  fixture.write(FencePage(2u, 3u));
+  CHECK_STATUS(fixture.observe(), Status::ok);
+  CHECK_EQ(fixture.observer().packets(), 2u);
+  fixture.write_packets(4u);
+  CHECK_STATUS(fixture.observe(), Status::ok);
+  CHECK_EQ(fixture.observer().packets(), 4u);
+  CHECK_EQ(fixture.observer().completed(), 2u);
+  fixture.write_packets(9u);
+  CHECK_STATUS(fixture.observe(), Status::invalid_state);
+  CHECK(fixture.observer().failed()); }

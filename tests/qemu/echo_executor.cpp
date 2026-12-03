@@ -476,6 +476,7 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               nullptr,
                               nullptr,
                               nullptr,
+                              nullptr,
                               nullptr};
 
 }

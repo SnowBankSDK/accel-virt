@@ -40,6 +40,7 @@ public:
     void        end_batch(AvExecutor *executor) const;
     HostPoll    poll(AvExecutor *executor) const;
     void        gpu_progress(AvExecutor *executor, uint64_t &marked, uint64_t &reached) const;
+    void        packet_progress(AvExecutor *executor, uint64_t &marked, uint64_t &reached) const;
     void        set_signal(AvExecutor *executor, void (*signal)(void *context), void *context) const;
     uint32_t    import_blob(AvExecutor *executor, uint64_t blob_id, uint64_t memory_key, const BlobRole &role) const;
     void        release_blob(AvExecutor *executor, uint64_t blob_id) const;

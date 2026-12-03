@@ -20,6 +20,7 @@ public:
     [[nodiscard]] Status observe();
     bool                 attached() const;
     uint64_t             completed() const;
+    uint64_t             packets() const;
     uint64_t             progress() const;
     bool                 faulted() const;
     uint32_t             fault_code() const;

@@ -32,6 +32,15 @@ uint64_t HeldCompletions::release(uint64_t reached)
     return newest;
 }
 
+uint64_t HeldCompletions::through(uint64_t reached) const
+{
+    AV_SCOPE("HeldCompletions::through");
+    uint64_t newest = 0u;
+    for (uint32_t index = 0u; index < count_ && marks_[(head_ + index) % capacity] <= reached; index++)
+        newest = fences_[(head_ + index) % capacity];
+    return newest;
+}
+
 bool HeldCompletions::empty() const
 {
     AV_SCOPE("HeldCompletions::empty");

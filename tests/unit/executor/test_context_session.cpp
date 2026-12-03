@@ -171,6 +171,11 @@ TEST(context_session, a_session_with_no_backend_runs_nothing)
                            answer),
            std::uint32_t{AV_DEVICE_LOST});
   CHECK_EQ(answer, 0u);
+  std::uint64_t marked = 7u;
+  std::uint64_t reached = 7u;
+  session.packet_progress(marked, reached);
+  CHECK_EQ(marked, 0u);
+  CHECK_EQ(reached, 0u);
   CHECK(session.invariants_hold()); }
 
 TEST(context_session, binding_twice_is_refused_and_releasing_gives_it_back)

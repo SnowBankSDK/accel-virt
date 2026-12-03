@@ -21,6 +21,8 @@ public:
 
     uint64_t highest_submitted() const;
     uint64_t completed_fence() const;
+    [[nodiscard]] Status observe_packets(uint64_t fence);
+    uint64_t packet_fence() const;
     uint64_t progress() const;
     uint64_t raised() const;
     uint64_t beat() const;
@@ -32,6 +34,7 @@ private:
     uint64_t submitted_;
     bool     driver_submits_;
     uint64_t completed_;
+    uint64_t packets_;
     uint64_t progress_;
     uint64_t raised_;
     uint64_t beat_;

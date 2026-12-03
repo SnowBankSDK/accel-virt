@@ -77,3 +77,18 @@ TEST(held_completions_invariants, see_fences_out_of_order_a_count_past_capacity_
   HeldCompletions outside;
   av::HeldCompletionsProbe::move_head_out(outside);
   CHECK(!outside.invariants_hold()); }
+
+TEST(held_completions_through, names_the_newest_fence_a_mark_covers_and_releases_nothing)
+{ HeldCompletions held;
+  CHECK(held.through(~std::uint64_t{0}) == 0u);
+  CHECK(held.hold(1u, 10u));
+  CHECK(held.hold(2u, 20u));
+  CHECK(held.hold(3u, 30u));
+  CHECK(held.through(9u) == 0u);
+  CHECK(held.through(20u) == 2u);
+  CHECK(held.through(~std::uint64_t{0}) == 3u);
+  CHECK(held.release(10u) == 1u);
+  CHECK(held.through(10u) == 0u);
+  CHECK(held.through(30u) == 3u);
+  CHECK(!held.empty());
+  CHECK(held.invariants_hold()); }

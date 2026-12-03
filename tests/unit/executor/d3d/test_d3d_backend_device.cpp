@@ -625,6 +625,10 @@ TEST(d3d_backend_device, a_batch_left_unsignalled_stays_outstanding_until_the_id
     backend.gpu_progress(marked, reached);
     CHECK(marked >= 1u);
     CHECK(reached < marked);
+    std::uint64_t issued = 0u, reported = 0u;
+    backend.packet_progress(issued, reported);
+    CHECK_EQ(issued, marked);
+    CHECK_EQ(reported, issued);
     CHECK(backend.poll());
     pause_milliseconds(20);
     backend.gpu_progress(marked, reached);

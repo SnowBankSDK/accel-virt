@@ -54,6 +54,8 @@ public:
     std::uint32_t abandoned_before_drain() const;
     bool poll() override;
     void gpu_progress(uint64_t &marked, uint64_t &reached) const override;
+    void packet_progress(uint64_t &marked, uint64_t &reached) const override;
+    void          report_early(std::uint64_t reported);
     void bind_signal(void (*signal)(void *context), void *context) override;
     bool signal();
     [[nodiscard]] bool adopt(SourceMemory &memory, const BlobRole &role, std::uint64_t &handle) override;
@@ -104,6 +106,7 @@ private:
     bool          one_handle_ = false;
     std::uint64_t marked_;
     std::uint64_t reached_;
+    std::uint64_t reported_ = 0u;
     bool          shares_;
     std::uint32_t exported_objects_;
     std::uint32_t imported_objects_;

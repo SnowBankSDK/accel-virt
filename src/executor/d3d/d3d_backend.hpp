@@ -84,6 +84,7 @@ public:
     bool drain(TeardownBudget &budget) override;
     bool poll() override;
     void gpu_progress(uint64_t &marked, uint64_t &reached) const override;
+    void packet_progress(uint64_t &marked, uint64_t &reached) const override;
     void bind_signal(void (*signal)(void *context), void *context) override;
     [[nodiscard]] bool adopt(SourceMemory &memory, const BlobRole &role, uint64_t &handle) override;
     void abandon(const SourceMemory &memory, uint64_t handle) override;
@@ -225,6 +226,7 @@ private:
     void finish_d3d11();
     D3dBatchCounter::Marks issued() const;
     D3dBatchCounter::Marks completed() const;
+    D3dBatchCounter::Marks reported() const;
     bool leave_slice(ID3D11Buffer *buffer, const SliceBindings::Binding &was);
     void drop_slice(uint32_t id);
     friend struct D3dBackendProbe;

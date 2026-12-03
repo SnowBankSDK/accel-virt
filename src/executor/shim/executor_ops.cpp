@@ -326,6 +326,17 @@ void gpu_progress(void *, AvExecutor *executor, uint64_t *marked, uint64_t *reac
     if (reached != nullptr) *reached = done;
 }
 
+void packet_progress(void *, AvExecutor *executor, uint64_t *marked, uint64_t *reached)
+{
+    AV_SCOPE("packet_progress");
+    uint64_t                  at = 0u;
+    uint64_t                  done = 0u;
+    av::ContextSession *const session = session_of(executor);
+    if (session != nullptr) session->packet_progress(at, done);
+    if (marked != nullptr) *marked = at;
+    if (reached != nullptr) *reached = done;
+}
+
 void channel_stats(void *, AvExecutor *executor, uint32_t context_id, const uint8_t *body, size_t size)
 {
     AV_SCOPE("channel_stats");
@@ -405,7 +416,8 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               extend_lease,
                               return_lease,
                               leave_thread,
-                              thread_joined};
+                              thread_joined,
+                              packet_progress};
 
 }
 

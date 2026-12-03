@@ -160,6 +160,11 @@ uint64_t            AvContextBinding::completed() const
     AV_SCOPE("AvContextBinding::completed");
     return context_.completed();
 }
+uint64_t            AvContextBinding::packets() const
+{
+    AV_SCOPE("AvContextBinding::packets");
+    return context_.packets();
+}
 uint64_t            AvContextBinding::raised() const
 {
     AV_SCOPE("AvContextBinding::raised");

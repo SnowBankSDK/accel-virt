@@ -230,6 +230,11 @@ bool RingConsumer::settle()
     executor_.gpu_progress(marked, reached);
     const uint64_t newest = held_.release(reached);
     if (newest != 0u) fences_.complete(newest);
+    uint64_t issued = 0u;
+    uint64_t reported = 0u;
+    executor_.packet_progress(issued, reported);
+    const uint64_t early = held_.through(reported);
+    if (early != 0u) fences_.report(early);
     if (held_.empty()) {
         watchdog_.nothing_outstanding();
         return newest != 0u;

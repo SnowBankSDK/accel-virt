@@ -53,6 +53,7 @@ public:
     const uint8_t *fence_page() const;
     uint64_t       tail() const;
     uint64_t       completed() const;
+    uint64_t       packets() const;
     uint64_t       raised() const;
     bool           faulted() const;
     uint32_t       fault_code() const;

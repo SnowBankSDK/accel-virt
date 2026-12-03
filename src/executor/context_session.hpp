@@ -54,6 +54,7 @@ public:
     uint32_t poll();
     void     bind_signal(void (*signal)(void *context), void *context);
     void     gpu_progress(uint64_t &marked, uint64_t &reached) const;
+    void     packet_progress(uint64_t &marked, uint64_t &reached) const;
     uint32_t execute(uint32_t command_id, const uint8_t *payload, size_t size, uint8_t *reply,
                      size_t reply_capacity, size_t &answer);
     size_t   answer_part(uint64_t offset, uint8_t *out, size_t capacity, uint64_t &length) const;
