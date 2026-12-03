@@ -1,0 +1,35 @@
+name: apply pull request labels
+
+# Runs from the default branch with a write token once "label pull requests"
+# finishes. The artifact comes from a pull request run and is untrusted: only a
+# plain number is accepted, and no pull request code is checked out or run.
+
+on:
+  workflow_run:
+    workflows: [label pull requests]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pr-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - id: pr
+        run: |
+          number=$(head -c 16 pr-number | tr -d '\n')
+          [[ "$number" =~ ^[0-9]{1,9}$ ]] || { echo "not a pull request number"; exit 1; }
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - uses: actions/labeler@v7
+        with:
+          pr-number: ${{ steps.pr.outputs.number }}
+          sync-labels: true
