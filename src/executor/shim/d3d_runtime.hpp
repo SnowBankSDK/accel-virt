@@ -40,6 +40,7 @@ public:
     int32_t export_fence(void *fence, int &fd) const;
     void    abandon_waits(void *device) const;
     uint32_t take_out_of_memory() const;
+    uint32_t command_thread_out_of_memory(void *device) const;
     bool    translates_indirect_addresses() const;
     void    set_indirect_va_table(void *list, uint64_t table) const;
     int32_t serialize_root_signature(const void *desc, void *&blob) const;
@@ -60,6 +61,7 @@ private:
     using SetVramGate = void (*)(const AvVramGate *gate);
     using SetLifecycleGates = void (*)(const AvLifecycleGates *gates);
     using TakeOutOfMemory = uint32_t (*)();
+    using CountOutOfMemory = uint32_t (*)(void *device);
     using AbandonWaits = void (*)(void *device);
     using SetIndirectTable = int32_t (*)(void *list, uint64_t table);
 
@@ -86,6 +88,7 @@ private:
     SetIndirectTable set_indirect_table_;
     TakeOutOfMemory  take_memory11_;
     TakeOutOfMemory  take_memory9_;
+    CountOutOfMemory count_command_memory11_;
 };
 
 }

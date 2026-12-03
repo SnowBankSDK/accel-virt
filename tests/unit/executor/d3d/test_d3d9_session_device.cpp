@@ -1587,6 +1587,46 @@ TEST(d3d9_session_device, a_device_the_host_has_no_room_for_is_refused_and_the_s
     backend.shut_down();
 }
 
+TEST(d3d9_session_device, a_device_whose_command_thread_fails_is_lost_and_faults_its_session_alone)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d9HostDevice  *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend    failing(rig.log);
+    av::D3dBackend    bystander(rig.log);
+    av::SessionShares unshared_a, unshared_b;
+    CHECK(failing.initialize(unshared_a, rig.imports, device11, nullptr, nullptr, device9));
+    CHECK(bystander.initialize(unshared_b, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback failing_wire(failing, rig.imports);
+    av::D3dLoopback bystander_wire(bystander, rig.imports);
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(bystander_wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(bystander_wire, target, kind_render_target, size, size, format_a8r8g8b8, 0u, 0u, 0u));
+    setenv("AV_TEST_HOST_FAIL_CS_CHUNK", "2", 1);
+    hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(failing_wire, device, 0u, &hresult));
+    unsetenv("AV_TEST_HOST_FAIL_CS_CHUNK");
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(failing_wire, target, kind_render_target, size, size, format_a8r8g8b8, 0u, 0u, 0u));
+    Pixels synced;
+    static_cast<void>(read(failing_wire, target, synced));
+    CHECK_EQ(rig.sink.holding("a device's host Direct3D 9 device was lost; the session is faulted"), 1u);
+    CHECK(failing.lost());
+
+    CHECK(av_d3d9_SetRenderTarget9(bystander_wire, 0u, target, 0u));
+    CHECK(av_d3d9_Clear9(bystander_wire, 0u, nullptr, clear_target, blue, 1.0f, 0u));
+    Pixels pixels;
+    CHECK(read(bystander_wire, target, pixels));
+    CHECK_EQ(pixels.hresult, 0u);
+    CHECK_EQ(pixels.at(size / 2u, size / 2u), blue);
+    CHECK(!bystander.lost());
+    failing.shut_down();
+    bystander.shut_down();
+}
+
 TEST(d3d9_session_device, a_second_device_whose_create_extends_the_lease_leaves_the_first_drawing)
 {
     av::ExecutorLogRig rig;

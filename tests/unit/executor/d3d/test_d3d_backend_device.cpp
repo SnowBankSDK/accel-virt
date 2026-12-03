@@ -1,4 +1,5 @@
 #include "executor/d3d/shared_surfaces.hpp"
+#include "core/trace/state_writer.hpp"
 #include "fixtures/d3d/triangle_ps.hpp"
 #include "fixtures/d3d/triangle_vs.hpp"
 #include "core/support/object_storage.hpp"
@@ -6,6 +7,7 @@
 #include "executor/d3d/d3d_backend.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
+#include "executor/shim/d3d9_host_device.hpp"
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/av_lifecycle_gates.h"
 #include "executor/host_lifecycle_gates.hpp"
@@ -23,6 +25,7 @@
 #include "harness/platform/mock_platform.hpp"
 #include "icd/d3d/passthrough_geometry_shader.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
+#include "proto/generated/d3d9/d3d9_dispatch_client.h"
 #include "proto/resources/surface_point.hpp"
 
 #include <atomic>
@@ -33,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <thread>
 
 extern "C" const char *__lsan_default_suppressions(void);
 extern "C" const char *__lsan_default_suppressions(void)
@@ -77,6 +81,7 @@ constexpr std::uint32_t rtv_texture2d = 4u;
 constexpr std::uint32_t topology_triangles = 4u;
 constexpr std::uint32_t size = 64u;
 constexpr std::uint32_t driver_internal_error = 0x887A0020u;
+constexpr std::uint32_t device_removed = 0x887A0005u;
 
 struct Vertex {
     float x, y;
@@ -1496,6 +1501,220 @@ TEST(d3d_backend_device, a_staging_allocation_the_host_refuses_faults_its_sessio
         CHECK_EQ(removed, 0u);
         greedy.backend().shut_down();
         bystander.backend().shut_down();
+    }
+}
+
+TEST(d3d_backend_device, a_staging_allocation_refused_in_an_open_batch_faults_its_session_and_not_one_that_ends_a_batch_on_another_thread_first)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    av::D3d9HostDevice *device9 = nullptr;
+    for (std::uint32_t index = 0u; index < apis.gpu_count(); index++)
+        if (apis.d3d11_device(index) == device) device9 = apis.d3d9_device(index);
+    if (device9 == nullptr) {
+        std::fprintf(stderr, "no GPU here runs DXVK's d3d9: nothing judged\n");
+        return;
+    }
+    constexpr std::uint32_t out_of_memory = 0x8007000Eu;
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const std::uint64_t kept = host->budget();
+    {
+        HeldBackend     greedy(first_backend, rig.log);
+        HeldBackend     bystander(second_backend, rig.log);
+        av::SessionShares unshared_a, unshared_b;
+        CHECK(greedy.backend().initialize(unshared_a, rig.imports, device));
+        CHECK(bystander.backend().initialize(unshared_b, rig.imports, device, nullptr, nullptr, device9));
+        av::D3dLoopback greedy_wire(greedy.backend(), rig.imports);
+        av::D3dLoopback bystander_wire(bystander.backend(), rig.imports);
+        std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+        CHECK(av_d3d_CreateDevice11(greedy_wire, 1u, 0u, 0u, &hresult, &level));
+        CHECK_EQ(hresult, 0u);
+        hresult = 1u;
+        CHECK(av::d3d9proto::av_d3d9_CreateDevice9(bystander_wire, 1u, 0u, &hresult));
+        CHECK_EQ(hresult, 0u);
+        ResourceDesc buffer = {};
+        buffer.dimension = 1u;
+        buffer.width = 1u << 20u;
+        buffer.bind_flags = bind_vertex;
+        CHECK(av_d3d_CreateResource(greedy_wire, 100u, buffer, 0u, 0u, 0u));
+        greedy_wire.open_batch();
+        host->budget(4096u);
+        static std::uint8_t bytes[4096u];
+        const Box head = {0u, 0u, 0u, sizeof(bytes), 1u, 1u};
+        CHECK(av_d3d_UpdateSubresource(greedy_wire, 100u, 0u, 1u, head, 0u, 0u, 0u, bytes, sizeof(bytes)));
+        host->budget(kept);
+        bool          sent = false;
+        std::uint32_t finished = 1u;
+        bool          lost = true;
+        std::thread   other([&] {
+            sent = av::d3d9proto::av_d3d9_Finish9(bystander_wire, &finished);
+            lost = bystander.backend().lost();
+        });
+        other.join();
+        CHECK(sent);
+        CHECK_EQ(finished, 0u);
+        CHECK(!lost);
+        greedy_wire.close_batch();
+        CHECK(av_d3d_Finish11(greedy_wire, &removed));
+        CHECK_EQ(removed, out_of_memory);
+        CHECK(greedy.backend().lost());
+        hresult = 1u;
+        CHECK(av::d3d9proto::av_d3d9_Finish9(bystander_wire, &hresult));
+        CHECK_EQ(hresult, 0u);
+        CHECK(!bystander.backend().lost());
+        greedy.backend().shut_down();
+        bystander.backend().shut_down();
+    }
+}
+
+TEST(d3d_backend_device, a_copy_the_shared_command_thread_has_no_memory_for_removes_the_device_of_every_session)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr std::uint64_t needed = std::uint64_t{256} << 20u;
+    if (vram->free_bytes() < needed) {
+        std::fprintf(stderr, "less than 256 MiB of video memory free: nothing judged\n");
+        return;
+    }
+    {
+        HeldBackend     copier(first_backend, rig.log);
+        HeldBackend     other(second_backend, rig.log);
+        av::SessionShares unshared_a, unshared_b;
+        CHECK(copier.backend().initialize(unshared_a, rig.imports, device));
+        CHECK(other.backend().initialize(unshared_b, rig.imports, device));
+        av::D3dLoopback copier_wire(copier.backend(), rig.imports);
+        av::D3dLoopback other_wire(other.backend(), rig.imports);
+        std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+        CHECK(av_d3d_CreateDevice11(copier_wire, 1u, 0u, 0u, &hresult, &level));
+        CHECK(av_d3d_CreateDevice11(other_wire, 1u, 0u, 0u, &hresult, &level));
+        ResourceDesc target = {};
+        target.dimension = 3u;
+        target.width = 8192u;
+        target.height = 4096u;
+        target.depth_or_array = 1u;
+        target.mip_levels = 1u;
+        target.format = format_b8g8r8a8;
+        target.sample_count = 1u;
+        target.bind_flags = bind_render_target;
+        CHECK(av_d3d_CreateResource(copier_wire, 10u, target, 0u, 0u, 0u));
+        target.width = size;
+        target.height = size;
+        CHECK(av_d3d_CreateResource(copier_wire, 11u, target, 0u, 0u, 0u));
+        CHECK(av_d3d_Finish11(copier_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(av_d3d_Finish11(other_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        const std::uint64_t squeezed = vram->free_bytes();
+        CHECK(vram->take(squeezed));
+        const std::uint64_t refusals = vram->refusals();
+        const Box overlapping = {0u, 0u, 0u, 8000u, 4000u, 1u};
+        CHECK(av_d3d_CopySubresourceRegion(copier_wire, 10u, 0u, 16u, 16u, 0u, 10u, 0u, 1u, overlapping, 0u));
+        static std::uint8_t pixels[size * size * 4u];
+        std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+        std::uint64_t read = 0u;
+        CHECK(av_d3d_ReadSubresource(copier_wire, 11u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+        vram->give(squeezed);
+        CHECK_EQ(hresult, device_removed);
+        CHECK(vram->refusals() > refusals);
+        CHECK(av_d3d_Finish11(copier_wire, &removed));
+        CHECK_EQ(removed, driver_internal_error);
+        CHECK(av_d3d_Finish11(other_wire, &removed));
+        CHECK_EQ(removed, driver_internal_error);
+        CHECK(copier.backend().lost());
+        CHECK(other.backend().lost());
+        copier.backend().shut_down();
+        other.backend().shut_down();
+    }
+    CHECK(device->renew(2000u));
+    {
+        HeldBackend     fresh(first_backend, rig.log);
+        av::SessionShares unshared;
+        CHECK(fresh.backend().initialize(unshared, rig.imports, device));
+        av::D3dLoopback wire(fresh.backend(), rig.imports);
+        std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+        CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+        CHECK_EQ(hresult, 0u);
+        CHECK(av_d3d_Finish11(wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(!fresh.backend().lost());
+        fresh.backend().shut_down();
+    }
+}
+
+TEST(d3d_backend_device, a_copy_the_shared_command_thread_skips_for_want_of_memory_is_logged_and_removes_no_session)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr std::uint64_t needed = std::uint64_t{192} << 20u;
+    if (vram->free_bytes() < needed) {
+        std::fprintf(stderr, "less than 192 MiB of video memory free: nothing judged\n");
+        return;
+    }
+    {
+        HeldBackend     copier(first_backend, rig.log);
+        HeldBackend     other(second_backend, rig.log);
+        av::SessionShares unshared_a, unshared_b;
+        CHECK(copier.backend().initialize(unshared_a, rig.imports, device));
+        CHECK(other.backend().initialize(unshared_b, rig.imports, device));
+        av::D3dLoopback copier_wire(copier.backend(), rig.imports);
+        av::D3dLoopback other_wire(other.backend(), rig.imports);
+        std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+        CHECK(av_d3d_CreateDevice11(copier_wire, 1u, 0u, 0u, &hresult, &level));
+        CHECK(av_d3d_CreateDevice11(other_wire, 1u, 0u, 0u, &hresult, &level));
+        ResourceDesc buffer = {};
+        buffer.dimension = 1u;
+        buffer.width = 96u << 20u;
+        buffer.bind_flags = bind_vertex;
+        CHECK(av_d3d_CreateResource(copier_wire, 10u, buffer, 0u, 0u, 0u));
+        ResourceDesc target = {};
+        target.dimension = 3u;
+        target.width = size;
+        target.height = size;
+        target.depth_or_array = 1u;
+        target.mip_levels = 1u;
+        target.format = format_b8g8r8a8;
+        target.sample_count = 1u;
+        target.bind_flags = bind_render_target;
+        CHECK(av_d3d_CreateResource(copier_wire, 11u, target, 0u, 0u, 0u));
+        CHECK(av_d3d_Finish11(copier_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        const std::uint64_t squeezed = vram->free_bytes();
+        CHECK(vram->take(squeezed));
+        const std::uint64_t refusals = vram->refusals();
+        const Box overlapping = {0u, 0u, 0u, 64u << 20u, 1u, 1u};
+        CHECK(av_d3d_CopySubresourceRegion(copier_wire, 10u, 0u, 16u, 0u, 0u, 10u, 0u, 1u, overlapping, 0u));
+        static std::uint8_t pixels[size * size * 4u];
+        std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+        std::uint64_t read = 0u;
+        CHECK(av_d3d_ReadSubresource(copier_wire, 11u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+        vram->give(squeezed);
+        CHECK_EQ(hresult, 0u);
+        CHECK(vram->refusals() > refusals);
+        CHECK_EQ(rig.sink.holding("operations skipped on the device's command thread for want of memory: 1;"), 1u);
+        char state[4096];
+        av::StateWriter writer(state, sizeof state);
+        writer.open("d3d11", 0u);
+        device->report(writer);
+        writer.close();
+        CHECK(std::strstr(writer.dump(), "skipped_for_memory=1") != nullptr);
+        CHECK(av_d3d_Finish11(other_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(av_d3d_Finish11(copier_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(!copier.backend().lost());
+        CHECK(!other.backend().lost());
+        copier.backend().shut_down();
+        other.backend().shut_down();
     }
 }
 

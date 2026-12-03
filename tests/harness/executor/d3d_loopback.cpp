@@ -25,7 +25,7 @@ D3dLoopback::D3dLoopback(D3dBackend &backend, ImportTable &imports, HostMemorySo
     : RoomedTransport(command_bytes, reply_bytes), backend_(backend), imports_(imports), source_(source), command_(static_cast<uint8_t *>(std::calloc(command_bytes, 1u))),
       reply_(static_cast<uint8_t *>(std::calloc(reply_bytes, 1u))),
       arena_block_(static_cast<uint8_t *>(std::aligned_alloc(16u, arena_bytes))), arena_(arena_block_, arena_bytes),
-      decode_arena_(nullptr, 0u), blobs_(), refused_(0u), answers_(0u), next_key_(1u), region_(), memories_(), mapped_()
+      decode_arena_(nullptr, 0u), blobs_(), refused_(0u), batch_open_(false), answers_(0u), next_key_(1u), region_(), memories_(), mapped_()
 {
     if (region_bytes == 0u) return;
     if (open(HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u), region_bytes, region_,
@@ -153,7 +153,7 @@ bool D3dLoopback::run(uint32_t command_id, WireWriter &writer, bool awaited, std
     WireWriter reply(awaited ? reply_ : nullptr, awaited ? reply_bytes : 0u);
     arena_.reset();
     const bool ran = backend_.run(command_id, payload, reply, arena_);
-    backend_.end_batch();
+    if (!batch_open_) backend_.end_batch();
     if (!ran) {
         refused_++;
         return false;
@@ -204,6 +204,17 @@ std::uint8_t *D3dLoopback::guest(std::size_t offset) const
 uint32_t D3dLoopback::refused() const
 {
     return refused_;
+}
+
+void D3dLoopback::open_batch()
+{
+    batch_open_ = true;
+}
+
+void D3dLoopback::close_batch()
+{
+    batch_open_ = false;
+    backend_.end_batch();
 }
 
 }

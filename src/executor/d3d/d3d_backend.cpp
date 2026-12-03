@@ -313,6 +313,7 @@ void D3dBackend::end_batch()
     d3d12_.end_batch();
     finish_d3d11();
     if (device11_ != nullptr && device11_->refused_memory()) memory_refused_ = true;
+    if (device11_ != nullptr) device11_->note_skipped_for_memory();
     batches_.end(issued(), completed());
 }
 

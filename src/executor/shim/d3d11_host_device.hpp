@@ -66,6 +66,7 @@ public:
     void               dismiss(WakeSignal &wake);
     bool               lost();
     bool               refused_memory() const;
+    void               note_skipped_for_memory();
     [[nodiscard]] bool renew(uint32_t wait_ms);
     [[nodiscard]] bool lose();
 
@@ -171,6 +172,7 @@ private:
     uint64_t                owner_;
     uint32_t                waiting_;
     uint64_t                taken_;
+    uint32_t                skipped_for_memory_;
     DriverLog              &lines_;
     MonotonicClock          clock_;
     HostHeap                carry_heap_;
