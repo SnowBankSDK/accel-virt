@@ -259,6 +259,7 @@ private:
     bool                     extent_of(ID3D11Resource *resource, uint32_t subresource, uint32_t &width,
                                        uint32_t &height, uint32_t &depth, uint32_t &format) const;
     void                     await_gpu_unlocked();
+    HRESULT                  map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRESOURCE &mapped);
     bool                     defers(uint64_t now) const;
     void                     signal_batches();
     bool                     signal_when_idle();

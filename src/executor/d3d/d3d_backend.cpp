@@ -76,6 +76,7 @@ constexpr uint32_t mebibyte_shift = 20u;
 constexpr uint32_t no_stream = 0xffffffffu;
 constexpr uint32_t dxgi_b8g8r8a8_unorm = 87u;
 constexpr size_t   container_slack = 64u * 1024u;
+constexpr uint64_t readback_pause_nanoseconds = 20000u;
 
 class PresentedTexture final : public FrameStager {
 public:
@@ -2239,17 +2240,52 @@ bool D3dBackend::dynamic_buffer(ID3D11Resource *resource) const
 void D3dBackend::await_gpu_unlocked()
 {
     AV_SCOPE("D3dBackend::await_gpu_unlocked");
-    constexpr uint64_t pause_nanoseconds = 20000u;
     constexpr uint64_t deadline_nanoseconds = 2000000000u;
     if (progress11_.fence() == nullptr) progress11_.adopt(device11_->make_fence(progress11_.marked()));
     if (!device11_->signal(progress11_.fence(), progress11_.next())) return;
     progress11_.signalled();
     published_.flushed();
     device11_->unlock();
-    PollBudget polls(clock_, 0u, pause_nanoseconds, deadline_nanoseconds);
+    PollBudget polls(clock_, 0u, readback_pause_nanoseconds, deadline_nanoseconds);
     while (polls.next())
         if (!progress11_.pending() || device11_->lost()) break;
     device11_->lock(states_.selected());
+}
+
+// Called with the device lock held; returns with it held and the session's state selected again, whichever
+// session took the lock between tries.
+HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRESOURCE &mapped)
+{
+    AV_SCOPE("D3dBackend::map_when_copied");
+    constexpr uint64_t backstop_nanoseconds = 10000000000u;
+    constexpr uint64_t nanoseconds_per_ms = 1000000u;
+    const uint64_t     started = clock_.now_nanoseconds();
+    HRESULT    result = device11_->context()->Map(staging, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+    PollBudget polls(clock_, 0u, readback_pause_nanoseconds, backstop_nanoseconds);
+    while (result == DXGI_ERROR_WAS_STILL_DRAWING && !device11_->lost()) {
+        device11_->unlock();
+        const bool waiting = polls.next();
+        device11_->lock(nullptr);
+        if (!waiting) break;
+        result = device11_->context()->Map(staging, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+    }
+    device11_->select(states_.selected());
+    if (result != DXGI_ERROR_WAS_STILL_DRAWING) return result;
+    const uint64_t waited_ms = (clock_.now_nanoseconds() - started) / nanoseconds_per_ms;
+    if (device11_->lost()) {
+        LogLine(lines_)
+            .text("a readback's copy was not done when the device was lost, after ")
+            .number(waited_ms)
+            .text(" ms of waiting: the readback is answered with DXGI_ERROR_DEVICE_REMOVED")
+            .write();
+        return DXGI_ERROR_DEVICE_REMOVED;
+    }
+    LogLine(lines_)
+        .text("a readback's copy was still not done after ")
+        .number(waited_ms)
+        .text(" ms on a device not reported lost: the readback is answered with DXGI_ERROR_WAS_STILL_DRAWING")
+        .write();
+    return result;
 }
 
 bool D3dBackend::on_PresentPoint(uint32_t resource, uint32_t subresource, uint32_t point)
@@ -2339,9 +2375,8 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
         hresult = static_cast<uint32_t>(DXGI_ERROR_DEVICE_REMOVED);
         return true;
     }
-    ID3D11DeviceContext4 *const context = device11_->context();
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    const HRESULT result = context->Map(staging, 0u, D3D11_MAP_READ, 0u, &mapped);
+    const HRESULT result = map_when_copied(staging, mapped);
     if (FAILED(result)) {
         staging->Release();
         hresult = static_cast<uint32_t>(result);
@@ -2366,7 +2401,7 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
         }
     data_size = end > offset ? end - offset : 0u;
     hresult = static_cast<uint32_t>(S_OK);
-    context->Unmap(staging, 0u);
+    device11_->context()->Unmap(staging, 0u);
     staging->Release();
     row_pitch = row;
     depth_pitch = row * rows;
