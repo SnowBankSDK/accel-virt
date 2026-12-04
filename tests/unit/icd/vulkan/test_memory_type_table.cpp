@@ -74,6 +74,9 @@ const VkMemoryHeapFlags nvidia_heaps[] = {VK_MEMORY_HEAP_DEVICE_LOCAL_BIT, 0u};
 VkPhysicalDeviceMemoryProperties intel() { return host(intel_types, 7u, intel_heaps, 1u); }
 VkPhysicalDeviceMemoryProperties nvidia() { return host(nvidia_types, 6u, nvidia_heaps, 2u); }
 
+constexpr VkPhysicalDeviceMemoryBudgetPropertiesEXT roomy_host = {
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT, nullptr, {16384u * mib, 16384u * mib}, {}};
+
 class TableRig {
 public:
     TableRig() : kmt_(), adapter_(0u)
@@ -160,9 +163,8 @@ TEST(memory_type_table, a_host_visible_heap_is_no_larger_than_the_adapters_share
   CHECK_EQ(answer.memoryHeaps[0].size, 1024u * mib);
   CHECK_EQ(answer.memoryHeaps[1].size, 512u * mib);
   CHECK_EQ(answer.memoryHeaps[1].flags, 0u);
-  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = {};
   VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
-  table.budget(budget, hosted);
+  table.budget(budget, roomy_host);
   CHECK_EQ(budget.heapBudget[1], 512u * mib);
   rig.kmt().set_segment_sizes(1024u * mib, 0u, 4096u * mib);
   CHECK_STATUS(table.build(nvidia()), Status::ok);
@@ -183,8 +185,7 @@ TEST(memory_type_table, the_budget_of_each_heap_is_its_size_unless_the_adapter_b
   budget.pNext = &budget;
   for (auto &value : budget.heapBudget) value = 7u;
   for (auto &value : budget.heapUsage) value = 7u;
-  const VkPhysicalDeviceMemoryBudgetPropertiesEXT nothing = {};
-  table.budget(budget, nothing);
+  table.budget(budget, roomy_host);
   CHECK_EQ(budget.sType, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
   CHECK(budget.pNext == &budget);
   CHECK_EQ(budget.heapBudget[0], 1024u * mib);
@@ -197,6 +198,83 @@ TEST(memory_type_table, the_budget_of_each_heap_is_its_size_unless_the_adapter_b
   }
 }
 
+TEST(memory_type_table, a_heap_s_budget_is_its_usage_plus_the_host_s_room_when_that_is_the_lowest_and_never_below_what_is_used)
+{ TableRig rig;
+  rig.kmt().set_video_memory(MemorySegmentGroup::non_local, 1024u * mib, shared_usage);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = {};
+  hosted.heapUsage[0] = local_usage;
+  hosted.heapUsage[1] = shared_usage;
+  hosted.heapBudget[0] = 300u * mib;
+  hosted.heapBudget[1] = 1500u * mib;
+  hosted.heapBudget[2] = 5u * mib;
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapBudget[0], 300u * mib);
+  CHECK_EQ(budget.heapBudget[1], 1024u * mib);
+  CHECK_EQ(budget.heapBudget[2], 0u);
+  hosted.heapBudget[0] = 4096u * mib;
+  hosted.heapBudget[1] = 600u * mib;
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapBudget[0], 1024u * mib);
+  CHECK_EQ(budget.heapBudget[1], 600u * mib);
+  hosted.heapBudget[0] = 1u;
+  hosted.heapUsage[0] = local_usage + mib;
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapUsage[0], local_usage + mib);
+  CHECK_EQ(budget.heapBudget[0], local_usage + mib); }
+
+TEST(memory_type_table, a_heap_the_host_has_no_room_left_in_has_a_budget_of_what_is_used_there_and_1_when_nothing_is)
+{ TableRig rig;
+  rig.kmt().set_video_memory(MemorySegmentGroup::local, local_budget, 0u);
+  rig.kmt().set_video_memory(MemorySegmentGroup::non_local, shared_budget, 0u);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = {};
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapBudget[0], 1u);
+  CHECK_EQ(budget.heapBudget[1], 1u);
+  CHECK_EQ(budget.heapBudget[2], 0u);
+  hosted.heapUsage[0] = 1024u;
+  hosted.heapBudget[0] = 1024u;
+  hosted.heapUsage[1] = 7u * mib;
+  hosted.heapBudget[1] = 7u * mib;
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapUsage[0], 1024u);
+  CHECK_EQ(budget.heapBudget[0], 1024u);
+  CHECK_EQ(budget.heapUsage[1], 7u * mib);
+  CHECK_EQ(budget.heapBudget[1], 7u * mib);
+  CHECK_EQ(budget.heapBudget[2], 0u);
+  VkPhysicalDeviceMemoryProperties small = nvidia();
+  small.memoryHeaps[0].size = 2048u;
+  CHECK_STATUS(table.build(small), Status::ok);
+  table.budget(budget, VkPhysicalDeviceMemoryBudgetPropertiesEXT());
+  CHECK_EQ(budget.heapBudget[0], 1u);
+  CHECK(budget.heapBudget[0] <= answered(table).memoryHeaps[0].size); }
+
+TEST(memory_type_table, the_host_s_room_stays_above_the_usage_when_the_adapter_counts_more_than_the_host)
+{ TableRig rig;
+  rig.kmt().set_video_memory(MemorySegmentGroup::local, local_budget, 500u * mib);
+  rig.kmt().set_video_memory(MemorySegmentGroup::non_local, shared_budget, 700u * mib);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = {};
+  hosted.heapUsage[0] = 300u * mib;
+  hosted.heapBudget[0] = 400u * mib;
+  hosted.heapUsage[1] = 100u * mib;
+  hosted.heapBudget[1] = 350u * mib;
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapUsage[0], 500u * mib);
+  CHECK_EQ(budget.heapBudget[0], 600u * mib);
+  CHECK_EQ(budget.heapUsage[1], 700u * mib);
+  CHECK_EQ(budget.heapBudget[1], 950u * mib);
+  hosted.heapBudget[0] = 900u * mib;
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapBudget[0], 1024u * mib); }
+
 TEST(memory_type_table, a_rebuild_reads_the_budgets_again_and_the_heap_sizes_stay)
 { TableRig      rig;
   MemoryTypeTable table(rig.kmt(), rig.adapter());
@@ -206,8 +284,7 @@ TEST(memory_type_table, a_rebuild_reads_the_budgets_again_and_the_heap_sizes_sta
   CHECK_STATUS(table.build(nvidia()), Status::ok);
   CHECK(table.invariants_hold());
   VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
-  const VkPhysicalDeviceMemoryBudgetPropertiesEXT nothing = {};
-  table.budget(budget, nothing);
+  table.budget(budget, roomy_host);
   CHECK_EQ(budget.heapBudget[0], 1024u * mib);
   CHECK_EQ(budget.heapUsage[0], 5u * mib);
   CHECK_EQ(budget.heapBudget[1], 32u * mib);
@@ -343,7 +420,7 @@ TEST(memory_type_table, the_usage_of_a_heap_is_the_larger_of_the_adapter_s_and_t
 { TableRig      rig;
   MemoryTypeTable table(rig.kmt(), rig.adapter());
   CHECK_STATUS(table.build(nvidia()), Status::ok);
-  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = {};
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = roomy_host;
   hosted.heapUsage[0] = 256u * mib;
   hosted.heapUsage[1] = 1u;
   VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
