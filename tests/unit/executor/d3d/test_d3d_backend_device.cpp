@@ -37,6 +37,7 @@
 #include <cstring>
 #include <ctime>
 #include <thread>
+#include <vector>
 
 extern "C" const char *__lsan_default_suppressions(void);
 extern "C" const char *__lsan_default_suppressions(void)
@@ -1716,6 +1717,347 @@ TEST(d3d_backend_device, a_copy_the_shared_command_thread_skips_for_want_of_memo
         copier.backend().shut_down();
         other.backend().shut_down();
     }
+}
+
+TEST(d3d_backend_device, a_buffer_update_that_discards_when_the_host_has_no_memory_left_faults_its_session_and_not_the_others)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr std::uint32_t buffer_bytes = 128u << 20u;
+    if (vram->free_bytes() < 3u * std::uint64_t{buffer_bytes}) {
+        std::fprintf(stderr, "less than 384 MiB of video memory free: nothing judged\n");
+        return;
+    }
+    constexpr std::uint32_t out_of_memory = 0x8007000Eu;
+    constexpr std::uint32_t usage_dynamic = 2u;
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const std::uint64_t kept = host->budget();
+    {
+        HeldBackend     greedy(first_backend, rig.log);
+        HeldBackend     bystander(second_backend, rig.log);
+        av::SessionShares unshared_a, unshared_b;
+        CHECK(greedy.backend().initialize(unshared_a, rig.imports, device));
+        CHECK(bystander.backend().initialize(unshared_b, rig.imports, device));
+        av::D3dLoopback greedy_wire(greedy.backend(), rig.imports);
+        av::D3dLoopback bystander_wire(bystander.backend(), rig.imports);
+        std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+        CHECK(av_d3d_CreateDevice11(greedy_wire, 1u, 0u, 0u, &hresult, &level));
+        CHECK(av_d3d_CreateDevice11(bystander_wire, 1u, 0u, 0u, &hresult, &level));
+        ResourceDesc buffer = {};
+        buffer.dimension = 1u;
+        buffer.width = buffer_bytes;
+        buffer.usage = usage_dynamic;
+        buffer.bind_flags = bind_vertex;
+        CHECK(av_d3d_CreateResource(greedy_wire, 100u, buffer, 0u, 0u, 0u));
+        CHECK(av_d3d_CreateResource(greedy_wire, 101u, buffer, 0u, 0u, 0u));
+        CHECK(av_d3d_Finish11(greedy_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        const std::uint64_t squeezed = vram->free_bytes();
+        CHECK(vram->take(squeezed));
+        host->budget(4096u);
+        const std::uint64_t refusals = vram->refusals();
+        static std::uint8_t bytes[4096u];
+        const Box head = {0u, 0u, 0u, sizeof(bytes), 1u, 1u};
+        CHECK(av_d3d_UpdateSubresource(greedy_wire, 100u, 0u, 1u, head, 0u, 0u, D3D11_COPY_DISCARD, bytes,
+                                       sizeof(bytes)));
+        CHECK(av_d3d_Finish11(greedy_wire, &removed));
+        host->budget(kept);
+        vram->give(squeezed);
+        CHECK(vram->refusals() > refusals);
+        CHECK_EQ(removed, out_of_memory);
+        CHECK(greedy.backend().lost());
+        CHECK(av_d3d_Finish11(bystander_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(!bystander.backend().lost());
+        make_triangle(bystander_wire);
+        bind_triangle(bystander_wire);
+        CHECK(av_d3d_Draw(bystander_wire, 3u, 0u));
+        CHECK(av_d3d_Finish11(bystander_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        greedy.backend().shut_down();
+        bystander.backend().shut_down();
+    }
+}
+
+TEST(d3d_backend_device, a_deferred_buffer_update_that_discards_when_the_host_has_no_memory_left_is_skipped_and_counted_for_its_thread)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr UINT buffer_bytes = 128u << 20u;
+    if (vram->free_bytes() < 3u * std::uint64_t{buffer_bytes}) {
+        std::fprintf(stderr, "less than 384 MiB of video memory free: nothing judged\n");
+        return;
+    }
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const std::uint64_t kept = host->budget();
+    device->lock(nullptr);
+    const D3D11_BUFFER_DESC desc = {buffer_bytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER,
+                                    D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    ID3D11Buffer *updated = nullptr;
+    ID3D11Buffer *beside = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &updated)));
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &beside)));
+    ID3D11DeviceContext *deferred = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateDeferredContext(0u, &deferred)));
+    ID3D11DeviceContext1 *recorder = nullptr;
+    CHECK(SUCCEEDED(deferred->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void **>(&recorder))));
+    static_cast<void>(device->refused_memory());
+    const std::uint64_t squeezed = vram->free_bytes();
+    CHECK(vram->take(squeezed));
+    host->budget(4096u);
+    const std::uint64_t refusals = vram->refusals();
+    static std::uint8_t bytes[4096u];
+    const D3D11_BOX head = {0u, 0u, 0u, sizeof(bytes), 1u, 1u};
+    recorder->UpdateSubresource1(updated, 0u, &head, bytes, 0u, 0u, D3D11_COPY_DISCARD);
+    host->budget(kept);
+    vram->give(squeezed);
+    CHECK(vram->refusals() > refusals);
+    CHECK(device->refused_memory());
+    ID3D11CommandList *list = nullptr;
+    CHECK(SUCCEEDED(recorder->FinishCommandList(FALSE, &list)));
+    if (list != nullptr) {
+        device->context()->ExecuteCommandList(list, FALSE);
+        list->Release();
+    }
+    recorder->Release();
+    deferred->Release();
+    beside->Release();
+    updated->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+namespace {
+
+struct DiscardMapOutcome {
+    std::uint32_t result = 0u;
+    bool          counted = false;
+    bool          cleared = false;
+    bool          mapped_again = false;
+};
+
+class SqueezedDiscardMap {
+public:
+    SqueezedDiscardMap(av::LoaderHostApis &apis, std::uint32_t index)
+        : vram_(apis.vram_ledger(index)), host_(apis.host_ram_ledger())
+    {
+    }
+
+    DiscardMapOutcome map(ID3D11DeviceContext *context, ID3D11Resource *texture) const
+    {
+        DiscardMapOutcome outcome;
+        const std::uint64_t kept = host_->budget();
+        const std::uint64_t squeezed = vram_->free_bytes();
+        CHECK(vram_->take(squeezed));
+        host_->budget(4096u);
+        const std::uint64_t refusals = vram_->refusals() + host_->refusals();
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        mapped.pData = &mapped;
+        outcome.result = static_cast<std::uint32_t>(context->Map(texture, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped));
+        host_->budget(kept);
+        vram_->give(squeezed);
+        outcome.counted = vram_->refusals() + host_->refusals() > refusals;
+        outcome.cleared = mapped.pData == nullptr;
+        mapped = {};
+        outcome.mapped_again = SUCCEEDED(context->Map(texture, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped)) &&
+                               mapped.pData != nullptr;
+        if (outcome.mapped_again) {
+            static_cast<std::uint8_t *>(mapped.pData)[0] = 1u;
+            context->Unmap(texture, 0u);
+        }
+        return outcome;
+    }
+
+private:
+    av::VramLedger    *vram_;
+    av::HostRamLedger *host_;
+};
+
+constexpr D3D11_TEXTURE2D_DESC directly_mapped_texture = {4096u, 3072u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                                          D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE,
+                                                          D3D11_CPU_ACCESS_WRITE, 0u};
+
+}
+
+TEST(d3d_backend_device, a_discarding_map_of_a_directly_mapped_texture_when_the_host_has_no_memory_left_fails_and_the_next_map_works)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    ID3D11Texture2D *texture = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&directly_mapped_texture, nullptr, &texture)));
+    const DiscardMapOutcome outcome = SqueezedDiscardMap(apis, index).map(device->context(), texture);
+    CHECK(outcome.counted);
+    CHECK_EQ(outcome.result, 0x8007000Eu);
+    CHECK(outcome.cleared);
+    CHECK(outcome.mapped_again);
+    texture->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+TEST(d3d_backend_device, a_deferred_discarding_map_of_a_directly_mapped_texture_when_the_host_has_no_memory_left_fails_and_the_next_map_works)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    ID3D11Texture2D *texture = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&directly_mapped_texture, nullptr, &texture)));
+    ID3D11DeviceContext *deferred = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateDeferredContext(0u, &deferred)));
+    const DiscardMapOutcome outcome = SqueezedDiscardMap(apis, index).map(deferred, texture);
+    CHECK(outcome.counted);
+    CHECK_EQ(outcome.result, 0x8007000Eu);
+    CHECK(outcome.cleared);
+    CHECK(outcome.mapped_again);
+    ID3D11CommandList *list = nullptr;
+    CHECK(SUCCEEDED(deferred->FinishCommandList(FALSE, &list)));
+    if (list != nullptr) {
+        device->context()->ExecuteCommandList(list, FALSE);
+        list->Release();
+    }
+    deferred->Release();
+    texture->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+TEST(d3d_backend_device, a_map_of_a_dynamic_texture_that_gets_no_host_memory_for_its_upload_buffer_fails_and_leaves_it_unmapped)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr std::uint32_t textures = 256u;
+    constexpr std::uint64_t texture_bytes = 1u << 20u;
+    if (vram->free_bytes() < 2u * textures * texture_bytes) {
+        std::fprintf(stderr, "less than 512 MiB of video memory free: nothing judged\n");
+        return;
+    }
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const std::uint64_t kept = host->budget();
+    device->lock(nullptr);
+    const D3D11_TEXTURE2D_DESC desc = {512u, 512u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u}, D3D11_USAGE_DYNAMIC,
+                                       D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, 0u};
+    std::vector<ID3D11Texture2D *> made(textures, nullptr);
+    for (ID3D11Texture2D *&texture : made) CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &texture)));
+    ID3D11DeviceContext *const context = device->context();
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(context->Map(made[0], 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped)));
+    const std::uint64_t squeezed = vram->free_bytes();
+    CHECK(vram->take(squeezed));
+    host->budget(4096u);
+    const std::uint64_t refusals = vram->refusals() + host->refusals();
+    std::uint32_t failed = 1u;
+    HRESULT result = S_OK;
+    for (; failed < textures; failed++) {
+        mapped.pData = &mapped;
+        result = context->Map(made[failed], 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+        if (FAILED(result)) break;
+    }
+    host->budget(kept);
+    vram->give(squeezed);
+    CHECK(vram->refusals() + host->refusals() > refusals);
+    CHECK_EQ(static_cast<std::uint32_t>(result), 0x8007000Eu);
+    CHECK(mapped.pData == nullptr);
+    if (failed < textures) {
+        context->Unmap(made[failed], 0u);
+        for (std::uint32_t texture = 0u; texture < failed; texture++) context->Unmap(made[texture], 0u);
+        mapped = {};
+        CHECK(SUCCEEDED(context->Map(made[failed], 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped)));
+        CHECK(mapped.pData != nullptr);
+        if (mapped.pData != nullptr) {
+            static_cast<std::uint8_t *>(mapped.pData)[0] = 1u;
+            context->Unmap(made[failed], 0u);
+        }
+    }
+    for (ID3D11Texture2D *texture : made)
+        if (texture != nullptr) texture->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+TEST(d3d_backend_device, a_first_video_blit_when_the_host_has_no_memory_left_fails_and_the_next_blit_works)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const std::uint64_t kept = host->budget();
+    device->lock(nullptr);
+    ID3D11VideoDevice *video = nullptr;
+    ID3D11VideoContext *video_context = nullptr;
+    CHECK(SUCCEEDED(device->device()->QueryInterface(__uuidof(ID3D11VideoDevice), reinterpret_cast<void **>(&video))));
+    CHECK(SUCCEEDED(
+        device->context()->QueryInterface(__uuidof(ID3D11VideoContext), reinterpret_cast<void **>(&video_context))));
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {};
+    content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    content.InputWidth = 64u;
+    content.InputHeight = 64u;
+    content.OutputWidth = 64u;
+    content.OutputHeight = 64u;
+    content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+    ID3D11VideoProcessorEnumerator *enumerator = nullptr;
+    ID3D11VideoProcessor *processor = nullptr;
+    CHECK(SUCCEEDED(video->CreateVideoProcessorEnumerator(&content, &enumerator)));
+    CHECK(SUCCEEDED(video->CreateVideoProcessor(enumerator, 0u, &processor)));
+    const D3D11_TEXTURE2D_DESC desc = {64u, 64u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u}, D3D11_USAGE_DEFAULT,
+                                       D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0u, 0u};
+    ID3D11Texture2D *source = nullptr;
+    ID3D11Texture2D *target = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &source)));
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &target)));
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC input = {};
+    input.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC output = {};
+    output.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    ID3D11VideoProcessorInputView *input_view = nullptr;
+    ID3D11VideoProcessorOutputView *output_view = nullptr;
+    CHECK(SUCCEEDED(video->CreateVideoProcessorInputView(source, enumerator, &input, &input_view)));
+    CHECK(SUCCEEDED(video->CreateVideoProcessorOutputView(target, enumerator, &output, &output_view)));
+    D3D11_VIDEO_PROCESSOR_STREAM stream = {};
+    stream.Enable = TRUE;
+    stream.pInputSurface = input_view;
+    const std::uint64_t squeezed = vram->free_bytes();
+    CHECK(vram->take(squeezed));
+    host->budget(4096u);
+    const std::uint64_t refusals = vram->refusals() + host->refusals();
+    const HRESULT squeezed_blit = video_context->VideoProcessorBlt(processor, output_view, 0u, 1u, &stream);
+    host->budget(kept);
+    vram->give(squeezed);
+    CHECK(vram->refusals() + host->refusals() > refusals);
+    CHECK_EQ(static_cast<std::uint32_t>(squeezed_blit), 0x8007000Eu);
+    CHECK(SUCCEEDED(video_context->VideoProcessorBlt(processor, output_view, 0u, 1u, &stream)));
+    device->context()->Flush();
+    output_view->Release();
+    input_view->Release();
+    target->Release();
+    source->Release();
+    processor->Release();
+    enumerator->Release();
+    video_context->Release();
+    video->Release();
+    device->unlock();
+    CHECK(!device->lost());
 }
 
 namespace {

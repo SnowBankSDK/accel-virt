@@ -1,5 +1,6 @@
 #include "core/support/object_storage.hpp"
 #include "executor/d3d/d3d_backend.hpp"
+#include "executor/host_ram_ledger.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/carried_share.hpp"
@@ -8,6 +9,7 @@
 #include "executor/shim/dxvk_vulkan_device.hpp"
 #include "executor/shim/exportable_images.hpp"
 #include "executor/shim/surface_identity.hpp"
+#include "executor/vram_ledger.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
@@ -22,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <pthread.h>
+#include <sched.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 
@@ -330,6 +334,94 @@ Readback read_held_copy(av::D3d11HostDevice &device, av::D3dBackend &reading, co
     return read;
 }
 
+class ReleaseOnRefusal {
+public:
+    ReleaseOnRefusal(const SubmitHold &hold, const av::ByteLedger &vram, const av::ByteLedger &host)
+        : done_(false), watcher_([this, &hold, &vram, &host, before = vram.refusals() + host.refusals()] {
+              while (!done_.load() && vram.refusals() + host.refusals() == before) sched_yield();
+              if (!done_.load()) hold.release();
+          })
+    {
+    }
+    ~ReleaseOnRefusal()
+    {
+        done_.store(true);
+        watcher_.join();
+    }
+    ReleaseOnRefusal(const ReleaseOnRefusal &) = delete;
+    ReleaseOnRefusal &operator=(const ReleaseOnRefusal &) = delete;
+
+private:
+    std::atomic<bool> done_;
+    std::thread       watcher_;
+};
+
+struct WriteMap {
+    HRESULT       result = E_FAIL;
+    bool          refused = false;
+    bool          same_memory = false;
+    std::uint32_t marker = 0u;
+};
+
+constexpr std::uint32_t written_marker = 0x5a5a5a5au;
+
+class SqueezedWriteMap {
+public:
+    explicit SqueezedWriteMap(av::LoaderHostApis &apis) : apis_(apis), index_(0u), device_(nullptr)
+    {
+        if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
+        apis_.open();
+        while (index_ < apis_.gpu_count() &&
+               (apis_.d3d11_device(index_) == nullptr || apis_.vram_ledger(index_) == nullptr))
+            index_++;
+        if (index_ < apis_.gpu_count()) device_ = apis_.d3d11_device(index_);
+        else std::fprintf(stderr, "no GPU here runs DXVK: nothing judged\n");
+    }
+
+    av::D3d11HostDevice *device() const { return device_; }
+
+    WriteMap while_the_gpu_reads(const SubmitHold &hold, ID3D11Resource *staging, ID3D11Resource *drawn)
+    {
+        av::VramLedger *const       vram = apis_.vram_ledger(index_);
+        av::HostRamLedger *const    host = apis_.host_ram_ledger();
+        ID3D11DeviceContext4 *const context = device_->context();
+        WriteMap                    map;
+        D3D11_MAPPED_SUBRESOURCE    first = {};
+        CHECK_EQ(context->Map(staging, 0u, D3D11_MAP_WRITE, 0u, &first), S_OK);
+        std::memcpy(first.pData, &written_marker, sizeof written_marker);
+        context->Unmap(staging, 0u);
+        hold.hold();
+        context->CopyResource(drawn, staging);
+        context->Flush();
+        const std::uint64_t kept = host->budget();
+        const std::uint64_t squeezed = vram->free_bytes();
+        CHECK(vram->take(squeezed));
+        host->budget(4096u);
+        const std::uint64_t refusals = vram->refusals() + host->refusals();
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        {
+            LateRelease      late(hold, 20u);
+            ReleaseOnRefusal release(hold, *vram, *host);
+            map.result = context->Map(staging, 0u, D3D11_MAP_WRITE, 0u, &mapped);
+        }
+        host->budget(kept);
+        vram->give(squeezed);
+        hold.release();
+        map.refused = vram->refusals() + host->refusals() > refusals;
+        if (SUCCEEDED(map.result)) {
+            map.same_memory = mapped.pData == first.pData;
+            std::memcpy(&map.marker, mapped.pData, sizeof map.marker);
+            context->Unmap(staging, 0u);
+        }
+        return map;
+    }
+
+private:
+    av::LoaderHostApis  &apis_;
+    std::uint32_t        index_;
+    av::D3d11HostDevice *device_;
+};
+
 std::uint64_t logged_ms(const av::RecordingLog &sink, const char *logged)
 {
     std::uint64_t waited_ms = 0u;
@@ -596,6 +688,70 @@ TEST(d3d_device_loss_device, a_readback_whose_copy_never_completes_on_a_device_n
     device->forget_state(other.state);
     other.state->Release();
     reading.shut_down();
+}
+
+TEST(d3d_device_loss_device, a_write_map_of_a_staging_buffer_the_gpu_still_reads_waits_for_the_read_when_the_host_has_no_memory_for_a_new_copy)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    SqueezedWriteMap   squeezed(apis);
+    av::D3d11HostDevice *const device = squeezed.device();
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    device->lock(nullptr);
+    constexpr UINT    bytes = 48u << 20u;
+    D3D11_BUFFER_DESC desc = {bytes, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    ID3D11Buffer     *staging = nullptr;
+    ID3D11Buffer     *drawn = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &staging)));
+    desc = {bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &drawn)));
+    const WriteMap map = squeezed.while_the_gpu_reads(hold, staging, drawn);
+    drawn->Release();
+    staging->Release();
+    device->unlock();
+    CHECK(map.refused);
+    CHECK_EQ(map.result, S_OK);
+    CHECK(map.same_memory);
+    CHECK_EQ(map.marker, written_marker);
+    CHECK(!device->lost());
+}
+
+TEST(d3d_device_loss_device, a_write_map_of_a_staging_texture_the_gpu_still_reads_waits_for_the_read_when_the_host_has_no_memory_for_a_new_copy)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    SqueezedWriteMap   squeezed(apis);
+    av::D3d11HostDevice *const device = squeezed.device();
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    device->lock(nullptr);
+    D3D11_TEXTURE2D_DESC desc = {4096u, 3072u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                 D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 0u};
+    ID3D11Texture2D *staging = nullptr;
+    ID3D11Texture2D *drawn = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &staging)));
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.CPUAccessFlags = 0u;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &drawn)));
+    const WriteMap map = squeezed.while_the_gpu_reads(hold, staging, drawn);
+    drawn->Release();
+    staging->Release();
+    device->unlock();
+    CHECK(map.refused);
+    CHECK_EQ(map.result, S_OK);
+    CHECK(map.same_memory);
+    CHECK_EQ(map.marker, written_marker);
+    CHECK(!device->lost());
 }
 
 TEST(d3d_device_loss_device, what_was_shared_before_the_loss_opens_after_it)
