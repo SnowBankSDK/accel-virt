@@ -1,5 +1,8 @@
 #include "core/support/object_storage.hpp"
+#include "fixtures/d3d/triangle_ps.hpp"
+#include "fixtures/d3d/triangle_vs.hpp"
 #include "executor/d3d/d3d_backend.hpp"
+#include "executor/host_ram_ledger.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/carried_share.hpp"
@@ -8,10 +11,12 @@
 #include "executor/shim/dxvk_vulkan_device.hpp"
 #include "executor/shim/exportable_images.hpp"
 #include "executor/shim/surface_identity.hpp"
+#include "executor/vram_ledger.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
+#include "harness/executor/memory_squeeze.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 
@@ -22,6 +27,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <pthread.h>
+#include <sched.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 
@@ -57,6 +64,7 @@ constexpr std::uint32_t bind_render_target = 0x20u;
 constexpr std::uint32_t rtv_texture2d = 4u;
 constexpr std::uint32_t size = 16u;
 constexpr std::uint32_t dxgi_error_device_removed = 0x887A0005u;
+constexpr std::uint32_t dxgi_error_device_reset = 0x887A0007u;
 constexpr std::uint32_t dxgi_error_was_still_drawing = 0x887A000Au;
 
 av::D3d11HostDevice *host_device(av::LoaderHostApis &apis)
@@ -166,24 +174,28 @@ void *watch(void *argument)
 }
 
 using SubmitGate = void (*)(VkDevice);
+using SubmitCount = std::uint64_t (*)(VkDevice);
 
 class SubmitHold {
 public:
     explicit SubmitHold(av::D3d11HostDevice &device)
         : device_(device.vulkan().table().device()),
           hold_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvHoldSubmitsAV"))),
-          release_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvReleaseSubmitsAV")))
+          release_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvReleaseSubmitsAV"))),
+          count_(reinterpret_cast<SubmitCount>(vkGetDeviceProcAddr(device_, "vkAvSubmitCountAV")))
     {
     }
 
-    bool loaded() const { return hold_ != nullptr && release_ != nullptr; }
-    void hold() const { hold_(device_); }
-    void release() const { release_(device_); }
+    bool          loaded() const { return hold_ != nullptr && release_ != nullptr && count_ != nullptr; }
+    void          hold() const { hold_(device_); }
+    void          release() const { release_(device_); }
+    std::uint64_t submitted() const { return count_(device_); }
 
 private:
-    VkDevice   device_;
-    SubmitGate hold_;
-    SubmitGate release_;
+    VkDevice    device_;
+    SubmitGate  hold_;
+    SubmitGate  release_;
+    SubmitCount count_;
 };
 
 class LateRelease {
@@ -329,6 +341,190 @@ Readback read_held_copy(av::D3d11HostDevice &device, av::D3dBackend &reading, co
     pthread_join(taker, nullptr);
     return read;
 }
+
+template <typename Act>
+class OnRefusal {
+public:
+    OnRefusal(const av::ByteLedger &vram, const av::ByteLedger &host, Act act)
+        : done_(false), watcher_([this, &vram, &host, act, before = vram.refusals() + host.refusals()] {
+              while (!done_.load() && vram.refusals() + host.refusals() == before) sched_yield();
+              if (!done_.load()) act();
+          })
+    {
+    }
+    ~OnRefusal()
+    {
+        done_.store(true);
+        watcher_.join();
+    }
+    OnRefusal(const OnRefusal &) = delete;
+    OnRefusal &operator=(const OnRefusal &) = delete;
+
+private:
+    std::atomic<bool> done_;
+    std::thread       watcher_;
+};
+
+struct WriteMap {
+    HRESULT       result = E_FAIL;
+    bool          refused = false;
+    bool          same_memory = false;
+    std::uint32_t marker = 0u;
+};
+
+constexpr std::uint32_t written_marker = 0x5a5a5a5au;
+
+class LedgeredDevice {
+public:
+    explicit LedgeredDevice(av::LoaderHostApis &apis) : apis_(apis), index_(0u), device_(nullptr)
+    {
+        if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
+        apis_.open();
+        while (index_ < apis_.gpu_count() &&
+               (apis_.d3d11_device(index_) == nullptr || apis_.vram_ledger(index_) == nullptr))
+            index_++;
+        if (index_ < apis_.gpu_count()) device_ = apis_.d3d11_device(index_);
+        else std::fprintf(stderr, "no GPU here runs DXVK: nothing judged\n");
+    }
+
+    av::D3d11HostDevice *device() const { return device_; }
+    av::VramLedger     &vram() const { return *apis_.vram_ledger(index_); }
+    av::HostRamLedger  &host() const { return *apis_.host_ram_ledger(); }
+
+private:
+    av::LoaderHostApis  &apis_;
+    std::uint32_t        index_;
+    av::D3d11HostDevice *device_;
+};
+
+class SqueezedWriteMap {
+public:
+    explicit SqueezedWriteMap(const LedgeredDevice &ledgered) : ledgered_(ledgered) {}
+
+    WriteMap while_the_gpu_reads(const SubmitHold &hold, ID3D11Resource *staging, ID3D11Resource *drawn)
+    {
+        av::VramLedger             &vram = ledgered_.vram();
+        av::HostRamLedger          &host = ledgered_.host();
+        ID3D11DeviceContext4 *const context = ledgered_.device()->context();
+        WriteMap                    map;
+        D3D11_MAPPED_SUBRESOURCE    first = {};
+        CHECK_EQ(context->Map(staging, 0u, D3D11_MAP_WRITE, 0u, &first), S_OK);
+        std::memcpy(first.pData, &written_marker, sizeof written_marker);
+        context->Unmap(staging, 0u);
+        hold.hold();
+        context->CopyResource(drawn, staging);
+        context->Flush();
+        std::uint64_t            refusals = 0u;
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        {
+            const av::MemorySqueeze squeeze(vram, host);
+            refusals = vram.refusals() + host.refusals();
+            LateRelease late(hold, 20u);
+            OnRefusal   release(vram, host, [&hold] { hold.release(); });
+            map.result = context->Map(staging, 0u, D3D11_MAP_WRITE, 0u, &mapped);
+        }
+        hold.release();
+        map.refused = vram.refusals() + host.refusals() > refusals;
+        if (SUCCEEDED(map.result)) {
+            map.same_memory = mapped.pData == first.pData;
+            std::memcpy(&map.marker, mapped.pData, sizeof map.marker);
+            context->Unmap(staging, 0u);
+        }
+        return map;
+    }
+
+private:
+    const LedgeredDevice &ledgered_;
+};
+
+constexpr std::uint32_t format_r32g32 = 16u;
+constexpr std::uint32_t format_r32g32b32a32 = 2u;
+constexpr std::uint32_t bind_vertex = 0x1u;
+constexpr std::uint32_t bind_constant = 0x4u;
+constexpr std::uint32_t topology_triangles = 4u;
+constexpr std::uint32_t uncached_constant_bytes = 256u << 10u;
+constexpr float         half_red[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+constexpr float         full_red[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+struct Vertex {
+    float x, y;
+    float r, g, b, a;
+};
+
+class TintedTriangle {
+public:
+    explicit TintedTriangle(av::D3dLoopback &wire) : wire_(wire) {}
+
+    void make()
+    {
+        make_cleared_target(wire_, 1u, Float4{{0.0f, 0.0f, 1.0f, 1.0f}});
+        ResourceDesc kept = {};
+        kept.dimension = 3u;
+        kept.width = size;
+        kept.height = size;
+        kept.depth_or_array = 1u;
+        kept.mip_levels = 1u;
+        kept.format = format_b8g8r8a8;
+        kept.sample_count = 1u;
+        CHECK(av_d3d_CreateResource(wire_, 8u, kept, 0u, 0u, 0u));
+        const Vertex vertices[3] = {{-1.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+                                    {-1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+                                    {0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f}};
+        ResourceDesc buffer = {};
+        buffer.dimension = 1u;
+        buffer.width = sizeof(vertices);
+        buffer.bind_flags = bind_vertex;
+        CHECK(av_d3d_CreateResource(wire_, 3u, buffer, 0u, 0u, 0u));
+        CHECK(av_d3d_UpdateSubresource(wire_, 3u, 0u, 0u, Box{}, 0u, 0u, 0u, vertices, sizeof(vertices)));
+        buffer.width = uncached_constant_bytes;
+        buffer.bind_flags = bind_constant;
+        CHECK(av_d3d_CreateResource(wire_, 4u, buffer, 0u, 0u, 0u));
+        tint(half_red);
+    }
+
+    void bind()
+    {
+        CHECK(av_d3d_CreateShader(wire_, 5u, 0u, triangle_vs::inputs_count, triangle_vs::inputs,
+                                   triangle_vs::outputs_count, triangle_vs::outputs, 0u, nullptr, 0u, nullptr, 0u,
+                                   nullptr, 0xffffffffu, triangle_vs::tokens, sizeof(triangle_vs::tokens)));
+        CHECK(av_d3d_CreateShader(wire_, 6u, 4u, triangle_ps::inputs_count, triangle_ps::inputs,
+                                   triangle_ps::outputs_count, triangle_ps::outputs, 0u, nullptr, 0u, nullptr, 0u,
+                                   nullptr, 0xffffffffu, triangle_ps::tokens, sizeof(triangle_ps::tokens)));
+        const InputElement elements[2] = {{0u, 0u, format_r32g32, 0u, 0u, 0u},
+                                          {0u, 8u, format_r32g32b32a32, 0u, 0u, 1u}};
+        CHECK(av_d3d_CreateInputLayout(wire_, 7u, 2u, elements));
+        const std::uint32_t targets[1] = {2u};
+        CHECK(av_d3d_SetRenderTargets(wire_, 1u, targets, 0u, 1u, 0u, nullptr));
+        const Viewport viewport = {0.0f, 0.0f, float(size), float(size), 0.0f, 1.0f};
+        CHECK(av_d3d_SetViewports(wire_, 1u, &viewport));
+        CHECK(av_d3d_SetInputLayout(wire_, 7u));
+        const VertexBufferBinding binding = {3u, sizeof(Vertex), 0u};
+        CHECK(av_d3d_SetVertexBuffers(wire_, 0u, 1u, &binding));
+        CHECK(av_d3d_SetTopology(wire_, topology_triangles));
+        CHECK(av_d3d_SetShader(wire_, 0u, 5u));
+        CHECK(av_d3d_SetShader(wire_, 4u, 6u));
+        const ConstantBufferBinding constants = {4u, 0u, 0u};
+        CHECK(av_d3d_SetConstantBuffers(wire_, 4u, 0u, 1u, &constants));
+    }
+
+    void tint(const float (&colour)[4])
+    {
+        static std::uint8_t constants[uncached_constant_bytes];
+        std::memcpy(constants, colour, sizeof colour);
+        const Box whole = {0u, 0u, 0u, uncached_constant_bytes, 1u, 1u};
+        CHECK(av_d3d_UpdateSubresource(wire_, 4u, 0u, 1u, whole, 0u, 0u, 0u, constants, sizeof constants));
+    }
+
+    void draw_and_keep()
+    {
+        CHECK(av_d3d_Draw(wire_, 3u, 0u));
+        CHECK(av_d3d_CopyResource(wire_, 8u, 1u));
+        CHECK(av_d3d_Flush11(wire_));
+    }
+
+private:
+    av::D3dLoopback &wire_;
+};
 
 std::uint64_t logged_ms(const av::RecordingLog &sink, const char *logged)
 {
@@ -596,6 +792,416 @@ TEST(d3d_device_loss_device, a_readback_whose_copy_never_completes_on_a_device_n
     device->forget_state(other.state);
     other.state->Release();
     reading.shut_down();
+}
+
+TEST(d3d_device_loss_device, a_write_map_of_a_staging_buffer_the_gpu_still_reads_waits_for_the_read_when_the_host_has_no_memory_for_a_new_copy)
+{
+    av::ExecutorLogRig   rig;
+    av::LoaderHostApis   apis(rig.log);
+    const LedgeredDevice ledgered(apis);
+    av::D3d11HostDevice *const device = ledgered.device();
+    if (device == nullptr) return;
+    SqueezedWriteMap squeezed(ledgered);
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    device->lock(nullptr);
+    constexpr UINT    bytes = 48u << 20u;
+    D3D11_BUFFER_DESC desc = {bytes, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    ID3D11Buffer     *staging = nullptr;
+    ID3D11Buffer     *drawn = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &staging)));
+    desc = {bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &drawn)));
+    const WriteMap map = squeezed.while_the_gpu_reads(hold, staging, drawn);
+    drawn->Release();
+    staging->Release();
+    device->unlock();
+    CHECK(map.refused);
+    CHECK_EQ(map.result, S_OK);
+    CHECK(map.same_memory);
+    CHECK_EQ(map.marker, written_marker);
+    CHECK(!device->lost());
+}
+
+TEST(d3d_device_loss_device, a_write_map_of_a_staging_texture_the_gpu_still_reads_waits_for_the_read_when_the_host_has_no_memory_for_a_new_copy)
+{
+    av::ExecutorLogRig   rig;
+    av::LoaderHostApis   apis(rig.log);
+    const LedgeredDevice ledgered(apis);
+    av::D3d11HostDevice *const device = ledgered.device();
+    if (device == nullptr) return;
+    SqueezedWriteMap squeezed(ledgered);
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    device->lock(nullptr);
+    D3D11_TEXTURE2D_DESC desc = {4096u, 3072u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                 D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 0u};
+    ID3D11Texture2D *staging = nullptr;
+    ID3D11Texture2D *drawn = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &staging)));
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.CPUAccessFlags = 0u;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &drawn)));
+    const WriteMap map = squeezed.while_the_gpu_reads(hold, staging, drawn);
+    drawn->Release();
+    staging->Release();
+    device->unlock();
+    CHECK(map.refused);
+    CHECK_EQ(map.result, S_OK);
+    CHECK(map.same_memory);
+    CHECK_EQ(map.marker, written_marker);
+    CHECK(!device->lost());
+}
+
+class SliceFiller {
+public:
+    explicit SliceFiller(av::D3d11HostDevice &device) : device_(device), deferred_(nullptr), buffer_(nullptr)
+    {
+        const D3D11_BUFFER_DESC desc = {uncached_constant_bytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
+                                        D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+        device_.lock(nullptr);
+        CHECK(SUCCEEDED(device_.device()->CreateBuffer(&desc, nullptr, &buffer_)));
+        CHECK(SUCCEEDED(device_.device()->CreateDeferredContext(0u, &deferred_)));
+        device_.unlock();
+    }
+    ~SliceFiller()
+    {
+        device_.lock(nullptr);
+        if (deferred_ != nullptr) deferred_->Release();
+        if (buffer_ != nullptr) buffer_->Release();
+        device_.unlock();
+    }
+    SliceFiller(const SliceFiller &) = delete;
+    SliceFiller &operator=(const SliceFiller &) = delete;
+
+    bool fill()
+    {
+        if (deferred_ == nullptr || buffer_ == nullptr) return false;
+        HRESULT mapped = S_OK;
+        device_.lock(nullptr);
+        for (std::uint32_t slices = 0u; slices < most_slices && SUCCEEDED(mapped); slices++) {
+            D3D11_MAPPED_SUBRESOURCE slice = {};
+            mapped = deferred_->Map(buffer_, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &slice);
+            if (SUCCEEDED(mapped)) deferred_->Unmap(buffer_, 0u);
+        }
+        device_.unlock();
+        return mapped == E_OUTOFMEMORY;
+    }
+
+private:
+    static constexpr std::uint32_t most_slices = 4096u;
+
+    av::D3d11HostDevice &device_;
+    ID3D11DeviceContext *deferred_;
+    ID3D11Buffer        *buffer_;
+};
+
+TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_waits_for_the_draw_that_reads_it_when_the_host_has_no_memory_for_a_new_copy)
+{
+    av::ExecutorLogRig   rig;
+    av::LoaderHostApis   apis(rig.log);
+    const LedgeredDevice ledgered(apis);
+    av::D3d11HostDevice *const device = ledgered.device();
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    av::VramLedger    &vram = ledgered.vram();
+    av::HostRamLedger &host = ledgered.host();
+    HeldBackend        held(first_backend, rig.log);
+    av::SessionShares  unshared;
+    CHECK(held.backend().initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(held.backend(), rig.imports);
+    TintedTriangle  triangle(wire);
+    triangle.make();
+    triangle.bind();
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    SliceFiller   filler(*device);
+    bool          filled = false;
+    std::uint32_t before = 0u, during = 0u, after = 0u;
+    triangle.draw_and_keep();
+    CHECK_EQ(read_target(wire, before, 8u), 0u);
+    hold.hold();
+    triangle.draw_and_keep();
+    std::uint64_t refusals = 0u;
+    {
+        const av::MemorySqueeze squeeze(vram, host);
+        filled = filler.fill();
+        refusals = vram.refusals() + host.refusals();
+        LateRelease late(hold, 20u);
+        OnRefusal   release(vram, host, [&hold] { hold.release(); });
+        triangle.tint(full_red);
+    }
+    hold.release();
+    const bool counted = vram.refusals() + host.refusals() > refusals;
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    CHECK_EQ(read_target(wire, during, 8u), 0u);
+    CHECK_EQ(read_target(wire, after), 0u);
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK(filled);
+    CHECK(counted);
+    CHECK_EQ(removed, 0u);
+    CHECK(!held.backend().lost());
+    CHECK_EQ(before & 0xff00ffffu, 0xff000000u);
+    CHECK((before >> 16u & 0xffu) >= 0x7fu && (before >> 16u & 0xffu) <= 0x80u);
+    CHECK_EQ(during, before);
+    CHECK_EQ(after, 0xffff0000u);
+    held.backend().shut_down();
+}
+
+TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_and_waits_for_a_held_draw_returns_when_the_device_is_lost_and_its_session_sees_its_device_removed)
+{
+    av::ExecutorLogRig   rig;
+    av::LoaderHostApis   apis(rig.log);
+    const LedgeredDevice ledgered(apis);
+    av::D3d11HostDevice *const device = ledgered.device();
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    av::VramLedger    &vram = ledgered.vram();
+    av::HostRamLedger &host = ledgered.host();
+    HeldBackend        held(first_backend, rig.log), held_idle(second_backend, rig.log);
+    av::SessionShares  unshared, idle_shares;
+    CHECK(held.backend().initialize(unshared, rig.imports, device));
+    CHECK(held_idle.backend().initialize(idle_shares, rig.imports, device));
+    Pad idle_pad;
+    held_idle.backend().bind_signal(&raise_pad, &idle_pad);
+    av::D3dLoopback wire(held.backend(), rig.imports);
+    TintedTriangle  triangle(wire);
+    triangle.make();
+    triangle.bind();
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    SliceFiller       filler(*device);
+    bool              filled = false;
+    std::atomic<bool> tripped{false};
+    std::atomic<bool> returned{false};
+    std::atomic<bool> lost_during_update{false};
+    triangle.draw_and_keep();
+    hold.hold();
+    triangle.draw_and_keep();
+    std::uint64_t refusals = 0u;
+    Watchdog      dog;
+    dog.seconds = 15u;
+    pthread_t watcher;
+    {
+        const av::MemorySqueeze squeeze(vram, host);
+        filled = filler.fill();
+        refusals = vram.refusals() + host.refusals();
+        OnRefusal lose(vram, host, [device, &hold, &tripped, &returned, &lost_during_update] {
+            lost_during_update.store(!returned.load());
+            tripped.store(device->vulkan().table().lose());
+            hold.release();
+        });
+        CHECK_EQ(pthread_create(&watcher, nullptr, &watch, &dog), 0);
+        triangle.tint(full_red);
+        returned.store(true);
+        dog.done.store(true);
+        pthread_join(watcher, nullptr);
+    }
+    hold.release();
+    const bool counted = vram.refusals() + host.refusals() > refusals;
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK(filled);
+    CHECK(counted);
+    CHECK(tripped.load());
+    CHECK(lost_during_update.load());
+    CHECK_EQ(removed, dxgi_error_device_reset);
+    CHECK(held.backend().lost());
+    CHECK(device->lost());
+    CHECK_EQ(idle_pad.raised.load(), 1u);
+    CHECK(held_idle.backend().lost());
+    held.backend().shut_down();
+    held_idle.backend().shut_down();
+    CHECK(device->renew(1000u));
+    CHECK(!device->lost());
+}
+
+constexpr std::uint32_t deferred_marker = 0x3c3c3c3cu;
+
+class GpuWord {
+public:
+    explicit GpuWord(av::D3d11HostDevice &device) : device_(device), to_(nullptr)
+    {
+        const D3D11_BUFFER_DESC desc = {16u, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+        CHECK(SUCCEEDED(device_.device()->CreateBuffer(&desc, nullptr, &to_)));
+    }
+    ~GpuWord()
+    {
+        if (to_ != nullptr) to_->Release();
+    }
+    GpuWord(const GpuWord &) = delete;
+    GpuWord &operator=(const GpuWord &) = delete;
+
+    std::uint32_t read(ID3D11Buffer *from)
+    {
+        const D3D11_BOX head = {0u, 0u, 0u, 16u, 1u, 1u};
+        std::uint32_t   word = 0u;
+        device_.context()->CopySubresourceRegion(to_, 0u, 0u, 0u, 0u, from, 0u, &head);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (!SUCCEEDED(device_.context()->Map(to_, 0u, D3D11_MAP_READ, 0u, &mapped))) return word;
+        std::memcpy(&word, mapped.pData, sizeof word);
+        device_.context()->Unmap(to_, 0u);
+        return word;
+    }
+
+private:
+    av::D3d11HostDevice &device_;
+    ID3D11Buffer        *to_;
+};
+
+TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_writes_to_the_copy_a_deferred_list_made_when_the_host_has_no_memory_for_a_new_copy)
+{
+    av::ExecutorLogRig   rig;
+    av::LoaderHostApis   apis(rig.log);
+    const LedgeredDevice ledgered(apis);
+    av::D3d11HostDevice *const device = ledgered.device();
+    if (device == nullptr) return;
+    av::VramLedger    &vram = ledgered.vram();
+    av::HostRamLedger &host = ledgered.host();
+    SliceFiller        filler(*device);
+    GpuWord            gpu(*device);
+    static std::uint8_t bytes[uncached_constant_bytes];
+    const D3D11_BOX     whole = {0u, 0u, 0u, uncached_constant_bytes, 1u, 1u};
+    const D3D11_BUFFER_DESC desc = {uncached_constant_bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0u, 0u, 0u};
+    ID3D11Buffer         *constants = nullptr;
+    ID3D11DeviceContext  *deferred = nullptr;
+    ID3D11DeviceContext1 *recorder = nullptr;
+    ID3D11CommandList    *list = nullptr;
+    device->lock(nullptr);
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&desc, nullptr, &constants)));
+    CHECK(SUCCEEDED(device->device()->CreateDeferredContext(0u, &deferred)));
+    CHECK(SUCCEEDED(deferred->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void **>(&recorder))));
+    std::memcpy(bytes, &deferred_marker, sizeof deferred_marker);
+    recorder->UpdateSubresource1(constants, 0u, &whole, bytes, 0u, 0u, D3D11_COPY_DISCARD);
+    CHECK(SUCCEEDED(recorder->FinishCommandList(FALSE, &list)));
+    if (list != nullptr) device->context()->ExecuteCommandList(list, FALSE);
+    device->context()->Flush();
+    const std::uint32_t recorded = gpu.read(constants);
+    static_cast<void>(device->refused_memory());
+    device->unlock();
+    bool          filled = false;
+    std::uint64_t refusals = 0u;
+    {
+        const av::MemorySqueeze squeeze(vram, host);
+        filled = filler.fill();
+        refusals = vram.refusals() + host.refusals();
+        device->lock(nullptr);
+        std::memcpy(bytes, &written_marker, sizeof written_marker);
+        device->context()->UpdateSubresource1(constants, 0u, &whole, bytes, 0u, 0u, 0u);
+        device->unlock();
+    }
+    const bool counted = vram.refusals() + host.refusals() > refusals;
+    device->lock(nullptr);
+    const bool          skipped = device->refused_memory();
+    const std::uint32_t landed = gpu.read(constants);
+    if (list != nullptr) list->Release();
+    recorder->Release();
+    deferred->Release();
+    constants->Release();
+    device->unlock();
+    CHECK(filled);
+    CHECK(counted);
+    CHECK(!skipped);
+    CHECK_EQ(recorded, deferred_marker);
+    CHECK_EQ(landed, written_marker);
+    CHECK(!device->lost());
+}
+
+class CountedFlushes {
+public:
+    CountedFlushes(av::D3d11HostDevice &device, const SubmitHold &submits)
+        : device_(device), submits_(submits), from_(nullptr), to_(nullptr)
+    {
+        D3D11_BUFFER_DESC desc = {16u, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+        CHECK(SUCCEEDED(device_.device()->CreateBuffer(&desc, nullptr, &from_)));
+        desc = {16u, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+        CHECK(SUCCEEDED(device_.device()->CreateBuffer(&desc, nullptr, &to_)));
+    }
+    ~CountedFlushes()
+    {
+        if (to_ != nullptr) to_->Release();
+        if (from_ != nullptr) from_->Release();
+    }
+    CountedFlushes(const CountedFlushes &) = delete;
+    CountedFlushes &operator=(const CountedFlushes &) = delete;
+
+    void pend() { device_.context()->CopyResource(to_, from_); }
+
+    std::uint64_t settled()
+    {
+        pend();
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        CHECK(SUCCEEDED(device_.context()->Map(to_, 0u, D3D11_MAP_READ, 0u, &mapped)));
+        device_.context()->Unmap(to_, 0u);
+        return submits_.submitted();
+    }
+
+private:
+    av::D3d11HostDevice &device_;
+    const SubmitHold    &submits_;
+    ID3D11Buffer        *from_;
+    ID3D11Buffer        *to_;
+};
+
+TEST(d3d_device_loss_device, dynamic_texture_maps_that_get_no_memory_for_their_upload_buffer_do_not_count_toward_a_flush)
+{
+    av::ExecutorLogRig   rig;
+    av::LoaderHostApis   apis(rig.log);
+    const LedgeredDevice ledgered(apis);
+    av::D3d11HostDevice *const device = ledgered.device();
+    if (device == nullptr) return;
+    const SubmitHold submits(*device);
+    if (!submits.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    constexpr std::uint32_t textures = 256u;
+    constexpr std::uint32_t failed_maps = 64u;
+    device->lock(nullptr);
+    const D3D11_TEXTURE2D_DESC desc = {512u, 512u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u}, D3D11_USAGE_DYNAMIC,
+                                       D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, 0u};
+    ID3D11Texture2D *made[textures] = {};
+    for (ID3D11Texture2D *&texture : made) CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &texture)));
+    ID3D11DeviceContext4 *const context = device->context();
+    CountedFlushes flushes(*device, submits);
+    std::uint32_t  failed = 0u;
+    std::uint64_t  alone = 0u, around = 0u;
+    {
+        const av::MemorySqueeze squeeze(ledgered.vram(), ledgered.host());
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        while (failed < textures && SUCCEEDED(context->Map(made[failed], 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped)))
+            failed++;
+        const std::uint64_t first = flushes.settled();
+        alone = flushes.settled() - first;
+        const std::uint64_t before = flushes.settled();
+        flushes.pend();
+        for (std::uint32_t map = 0u; failed < textures && map < failed_maps; map++)
+            CHECK(FAILED(context->Map(made[failed], 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped)));
+        around = flushes.settled() - before;
+    }
+    for (std::uint32_t texture = 0u; texture < failed; texture++) context->Unmap(made[texture], 0u);
+    for (ID3D11Texture2D *texture : made)
+        if (texture != nullptr) texture->Release();
+    device->unlock();
+    CHECK(failed < textures);
+    CHECK_EQ(around, alone);
+    CHECK(!device->lost());
 }
 
 TEST(d3d_device_loss_device, what_was_shared_before_the_loss_opens_after_it)
