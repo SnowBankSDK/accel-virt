@@ -76,6 +76,7 @@ void MemoryTypeTable::budget(VkPhysicalDeviceMemoryBudgetPropertiesEXT &answer,
         if (listed && group_of(properties_.memoryHeaps[heap]) == MemorySegmentGroup::non_local && shared_budget_ != 0u &&
             shared_budget_ < size)
             size = shared_budget_;
+        if (hosted.heapBudget[heap] < size) size = hosted.heapBudget[heap];
         answer.heapUsage[heap] = usage;
         answer.heapBudget[heap] = listed && size < usage ? usage : size;
     }

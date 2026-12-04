@@ -240,6 +240,20 @@ TEST(icd_memory, a_budget_chain_asks_the_host_and_reports_the_larger_usage_of_th
   CHECK_EQ(budget.heapBudget[0], 512u * mib);
   CHECK_EQ(rig.last_command(), static_cast<std::uint32_t>(av::vkproto::kCmd_vkGetPhysicalDeviceMemoryProperties2)); }
 
+TEST(icd_memory, a_budget_chain_reports_the_host_ledger_s_budget_when_it_is_below_the_heap_and_the_adapter_budget)
+{ MemoryRig rig;
+  rig.kmt().set_video_memory(MemorySegmentGroup::non_local, 512u * mib, 12u * mib);
+  rig.host().vk_memory_properties_with_budget(types, visible, 300u * mib, 400u * mib);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+  VkPhysicalDeviceMemoryProperties2 properties = {};
+  properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+  properties.pNext = &budget;
+  rig.entry<MemoryProperties2>("vkGetPhysicalDeviceMemoryProperties2")(rig.physical(), &properties);
+  CHECK_EQ(properties.memoryProperties.memoryHeaps[0].size, 1024u * mib);
+  CHECK_EQ(budget.heapUsage[0], 300u * mib);
+  CHECK_EQ(budget.heapBudget[0], 400u * mib); }
+
 TEST(icd_memory, a_properties_query_without_a_budget_chain_does_not_ask_for_the_budget)
 { MemoryRig rig;
   rig.host().vk_memory_properties(types, visible);
