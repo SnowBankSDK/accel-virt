@@ -288,6 +288,25 @@ public:
 
     bool start()
     {
+        if (!make()) return false;
+        hold_.hold();
+        draw();
+        device_.context()->Flush();
+        return true;
+    }
+
+    bool record()
+    {
+        if (!make()) return false;
+        draw();
+        return true;
+    }
+
+    ID3D11Texture2D *staging() const { return staging_; }
+
+private:
+    bool make()
+    {
         const D3D11_TEXTURE2D_DESC drawn = {size, size, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
                                             D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0u, 0u};
         const D3D11_TEXTURE2D_DESC read = {size, size, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
@@ -296,17 +315,16 @@ public:
             FAILED(device_.device()->CreateTexture2D(&read, nullptr, &staging_)) ||
             FAILED(device_.device()->CreateRenderTargetView(target_, nullptr, &view_)))
             return false;
-        hold_.hold();
-        const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
-        device_.context()->ClearRenderTargetView(view_, red);
-        device_.context()->CopyResource(staging_, target_);
-        device_.context()->Flush();
         return true;
     }
 
-    ID3D11Texture2D *staging() const { return staging_; }
+    void draw()
+    {
+        const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+        device_.context()->ClearRenderTargetView(view_, red);
+        device_.context()->CopyResource(staging_, target_);
+    }
 
-private:
     av::D3d11HostDevice    &device_;
     const SubmitHold       &hold_;
     ID3D11Texture2D        *target_ = nullptr;
@@ -537,6 +555,24 @@ std::uint64_t logged_ms(const av::RecordingLog &sink, const char *logged)
     }
     return waited_ms;
 }
+
+class FlushOnlyOnRequest {
+public:
+    FlushOnlyOnRequest() : before_(std::getenv("DXVK_CONFIG"))
+    {
+        setenv("DXVK_CONFIG", "d3d11.reproducibleCommandStream = True", 1);
+    }
+    ~FlushOnlyOnRequest()
+    {
+        if (before_ != nullptr) setenv("DXVK_CONFIG", before_, 1);
+        else unsetenv("DXVK_CONFIG");
+    }
+    FlushOnlyOnRequest(const FlushOnlyOnRequest &) = delete;
+    FlushOnlyOnRequest &operator=(const FlushOnlyOnRequest &) = delete;
+
+private:
+    const char *before_;
+};
 
 void open_session(av::D3dLoopback &wire)
 {
@@ -1161,6 +1197,47 @@ TEST(d3d_device_loss_device, dynamic_texture_maps_that_get_no_memory_for_their_u
     CHECK(failed < textures);
     CHECK_EQ(around, alone);
     CHECK(!device->lost());
+}
+
+TEST(d3d_device_loss_device, a_readback_whose_copy_was_never_submitted_submits_it_when_dxvk_flushes_only_on_request)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    const FlushOnlyOnRequest flushes;
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &reading = held.backend();
+    CHECK(reading.initialize(first_shares, rig.imports, device));
+    av::D3dLoopback wire(reading, rig.imports);
+    open_session(wire);
+
+    HRESULT       result = E_FAIL;
+    std::uint32_t texel = 0u;
+    std::uint64_t waited_ms = 0u;
+    {
+        HeldCopy copy(*device, hold);
+        CHECK(copy.record());
+        const std::uint64_t started = now_ms();
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        result = av::D3dBackendProbe::map_when_copied(reading, copy.staging(), mapped);
+        waited_ms = now_ms() - started;
+        if (SUCCEEDED(result)) {
+            std::memcpy(&texel, mapped.pData, sizeof(texel));
+            device->context()->Unmap(copy.staging(), 0u);
+        }
+    }
+
+    CHECK_EQ(result, S_OK);
+    CHECK_EQ(texel, 0xffff0000u);
+    CHECK(waited_ms < 5000u);
+    CHECK_EQ(rig.sink.holding("a readback's copy was still not done after "), 0u);
+    reading.shut_down();
 }
 
 TEST(d3d_device_loss_device, what_was_shared_before_the_loss_opens_after_it)

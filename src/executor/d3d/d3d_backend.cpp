@@ -2279,6 +2279,10 @@ HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRES
     constexpr uint64_t nanoseconds_per_ms = 1000000u;
     const uint64_t     started = clock_.now_nanoseconds();
     HRESULT    result = device11_->context()->Map(staging, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+    // A Map that may not wait leaves the flush to DXVK's heuristic, which never flushes for it under
+    // d3d11.reproducibleCommandStream: a copy not yet submitted (signal failed in await_gpu_unlocked) would wait
+    // out the backstop.
+    if (result == DXGI_ERROR_WAS_STILL_DRAWING) device11_->context()->Flush();
     PollBudget polls(clock_, 0u, readback_pause_nanoseconds, backstop_nanoseconds);
     while (result == DXGI_ERROR_WAS_STILL_DRAWING && !device11_->lost()) {
         device11_->unlock();
