@@ -16,7 +16,9 @@
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <pthread.h>
@@ -35,6 +37,17 @@ extern "C" const char *__lsan_default_suppressions(void)
            "leak:libdbus-1\n";
 }
 
+namespace av {
+
+struct D3dBackendProbe {
+    static HRESULT map_when_copied(D3dBackend &backend, ID3D11Resource *staging, D3D11_MAPPED_SUBRESOURCE &mapped)
+    {
+        return backend.map_when_copied(staging, mapped);
+    }
+};
+
+}
+
 namespace {
 
 using namespace av::d3dproto;
@@ -44,6 +57,7 @@ constexpr std::uint32_t bind_render_target = 0x20u;
 constexpr std::uint32_t rtv_texture2d = 4u;
 constexpr std::uint32_t size = 16u;
 constexpr std::uint32_t dxgi_error_device_removed = 0x887A0005u;
+constexpr std::uint32_t dxgi_error_was_still_drawing = 0x887A000Au;
 
 av::D3d11HostDevice *host_device(av::LoaderHostApis &apis)
 {
@@ -149,6 +163,190 @@ void *watch(void *argument)
     }
     std::fprintf(stderr, "FAIL: a wait on the lost device did not return in %u s\n", dog->seconds);
     _exit(1);
+}
+
+using SubmitGate = void (*)(VkDevice);
+
+class SubmitHold {
+public:
+    explicit SubmitHold(av::D3d11HostDevice &device)
+        : device_(device.vulkan().table().device()),
+          hold_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvHoldSubmitsAV"))),
+          release_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvReleaseSubmitsAV")))
+    {
+    }
+
+    bool loaded() const { return hold_ != nullptr && release_ != nullptr; }
+    void hold() const { hold_(device_); }
+    void release() const { release_(device_); }
+
+private:
+    VkDevice   device_;
+    SubmitGate hold_;
+    SubmitGate release_;
+};
+
+class LateRelease {
+public:
+    LateRelease(const SubmitHold &hold, std::uint32_t seconds) : hold_(hold), seconds_(seconds), done_(false)
+    {
+        pthread_condattr_t attributes;
+        pthread_condattr_init(&attributes);
+        pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+        pthread_cond_init(&finished_, &attributes);
+        pthread_condattr_destroy(&attributes);
+        pthread_mutex_init(&mutex_, nullptr);
+        CHECK_EQ(pthread_create(&watcher_, nullptr, &LateRelease::watch, this), 0);
+    }
+    ~LateRelease()
+    {
+        pthread_mutex_lock(&mutex_);
+        done_ = true;
+        pthread_cond_broadcast(&finished_);
+        pthread_mutex_unlock(&mutex_);
+        pthread_join(watcher_, nullptr);
+        pthread_cond_destroy(&finished_);
+        pthread_mutex_destroy(&mutex_);
+    }
+    LateRelease(const LateRelease &) = delete;
+    LateRelease &operator=(const LateRelease &) = delete;
+
+private:
+    static void *watch(void *argument)
+    {
+        LateRelease *const late = static_cast<LateRelease *>(argument);
+        timespec           deadline = {};
+        clock_gettime(CLOCK_MONOTONIC, &deadline);
+        deadline.tv_sec += static_cast<time_t>(late->seconds_);
+        pthread_mutex_lock(&late->mutex_);
+        int waited = 0;
+        while (!late->done_ && waited != ETIMEDOUT) waited = pthread_cond_timedwait(&late->finished_, &late->mutex_, &deadline);
+        const bool done = late->done_;
+        pthread_mutex_unlock(&late->mutex_);
+        if (done) return nullptr;
+        std::fprintf(stderr, "the held submissions are released after %u s: the readback did not return\n", late->seconds_);
+        late->hold_.release();
+        return nullptr;
+    }
+
+    const SubmitHold &hold_;
+    std::uint32_t     seconds_;
+    bool              done_;
+    pthread_mutex_t   mutex_;
+    pthread_cond_t    finished_;
+    pthread_t         watcher_;
+};
+
+enum class AfterLock { release_submits, lose_device, nothing };
+
+struct OtherSession {
+    av::D3d11HostDevice    *device = nullptr;
+    ID3DDeviceContextState *state = nullptr;
+    const SubmitHold       *hold = nullptr;
+    AfterLock               after = AfterLock::nothing;
+    std::atomic<bool>       readback_returned{false};
+    std::atomic<bool>       locked_during_readback{false};
+};
+
+void *take_the_lock(void *argument)
+{
+    OtherSession *const other = static_cast<OtherSession *>(argument);
+    other->device->lock(other->state);
+    other->locked_during_readback.store(!other->readback_returned.load());
+    other->device->unlock();
+    if (other->after == AfterLock::lose_device) static_cast<void>(other->device->lose());
+    if (other->after == AfterLock::release_submits) other->hold->release();
+    return nullptr;
+}
+
+class HeldCopy {
+public:
+    HeldCopy(av::D3d11HostDevice &device, const SubmitHold &hold) : device_(device), hold_(hold) { device_.lock(nullptr); }
+    ~HeldCopy()
+    {
+        if (view_ != nullptr) view_->Release();
+        if (staging_ != nullptr) staging_->Release();
+        if (target_ != nullptr) target_->Release();
+        hold_.release();
+        device_.unlock();
+    }
+    HeldCopy(const HeldCopy &) = delete;
+    HeldCopy &operator=(const HeldCopy &) = delete;
+
+    bool start()
+    {
+        const D3D11_TEXTURE2D_DESC drawn = {size, size, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                            D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0u, 0u};
+        const D3D11_TEXTURE2D_DESC read = {size, size, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                           D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u};
+        if (FAILED(device_.device()->CreateTexture2D(&drawn, nullptr, &target_)) ||
+            FAILED(device_.device()->CreateTexture2D(&read, nullptr, &staging_)) ||
+            FAILED(device_.device()->CreateRenderTargetView(target_, nullptr, &view_)))
+            return false;
+        hold_.hold();
+        const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+        device_.context()->ClearRenderTargetView(view_, red);
+        device_.context()->CopyResource(staging_, target_);
+        device_.context()->Flush();
+        return true;
+    }
+
+    ID3D11Texture2D *staging() const { return staging_; }
+
+private:
+    av::D3d11HostDevice    &device_;
+    const SubmitHold       &hold_;
+    ID3D11Texture2D        *target_ = nullptr;
+    ID3D11Texture2D        *staging_ = nullptr;
+    ID3D11RenderTargetView *view_ = nullptr;
+};
+
+struct Readback {
+    HRESULT                  result = E_FAIL;
+    D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    std::uint32_t            texel = 0u;
+};
+
+Readback read_held_copy(av::D3d11HostDevice &device, av::D3dBackend &reading, const SubmitHold &hold,
+                        OtherSession &other)
+{
+    Readback  read;
+    pthread_t taker;
+    {
+        HeldCopy copy(device, hold);
+        device.context()->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        CHECK(copy.start());
+        CHECK_EQ(pthread_create(&taker, nullptr, &take_the_lock, &other), 0);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        read.result = av::D3dBackendProbe::map_when_copied(reading, copy.staging(), mapped);
+        other.readback_returned.store(true);
+        device.context()->IAGetPrimitiveTopology(&read.topology);
+        if (SUCCEEDED(read.result)) {
+            std::memcpy(&read.texel, mapped.pData, sizeof(read.texel));
+            device.context()->Unmap(copy.staging(), 0u);
+        }
+    }
+    pthread_join(taker, nullptr);
+    return read;
+}
+
+std::uint64_t logged_ms(const av::RecordingLog &sink, const char *logged)
+{
+    std::uint64_t waited_ms = 0u;
+    for (std::uint32_t index = 0u; index < sink.lines(); index++) {
+        const char *const at = std::strstr(sink.line(index), logged);
+        if (at != nullptr) waited_ms = std::strtoull(at + std::strlen(logged), nullptr, 10);
+    }
+    return waited_ms;
+}
+
+void open_session(av::D3dLoopback &wire)
+{
+    std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
 }
 
 }
@@ -277,6 +475,127 @@ TEST(d3d_device_loss_device, a_submission_dxvk_saw_fail_is_a_lost_device_and_its
     idle.shut_down();
     CHECK(device->renew(1000u));
     CHECK(!device->lost());
+}
+
+TEST(d3d_device_loss_device, another_session_takes_the_device_lock_while_a_readback_waits_for_its_copy_and_the_copy_is_mapped_once_done)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &reading = held.backend();
+    CHECK(reading.initialize(first_shares, rig.imports, device));
+    av::D3dLoopback wire(reading, rig.imports);
+    open_session(wire);
+    std::uint32_t level = 0u;
+    OtherSession  other;
+    other.device = device;
+    other.state = device->make_state(level);
+    other.hold = &hold;
+    other.after = AfterLock::release_submits;
+    CHECK(other.state != nullptr);
+    Readback read;
+    {
+        const LateRelease late(hold, 20u);
+        read = read_held_copy(*device, reading, hold, other);
+    }
+
+    CHECK(other.locked_during_readback.load());
+    CHECK_EQ(read.result, S_OK);
+    CHECK_EQ(read.texel, 0xffff0000u);
+    CHECK_EQ(read.topology, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    device->forget_state(other.state);
+    other.state->Release();
+    reading.shut_down();
+}
+
+TEST(d3d_device_loss_device, a_readback_whose_copy_is_held_when_the_device_is_lost_fails_as_device_removed)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &reading = held.backend();
+    CHECK(reading.initialize(first_shares, rig.imports, device));
+    av::D3dLoopback wire(reading, rig.imports);
+    open_session(wire);
+    std::uint32_t level = 0u;
+    OtherSession  other;
+    other.device = device;
+    other.state = device->make_state(level);
+    other.hold = &hold;
+    other.after = AfterLock::lose_device;
+    CHECK(other.state != nullptr);
+    Readback read;
+    {
+        const LateRelease late(hold, 20u);
+        read = read_held_copy(*device, reading, hold, other);
+    }
+
+    const char *const logged = "a readback's copy was not done when the device was lost, after ";
+    CHECK(other.locked_during_readback.load());
+    CHECK_EQ(static_cast<std::uint32_t>(read.result), dxgi_error_device_removed);
+    CHECK_EQ(rig.sink.holding(logged), 1u);
+    CHECK(logged_ms(rig.sink, logged) < 10000u);
+    CHECK_EQ(read.topology, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    CHECK(device->lost());
+    device->forget_state(other.state);
+    other.state->Release();
+    reading.shut_down();
+    CHECK(device->renew(1000u));
+    CHECK(!device->lost());
+}
+
+TEST(d3d_device_loss_device, a_readback_whose_copy_never_completes_on_a_device_not_lost_ends_after_the_backstop_as_still_drawing)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    const SubmitHold hold(*device);
+    if (!hold.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &reading = held.backend();
+    CHECK(reading.initialize(first_shares, rig.imports, device));
+    av::D3dLoopback wire(reading, rig.imports);
+    open_session(wire);
+    std::uint32_t level = 0u;
+    OtherSession  other;
+    other.device = device;
+    other.state = device->make_state(level);
+    other.hold = &hold;
+    CHECK(other.state != nullptr);
+    Readback read;
+    {
+        const LateRelease late(hold, 30u);
+        read = read_held_copy(*device, reading, hold, other);
+    }
+
+    const char *const logged = "a readback's copy was still not done after ";
+    CHECK(other.locked_during_readback.load());
+    CHECK_EQ(static_cast<std::uint32_t>(read.result), dxgi_error_was_still_drawing);
+    CHECK_EQ(rig.sink.holding(logged), 1u);
+    CHECK(logged_ms(rig.sink, logged) >= 10000u);
+    CHECK_EQ(read.topology, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    CHECK(!device->lost());
+    device->forget_state(other.state);
+    other.state->Release();
+    reading.shut_down();
 }
 
 TEST(d3d_device_loss_device, what_was_shared_before_the_loss_opens_after_it)

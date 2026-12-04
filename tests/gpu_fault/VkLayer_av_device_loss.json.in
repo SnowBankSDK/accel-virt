@@ -6,9 +6,9 @@
         "library_path": "@AV_LOSS_LAYER_LIBRARY@",
         "api_version": "1.4.0",
         "implementation_version": "1",
-        "description": "accel-virt's tests: a Vulkan device lost on request (vkAvLoseDeviceAV)",
+        "description": "accel-virt's tests: a Vulkan device lost on request (vkAvLoseDeviceAV), its queue submissions held until released (vkAvHoldSubmitsAV, vkAvReleaseSubmitsAV)",
         "device_extensions": [
-            { "name": "VK_AV_device_loss", "spec_version": "1", "entrypoints": ["vkAvLoseDeviceAV"] }
+            { "name": "VK_AV_device_loss", "spec_version": "1", "entrypoints": ["vkAvLoseDeviceAV", "vkAvHoldSubmitsAV", "vkAvReleaseSubmitsAV"] }
         ]
     }
 }
