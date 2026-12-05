@@ -3,6 +3,7 @@
 #include "fixtures/d3d/triangle_ps.hpp"
 #include "fixtures/d3d/triangle_vs.hpp"
 #include "core/support/object_storage.hpp"
+#include "device/host/env_setting.hpp"
 #include "executor/d3d/d3d11_tiles.hpp"
 #include "executor/d3d/d3d_backend.hpp"
 #include "executor/host_memory_source.hpp"
@@ -2292,4 +2293,326 @@ TEST(d3d_backend_device, a_sampler_bound_in_every_slot_of_hundreds_of_devices_li
     CHECK_EQ(removed, 0u);
     CHECK_EQ(wire.refused(), 0u);
     held.backend().shut_down();
+}
+
+namespace {
+
+constexpr std::uint64_t chunk_limit_bytes = std::uint64_t{16} << 20u;
+constexpr std::uint64_t chunk_test_room = std::uint64_t{512} << 20u;
+constexpr std::uint32_t chunk_test_most_buffers = 96u;
+
+constexpr std::uint64_t large_chunk_bytes = std::uint64_t{128} << 20u;
+
+class ConfiguredDxvk {
+public:
+    explicit ConfiguredDxvk(const char *line) : previous_{}, had_(false)
+    {
+        const char *const was = av::EnvSetting("DXVK_CONFIG").text();
+        had_ = was != nullptr;
+        if (had_) CHECK(std::snprintf(previous_, sizeof(previous_), "%s", was) < static_cast<int>(sizeof(previous_)));
+        setenv("DXVK_CONFIG", line, 1);
+    }
+    ~ConfiguredDxvk()
+    {
+        if (had_) setenv("DXVK_CONFIG", previous_, 1);
+        else unsetenv("DXVK_CONFIG");
+    }
+    ConfiguredDxvk(const ConfiguredDxvk &) = delete;
+    ConfiguredDxvk &operator=(const ConfiguredDxvk &) = delete;
+
+private:
+    char previous_[4096];
+    bool had_;
+};
+
+av::D3d11HostDevice *roomy_device(av::LoaderHostApis &apis, std::uint32_t &index)
+{
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return nullptr;
+    if (apis.vram_ledger(index)->free_bytes() < chunk_test_room) {
+        std::fprintf(stderr, "less than 512 MiB of video memory free: nothing judged\n");
+        return nullptr;
+    }
+    return device;
+}
+
+std::uint64_t largest_growth_over_buffers(av::D3d11HostDevice &device, const av::VramLedger &vram, const D3D11_BUFFER_DESC &desc,
+                                          std::uint32_t count)
+{
+    ID3D11Buffer *buffers[chunk_test_most_buffers] = {};
+    std::uint64_t largest = 0u;
+    device.lock(nullptr);
+    for (std::uint32_t at = 0u; at < count && at < chunk_test_most_buffers; at++) {
+        const std::uint64_t before = vram.used();
+        CHECK(SUCCEEDED(device.device()->CreateBuffer(&desc, nullptr, &buffers[at])));
+        const std::uint64_t after = vram.used();
+        if (after > before && after - before > largest) largest = after - before;
+    }
+    for (ID3D11Buffer *buffer : buffers)
+        if (buffer != nullptr) buffer->Release();
+    device.unlock();
+    return largest;
+}
+
+std::uint64_t largest_growth_over_small_buffers(av::D3d11HostDevice &device, const av::VramLedger &vram)
+{
+    const D3D11_BUFFER_DESC desc = {2u << 20u, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    return largest_growth_over_buffers(device, vram, desc, chunk_test_most_buffers);
+}
+
+VkPhysicalDevice vulkan_physical_device(av::D3d11HostDevice &device)
+{
+    IDXGIDevice *dxgi = nullptr;
+    if (FAILED(device.device()->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgi)))) return VK_NULL_HANDLE;
+    IDXGIAdapter *adapter = nullptr;
+    const HRESULT found = dxgi->GetAdapter(&adapter);
+    dxgi->Release();
+    if (FAILED(found)) return VK_NULL_HANDLE;
+    IDXGIVkInteropAdapter *interop = nullptr;
+    const HRESULT asked = adapter->QueryInterface(__uuidof(IDXGIVkInteropAdapter), reinterpret_cast<void **>(&interop));
+    adapter->Release();
+    if (FAILED(asked)) return VK_NULL_HANDLE;
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice physical = VK_NULL_HANDLE;
+    interop->GetVulkanHandles(&instance, &physical);
+    interop->Release();
+    return physical;
+}
+
+std::uint64_t dynamic_buffer_heap_bytes(VkPhysicalDevice physical)
+{
+    VkPhysicalDeviceMemoryProperties memory = {};
+    vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+    constexpr VkMemoryPropertyFlags dynamic = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (std::uint32_t type = 0u; type < memory.memoryTypeCount; type++)
+        if ((memory.memoryTypes[type].propertyFlags & dynamic) == dynamic)
+            return memory.memoryHeaps[memory.memoryTypes[type].heapIndex].size;
+    return 0u;
+}
+
+bool dynamic_buffer_heap_holds_chunks_of_128_mib(av::D3d11HostDevice &device)
+{
+    const VkPhysicalDevice physical = vulkan_physical_device(device);
+    if (physical == VK_NULL_HANDLE) {
+        std::fprintf(stderr, "no Vulkan handles from the D3D11 device: nothing judged\n");
+        return false;
+    }
+    const std::uint64_t heap = dynamic_buffer_heap_bytes(physical);
+    if (heap == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return false;
+    }
+    if (heap < 7u * large_chunk_bytes) {
+        std::fprintf(stderr, "the heap for dynamic buffers is under 896 MiB: nothing judged\n");
+        return false;
+    }
+    return true;
+}
+
+std::uint64_t largest_growth_over_dynamic_buffers_of_40_mib(av::D3d11HostDevice &device, const av::VramLedger &vram)
+{
+    const D3D11_BUFFER_DESC desc = {40u << 20u, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    return largest_growth_over_buffers(device, vram, desc, 6u);
+}
+
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_dxvk_takes_video_memory_in_chunks_of_the_limit)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 16");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    CHECK_EQ(largest_growth_over_small_buffers(*device, *apis.vram_ledger(index)), chunk_limit_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_of_0_dxvk_grows_its_chunks_past_16_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 0");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    CHECK(largest_growth_over_small_buffers(*device, *apis.vram_ledger(index)) > chunk_limit_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_a_buffer_over_a_quarter_of_it_has_its_own_memory_which_goes_back_when_it_is_released)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 16");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    const av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr UINT own_bytes = 8u << 20u;
+    constexpr UINT probe_bytes = 256u;
+    const D3D11_BUFFER_DESC own_desc = {own_bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    const D3D11_BUFFER_DESC probe_desc = {probe_bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    const D3D11_BUFFER_DESC staging_desc = {probe_bytes, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+    ID3D11Buffer *probe = nullptr;
+    ID3D11Buffer *staging = nullptr;
+    ID3D11Buffer *own = nullptr;
+    device->lock(nullptr);
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&probe_desc, nullptr, &probe)));
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&staging_desc, nullptr, &staging)));
+    const std::uint64_t before = vram->used();
+    CHECK(SUCCEEDED(device->device()->CreateBuffer(&own_desc, nullptr, &own)));
+    CHECK_EQ(vram->used() - before, std::uint64_t{own_bytes});
+    own->Release();
+    device->context()->Flush();
+    device->context()->CopyResource(staging, probe);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(device->context()->Map(staging, 0u, D3D11_MAP_READ, 0u, &mapped)));
+    device->context()->Unmap(staging, 0u);
+    CHECK_EQ(vram->used(), before);
+    staging->Release();
+    probe->Release();
+    device->unlock();
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_below_4_mib_dxvk_takes_video_memory_in_chunks_of_4_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 2");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    constexpr std::uint32_t count = 16u;
+    constexpr std::uint64_t floor_bytes = std::uint64_t{4} << 20u;
+    const D3D11_BUFFER_DESC desc = {1u << 20u, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    CHECK_EQ(largest_growth_over_buffers(*device, *apis.vram_ledger(index), desc, count), floor_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_of_24_mib_dxvk_takes_video_memory_in_chunks_of_16_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 24");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    CHECK_EQ(largest_growth_over_small_buffers(*device, *apis.vram_ledger(index)), chunk_limit_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_dynamic_buffers_of_12_mib_take_video_memory_in_chunks_of_the_limit)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 16");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    constexpr std::uint32_t count = 6u;
+    const D3D11_BUFFER_DESC desc = {12u << 20u, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    const std::uint64_t largest = largest_growth_over_buffers(*device, *apis.vram_ledger(index), desc, count);
+    if (largest == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return;
+    }
+    CHECK_EQ(largest, chunk_limit_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_of_0_dynamic_buffers_of_40_mib_take_video_memory_in_chunks_of_128_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 0");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr || !dynamic_buffer_heap_holds_chunks_of_128_mib(*device)) return;
+    const std::uint64_t largest = largest_growth_over_dynamic_buffers_of_40_mib(*device, *apis.vram_ledger(index));
+    if (largest == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return;
+    }
+    CHECK_EQ(largest, large_chunk_bytes);
+}
+
+TEST(d3d_backend_device, with_a_negative_chunk_size_limit_dynamic_buffers_of_40_mib_take_video_memory_in_chunks_of_128_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = -1");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr || !dynamic_buffer_heap_holds_chunks_of_128_mib(*device)) return;
+    const std::uint64_t largest = largest_growth_over_dynamic_buffers_of_40_mib(*device, *apis.vram_ledger(index));
+    if (largest == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return;
+    }
+    CHECK_EQ(largest, large_chunk_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_of_128_mib_dynamic_buffers_of_40_mib_take_video_memory_in_chunks_of_128_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 128");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr || !dynamic_buffer_heap_holds_chunks_of_128_mib(*device)) return;
+    const std::uint64_t largest = largest_growth_over_dynamic_buffers_of_40_mib(*device, *apis.vram_ledger(index));
+    if (largest == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return;
+    }
+    CHECK_EQ(largest, large_chunk_bytes);
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_a_dynamic_buffer_larger_than_the_limit_has_its_own_memory)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 16");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    constexpr UINT own_bytes = 20u << 20u;
+    const D3D11_BUFFER_DESC desc = {own_bytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    const std::uint64_t largest = largest_growth_over_buffers(*device, *apis.vram_ledger(index), desc, 6u);
+    if (largest == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return;
+    }
+    CHECK_EQ(largest, std::uint64_t{own_bytes});
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_a_buffer_of_a_quarter_of_it_shares_a_chunk_and_a_larger_one_has_its_own_memory)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 16");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    constexpr UINT over_quarter_bytes = 5u << 20u;
+    const D3D11_BUFFER_DESC quarter = {4u << 20u, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    const D3D11_BUFFER_DESC over_quarter = {over_quarter_bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0u, 0u, 0u};
+    CHECK_EQ(largest_growth_over_buffers(*device, *apis.vram_ledger(index), quarter, 8u), chunk_limit_bytes);
+    CHECK_EQ(largest_growth_over_buffers(*device, *apis.vram_ledger(index), over_quarter, 8u), std::uint64_t{over_quarter_bytes});
+}
+
+TEST(d3d_backend_device, with_a_chunk_size_limit_below_4_mib_dynamic_buffers_of_3_mib_take_video_memory_in_chunks_of_4_mib)
+{
+    ConfiguredDxvk configured("dxvk.maxChunkSize = 3");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = roomy_device(apis, index);
+    if (device == nullptr) return;
+    constexpr std::uint64_t floor_bytes = std::uint64_t{4} << 20u;
+    const D3D11_BUFFER_DESC desc = {3u << 20u, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0u, 0u};
+    const std::uint64_t largest = largest_growth_over_buffers(*device, *apis.vram_ledger(index), desc, 6u);
+    if (largest == 0u) {
+        std::fprintf(stderr, "dynamic buffers are not in video memory on this GPU: nothing judged\n");
+        return;
+    }
+    CHECK_EQ(largest, floor_bytes);
 }

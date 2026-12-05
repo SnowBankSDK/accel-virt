@@ -701,6 +701,7 @@ These are read by QEMU, the executor library and `av-renderer`.
 | `QEMU_MODULE_DIR` | Where QEMU finds its modules: `build-qemu/qemu`. Required. |
 | `AV_D3D_PATH` | The directory holding DXVK's and vkd3d-proton's native libraries (`build-d3d/lib`). Unset, the loader's own search is used, and without them the host serves no Direct3D. |
 | `DXVK_LOG_PATH` | DXVK's own log directory (DXVK's variable; the runner sets it to the work directory). |
+| `DXVK_CONFIG` | DXVK's own options (DXVK's variable). `DXVK_CONFIG="dxvk.maxChunkSize = 16"` keeps DXVK's memory chunks at 16 MiB or less, for hosts that cap the guest's video memory near 1 GiB, so memory the guest frees stops counting against the cap sooner. Read when the executor's process opens its Direct3D devices. |
 | `AV_PERFETTO=1` | Record every host function scope as a timeline event (`/dev/shm/av-events-*`) for `tools/perfetto_trace.py`. Also lets any process of the user ptrace QEMU for sampling. |
 | `AV_TRACE_SCOPES=1` | Bind the host trace tables, so live thread state can be read, without timeline events. |
 | `AV_TRACE_DEPTH=<n>` | How deep the timeline records (0 is everything; the defaults are 2 for the device and 6 for the executor). |
