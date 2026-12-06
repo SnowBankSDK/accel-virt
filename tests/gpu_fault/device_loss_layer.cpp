@@ -48,6 +48,7 @@ struct Device {
     PFN_vkAcquireNextImageKHR   acquire;
     bool                        lost;
     bool                        held;
+    std::uint64_t               submits;
 };
 
 class Registry {
@@ -144,6 +145,24 @@ public:
         pthread_mutex_unlock(&mutex_);
     }
 
+    void count_submit(const void *key)
+    {
+        pthread_mutex_lock(&mutex_);
+        for (Device &slot : devices_)
+            if (key != nullptr && slot.key == key) slot.submits++;
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    std::uint64_t submits(const void *key)
+    {
+        pthread_mutex_lock(&mutex_);
+        std::uint64_t counted = 0u;
+        for (const Device &slot : devices_)
+            if (key != nullptr && slot.key == key) counted = slot.submits;
+        pthread_mutex_unlock(&mutex_);
+        return counted;
+    }
+
     void wait_while_held(const void *key)
     {
         pthread_mutex_lock(&mutex_);
@@ -195,8 +214,14 @@ VKAPI_ATTR void VKAPI_CALL release_submits(VkDevice device)
     registry.release(key_of(device));
 }
 
+VKAPI_ATTR std::uint64_t VKAPI_CALL submit_count(VkDevice device)
+{
+    return registry.submits(key_of(device));
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
 {
+    registry.count_submit(key_of(queue));
     registry.wait_while_held(key_of(queue));
     const Device device = device_of(queue);
     if (!device.lost) return device.submit(queue, count, submits, fence);
@@ -228,6 +253,7 @@ VkResult submit2_lost(PFN_vkQueueSubmit2 submit, VkQueue queue, uint32_t count, 
 VKAPI_ATTR VkResult VKAPI_CALL queue_submit2(VkQueue queue, uint32_t count, const VkSubmitInfo2 *submits,
                                              VkFence fence)
 {
+    registry.count_submit(key_of(queue));
     registry.wait_while_held(key_of(queue));
     const Device device = device_of(queue);
     if (!device.lost) return device.submit2(queue, count, submits, fence);
@@ -237,6 +263,7 @@ VKAPI_ATTR VkResult VKAPI_CALL queue_submit2(VkQueue queue, uint32_t count, cons
 VKAPI_ATTR VkResult VKAPI_CALL queue_submit2_khr(VkQueue queue, uint32_t count, const VkSubmitInfo2 *submits,
                                                  VkFence fence)
 {
+    registry.count_submit(key_of(queue));
     registry.wait_while_held(key_of(queue));
     const Device device = device_of(queue);
     if (!device.lost) return device.submit2_khr(queue, count, submits, fence);
@@ -373,6 +400,7 @@ PFN_vkVoidFunction device_proc(VkDevice handle, const char *name)
     if (std::strcmp(name, "vkAvLoseDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&lose_device);
     if (std::strcmp(name, "vkAvHoldSubmitsAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&hold_submits);
     if (std::strcmp(name, "vkAvReleaseSubmitsAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&release_submits);
+    if (std::strcmp(name, "vkAvSubmitCountAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&submit_count);
     Device device{};
     if (handle == VK_NULL_HANDLE || !registry.device(key_of(handle), device)) return nullptr;
     const PFN_vkVoidFunction next = device.next(handle, name);
