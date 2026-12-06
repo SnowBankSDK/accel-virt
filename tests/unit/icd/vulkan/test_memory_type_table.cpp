@@ -275,6 +275,74 @@ TEST(memory_type_table, the_host_s_room_stays_above_the_usage_when_the_adapter_c
   table.budget(budget, hosted);
   CHECK_EQ(budget.heapBudget[0], 1024u * mib); }
 
+TEST(memory_type_table, a_non_local_heap_s_budget_is_at_most_its_size_when_the_usage_is_above_the_shared_segment)
+{ TableRig rig;
+  rig.kmt().set_segment_sizes(1024u * mib, 0u, 512u * mib);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  CHECK_EQ(answered(table).memoryHeaps[1].size, 512u * mib);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = roomy_host;
+  hosted.heapUsage[1] = 768u * mib;
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapUsage[1], 768u * mib);
+  CHECK_EQ(budget.heapBudget[1], 512u * mib);
+  hosted.heapBudget[1] = 768u * mib;
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapBudget[1], 512u * mib);
+  rig.kmt().set_video_memory(MemorySegmentGroup::non_local, shared_budget, 600u * mib);
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  table.budget(budget, roomy_host);
+  CHECK_EQ(budget.heapUsage[1], 600u * mib);
+  CHECK_EQ(budget.heapBudget[1], 512u * mib); }
+
+TEST(memory_type_table, a_device_local_heap_s_budget_is_at_most_its_size_whatever_usage_is_reported)
+{ TableRig rig;
+  rig.kmt().set_video_memory(MemorySegmentGroup::local, local_budget, 1536u * mib);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = roomy_host;
+  hosted.heapUsage[0] = 300u * mib;
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapUsage[0], 1536u * mib);
+  CHECK_EQ(budget.heapBudget[0], 1024u * mib);
+  hosted.heapUsage[0] = 2048u * mib;
+  hosted.heapBudget[0] = 2048u * mib;
+  table.budget(budget, hosted);
+  CHECK_EQ(budget.heapUsage[0], 2048u * mib);
+  CHECK_EQ(budget.heapBudget[0], 1024u * mib); }
+
+TEST(memory_type_table, a_heap_of_0_bytes_has_a_budget_of_0_with_and_without_usage)
+{ TableRig rig;
+  rig.kmt().set_video_memory(MemorySegmentGroup::local, local_budget, 1536u * mib);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  VkPhysicalDeviceMemoryProperties empty_local = nvidia();
+  empty_local.memoryHeaps[0].size = 0u;
+  CHECK_STATUS(table.build(empty_local), Status::ok);
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+  table.budget(budget, roomy_host);
+  CHECK_EQ(budget.heapUsage[0], 1536u * mib);
+  CHECK_EQ(budget.heapBudget[0], 0u);
+  CHECK_EQ(budget.heapBudget[1], 2u * 1024u * mib);
+  rig.kmt().set_video_memory(MemorySegmentGroup::local, local_budget, 0u);
+  CHECK_STATUS(table.build(empty_local), Status::ok);
+  table.budget(budget, VkPhysicalDeviceMemoryBudgetPropertiesEXT());
+  CHECK_EQ(budget.heapUsage[0], 0u);
+  CHECK_EQ(budget.heapBudget[0], 0u);
+  VkPhysicalDeviceMemoryProperties empty_shared = nvidia();
+  empty_shared.memoryHeaps[1].size = 0u;
+  CHECK_STATUS(table.build(empty_shared), Status::ok);
+  table.budget(budget, roomy_host);
+  CHECK_EQ(budget.heapUsage[1], shared_usage);
+  CHECK_EQ(budget.heapBudget[1], 0u);
+  CHECK_EQ(budget.heapBudget[0], 1024u * mib);
+  rig.kmt().set_video_memory(MemorySegmentGroup::non_local, shared_budget, 0u);
+  CHECK_STATUS(table.build(empty_shared), Status::ok);
+  table.budget(budget, VkPhysicalDeviceMemoryBudgetPropertiesEXT());
+  CHECK_EQ(budget.heapUsage[1], 0u);
+  CHECK_EQ(budget.heapBudget[1], 0u); }
+
 TEST(memory_type_table, a_rebuild_reads_the_budgets_again_and_the_heap_sizes_stay)
 { TableRig      rig;
   MemoryTypeTable table(rig.kmt(), rig.adapter());
@@ -431,7 +499,7 @@ TEST(memory_type_table, the_usage_of_a_heap_is_the_larger_of_the_adapter_s_and_t
   hosted.heapUsage[0] = 4096u * mib;
   table.budget(budget, hosted);
   CHECK_EQ(budget.heapUsage[0], 4096u * mib);
-  CHECK_EQ(budget.heapBudget[0], 4096u * mib);
+  CHECK_EQ(budget.heapBudget[0], 1024u * mib);
   CHECK_EQ(budget.heapUsage[2], 0u);
   CHECK_EQ(budget.heapBudget[2], 0u); }
 

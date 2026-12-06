@@ -74,14 +74,16 @@ void MemoryTypeTable::budget(VkPhysicalDeviceMemoryBudgetPropertiesEXT &answer,
         const uint64_t usage = listed && hosted.heapUsage[heap] > adapter ? hosted.heapUsage[heap] : adapter;
         const uint64_t room =
             hosted.heapBudget[heap] > hosted.heapUsage[heap] ? hosted.heapBudget[heap] - hosted.heapUsage[heap] : 0u;
-        const uint64_t least = usage > smallest_budget ? usage : smallest_budget;
-        uint64_t size = listed ? properties_.memoryHeaps[heap].size : 0u;
+        const uint64_t wanted = usage > smallest_budget ? usage : smallest_budget;
+        const uint64_t heap_size = listed ? properties_.memoryHeaps[heap].size : 0u;
+        const uint64_t least = wanted < heap_size ? wanted : heap_size;
+        uint64_t size = heap_size;
         if (listed && group_of(properties_.memoryHeaps[heap]) == MemorySegmentGroup::non_local && shared_budget_ != 0u &&
             shared_budget_ < size)
             size = shared_budget_;
         if (usage < size && room < size - usage) size = usage + room;
         answer.heapUsage[heap] = usage;
-        answer.heapBudget[heap] = listed && size < least ? least : size;
+        answer.heapBudget[heap] = size < least ? least : size;
     }
 }
 
