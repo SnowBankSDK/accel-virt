@@ -10,6 +10,7 @@
 #include "proto/context/gpu_identity.hpp"
 #include "proto/context/protocol_version.hpp"
 #include "proto/context/sub_api.hpp"
+#include "proto/submission/fence_page.hpp"
 #include "proto/submission/submission_descriptor.hpp"
 #include "proto/virtio_gpu/gpu_response.hpp"
 #include "proto/virtio_gpu/av_request_writer.hpp"
@@ -58,7 +59,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
             break;
         case 2:
             if (context.fence_page() != nullptr)
-                std::memcpy(const_cast<std::uint8_t *>(context.fence_page()), bytes, count < 32u ? count : 32u);
+                std::memcpy(const_cast<std::uint8_t *>(context.fence_page()), bytes,
+                            count < av::FencePage::encoded_size ? count : av::FencePage::encoded_size);
             break;
         case 3:
             static_cast<void>(context.submit(av::SubmissionDescriptor(fence++, context.tail(), context.tail() + count + 1u)));
