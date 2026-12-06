@@ -119,6 +119,7 @@ public:
             CHECK_EQ(display != nullptr, (host_.sub_apis(i) & AV_EXECUTOR_SUB_API_OPENGL) != 0u);
             if (display == nullptr) continue;
             sources_[count_] = host_.memory_source(i);
+            if (sources_[count_] != nullptr) sources_[count_]->honour_guest_pat();
             displays_[count_++] = display;
         }
     }

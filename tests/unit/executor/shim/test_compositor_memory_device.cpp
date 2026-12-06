@@ -175,6 +175,7 @@ TEST(compositor_memory_device, every_class_allocates_memory_both_views_share)
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;
+      source->honour_guest_pat();
       judged++;
       const HostMemoryRequest requests[] = {HostMemoryRequest(HostMemoryRequest::Kind::upload, 0u),
                                             HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u)};
@@ -198,6 +199,7 @@ TEST(compositor_memory_device, upload_and_readback_import_back_as_memory_a_cpu_m
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;
+      source->honour_guest_pat();
       const HostMemoryRequest requests[] = {HostMemoryRequest(HostMemoryRequest::Kind::upload, 0u),
                                             HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u)};
       std::uint64_t key = 300u;
@@ -216,6 +218,7 @@ TEST(compositor_memory_device, every_guest_type_the_guest_maps_is_shared_memory_
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;
+      source->honour_guest_pat();
       CHECK(source->mappable_types() != 0u);
       av::GuestMemoryTypes types;
       CHECK(source->vulkan_types(types));
@@ -262,6 +265,7 @@ TEST(compositor_memory_device, an_uncached_type_of_an_integrated_gpu_is_never_ma
       VkPhysicalDeviceMemoryProperties memory = {};
       if (source == nullptr || !driver_gpu(host, index, described, memory)) continue;
       if (described.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) continue;
+      source->ignore_guest_pat();
       const std::uint32_t mappable = source->mappable_types();
       for (std::uint32_t type = 0u; type < memory.memoryTypeCount && type < HostMemoryRequest::memory_types; type++)
           if ((mappable >> type & 1u) != 0u)
@@ -274,6 +278,7 @@ TEST(compositor_memory_device, an_import_keeps_the_memory_after_the_device_lets_
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;
+      source->honour_guest_pat();
       AvHostMemory answered = {-1, 0u, 0u};
       CHECK_STATUS(source->allocate(domain, 7u, bytes, HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u),
                                     answered),

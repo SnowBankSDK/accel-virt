@@ -298,6 +298,7 @@ public:
         : gpu_(), source_(host.memory_source(index)), sink_(), lines_(sink_, "vulkan: "), memory_(), imports_(memory_),
           backend_(lines_), probe_(backend_), guest_(backend_), instance_(0u), physical_(0u), device_(0u)
     { gpu_.describe(host, index);
+      if (source_ != nullptr) source_->honour_guest_pat();
       backend_.initialize(gpu_, source_, imports_);
       instance_ = guest_.create_instance();
       physical_ = instance_ != 0u ? guest_.first_physical_device(instance_) : 0u;
