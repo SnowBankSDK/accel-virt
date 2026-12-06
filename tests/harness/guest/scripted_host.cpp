@@ -162,14 +162,20 @@ void ScriptedHost::vk_memory_properties(std::uint32_t count, std::uint32_t host_
 
 void ScriptedHost::vk_memory_properties_with_usage(std::uint32_t count, std::uint32_t host_visible, std::uint64_t usage)
 {
+    vk_memory_properties_with_budget(count, host_visible, usage, memory_heap_bytes);
+}
+
+void ScriptedHost::vk_memory_properties_with_budget(std::uint32_t count, std::uint32_t host_visible, std::uint64_t usage,
+                                                    std::uint64_t budget)
+{
     WireWriter                                writer(answer_, sizeof answer_);
-    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
-    budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-    budget.heapUsage[0] = usage;
-    budget.heapBudget[0] = memory_heap_bytes;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT hosted = {};
+    hosted.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+    hosted.heapUsage[0] = usage;
+    hosted.heapBudget[0] = budget;
     VkPhysicalDeviceMemoryProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-    properties.pNext = &budget;
+    properties.pNext = &hosted;
     properties.memoryProperties.memoryTypeCount = count;
     for (std::uint32_t type = 0u; type < count && type < VK_MAX_MEMORY_TYPES; type++)
         properties.memoryProperties.memoryTypes[type].propertyFlags = (host_visible >> type & 1u) != 0u

@@ -34,6 +34,8 @@ public:
     bool invariants_hold() const;
 
 private:
+    static constexpr uint64_t smallest_budget = 1u;
+
     [[nodiscard]] bool acceptable(const VkPhysicalDeviceMemoryProperties &host) const;
     MemorySegmentGroup group_of(const VkMemoryHeap &heap) const;
     void               clear();
