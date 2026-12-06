@@ -20,6 +20,8 @@
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/lease_rig.hpp"
 #include "harness/executor/memory_squeeze.hpp"
+#include "harness/executor/slice_filler.hpp"
+#include "proto/resources/host_memory_request.hpp"
 #include "proto/d3d/resource_footprint.hpp"
 #include "executor/shim/host_heap.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -2052,6 +2054,222 @@ TEST(d3d_backend_device, a_first_video_blit_when_the_host_has_no_memory_left_fai
     video->Release();
     device->unlock();
     CHECK(!device->lost());
+}
+
+namespace {
+
+constexpr std::uint32_t kept_constants = 20u;
+constexpr std::uint32_t beside_constants = 21u;
+constexpr std::uint32_t kept_bytes = 256u;
+constexpr std::uint8_t  kept_marker = 0x5Au;
+constexpr std::uint64_t kept_store_bytes = 64u * 1024u;
+constexpr std::size_t   kept_region_bytes = std::size_t{1} << 20u;
+constexpr char          kept_unwritten[] = "was not written back from the constant ring";
+constexpr std::uint32_t large_slice_bytes = 256u << 10u;
+constexpr std::uint32_t most_large_slices = 256u;
+constexpr std::uint32_t most_small_slices = 16384u;
+
+enum class KeptUse : std::uint32_t {
+    read_back,
+    copied_from,
+    copied_into,
+    region_copied_from,
+    region_copied_into,
+    updated_in_place,
+    bound_to_slice,
+    count
+};
+
+class KeptBuffer {
+public:
+    KeptBuffer(av::D3dLoopback &wire, std::uint64_t store) : wire_(wire), store_(store) {}
+
+    std::uint32_t use(KeptUse use) const
+    {
+        static std::uint8_t bytes[kept_bytes];
+        std::uint32_t       hresult = 0u, row_pitch = 0u, depth_pitch = 0u;
+        std::uint64_t       read = 0u;
+        const Box           middle = {16u, 0u, 0u, 32u, 1u, 1u};
+        switch (use) {
+        case KeptUse::read_back:
+            CHECK(av_d3d_ReadSubresource(wire_, kept_constants, 0u, &hresult, &row_pitch, &depth_pitch, bytes,
+                                         sizeof(bytes), &read));
+            break;
+        case KeptUse::copied_from: CHECK(av_d3d_CopyResource(wire_, beside_constants, kept_constants)); break;
+        case KeptUse::copied_into: CHECK(av_d3d_CopyResource(wire_, kept_constants, beside_constants)); break;
+        case KeptUse::region_copied_from:
+            CHECK(av_d3d_CopySubresourceRegion(wire_, beside_constants, 0u, 16u, 0u, 0u, kept_constants, 0u, 1u,
+                                               middle, 0u));
+            break;
+        case KeptUse::region_copied_into:
+            CHECK(av_d3d_CopySubresourceRegion(wire_, kept_constants, 0u, 16u, 0u, 0u, beside_constants, 0u, 1u,
+                                               middle, 0u));
+            break;
+        case KeptUse::updated_in_place:
+            CHECK(av_d3d_UpdateSubresource(wire_, kept_constants, 0u, 1u, middle, 0u, 0u, D3D11_COPY_NO_OVERWRITE,
+                                           bytes, 16u));
+            break;
+        case KeptUse::bound_to_slice:
+            CHECK(av_d3d_BindBufferSlice(wire_, kept_constants, store_, 0u, kept_bytes));
+            break;
+        case KeptUse::count: break;
+        }
+        return hresult;
+    }
+
+private:
+    av::D3dLoopback &wire_;
+    std::uint64_t    store_;
+};
+
+}
+
+TEST(d3d_backend_device, constants_the_ring_kept_that_get_no_memory_to_be_written_back_fault_their_session_whatever_uses_the_buffer)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    constexpr std::uint32_t out_of_memory = 0x8007000Eu;
+    constexpr std::uint32_t usage_dynamic = 2u;
+    av::VramLedger *const       vram = apis.vram_ledger(index);
+    av::HostRamLedger *const    host = apis.host_ram_ledger();
+    av::HostMemorySource *const source = apis.memory_source(index);
+    const bool                  slices = source != nullptr && device->slices();
+    if (!slices) std::fprintf(stderr, "no DXVK here renames a buffer to imported storage: the slice bind is not judged\n");
+    const av::HostMemoryRequest upload(av::HostMemoryRequest::Kind::upload, 0u);
+    for (std::uint32_t use = 0u; use < static_cast<std::uint32_t>(KeptUse::count); use++) {
+        const KeptUse kept_use = static_cast<KeptUse>(use);
+        if (kept_use == KeptUse::bound_to_slice && !slices) continue;
+        HeldBackend       owner(first_backend, rig.log);
+        HeldBackend       bystander(second_backend, rig.log);
+        av::SessionShares unshared_a, unshared_b;
+        CHECK(owner.backend().initialize(unshared_a, rig.imports, device));
+        CHECK(bystander.backend().initialize(unshared_b, rig.imports, device));
+        av::D3dLoopback owner_wire(owner.backend(), rig.imports, slices ? source : nullptr,
+                                   slices ? kept_region_bytes : 0u, slices ? kept_region_bytes / 2u : 0u);
+        av::D3dLoopback bystander_wire(bystander.backend(), rig.imports);
+        std::uint32_t hresult = 1u, level = 0u, removed = 1u, supported = 0u;
+        if (slices) CHECK(av_d3d_QueryBufferSlices11(owner_wire, &supported));
+        CHECK(av_d3d_CreateDevice11(owner_wire, 1u, 0u, 0u, &hresult, &level));
+        CHECK(av_d3d_CreateDevice11(bystander_wire, 1u, 0u, 0u, &hresult, &level));
+        ResourceDesc constants = {};
+        constants.dimension = 1u;
+        constants.width = kept_bytes;
+        constants.usage = usage_dynamic;
+        constants.bind_flags = bind_constant;
+        constants.cpu_access = D3D11_CPU_ACCESS_WRITE;
+        CHECK(av_d3d_CreateResource(owner_wire, kept_constants, constants, 0u, 0u, 0u));
+        constants.usage = 0u;
+        constants.cpu_access = 0u;
+        CHECK(av_d3d_CreateResource(owner_wire, beside_constants, constants, 0u, 0u, 0u));
+        std::uint64_t store = 0u;
+        if (kept_use == KeptUse::bound_to_slice) {
+            store = owner_wire.open_memory(upload, kept_store_bytes);
+            CHECK(store != 0u);
+            CHECK(av_d3d_BindBufferSlice(owner_wire, kept_constants, store, 0u, kept_bytes));
+        }
+        std::uint8_t marked[kept_bytes];
+        std::memset(marked, kept_marker, sizeof(marked));
+        CHECK(av_d3d_UpdateSubresource(owner_wire, kept_constants, 0u, 0u, Box{}, 0u, 0u, D3D11_COPY_DISCARD, marked,
+                                       sizeof(marked)));
+        CHECK(av_d3d_Finish11(owner_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        const std::uint32_t lines = rig.sink.holding(kept_unwritten);
+        std::uint32_t       answered = 0u;
+        bool                filled = false, refused = false;
+        {
+            av::SliceFiller large(*device, large_slice_bytes, most_large_slices);
+            av::SliceFiller small(*device, kept_bytes, most_small_slices);
+            large.settle();
+            const av::MemorySqueeze squeeze(*vram, *host);
+            filled = large.fill() && small.fill();
+            const std::uint64_t refusals = vram->refusals() + host->refusals();
+            answered = KeptBuffer(owner_wire, store).use(kept_use);
+            refused = vram->refusals() + host->refusals() > refusals;
+        }
+        CHECK(filled);
+        CHECK(refused);
+        CHECK_EQ(answered, kept_use == KeptUse::read_back ? out_of_memory : 0u);
+        CHECK_EQ(rig.sink.holding(kept_unwritten), lines + 1u);
+        CHECK_EQ(owner_wire.refused(), 0u);
+        CHECK(av_d3d_Finish11(owner_wire, &removed));
+        CHECK_EQ(removed, out_of_memory);
+        CHECK(owner.backend().lost());
+        CHECK(av_d3d_Finish11(bystander_wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(!bystander.backend().lost());
+        if (store != 0u) owner_wire.close_memory(store);
+        owner.backend().shut_down();
+        bystander.backend().shut_down();
+    }
+}
+
+TEST(d3d_backend_device, a_constant_update_the_ring_has_no_memory_to_start_over_for_is_drawn_from_the_buffer_not_from_the_ring)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    constexpr std::uint32_t usage_dynamic = 2u;
+    constexpr std::uint32_t tint_constants = 30u;
+    constexpr std::uint32_t tint_bytes = 4096u;
+    constexpr std::uint32_t updates_filling_the_ring = (1u << 20u) / tint_bytes;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    HeldBackend       held(first_backend, rig.log);
+    av::SessionShares unshared;
+    CHECK(held.backend().initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(held.backend(), rig.imports);
+    std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    make_triangle(wire);
+    bind_triangle(wire);
+    ResourceDesc constants = {};
+    constants.dimension = 1u;
+    constants.width = tint_bytes;
+    constants.usage = usage_dynamic;
+    constants.bind_flags = bind_constant;
+    constants.cpu_access = D3D11_CPU_ACCESS_WRITE;
+    CHECK(av_d3d_CreateResource(wire, tint_constants, constants, 0u, 0u, 0u));
+    const ConstantBufferBinding tint_binding = {tint_constants, 0u, 0u};
+    CHECK(av_d3d_SetConstantBuffers(wire, 4u, 0u, 1u, &tint_binding));
+    static float tint[tint_bytes / sizeof(float)];
+    for (float &channel : tint) channel = 1.0f;
+    for (std::uint32_t update = 0u; update < updates_filling_the_ring; update++)
+        CHECK(av_d3d_UpdateSubresource(wire, tint_constants, 0u, 0u, Box{}, 0u, 0u, D3D11_COPY_DISCARD, tint,
+                                       sizeof(tint)));
+    static std::uint8_t pixels[size * size * 4u];
+    std::uint32_t       row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t       read = 0u;
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    CHECK(av_d3d_ReadSubresource(wire, 1u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(pixel(pixels, 4u, size / 2u), 0xffff0000u);
+    tint[0] = tint[1] = tint[2] = 0.0f;
+    bool filled = false, refused = false;
+    {
+        av::SliceFiller large(*device, large_slice_bytes, most_large_slices);
+        large.settle();
+        const av::MemorySqueeze squeeze(*vram, *host);
+        filled = large.fill();
+        const std::uint64_t refusals = vram->refusals() + host->refusals();
+        CHECK(av_d3d_UpdateSubresource(wire, tint_constants, 0u, 0u, Box{}, 0u, 0u, D3D11_COPY_DISCARD, tint,
+                                       sizeof(tint)));
+        refused = vram->refusals() + host->refusals() > refusals;
+    }
+    CHECK(filled);
+    CHECK(refused);
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    CHECK(av_d3d_ReadSubresource(wire, 1u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(pixel(pixels, 4u, size / 2u), 0xff000000u);
+    CHECK_EQ(wire.refused(), 0u);
+    held.backend().shut_down();
 }
 
 namespace {

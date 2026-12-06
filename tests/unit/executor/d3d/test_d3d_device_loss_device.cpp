@@ -17,6 +17,7 @@
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
 #include "harness/executor/memory_squeeze.hpp"
+#include "harness/executor/slice_filler.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 
@@ -443,6 +444,7 @@ constexpr std::uint32_t bind_vertex = 0x1u;
 constexpr std::uint32_t bind_constant = 0x4u;
 constexpr std::uint32_t topology_triangles = 4u;
 constexpr std::uint32_t uncached_constant_bytes = 256u << 10u;
+constexpr std::uint32_t most_uncached_slices = 4096u;
 constexpr float         half_red[4] = {0.5f, 0.5f, 0.5f, 1.0f};
 constexpr float         full_red[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 
@@ -860,49 +862,6 @@ TEST(d3d_device_loss_device, a_write_map_of_a_staging_texture_the_gpu_still_read
     CHECK(!device->lost());
 }
 
-class SliceFiller {
-public:
-    explicit SliceFiller(av::D3d11HostDevice &device) : device_(device), deferred_(nullptr), buffer_(nullptr)
-    {
-        const D3D11_BUFFER_DESC desc = {uncached_constant_bytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
-                                        D3D11_CPU_ACCESS_WRITE, 0u, 0u};
-        device_.lock(nullptr);
-        CHECK(SUCCEEDED(device_.device()->CreateBuffer(&desc, nullptr, &buffer_)));
-        CHECK(SUCCEEDED(device_.device()->CreateDeferredContext(0u, &deferred_)));
-        device_.unlock();
-    }
-    ~SliceFiller()
-    {
-        device_.lock(nullptr);
-        if (deferred_ != nullptr) deferred_->Release();
-        if (buffer_ != nullptr) buffer_->Release();
-        device_.unlock();
-    }
-    SliceFiller(const SliceFiller &) = delete;
-    SliceFiller &operator=(const SliceFiller &) = delete;
-
-    bool fill()
-    {
-        if (deferred_ == nullptr || buffer_ == nullptr) return false;
-        HRESULT mapped = S_OK;
-        device_.lock(nullptr);
-        for (std::uint32_t slices = 0u; slices < most_slices && SUCCEEDED(mapped); slices++) {
-            D3D11_MAPPED_SUBRESOURCE slice = {};
-            mapped = deferred_->Map(buffer_, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &slice);
-            if (SUCCEEDED(mapped)) deferred_->Unmap(buffer_, 0u);
-        }
-        device_.unlock();
-        return mapped == E_OUTOFMEMORY;
-    }
-
-private:
-    static constexpr std::uint32_t most_slices = 4096u;
-
-    av::D3d11HostDevice &device_;
-    ID3D11DeviceContext *deferred_;
-    ID3D11Buffer        *buffer_;
-};
-
 TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_waits_for_the_draw_that_reads_it_when_the_host_has_no_memory_for_a_new_copy)
 {
     av::ExecutorLogRig   rig;
@@ -927,9 +886,9 @@ TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_wait
     std::uint32_t removed = 1u;
     CHECK(av_d3d_Finish11(wire, &removed));
     CHECK_EQ(removed, 0u);
-    SliceFiller   filler(*device);
-    bool          filled = false;
-    std::uint32_t before = 0u, during = 0u, after = 0u;
+    av::SliceFiller filler(*device, uncached_constant_bytes, most_uncached_slices);
+    bool            filled = false;
+    std::uint32_t   before = 0u, during = 0u, after = 0u;
     triangle.draw_and_keep();
     CHECK_EQ(read_target(wire, before, 8u), 0u);
     hold.hold();
@@ -987,7 +946,7 @@ TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_and_
     std::uint32_t removed = 1u;
     CHECK(av_d3d_Finish11(wire, &removed));
     CHECK_EQ(removed, 0u);
-    SliceFiller       filler(*device);
+    av::SliceFiller   filler(*device, uncached_constant_bytes, most_uncached_slices);
     bool              filled = false;
     std::atomic<bool> tripped{false};
     std::atomic<bool> returned{false};
@@ -1074,7 +1033,7 @@ TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_writ
     if (device == nullptr) return;
     av::VramLedger    &vram = ledgered.vram();
     av::HostRamLedger &host = ledgered.host();
-    SliceFiller        filler(*device);
+    av::SliceFiller    filler(*device, uncached_constant_bytes, most_uncached_slices);
     GpuWord            gpu(*device);
     static std::uint8_t bytes[uncached_constant_bytes];
     const D3D11_BOX     whole = {0u, 0u, 0u, uncached_constant_bytes, 1u, 1u};

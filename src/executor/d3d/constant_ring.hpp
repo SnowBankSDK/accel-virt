@@ -3,6 +3,7 @@
 
 #include "core/support/keyed_slots.hpp"
 #include "core/support/status.hpp"
+#include "executor/shim/d3d_headers.hpp"
 
 #include <stdint.h>
 
@@ -31,7 +32,7 @@ public:
                               const uint32_t *ids, ID3D11Buffer **buffers, uint32_t *first, uint32_t *counts);
     void selected(ID3D11DeviceContext4 *context, uint32_t device_id);
     void cleared(uint32_t device_id);
-    void release(ID3D11DeviceContext4 *context, uint32_t device_id, uint32_t id, ID3D11Buffer *buffer);
+    [[nodiscard]] HRESULT release(ID3D11DeviceContext4 *context, uint32_t device_id, uint32_t id, ID3D11Buffer *buffer);
     void forget(uint32_t id);
     void forget_device(uint32_t device_id);
     void close();

@@ -495,6 +495,23 @@ void D3dBackend::drop_slice(uint32_t id)
     static_cast<void>(slices_.leave(id, was));
 }
 
+bool D3dBackend::write_back_constants(uint32_t id, ID3D11Resource *resource)
+{
+    AV_SCOPE("D3dBackend::write_back_constants");
+    const HRESULT written =
+        constants_.release(device11_->context(), states_.selected_id(), id, static_cast<ID3D11Buffer *>(resource));
+    if (SUCCEEDED(written)) return true;
+    memory_refused_ = true;
+    LogLine(lines_)
+        .text("constant buffer ")
+        .number(id)
+        .text(" was not written back from the constant ring (")
+        .hex(static_cast<uint32_t>(written), 8u)
+        .text("): the use is skipped and its session is faulted with E_OUTOFMEMORY")
+        .write();
+    return false;
+}
+
 ID3D11Texture2D *D3dBackend::shareable(const D3D11_TEXTURE2D_DESC &texture, uint32_t guest_misc)
 {
     AV_SCOPE("D3dBackend::shareable");
@@ -1867,8 +1884,7 @@ bool D3dBackend::on_CopyResource(uint32_t destination, uint32_t source)
     ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
     ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
     if (!ready() || to == nullptr || from == nullptr) return false;
-    constants_.release(device11_->context(), states_.selected_id(), destination, static_cast<ID3D11Buffer *>(to));
-    constants_.release(device11_->context(), states_.selected_id(), source, static_cast<ID3D11Buffer *>(from));
+    if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     to->GetType(&dimension);
     D3D11_BUFFER_DESC whole = {};
@@ -1888,8 +1904,7 @@ bool D3dBackend::on_CopySubresourceRegion(uint32_t destination, uint32_t destina
     ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
     ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
     if (!ready() || to == nullptr || from == nullptr) return false;
-    constants_.release(device11_->context(), states_.selected_id(), destination, static_cast<ID3D11Buffer *>(to));
-    constants_.release(device11_->context(), states_.selected_id(), source, static_cast<ID3D11Buffer *>(from));
+    if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     if ((copy_flags & D3D11_COPY_DISCARD) != 0u) drop_slice(destination);
     const D3D11_BOX region = {box.left, box.top, box.front, box.right, box.bottom, box.back};
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
@@ -2069,7 +2084,6 @@ bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, u
     const uint64_t         row = layout.copied_row_bytes(width);
     if (!PitchedExtent(row, layout.rows(height), depth, row_pitch, depth_pitch).within(data_size)) return false;
     if (update_dynamic_buffer(resource, found, has_box != 0u ? box.left : 0u, data, row, copy_flags)) return true;
-    constants_.release(device11_->context(), states_.selected_id(), resource, static_cast<ID3D11Buffer *>(found));
     if ((copy_flags & D3D11_COPY_DISCARD) != 0u) drop_slice(resource);
     const D3D11_BOX region = {box.left, box.top, box.front, box.right, box.bottom, box.back};
     const D3D11_BOX whole = has_box != 0u ? region : D3D11_BOX{0u, 0u, 0u, width, height, depth};
@@ -2158,7 +2172,7 @@ bool D3dBackend::update_dynamic_buffer(uint32_t id, ID3D11Resource *resource, ui
         constants_.update(device11_->device(), device11_->context(), states_.selected_id(), id, buffer, data,
                           static_cast<uint32_t>(bytes)))
         return true;
-    constants_.release(device11_->context(), states_.selected_id(), id, buffer);
+    if (!write_back_constants(id, resource)) return true;
     const D3D11_MAP map = (copy_flags & D3D11_COPY_DISCARD) != 0u ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     ID3D11DeviceContext4 *const context = device11_->context();
@@ -2191,7 +2205,7 @@ bool D3dBackend::on_BindBufferSlice(uint32_t resource, uint64_t memory, uint64_t
         return false;
     }
     auto *const buffer = static_cast<ID3D11Buffer *>(found);
-    constants_.release(device11_->context(), states_.selected_id(), resource, buffer);
+    if (!write_back_constants(resource, found)) return true;
     SliceBindings::Binding previous = {};
     const bool             had_previous = slices_.leave(resource, previous);
     const auto             abandon = [this, buffer, had_previous, &previous]() {
@@ -2363,7 +2377,10 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
         return true;
     }
     if (!ready() || found == nullptr) return false;
-    constants_.release(device11_->context(), states_.selected_id(), resource, static_cast<ID3D11Buffer *>(found));
+    if (!write_back_constants(resource, found)) {
+        hresult = static_cast<uint32_t>(E_OUTOFMEMORY);
+        return true;
+    }
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
     ID3D11Resource *const staging = staging_for(found, subresource, width, height, depth, format);

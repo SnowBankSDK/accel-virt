@@ -56,6 +56,7 @@ struct Seen {
     std::uint32_t unknown_left_alone;
     std::uint32_t rebound_first;
     std::uint32_t rebound_to_ring;
+    std::uint32_t released_written;
     std::uint32_t released_back_to_own;
     std::uint32_t released_contents;
     std::uint32_t forgotten_left_alone;
@@ -167,7 +168,7 @@ void run_ring(Seen &seen)
     seen.rebound_to_ring = now == buffers[0] ? 1u : 0u;
     if (now != nullptr) now->Release();
 
-    ring.release(context, device_id, 10u, small);
+    seen.released_written = ring.release(context, device_id, 10u, small) == S_OK ? 1u : 0u;
     context->VSGetConstantBuffers1(0u, 1u, &now, &now_first, &now_count);
     seen.released_back_to_own = now == small ? 1u : 0u;
     if (now != nullptr) now->Release();
@@ -223,6 +224,7 @@ TEST(constant_ring, keeps_dynamic_constant_buffers_in_one_ring_and_gives_them_ba
   CHECK_EQ(seen.second_count, 32u);
   CHECK_EQ(seen.rebound_to_ring, 1u);
   CHECK_EQ(seen.rebound_first, 48u);
+  CHECK_EQ(seen.released_written, 1u);
   CHECK_EQ(seen.released_back_to_own, 1u);
   CHECK_EQ(seen.released_contents, 0x33u);
   CHECK_EQ(seen.forgotten_left_alone, 1u);
