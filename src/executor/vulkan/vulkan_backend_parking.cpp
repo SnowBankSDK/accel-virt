@@ -247,6 +247,9 @@ VkResult VulkanBackend::on_vkQueueBindSparse(VkQueue queue, uint32_t bindInfoCou
 {
     AV_SCOPE("VulkanBackend::on_vkQueueBindSparse");
     const uint64_t device = handles_.parent_of(number(queue));
+    const VkDevice owner = reinterpret_cast<VkDevice>(device);
+    if (!sparse_admitted(owner, pBindInfo, bindInfoCount)) return VK_ERROR_DEVICE_LOST;
+    if (!sparse_held(owner, pBindInfo, bindInfoCount)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     const uint64_t mark = guard_.reserve(device);
     if (mark == 0u) return VK_ERROR_OUT_OF_HOST_MEMORY;
     const Hold hold = hold_back(queue, device, mark, pBindInfo, bindInfoCount);

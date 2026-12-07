@@ -31,6 +31,7 @@
 #include "executor/budgeted_heap.hpp"
 #include "executor/vulkan/vulkan_submit_timing.hpp"
 #include "executor/vulkan/vulkan_set_layouts.hpp"
+#include "executor/vulkan/vulkan_sparse_resources.hpp"
 #include "executor/vulkan/vulkan_templates.hpp"
 #include "executor/vulkan/vulkan_timeline_submit.hpp"
 #include "executor/shim/physical_device_list.hpp"
@@ -475,6 +476,12 @@ private:
     bool               image_fits(VkDevice device, const VkBindImageMemoryInfo &bind);
     bool               buffer_fits(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset);
     bool               bind_fits(const char *what, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize bytes);
+    bool               refuse_sparse(const char *what);
+    bool               sparse_admitted(VkDevice device, const VkBindSparseInfo *binds, uint32_t count);
+    bool               opaque_admitted(const VkSparseMemoryBind *binds, uint32_t count, const VkMemoryRequirements &needs,
+                                       bool buffer);
+    bool               image_blocks_admitted(VkDevice device, const VkSparseImageMemoryBindInfo &info);
+    [[nodiscard]] bool sparse_held(VkDevice device, const VkBindSparseInfo *binds, uint32_t count);
     bool               dedicates(const VkBindImageMemoryInfo &bind) const;
     bool               dedicate_bind(VkDevice device, const VkBindImageMemoryInfo &bind, uint64_t &used);
     [[nodiscard]] bool import_payload(int fd, uint64_t into, uint64_t &wire_handle, uint64_t &detail);
@@ -557,6 +564,7 @@ private:
     bool                 ray_limits_learnt_ = false;
     mutable uint64_t     frame_device_ = 0u;
     HostCopyImages       copies_;
+    VulkanSparseResources sparse_{blocks_};
     VramBudget           vram_;
     BindableMemory       bindable_;
     AllocationRefusals   allocation_refusals_;

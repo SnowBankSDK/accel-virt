@@ -253,6 +253,7 @@ void VulkanBackend::ended(uint64_t raw)
     AV_SCOPE("VulkanBackend::ended");
     forget_sets(raw);
     copies_.forget(raw);
+    sparse_.forget(raw);
     addresses_.forget_buffer(raw);
     addresses_.forget_structure(raw);
     templates_.forget(raw);
@@ -829,6 +830,12 @@ VkResult VulkanBackend::on_vkCreateBuffer(VkDevice device, const VkBufferCreateI
     VkExternalMemoryBufferCreateInfo external;
     for_source(device, create, external);
     const VkResult made = RealVulkanDispatch::on_vkCreateBuffer(device, &create, nullptr, pBuffer);
+    if (made == VK_SUCCESS && sparse_.note_buffer(reinterpret_cast<uint64_t>(*pBuffer), reinterpret_cast<uint64_t>(device),
+                                                  create) != Status::ok) {
+        RealVulkanDispatch::on_vkDestroyBuffer(device, *pBuffer, nullptr);
+        *pBuffer = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     if (made != VK_SUCCESS || (create.usage & (VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR)) == 0u) return made;
     if (addresses_.note_buffer(reinterpret_cast<uint64_t>(device), reinterpret_cast<uint64_t>(*pBuffer), create.size))
         return made;
@@ -856,6 +863,13 @@ VkResult VulkanBackend::on_vkCreateImage(VkDevice device, const VkImageCreateInf
         }
     }
     if (result == VK_SUCCESS && !copies_.record(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create)) {
+        RealVulkanDispatch::on_vkDestroyImage(device, *pImage, nullptr);
+        *pImage = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (result == VK_SUCCESS &&
+        sparse_.note_image(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) != Status::ok) {
+        copies_.forget(reinterpret_cast<uint64_t>(*pImage));
         RealVulkanDispatch::on_vkDestroyImage(device, *pImage, nullptr);
         *pImage = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -1027,6 +1041,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     const bool idle = guard_.release_all(reinterpret_cast<uint64_t>(device));
     templates_.forget_device(reinterpret_cast<uint64_t>(device));
     copies_.forget_device(reinterpret_cast<uint64_t>(device));
+    sparse_.forget_device(reinterpret_cast<uint64_t>(device));
     addresses_.forget_device(reinterpret_cast<uint64_t>(device));
     layouts_.forget_device(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
@@ -1554,6 +1569,7 @@ void VulkanBackend::shut_down()
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });
     vram_.close();
     templates_.clear();
+    sparse_.clear();
     layouts_.clear();
     families_.clear();
     lost_ = false;
