@@ -22,11 +22,14 @@ public:
     void                 forget(uint64_t image);
     void                 forget_device(uint64_t device);
     bool                 admits(uint64_t image, const VkImageSubresource &subresource) const;
+    bool                 admits(const VkImageCreateInfo &create, const VkImageSubresource &subresource) const;
     uint32_t             count() const;
     bool                 invariants_hold() const;
 
 private:
     struct Shape {
+        bool holds(const VkImageSubresource &subresource) const;
+
         uint64_t device_;
         uint32_t mips_;
         uint32_t layers_;

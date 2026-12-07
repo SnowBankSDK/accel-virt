@@ -1029,6 +1029,11 @@ void VulkanBackend::on_vkGetDeviceImageSubresourceLayoutKHR(VkDevice device, con
                                                             VkSubresourceLayout2 *pLayout)
 {
     AV_SCOPE("VulkanBackend::on_vkGetDeviceImageSubresourceLayoutKHR");
+    if (pInfo->pCreateInfo == nullptr || pInfo->pSubresource == nullptr ||
+        !subresources_.admits(*pInfo->pCreateInfo, pInfo->pSubresource->imageSubresource)) {
+        refuse_addresses("a device subresource layout names a mip level, layer or aspect its image would not have");
+        return;
+    }
     VkDeviceImageSubresourceInfo    asked = *pInfo;
     VkImageCreateInfo               create = *pInfo->pCreateInfo;
     VkExternalMemoryImageCreateInfo external;

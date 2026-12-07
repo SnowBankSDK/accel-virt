@@ -143,6 +143,11 @@ static VKAPI_ATTR void VKAPI_CALL fake_layout2(VkDevice, VkImage, const VkImageS
     bounds.layout_reads++;
 }
 
+static VKAPI_ATTR void VKAPI_CALL fake_device_layout(VkDevice, const VkDeviceImageSubresourceInfo *, VkSubresourceLayout2 *)
+{
+    bounds.layout_reads++;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_to_image(VkDevice, const VkCopyMemoryToImageInfo *)
 {
     bounds.host_copies++;
@@ -206,6 +211,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
     if (std::strcmp(name, "vkCopyImageToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_image);
     if (std::strcmp(name, "vkGetImageSubresourceLayout2KHR") == 0 || std::strcmp(name, "vkGetImageSubresourceLayout2EXT") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&fake_layout2);
+    if (std::strcmp(name, "vkGetDeviceImageSubresourceLayoutKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&fake_device_layout);
     if (std::strcmp(name, "vkGetDescriptorEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_get_descriptor);
     if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_shaders);
     if (std::strcmp(name, "vkGetRayTracingShaderGroupHandlesKHR") == 0)
@@ -819,5 +826,49 @@ TEST(vulkan_guest_bounds, a_subresource_layout_past_the_images_mips_layers_or_pl
   CHECK(layered.backend().lost());
   Rig planar;
   planar.layout(planar.host_image(), VK_IMAGE_ASPECT_PLANE_2_BIT, 0u, 0u);
+  CHECK(planar.backend().lost());
+  CHECK_EQ(bounds.layout_reads, 0u); }
+
+namespace {
+
+void device_layout(Rig &rig, VkFormat format, VkImageAspectFlags aspect, std::uint32_t level, std::uint32_t layer)
+{ VkImageCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  create.imageType = VK_IMAGE_TYPE_2D;
+  create.format = format;
+  create.extent = {16u, 16u, 1u};
+  create.mipLevels = 1u;
+  create.arrayLayers = 1u;
+  create.samples = VK_SAMPLE_COUNT_1_BIT;
+  create.tiling = VK_IMAGE_TILING_LINEAR;
+  create.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  VkImageSubresource2 subresource = {};
+  subresource.sType = VK_STRUCTURE_TYPE_IMAGE_SUBRESOURCE_2;
+  subresource.imageSubresource = {aspect, level, layer};
+  VkDeviceImageSubresourceInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_SUBRESOURCE_INFO;
+  info.pCreateInfo = &create;
+  info.pSubresource = &subresource;
+  VkSubresourceLayout2 made = {};
+  made.sType = VK_STRUCTURE_TYPE_SUBRESOURCE_LAYOUT_2;
+  rig.backend().on_vkGetDeviceImageSubresourceLayoutKHR(rig.as_device(), &info, &made); }
+
+}
+
+TEST(vulkan_guest_bounds, a_device_subresource_layout_its_create_info_would_have_reaches_the_driver)
+{ Rig rig;
+  device_layout(rig, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u);
+  CHECK_EQ(bounds.layout_reads, 1u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_device_subresource_layout_past_its_create_info_never_reaches_the_driver)
+{ Rig rig;
+  device_layout(rig, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 0x00FFFFFFu, 0u);
+  CHECK(rig.backend().lost());
+  Rig layered;
+  device_layout(layered, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u);
+  CHECK(layered.backend().lost());
+  Rig planar;
+  device_layout(planar, VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, VK_IMAGE_ASPECT_PLANE_2_BIT, 0u, 0u);
   CHECK(planar.backend().lost());
   CHECK_EQ(bounds.layout_reads, 0u); }

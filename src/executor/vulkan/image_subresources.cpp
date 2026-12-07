@@ -85,14 +85,27 @@ bool ImageSubresources::admits(uint64_t image, const VkImageSubresource &subreso
 {
     AV_SCOPE("ImageSubresources::admits");
     const Shape *const shape = images_.find(image);
-    if (shape == nullptr || subresource.mipLevel >= shape->mips_ || subresource.arrayLayer >= shape->layers_) return false;
+    return shape != nullptr && shape->holds(subresource);
+}
+
+bool ImageSubresources::admits(const VkImageCreateInfo &create, const VkImageSubresource &subresource) const
+{
+    AV_SCOPE("ImageSubresources::admits");
+    const Shape shape{0u, create.mipLevels, create.arrayLayers, planes_of(create.format)};
+    return shape.holds(subresource);
+}
+
+bool ImageSubresources::Shape::holds(const VkImageSubresource &subresource) const
+{
+    AV_SCOPE("ImageSubresources::Shape::holds");
+    if (subresource.mipLevel >= mips_ || subresource.arrayLayer >= layers_) return false;
     switch (subresource.aspectMask) {
     case VK_IMAGE_ASPECT_COLOR_BIT:
     case VK_IMAGE_ASPECT_DEPTH_BIT:
     case VK_IMAGE_ASPECT_STENCIL_BIT: return true;
     case VK_IMAGE_ASPECT_PLANE_0_BIT:
     case VK_IMAGE_ASPECT_PLANE_1_BIT:
-    case VK_IMAGE_ASPECT_PLANE_2_BIT: return plane_of(subresource.aspectMask) < shape->planes_;
+    case VK_IMAGE_ASPECT_PLANE_2_BIT: return plane_of(subresource.aspectMask) < planes_;
     default: return false;
     }
 }

@@ -69,3 +69,18 @@ TEST(image_subresources, taking_again_replaces_an_image_and_forgetting_drops_it)
   CHECK_EQ(images.count(), 1u);
   CHECK(images.admits(image + 1u, at(VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u)));
   CHECK(images.invariants_hold()); }
+
+TEST(image_subresources, a_create_info_admits_only_the_mip_levels_layers_and_planes_it_would_make)
+{ av::MockPlatform platform;
+  const ImageSubresources images(platform);
+  const VkImageCreateInfo color = image_of(VK_FORMAT_R8G8B8A8_UNORM, 1u, 1u);
+  CHECK(images.admits(color, at(VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u)));
+  CHECK(!images.admits(color, at(VK_IMAGE_ASPECT_COLOR_BIT, 0x00FFFFFFu, 0u)));
+  CHECK(!images.admits(color, at(VK_IMAGE_ASPECT_COLOR_BIT, 1u, 0u)));
+  CHECK(!images.admits(color, at(VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u)));
+  CHECK(!images.admits(color, at(VK_IMAGE_ASPECT_PLANE_1_BIT, 0u, 0u)));
+  CHECK(!images.admits(color, at(VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 0u)));
+  const VkImageCreateInfo planar = image_of(VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM, 2u, 3u);
+  CHECK(images.admits(planar, at(VK_IMAGE_ASPECT_PLANE_2_BIT, 1u, 2u)));
+  CHECK(!images.admits(planar, at(VK_IMAGE_ASPECT_PLANE_2_BIT, 2u, 0u)));
+  CHECK_EQ(images.count(), 0u); }
