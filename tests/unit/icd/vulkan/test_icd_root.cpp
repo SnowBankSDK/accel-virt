@@ -200,7 +200,7 @@ TEST(icd_root, an_instance_it_made_answers_every_entry_point_with_its_own_rows_f
   IcdRoot &root = rig.root();
   const char *const overridden[] = {
       "vkCreateInstance", "vkDestroyDevice", "vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceProperties2",
-      "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkAllocateCommandBuffers", "vkFreeCommandBuffers",
+      "vkGetPhysicalDeviceProperties2KHR", "vkGetPhysicalDeviceMemoryProperties2KHR", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkAllocateCommandBuffers", "vkFreeCommandBuffers",
       "vkDestroyCommandPool", "vkResetCommandPool", "vkSetPrivateData", "vkGetPrivateData",
       "vkDestroyPrivateDataSlot", "vkCopyMemoryToImageEXT", "vkCopyImageToMemoryEXT", "vkCopyImageToImageEXT",
       "vkGetImageSubresourceLayout2EXT", "vkGetImageSubresourceLayout2KHR", "vkGetDeviceImageSubresourceLayoutKHR",
@@ -232,6 +232,10 @@ TEST(icd_root, an_instance_it_made_answers_every_entry_point_with_its_own_rows_f
   CHECK(root.instance_proc_addr(instance, "vkCreateInstance") == entry_of(&av::icd::local_vkCreateInstance));
   CHECK(root.instance_proc_addr(instance, "vkGetPhysicalDeviceProperties2") ==
         entry_of(&av::icd::local_vkGetPhysicalDeviceProperties2));
+  CHECK(root.instance_proc_addr(instance, "vkGetPhysicalDeviceProperties2KHR") ==
+        entry_of(&av::icd::local_vkGetPhysicalDeviceProperties2));
+  CHECK(root.physical_device_proc_addr("vkGetPhysicalDeviceMemoryProperties2KHR") ==
+        entry_of(&av::icd::local_vkGetPhysicalDeviceMemoryProperties2));
   CHECK(root.instance_proc_addr(instance, "vk_icdEnumerateAdapterPhysicalDevices") ==
         entry_of(&av::icd::local_vk_icdEnumerateAdapterPhysicalDevices));
   CHECK(root.instance_proc_addr(instance, "vkAcquireNextImage2KHR") ==
