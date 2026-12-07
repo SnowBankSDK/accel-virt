@@ -30,6 +30,15 @@ struct Submit2Driver {
 
 Submit2Driver submit2_driver;
 
+struct EventDriver {
+    std::uint32_t      sets = 0u;
+    std::uint32_t      resets_recorded = 0u;
+    std::uint32_t      host_resets = 0u;
+    VkEventCreateFlags created_flags = ~VkEventCreateFlags{0};
+};
+
+EventDriver event_driver;
+
 struct Rig : av::VulkanWireRig {
     Rig() : probe(backend())
     {
@@ -37,6 +46,7 @@ struct Rig : av::VulkanWireRig {
         av::fake_vulkan.families = 1u;
         av::fake_vulkan.family_flags[0] = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
         submit2_driver = Submit2Driver{};
+        event_driver = EventDriver{};
         probe.use_clock(clock);
         recorder = command_buffer(pool(0u));
     }
@@ -71,6 +81,34 @@ struct Rig : av::VulkanWireRig {
     }
 
     VkCommandBufferSubmitInfo direct_buffer = {};
+
+    bool submit_both(std::uint64_t first, std::uint64_t second)
+    {
+        av::WireWriter writer = frame();
+        writer.write_pod(queue);
+        writer.write_pod<std::uint32_t>(1u);
+        const VkCommandBuffer buffers[2] = {reinterpret_cast<VkCommandBuffer>(first),
+                                            reinterpret_cast<VkCommandBuffer>(second)};
+        VkSubmitInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        info.commandBufferCount = 2u;
+        info.pCommandBuffers = buffers;
+        av::vkproto::serialize_VkSubmitInfo(writer, identity(), info);
+        writer.write_pod(fence());
+        return send(av::vkproto::kCmd_vkQueueSubmit, writer) && result() == VK_SUCCESS;
+    }
+
+    void sets(std::uint64_t buffer, std::uint64_t on_event)
+    {
+        backend().on_vkCmdSetEvent(reinterpret_cast<VkCommandBuffer>(buffer), reinterpret_cast<VkEvent>(on_event),
+                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    }
+
+    VkResult host_reset(std::uint64_t on_event)
+    {
+        return backend().on_vkResetEvent(reinterpret_cast<VkDevice>(av::VulkanWireRig::device),
+                                         reinterpret_cast<VkEvent>(on_event));
+    }
 
     std::uint64_t waiting(std::uint64_t on_event, VkPipelineStageFlags source = VK_PIPELINE_STAGE_HOST_BIT)
     {
@@ -113,6 +151,31 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue, uint32_t count, const VkS
                               : VK_NULL_HANDLE;
   return submit2_driver.result; }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent(VkCommandBuffer, VkEvent, VkPipelineStageFlags)
+{ event_driver.sets++; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(VkCommandBuffer, uint32_t, const VkCommandBuffer *) {}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent2(VkCommandBuffer, VkEvent, const VkDependencyInfo *)
+{ event_driver.sets++; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdResetEvent2(VkCommandBuffer, VkEvent, VkPipelineStageFlags2)
+{ event_driver.resets_recorded++; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdResetEvent(VkCommandBuffer, VkEvent, VkPipelineStageFlags)
+{ event_driver.resets_recorded++; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkResetEvent(VkDevice, VkEvent event)
+{ event_driver.host_resets++;
+  av::fake_vulkan.event_status[av::fake_event_index(event)] = VK_EVENT_RESET;
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateEvent(VkDevice, const VkEventCreateInfo *create, const VkAllocationCallbacks *,
+                                             VkEvent *event)
+{ event_driver.created_flags = create->flags;
+  *event = reinterpret_cast<VkEvent>(std::uintptr_t{0x4400u});
+  return VK_SUCCESS; }
+
 }
 
 TEST(vulkan_event_parking, a_submit_that_waits_on_a_reset_host_event_parks_and_still_answers_success)
@@ -145,12 +208,114 @@ TEST(vulkan_event_parking, a_host_event_that_is_already_set_submits_at_once)
   CHECK_EQ(av::fake_vulkan.submits, 1u);
   CHECK_EQ(rig.probe.parked().count(), 0u); }
 
-TEST(vulkan_event_parking, a_wait_whose_source_stage_is_not_the_host_never_asks_the_event_and_never_parks)
+TEST(vulkan_event_parking, a_wait_whose_source_stage_is_not_the_host_parks_too_and_loses_the_device_if_nothing_sets_its_event)
 { Armed rig;
   const std::uint64_t buffer = rig.waiting(rig.event_handle, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
   CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 0u);
+  CHECK_EQ(rig.probe.parked().count(), 1u);
+  rig.clock.now += av::VulkanParkedSubmits::park_nanoseconds;
+  static_cast<void>(rig.backend().poll());
+  CHECK(rig.backend().lost());
+  CHECK_EQ(av::fake_vulkan.submits, 0u); }
+
+TEST(vulkan_event_parking, a_wait_on_an_event_the_gpu_set_by_an_earlier_submission_goes_once_the_status_shows_it)
+{ Armed rig;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(rig.probe.parked().count(), 1u);
+  av::fake_vulkan.event_status[av::fake_event_index(reinterpret_cast<VkEvent>(rig.event_handle))] = VK_EVENT_SET;
+  CHECK(!rig.backend().poll());
   CHECK_EQ(av::fake_vulkan.submits, 1u);
-  CHECK_EQ(av::fake_vulkan.event_polls, 0u); }
+  CHECK_EQ(rig.probe.parked().count(), 0u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_event_parking, a_wait_after_its_own_buffer_set_the_event_is_met_on_the_gpu_and_never_parks)
+{ Armed rig;
+  const std::uint64_t buffer = rig.command_buffer(rig.pool_);
+  rig.sets(buffer, rig.event_handle);
+  CHECK_EQ(event_driver.sets, 1u);
+  CHECK(rig.wait_events(buffer, &rig.event_handle, 1u, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
+  CHECK(!rig.probe.host_waits().waits(buffer, rig.event_handle));
+  CHECK(rig.probe.host_waits().sets(buffer, rig.event_handle));
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 1u);
+  CHECK_EQ(av::fake_vulkan.event_polls, 0u);
+  CHECK(rig.probe.host_waits().invariants_hold()); }
+
+TEST(vulkan_event_parking, a_reset_recorded_after_the_set_makes_a_later_wait_of_the_same_buffer_count_again)
+{ Armed rig;
+  const std::uint64_t buffer = rig.command_buffer(rig.pool_);
+  rig.sets(buffer, rig.event_handle);
+  rig.backend().on_vkCmdResetEvent(reinterpret_cast<VkCommandBuffer>(buffer), reinterpret_cast<VkEvent>(rig.event_handle),
+                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  CHECK_EQ(event_driver.resets_recorded, 1u);
+  CHECK(!rig.probe.host_waits().sets(buffer, rig.event_handle));
+  CHECK(rig.wait_events(buffer, &rig.event_handle, 1u, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
+  CHECK(rig.probe.host_waits().waits(buffer, rig.event_handle));
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(rig.probe.parked().count(), 1u); }
+
+TEST(vulkan_event_parking, a_wait_on_an_event_an_earlier_buffer_of_the_same_submit_sets_goes_at_once_and_one_a_later_buffer_sets_parks)
+{ Armed rig;
+  const std::uint64_t setter = rig.command_buffer(rig.pool_);
+  rig.sets(setter, rig.event_handle);
+  const std::uint64_t waiter = rig.waiting(rig.event_handle, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  CHECK(rig.submit_both(setter, waiter));
+  CHECK_EQ(av::fake_vulkan.submits, 1u);
+  CHECK_EQ(rig.probe.parked().count(), 0u);
+  CHECK(rig.submit_both(waiter, setter));
+  CHECK_EQ(av::fake_vulkan.submits, 1u);
+  CHECK_EQ(rig.probe.parked().count(), 1u); }
+
+TEST(vulkan_event_parking, an_executed_secondary_brings_its_sets_and_waits_into_the_primary)
+{ Armed rig;
+  const std::uint64_t secondary = rig.command_buffer(rig.pool_);
+  rig.sets(secondary, rig.event_handle);
+  const std::uint64_t primary = rig.command_buffer(rig.pool_);
+  const VkCommandBuffer executed[1] = {reinterpret_cast<VkCommandBuffer>(secondary)};
+  const std::uint64_t other_event = rig.event();
+  CHECK(rig.wait_events(secondary, &other_event, 1u, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
+  rig.backend().on_vkCmdExecuteCommands(reinterpret_cast<VkCommandBuffer>(primary), 1u, executed);
+  CHECK(rig.probe.host_waits().sets(primary, rig.event_handle));
+  CHECK(rig.probe.host_waits().waits(primary, other_event));
+  CHECK(rig.wait_events(primary, &rig.event_handle, 1u, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
+  CHECK(!rig.probe.host_waits().waits(primary, rig.event_handle)); }
+
+TEST(vulkan_event_parking, the_host_cannot_reset_a_set_event_a_submission_the_gpu_has_not_finished_waits_on)
+{ Armed rig;
+  av::fake_vulkan.event_status[av::fake_event_index(reinterpret_cast<VkEvent>(rig.event_handle))] = VK_EVENT_SET;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 1u);
+  av::fake_vulkan.fence_status = VK_NOT_READY;
+  av::fake_vulkan.wait_result = VK_TIMEOUT;
+  CHECK_EQ(static_cast<int>(rig.host_reset(rig.event_handle)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+  CHECK_EQ(event_driver.host_resets, 0u);
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("reset while a submission the GPU had not finished still waited on it")); }
+
+TEST(vulkan_event_parking, the_host_resets_an_event_once_the_gpu_passed_every_wait_on_it_or_when_it_is_already_reset)
+{ Armed rig;
+  CHECK_EQ(static_cast<int>(rig.host_reset(rig.event_handle)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(event_driver.host_resets, 1u);
+  av::fake_vulkan.event_status[av::fake_event_index(reinterpret_cast<VkEvent>(rig.event_handle))] = VK_EVENT_SET;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(static_cast<int>(rig.host_reset(rig.event_handle)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(event_driver.host_resets, 2u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_event_parking, a_device_only_event_is_made_on_the_host_without_the_flag_so_its_status_can_be_asked)
+{ Armed rig;
+  VkEventCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO;
+  create.flags = VK_EVENT_CREATE_DEVICE_ONLY_BIT;
+  VkEvent made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateEvent(reinterpret_cast<VkDevice>(av::VulkanWireRig::device), &create,
+                                                            nullptr, &made)),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(event_driver.created_flags, VkEventCreateFlags{0}); }
 
 TEST(vulkan_event_parking, an_ordinary_submit_asks_no_event_and_parks_nothing)
 { Armed rig;
@@ -236,7 +401,7 @@ TEST(vulkan_event_parking, closing_the_context_drops_parked_batches_without_subm
   CHECK_EQ(rig.probe.parked().count(), 0u);
   CHECK_EQ(av::fake_vulkan.submits, 0u); }
 
-TEST(vulkan_event_parking, a_dependency_with_no_barrier_or_a_host_barrier_is_host_settable_and_another_is_not)
+TEST(vulkan_event_parking, every_second_style_wait_is_noted_whatever_barriers_its_dependency_holds)
 { Armed rig;
   const std::uint64_t quiet = rig.command_buffer(rig.pool_);
   const std::uint64_t barred = rig.command_buffer(rig.pool_);
@@ -244,12 +409,11 @@ TEST(vulkan_event_parking, a_dependency_with_no_barrier_or_a_host_barrier_is_hos
   CHECK(rig.wait_events2(quiet, rig.event_handle, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, true));
   CHECK(rig.wait_events2(barred, rig.event_handle, VK_PIPELINE_STAGE_2_HOST_BIT, true));
   CHECK(rig.wait_events2(bare, rig.event_handle, 0u, false));
-  CHECK(!rig.probe.host_waits().waits(quiet, rig.event_handle));
+  CHECK(rig.probe.host_waits().waits(quiet, rig.event_handle));
   CHECK(rig.probe.host_waits().waits(barred, rig.event_handle));
   CHECK(rig.probe.host_waits().waits(bare, rig.event_handle));
   CHECK(rig.submit(rig.queue, quiet, rig.fence()));
-  CHECK_EQ(av::fake_vulkan.submits, 1u);
-  CHECK(rig.submit(rig.other_queue, barred, rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 0u);
   CHECK_EQ(rig.probe.parked().count(), 1u); }
 
 TEST(vulkan_event_parking, a_parked_batch_keeps_its_buffers_pinned_until_it_is_released_or_dropped)
@@ -353,3 +517,21 @@ TEST(vulkan_event_parking, a_parked_batch_whose_replay_stops_before_the_driver_l
   CHECK_EQ(rig.probe.parked().count(), 0u);
   CHECK(rig.backend().lost());
   CHECK(rig.sink().holding("failed when it was sent at last")); }
+
+TEST(vulkan_event_parking, second_style_sets_and_resets_are_noted_like_the_first_style_ones)
+{ Armed rig;
+  const std::uint64_t buffer = rig.command_buffer(rig.pool_);
+  const auto recorded = reinterpret_cast<VkCommandBuffer>(buffer);
+  const auto event = reinterpret_cast<VkEvent>(rig.event_handle);
+  VkDependencyInfo dependency = {};
+  dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+  rig.backend().on_vkCmdSetEvent2(recorded, event, &dependency);
+  CHECK(rig.probe.host_waits().sets(buffer, rig.event_handle));
+  rig.backend().on_vkCmdResetEvent2(recorded, event, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+  CHECK(!rig.probe.host_waits().sets(buffer, rig.event_handle));
+  rig.backend().on_vkCmdSetEvent2KHR(recorded, event, &dependency);
+  CHECK(rig.probe.host_waits().sets(buffer, rig.event_handle));
+  rig.backend().on_vkCmdResetEvent2KHR(recorded, event, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+  CHECK(!rig.probe.host_waits().sets(buffer, rig.event_handle));
+  CHECK_EQ(event_driver.sets, 2u);
+  CHECK_EQ(event_driver.resets_recorded, 2u); }

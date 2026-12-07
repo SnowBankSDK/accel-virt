@@ -72,7 +72,7 @@ Status VulkanBackend::gather(const VkSubmitInfo *submits, uint32_t count, Vulkan
             gathered = set.add_signal(number(submit.pSignalSemaphores[index]));
         for (uint32_t index = 0u; index < submit.commandBufferCount && gathered == Status::ok; index++)
             host_waits_.each(number(submit.pCommandBuffers[index]), [&](uint64_t event) {
-                if (gathered == Status::ok) gathered = set.add_event(event);
+                if (gathered == Status::ok && !set_before(submits, at, index, event)) gathered = set.add_event(event);
             });
     }
     return gathered;
@@ -90,7 +90,7 @@ Status VulkanBackend::gather(const VkSubmitInfo2 *submits, uint32_t count, Vulka
             gathered = set.add_signal(number(submit.pSignalSemaphoreInfos[index].semaphore));
         for (uint32_t index = 0u; index < submit.commandBufferInfoCount && gathered == Status::ok; index++)
             host_waits_.each(number(submit.pCommandBufferInfos[index].commandBuffer), [&](uint64_t event) {
-                if (gathered == Status::ok) gathered = set.add_event(event);
+                if (gathered == Status::ok && !set_before(submits, at, index, event)) gathered = set.add_event(event);
             });
     }
     return gathered;
@@ -108,6 +108,28 @@ Status VulkanBackend::gather(const VkBindSparseInfo *binds, uint32_t count, Vulk
             gathered = set.add_signal(number(bind.pSignalSemaphores[index]));
     }
     return gathered;
+}
+
+bool VulkanBackend::set_before(const VkSubmitInfo *submits, uint32_t at, uint32_t index, uint64_t event) const
+{
+    AV_SCOPE("VulkanBackend::set_before");
+    for (uint32_t earlier = 0u; earlier <= at; earlier++) {
+        const uint32_t buffers = earlier == at ? index : submits[earlier].commandBufferCount;
+        for (uint32_t slot = 0u; slot < buffers; slot++)
+            if (host_waits_.sets(number(submits[earlier].pCommandBuffers[slot]), event)) return true;
+    }
+    return false;
+}
+
+bool VulkanBackend::set_before(const VkSubmitInfo2 *submits, uint32_t at, uint32_t index, uint64_t event) const
+{
+    AV_SCOPE("VulkanBackend::set_before");
+    for (uint32_t earlier = 0u; earlier <= at; earlier++) {
+        const uint32_t buffers = earlier == at ? index : submits[earlier].commandBufferInfoCount;
+        for (uint32_t slot = 0u; slot < buffers; slot++)
+            if (host_waits_.sets(number(submits[earlier].pCommandBufferInfos[slot].commandBuffer), event)) return true;
+    }
+    return false;
 }
 
 bool VulkanBackend::events_unset(uint64_t device, const VulkanSubmitSet &set)
@@ -289,6 +311,89 @@ VkResult VulkanBackend::on_vkSetEvent(VkDevice device, VkEvent event)
     return set;
 }
 
+VkResult VulkanBackend::on_vkCreateEvent(VkDevice device, const VkEventCreateInfo *pCreateInfo,
+                                         const VkAllocationCallbacks *, VkEvent *pEvent)
+{
+    AV_SCOPE("VulkanBackend::on_vkCreateEvent");
+    // Every event a submission waits on has its status asked before the GPU may wait on it, which a device-only
+    // event does not allow; the flag is only a hint, so the host event is made without it.
+    VkEventCreateInfo asked = *pCreateInfo;
+    asked.flags &= ~static_cast<VkEventCreateFlags>(VK_EVENT_CREATE_DEVICE_ONLY_BIT);
+    return RealVulkanDispatch::on_vkCreateEvent(device, &asked, nullptr, pEvent);
+}
+
+VkResult VulkanBackend::on_vkResetEvent(VkDevice device, VkEvent event)
+{
+    AV_SCOPE("VulkanBackend::on_vkResetEvent");
+    if (!event_unset(number(device), number(event)) && !waiters_passed(number(device), number(event))) {
+        lines_.write("an event was reset while a submission the GPU had not finished still waited on it; the device is lost");
+        lost_ = true;
+        return VK_ERROR_DEVICE_LOST;
+    }
+    return RealVulkanDispatch::on_vkResetEvent(device, event);
+}
+
+bool VulkanBackend::waiters_passed(uint64_t device, uint64_t event)
+{
+    AV_SCOPE("VulkanBackend::waiters_passed");
+    bool passed = true;
+    host_waits_.each_waiter(event, [&](uint64_t buffer) {
+        if (passed) passed = guard_.await_reset(buffer, device);
+    });
+    return passed;
+}
+
+void VulkanBackend::on_vkCmdSetEvent(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags stageMask)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetEvent");
+    note_set(commandBuffer, event);
+    RealVulkanDispatch::on_vkCmdSetEvent(commandBuffer, event, stageMask);
+}
+
+void VulkanBackend::on_vkCmdSetEvent2(VkCommandBuffer commandBuffer, VkEvent event, const VkDependencyInfo *pDependencyInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetEvent2");
+    note_set(commandBuffer, event);
+    RealVulkanDispatch::on_vkCmdSetEvent2(commandBuffer, event, pDependencyInfo);
+}
+
+void VulkanBackend::on_vkCmdSetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event,
+                                         const VkDependencyInfo *pDependencyInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetEvent2KHR");
+    note_set(commandBuffer, event);
+    RealVulkanDispatch::on_vkCmdSetEvent2KHR(commandBuffer, event, pDependencyInfo);
+}
+
+void VulkanBackend::on_vkCmdResetEvent(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags stageMask)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdResetEvent");
+    host_waits_.forget_set(number(commandBuffer), number(event));
+    RealVulkanDispatch::on_vkCmdResetEvent(commandBuffer, event, stageMask);
+}
+
+void VulkanBackend::on_vkCmdResetEvent2(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags2 stageMask)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdResetEvent2");
+    host_waits_.forget_set(number(commandBuffer), number(event));
+    RealVulkanDispatch::on_vkCmdResetEvent2(commandBuffer, event, stageMask);
+}
+
+void VulkanBackend::on_vkCmdResetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags2 stageMask)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdResetEvent2KHR");
+    host_waits_.forget_set(number(commandBuffer), number(event));
+    RealVulkanDispatch::on_vkCmdResetEvent2KHR(commandBuffer, event, stageMask);
+}
+
+void VulkanBackend::note_set(VkCommandBuffer commandBuffer, VkEvent event)
+{
+    AV_SCOPE("VulkanBackend::note_set");
+    if (host_waits_.record_set(number(commandBuffer), number(event)) != Status::ok) lost_ = true;
+}
+
+// Every wait is noted, whatever stage it names as its source: a wait nothing has set before it would hold the GPU's
+// front end until the kernel resets the ring, so its submission parks until the event is set or the device is lost.
 void VulkanBackend::note_waits(VkCommandBuffer commandBuffer, uint32_t count, const VkEvent *events)
 {
     AV_SCOPE("VulkanBackend::note_waits");
@@ -304,39 +409,17 @@ void VulkanBackend::on_vkCmdWaitEvents(VkCommandBuffer commandBuffer, uint32_t e
                                        uint32_t imageMemoryBarrierCount, const VkImageMemoryBarrier *pImageMemoryBarriers)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdWaitEvents");
-    if ((srcStageMask & VK_PIPELINE_STAGE_HOST_BIT) != 0u) note_waits(commandBuffer, eventCount, pEvents);
+    note_waits(commandBuffer, eventCount, pEvents);
     RealVulkanDispatch::on_vkCmdWaitEvents(commandBuffer, eventCount, pEvents, srcStageMask, dstStageMask,
                                            memoryBarrierCount, pMemoryBarriers, bufferMemoryBarrierCount,
                                            pBufferMemoryBarriers, imageMemoryBarrierCount, pImageMemoryBarriers);
-}
-
-bool VulkanBackend::host_settable(const VkDependencyInfo &dependency) const
-{
-    AV_SCOPE("VulkanBackend::host_settable");
-    if (dependency.memoryBarrierCount + dependency.bufferMemoryBarrierCount + dependency.imageMemoryBarrierCount == 0u)
-        return true;
-    for (uint32_t index = 0u; index < dependency.memoryBarrierCount; index++)
-        if ((dependency.pMemoryBarriers[index].srcStageMask & VK_PIPELINE_STAGE_2_HOST_BIT) != 0u) return true;
-    for (uint32_t index = 0u; index < dependency.bufferMemoryBarrierCount; index++)
-        if ((dependency.pBufferMemoryBarriers[index].srcStageMask & VK_PIPELINE_STAGE_2_HOST_BIT) != 0u) return true;
-    for (uint32_t index = 0u; index < dependency.imageMemoryBarrierCount; index++)
-        if ((dependency.pImageMemoryBarriers[index].srcStageMask & VK_PIPELINE_STAGE_2_HOST_BIT) != 0u) return true;
-    return false;
-}
-
-void VulkanBackend::wait_events2(VkCommandBuffer commandBuffer, uint32_t count, const VkEvent *events,
-                                 const VkDependencyInfo *dependencies)
-{
-    AV_SCOPE("VulkanBackend::wait_events2");
-    for (uint32_t index = 0u; index < count; index++)
-        if (host_settable(dependencies[index])) note_waits(commandBuffer, 1u, &events[index]);
 }
 
 void VulkanBackend::on_vkCmdWaitEvents2(VkCommandBuffer commandBuffer, uint32_t eventCount, const VkEvent *pEvents,
                                         const VkDependencyInfo *pDependencyInfos)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdWaitEvents2");
-    wait_events2(commandBuffer, eventCount, pEvents, pDependencyInfos);
+    note_waits(commandBuffer, eventCount, pEvents);
     RealVulkanDispatch::on_vkCmdWaitEvents2(commandBuffer, eventCount, pEvents, pDependencyInfos);
 }
 
@@ -344,7 +427,7 @@ void VulkanBackend::on_vkCmdWaitEvents2KHR(VkCommandBuffer commandBuffer, uint32
                                            const VkDependencyInfo *pDependencyInfos)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdWaitEvents2KHR");
-    wait_events2(commandBuffer, eventCount, pEvents, pDependencyInfos);
+    note_waits(commandBuffer, eventCount, pEvents);
     RealVulkanDispatch::on_vkCmdWaitEvents2KHR(commandBuffer, eventCount, pEvents, pDependencyInfos);
 }
 
