@@ -18,6 +18,7 @@ public:
     bool        offered_by(VkPhysicalDevice physical);
     const char *extension() const;
     bool        apply(VkDeviceCreateInfo &create);
+    void        strip(const VkDeviceCreateInfo &create) const;
 
     bool invariants_hold() const;
 

@@ -526,8 +526,9 @@ VkResult VulkanBackend::create_lowered(VkPhysicalDevice physicalDevice, const Vk
     VkResult           result = VK_ERROR_INITIALIZATION_FAILED;
     const bool         lowers = lowered.offered_by(physicalDevice) && lowered.apply(prioritised);
     if (lowers) result = create_host_device(physicalDevice, &prioritised, lowered.extension(), pDevice);
-    if (!lowers || result != VK_SUCCESS) result = create_host_device(physicalDevice, base, nullptr, pDevice);
-    return result;
+    if (lowers && result == VK_SUCCESS) return result;
+    lowered.strip(*base);
+    return create_host_device(physicalDevice, base, nullptr, pDevice);
 }
 
 void VulkanBackend::on_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures2 *pFeatures)
