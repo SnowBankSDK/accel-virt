@@ -392,8 +392,10 @@ VkResult VulkanBackend::on_vkResetCommandPool(VkDevice device, VkCommandPool com
     uint64_t       marks[max_child_marks];
     uint32_t       count = 0u;
     const bool     counted = children_marks(number(commandPool), owner, marks, count);
-    if (!(counted ? guard_.quiesce_marks(marks, count, owner) : guard_.quiesce(owner)))
+    if (!(counted ? guard_.quiesce_marks(marks, count, owner) : guard_.quiesce(owner))) {
+        refuse_reuse();
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
     forget_waits_under(number(commandPool));
     release_children(number(commandPool), owner);
     return RealVulkanDispatch::on_vkResetCommandPool(device, commandPool, flags);
@@ -402,15 +404,30 @@ VkResult VulkanBackend::on_vkResetCommandPool(VkDevice device, VkCommandPool com
 VkResult VulkanBackend::on_vkBeginCommandBuffer(VkCommandBuffer commandBuffer, const VkCommandBufferBeginInfo *pBeginInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkBeginCommandBuffer");
-    if (!reusable(commandBuffer)) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (!reusable(commandBuffer)) {
+        refuse_reuse();
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     return RealVulkanDispatch::on_vkBeginCommandBuffer(commandBuffer, pBeginInfo);
 }
 
 VkResult VulkanBackend::on_vkResetCommandBuffer(VkCommandBuffer commandBuffer, VkCommandBufferResetFlags flags)
 {
     AV_SCOPE("VulkanBackend::on_vkResetCommandBuffer");
-    if (!reusable(commandBuffer)) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (!reusable(commandBuffer)) {
+        refuse_reuse();
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
     return RealVulkanDispatch::on_vkResetCommandBuffer(commandBuffer, flags);
+}
+
+void VulkanBackend::refuse_reuse()
+{
+    AV_SCOPE("VulkanBackend::refuse_reuse");
+    // Begin and both resets are sent without waiting for their result, so the guest never sees this refusal and
+    // goes on recording into a command buffer the GPU may still be reading; losing the device stops that.
+    lines_.write("a command buffer or pool the GPU had not finished with was begun or reset again; the device is lost");
+    lost_ = true;
 }
 
 bool VulkanBackend::reusable(VkCommandBuffer commandBuffer)

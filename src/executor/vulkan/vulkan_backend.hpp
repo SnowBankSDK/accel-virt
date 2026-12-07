@@ -575,6 +575,7 @@ private:
     uint64_t owning_device(uint64_t handle) const;
     uint64_t device_of_buffer(uint64_t handle) const;
     bool     reusable(VkCommandBuffer commandBuffer);
+    void     refuse_reuse();
     bool     queue_admits(uint32_t command_id, const WireReader &payload) const;
     bool     extension_admits(uint32_t command_id, const WireReader &payload) const;
     bool     command_refused(uint32_t command_id) const;

@@ -137,6 +137,7 @@ public:
 
     VulkanBackend &backend() { return backend_; }
     VulkanBackendProbe &probe() { return probe_; }
+    av::RecordingLog &sink() { return sink_; }
 
     VkDescriptorSetLayout set_layout()
     { const VkDescriptorSetLayoutBinding binding = {0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, VK_SHADER_STAGE_ALL, nullptr};
@@ -373,9 +374,11 @@ TEST(vulkan_backend_pools, a_command_pool_reset_the_gpu_does_not_finish_in_time_
 { Rig rig;
   rig.record(cb, set);
   rig.submit(cb);
+  CHECK(!rig.backend().lost());
   CHECK_EQ(static_cast<int>(rig.backend().on_vkResetCommandPool(rig.host_device(), as_handle<VkCommandPool>(command_pool), 0u)),
            static_cast<int>(VK_ERROR_OUT_OF_DEVICE_MEMORY));
   CHECK_EQ(driver.command_pool_resets, 0u);
+  CHECK(rig.backend().lost());
   rig.gpu_finishes();
   CHECK_EQ(static_cast<int>(rig.backend().on_vkResetCommandPool(rig.host_device(), as_handle<VkCommandPool>(command_pool), 0u)),
            static_cast<int>(VK_SUCCESS));
@@ -391,8 +394,19 @@ TEST(vulkan_backend_pools, a_command_buffer_reset_the_gpu_does_not_finish_in_tim
            static_cast<int>(VK_ERROR_OUT_OF_HOST_MEMORY));
   CHECK_EQ(driver.command_buffer_resets, 0u);
   CHECK_EQ(driver.begins, 0u);
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("was begun or reset again; the device is lost"));
   CHECK_EQ(static_cast<int>(rig.backend().on_vkResetCommandBuffer(as_handle<VkCommandBuffer>(other_cb), 0u)),
            static_cast<int>(VK_SUCCESS)); }
+
+TEST(vulkan_backend_pools, a_command_buffer_begun_again_while_the_gpu_still_runs_it_loses_the_device)
+{ Rig rig;
+  rig.record(cb, set);
+  rig.submit(cb);
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkBeginCommandBuffer(as_handle<VkCommandBuffer>(cb), nullptr)),
+           static_cast<int>(VK_ERROR_OUT_OF_HOST_MEMORY));
+  CHECK_EQ(driver.begins, 0u);
+  CHECK(rig.backend().lost()); }
 
 TEST(vulkan_backend_pools, imported_memory_abandoned_while_a_submission_may_use_it_is_freed_after_the_gpu_is_past_it)
 { Rig rig;
