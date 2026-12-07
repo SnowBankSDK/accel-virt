@@ -116,6 +116,8 @@ public:
     VkResult           wait_for_fences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 wait_all,
                                        uint64_t timeout);
     VkResult           wait_semaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout);
+    VkResult           reset_fences(VkDevice device, uint32_t count, const VkFence *fences);
+    void               destroy_fence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator);
     VkResult           queue_wait_idle(VkQueue queue);
     VkResult           query_pool_results(VkDevice device, VkQueryPool pool, uint32_t first, uint32_t count,
                                           size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags);
@@ -186,6 +188,7 @@ private:
     LoaderHandle        *allocating_device(VkDevice device);
     void                 release_device_memory(LoaderHandle &device);
     void                 release_idle_fences(LoaderHandle &device);
+    void                 watches_cancelled(Connection &connection);
 
     BlockSource           &memory_;
     Kmt                   &kmt_;

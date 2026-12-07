@@ -15,7 +15,8 @@ Connection::Connection(Kmt &kmt, BlockSource &memory, ThreadLock &lock, KeyedLog
     : kmt_(kmt), search_(kmt), connection_(kmt),
       channel_(memory, lines, ChannelShape(SubApi::vulkan, ring_order, reply_bytes, command_bytes, 0u, 0u),
                lock),
-      loss_(lines), opened_(false), adapter_(), host_dma_buf_(false), wakes_(false), opened_objects_(handles, memory, lines), leased_(memory)
+      loss_(lines), opened_(false), adapter_(), host_dma_buf_(false), wakes_(false), opened_objects_(handles, memory, lines), leased_(memory),
+      fence_epoch_()
 {
     AV_SCOPE("Connection::Connection");
 }
@@ -131,6 +132,12 @@ LeasedHandles &Connection::leased()
     return leased_;
 }
 
+FenceWatchEpoch &Connection::fence_epoch()
+{
+    AV_SCOPE("Connection::fence_epoch");
+    return fence_epoch_;
+}
+
 ClientTransport &Connection::transport()
 {
     AV_SCOPE("Connection::transport");
@@ -165,7 +172,7 @@ bool Connection::invariants_hold() const
 {
     AV_SCOPE("Connection::invariants_hold");
     if (!connection_.invariants_hold() || !opened_objects_.invariants_hold()) return false;
-    if (!channel_.invariants_hold() || !loss_.invariants_hold()) return false;
+    if (!channel_.invariants_hold() || !loss_.invariants_hold() || !fence_epoch_.invariants_hold()) return false;
     if (loss_.lost() && opened() && !channel_.lost()) return false;
     if (!opened()) return !channel_.opened() && !connection_.opened() && !search_.found();
     return channel_.opened() && connection_.opened() && search_.found() && connection_.adapter() == search_.adapter();

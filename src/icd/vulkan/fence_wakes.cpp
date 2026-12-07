@@ -44,4 +44,10 @@ void FenceWakes::await(uint64_t seen, uint64_t timeout)
     thread_.await_woken(seen, timeout);
 }
 
+void FenceWakes::raise()
+{
+    AV_SCOPE("FenceWakes::raise");
+    thread_.raise_woken();
+}
+
 }

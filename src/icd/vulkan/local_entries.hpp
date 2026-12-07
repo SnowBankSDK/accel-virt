@@ -175,6 +175,8 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImageKHR(VkDevice device, VkSw
                                                            VkSemaphore semaphore, VkFence fence,
                                                            uint32_t *pImageIndex);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences);
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *pAcquireInfo,
                                                             uint32_t *pImageIndex);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupPresentCapabilitiesKHR(

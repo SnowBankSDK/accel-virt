@@ -4,7 +4,7 @@ namespace av {
 
 ScriptedThread::ScriptedThread()
     : loop_(nullptr), turns_(0u), starts_(0u), stops_(0u), rests_(0u), pauses_(0u), driven_pauses_(0u), wakes_(0u),
-      awaits_(0u), wake_handle_(0u), woken_(0u), last_seen_(0u), last_timeout_(0u), await_hook_(nullptr),
+      awaits_(0u), wake_handle_(0u), woken_(0u), raises_(0u), last_seen_(0u), last_timeout_(0u), await_hook_(nullptr),
       await_context_(nullptr), stopping_(false), refusing_(false)
 {
 }
@@ -77,6 +77,14 @@ void ScriptedThread::await_woken(std::uint64_t seen, std::uint64_t timeout)
 
 void ScriptedThread::offer_wake(std::uint64_t handle) { wake_handle_ = handle; }
 void ScriptedThread::driver_woke() { ++woken_; }
+
+void ScriptedThread::raise_woken()
+{
+    ++raises_;
+    ++woken_;
+}
+
+std::uint32_t ScriptedThread::raises() const { return raises_; }
 
 void ScriptedThread::on_await(void (*hook)(void *context), void *context)
 {

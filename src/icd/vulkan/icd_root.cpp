@@ -172,6 +172,8 @@ const Entry        local_rows[] = {
     {"vkGetSwapchainImagesKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetSwapchainImagesKHR), Level::device},
     {"vkAcquireNextImageKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAcquireNextImageKHR), Level::device},
     {"vkQueuePresentKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkQueuePresentKHR), Level::device},
+    {"vkResetFences", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetFences), Level::device},
+    {"vkDestroyFence", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyFence), Level::device},
     {"vkAcquireNextImage2KHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAcquireNextImage2KHR), Level::device},
     {"vkGetDeviceGroupPresentCapabilitiesKHR",
             reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceGroupPresentCapabilitiesKHR), Level::device},
@@ -1165,8 +1167,10 @@ void IcdRoot::destroy_device(VkDevice device, const VkAllocationCallbacks *alloc
     release_idle_fences(*made);
     lines_.note("queue idle waits answered without the host", __atomic_load_n(&idle_skipped_, __ATOMIC_RELAXED));
     lines_.note("queue idle waits sent to the host", __atomic_load_n(&idle_waited_, __ATOMIC_RELAXED));
+    Connection &connection = *made->connection();
     vkicd::generated::Wrap_vkDestroyDevice(device, allocator);
     destroy_wrapper(device, LoaderHandle::Kind::device);
+    watches_cancelled(connection);
 }
 
 void IcdRoot::release_idle_fences(LoaderHandle &device)
@@ -1610,10 +1614,36 @@ VkResult IcdRoot::wait_for_fences(VkDevice device, uint32_t count, const VkFence
     }
     if (made->connection()->refuses("vkWaitForFences")) return VK_ERROR_DEVICE_LOST;
     const bool         driven = made->connection()->wakes() && timeout >= wake_floor_ns;
-    FenceWaitProbe     probe(made->connection()->transport(), translation_, kmt_, wakes_, driven, device, count, fences, wait_all);
+    FenceWaitProbe     probe(made->connection()->transport(), translation_, kmt_, wakes_, made->connection()->fence_epoch(),
+                             driven, device, count, fences, wait_all);
     HostCompletionWait wait(kmt_, timeout);
     static_cast<void>(wait.run(probe));
     return probe.result();
+}
+
+// The host cancels every fence watch of the connection on these calls without waking anyone, so the waits that armed
+// one are told to arm again.
+VkResult IcdRoot::reset_fences(VkDevice device, uint32_t count, const VkFence *fences)
+{
+    AV_SCOPE("IcdRoot::reset_fences");
+    const VkResult reset = vkicd::generated::Wrap_vkResetFences(device, count, fences);
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made != nullptr) watches_cancelled(*made->connection());
+    return reset;
+}
+
+void IcdRoot::destroy_fence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+    AV_SCOPE("IcdRoot::destroy_fence");
+    vkicd::generated::Wrap_vkDestroyFence(device, fence, allocator);
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made != nullptr) watches_cancelled(*made->connection());
+}
+
+void IcdRoot::watches_cancelled(Connection &connection)
+{
+    AV_SCOPE("IcdRoot::watches_cancelled");
+    if (connection.fence_epoch().cancel()) wakes_.raise();
 }
 
 VkResult IcdRoot::wait_semaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout)
@@ -1625,7 +1655,7 @@ VkResult IcdRoot::wait_semaphores(VkDevice device, const VkSemaphoreWaitInfo *in
         return VK_ERROR_DEVICE_LOST;
     }
     if (made->connection()->refuses("vkWaitSemaphores")) return VK_ERROR_DEVICE_LOST;
-    SemaphoreWaitProbe probe(made->connection()->transport(), translation_, device, info);
+    SemaphoreWaitProbe probe(made->connection()->transport(), translation_, kmt_, device, info);
     HostCompletionWait wait(kmt_, timeout);
     static_cast<void>(wait.run(probe));
     return probe.result();
@@ -1676,6 +1706,7 @@ VkResult IcdRoot::queue_wait_idle(VkQueue queue)
         made->keep_idle_fence(HandleBits(fence).value());
     } else {
         const VkResult reset = vkproto::av_vkResetFences(transport, translation_, device, 1u, &fence);
+        watches_cancelled(connection);
         if (reset != VK_SUCCESS) return reset;
     }
     const VkResult submitted = vkproto::av_vkQueueSubmit(transport, translation_, queue, 0u, nullptr, fence);

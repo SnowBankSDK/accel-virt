@@ -538,6 +538,18 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkQueuePresentKHR(VkQueue queue, const VkPr
     return icd_binding.root().presentation().present(queue, pPresentInfo);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences)
+{
+    AV_SCOPE("local_vkResetFences");
+    return icd_binding.root().reset_fences(device, fenceCount, pFences);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator)
+{
+    AV_SCOPE("local_vkDestroyFence");
+    icd_binding.root().destroy_fence(device, fence, pAllocator);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *pAcquireInfo,
                                                             uint32_t *pImageIndex)
 {

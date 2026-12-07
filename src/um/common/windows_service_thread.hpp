@@ -21,6 +21,7 @@ public:
     uint64_t wake_handle() const override;
     uint64_t woken() const override;
     void     await_woken(uint64_t seen, uint64_t timeout) override;
+    void     raise_woken() override;
 
     void run();
     void relay();
