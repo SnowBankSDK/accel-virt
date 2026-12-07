@@ -150,18 +150,6 @@ public:
     VkResult on_vkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo *pSubmits,
                               VkFence fence) override;
     VkResult on_vkSetEvent(VkDevice device, VkEvent event) override;
-    VkResult on_vkCreateEvent(VkDevice device, const VkEventCreateInfo *pCreateInfo,
-                              const VkAllocationCallbacks *pAllocator, VkEvent *pEvent) override;
-    VkResult on_vkResetEvent(VkDevice device, VkEvent event) override;
-    void     on_vkCmdSetEvent(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags stageMask) override;
-    void     on_vkCmdSetEvent2(VkCommandBuffer commandBuffer, VkEvent event,
-                               const VkDependencyInfo *pDependencyInfo) override;
-    void     on_vkCmdSetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event,
-                                  const VkDependencyInfo *pDependencyInfo) override;
-    void     on_vkCmdResetEvent(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags stageMask) override;
-    void     on_vkCmdResetEvent2(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags2 stageMask) override;
-    void     on_vkCmdResetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event,
-                                    VkPipelineStageFlags2 stageMask) override;
     void     on_vkCmdCopyBuffer(VkCommandBuffer commandBuffer, VkBuffer srcBuffer, VkBuffer dstBuffer,
                                 uint32_t regionCount, const VkBufferCopy *pRegions) override;
     void     on_vkCmdFillBuffer(VkCommandBuffer commandBuffer, VkBuffer dstBuffer, VkDeviceSize dstOffset,
@@ -560,12 +548,11 @@ private:
     template <typename Submit>
     Hold hold_back(VkQueue queue, uint64_t device, uint64_t mark, const Submit *submits, uint32_t count);
     bool events_unset(uint64_t device, const VulkanSubmitSet &set);
-    bool set_before(const VkSubmitInfo *submits, uint32_t at, uint32_t index, uint64_t event) const;
-    bool set_before(const VkSubmitInfo2 *submits, uint32_t at, uint32_t index, uint64_t event) const;
-    bool waiters_passed(uint64_t device, uint64_t event);
+    bool host_settable(const VkDependencyInfo &dependency) const;
     void note_waits(VkCommandBuffer commandBuffer, uint32_t count, const VkEvent *events);
-    void note_set(VkCommandBuffer commandBuffer, VkEvent event);
     void pace_window(uint64_t mark, uint64_t device);
+    void wait_events2(VkCommandBuffer commandBuffer, uint32_t count, const VkEvent *events,
+                      const VkDependencyInfo *dependencies);
     void forget_waits_under(uint64_t pool);
     void forget_waits_of(uint64_t device);
     uint64_t bounded(uint64_t timeout) const;

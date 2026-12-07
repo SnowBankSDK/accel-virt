@@ -25,6 +25,11 @@ struct FakeVulkanDriver {
     std::uint32_t query_resets = 0u;
     std::uint32_t waits_recorded = 0u;
     std::uint32_t wait_events_seen = 0u;
+    std::uint32_t barriers_recorded = 0u;
+    VkPipelineStageFlags barrier_source = 0u;
+    VkPipelineStageFlags barrier_destination = 0u;
+    std::uint32_t barriers2_recorded = 0u;
+    VkPipelineStageFlags2 barrier2_source = 0u;
 
     VkResult      event_status[most_events] = {};
     std::uint32_t events_set = 0u;
@@ -141,6 +146,23 @@ VKAPI_ATTR void VKAPI_CALL vkCmdWaitEvents(VkCommandBuffer, uint32_t, const VkEv
 VKAPI_ATTR void VKAPI_CALL vkCmdWaitEvents2(VkCommandBuffer, uint32_t, const VkEvent *, const VkDependencyInfo *)
 {
     av::fake_vulkan.waits_recorded++;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier(VkCommandBuffer, VkPipelineStageFlags source,
+                                                VkPipelineStageFlags destination, VkDependencyFlags, uint32_t,
+                                                const VkMemoryBarrier *, uint32_t, const VkBufferMemoryBarrier *,
+                                                uint32_t, const VkImageMemoryBarrier *)
+{
+    av::fake_vulkan.barriers_recorded++;
+    av::fake_vulkan.barrier_source = source;
+    av::fake_vulkan.barrier_destination = destination;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo *dependency)
+{
+    av::fake_vulkan.barriers2_recorded++;
+    av::fake_vulkan.barrier2_source =
+        dependency->memoryBarrierCount != 0u ? dependency->pMemoryBarriers[0].srcStageMask : VkPipelineStageFlags2{0};
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetEventStatus(VkDevice, VkEvent event)
