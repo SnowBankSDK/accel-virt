@@ -60,6 +60,7 @@ VkResult VulkanBackend::on_vkCreateShadersEXT(VkDevice device, uint32_t createIn
         } else {
             verdict = VK_ERROR_INITIALIZATION_FAILED;
         }
+        if (verdict == VK_SUCCESS) verdict = specialization_verdict(device, info.pSpecializationInfo);
     }
     if (verdict != VK_SUCCESS) {
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pShaders[clear] = VK_NULL_HANDLE;

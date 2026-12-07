@@ -202,7 +202,7 @@ void VulkanBackend::on_vkGetDescriptorEXT(VkDevice device, const VkDescriptorGet
         refuse_addresses("a descriptor names an address outside every buffer of this device");
         return;
     }
-    RealVulkanDispatch::on_vkGetDescriptorEXT(device, pDescriptorInfo, dataSize, pDescriptor);
+    descriptor_written(device, pDescriptorInfo, dataSize, pDescriptor);
 }
 
 VkDeviceAddress VulkanBackend::on_vkGetBufferDeviceAddress(VkDevice device, const VkBufferDeviceAddressInfo *pInfo)
