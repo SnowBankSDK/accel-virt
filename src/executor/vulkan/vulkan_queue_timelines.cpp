@@ -239,13 +239,31 @@ void VulkanQueueTimelines::forget(VkDevice device)
         if (lines_.at(entry.line_).device_ != device) pending_.at(kept++) = entry;
     }
     pending_.truncate(kept);
+    const bool reached = !lost_ && lines_reached(device);
     for (Line &line : lines_) {
         if (line.semaphore_ == VK_NULL_HANDLE || line.device_ != device) continue;
-        bool idle = line.issued_ == line.reached_;
-        if (!idle && !lost_) idle = waited(device, &line.semaphore_, &line.issued_, 1u, wait_ns);
-        if (idle) ::vkDestroySemaphore(device, line.semaphore_, nullptr);
+        if (reached || line.issued_ == line.reached_) ::vkDestroySemaphore(device, line.semaphore_, nullptr);
         line = Line{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, 0u, 0u};
     }
+}
+
+bool VulkanQueueTimelines::lines_reached(VkDevice device)
+{
+    AV_SCOPE("VulkanQueueTimelines::lines_reached");
+    // Every line still behind is waited for together under one budget: a device with many stalled queues costs
+    // the worker one wait, not one per queue.
+    VkSemaphore semaphores[most_waited];
+    uint64_t    values[most_waited];
+    uint32_t    waiting = 0u;
+    for (const Line &line : lines_) {
+        if (line.semaphore_ == VK_NULL_HANDLE || line.device_ != device || line.issued_ == line.reached_) continue;
+        semaphores[waiting] = line.semaphore_;
+        values[waiting++] = line.issued_;
+        if (waiting < most_waited) continue;
+        if (!waited(device, semaphores, values, waiting, wait_ns)) return false;
+        waiting = 0u;
+    }
+    return waited(device, semaphores, values, waiting, wait_ns);
 }
 
 void VulkanQueueTimelines::reset()

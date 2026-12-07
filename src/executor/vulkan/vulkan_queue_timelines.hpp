@@ -58,6 +58,7 @@ private:
     bool     waited(VkDevice device, const VkSemaphore *semaphores, const uint64_t *values, uint32_t count,
                     uint64_t nanoseconds);
     bool     open_for(uint64_t device) const;
+    bool     lines_reached(VkDevice device);
     void     note_status(VkResult status);
 
     GrowableArray<VkDevice> devices_;
