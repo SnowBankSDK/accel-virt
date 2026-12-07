@@ -168,12 +168,14 @@ void VulkanParkedSubmits::service()
 void VulkanParkedSubmits::drop_event(uint64_t event)
 {
     AV_SCOPE("VulkanParkedSubmits::drop_event");
-    for (uint32_t index = order_.size(); index != 0u; index--) {
-        const Batch &batch = *order_.at(index - 1u);
-        for (const uint64_t waited : batch.events_) {
+    // A parked batch's fence and signals can only come from its replay; with its event gone they never would, so
+    // the device is lost as when a park times out, and nothing queued behind it runs ahead of it.
+    for (const Batch *const batch : order_) {
+        for (const uint64_t waited : batch->events_) {
             if (waited != event) continue;
-            discard(index - 1u);
-            break;
+            host_.lose();
+            drop_all();
+            return;
         }
     }
 }

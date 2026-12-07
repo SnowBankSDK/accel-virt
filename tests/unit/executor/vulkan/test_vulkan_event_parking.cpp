@@ -219,14 +219,14 @@ TEST(vulkan_event_parking, the_timeout_is_found_by_the_next_command_without_any_
   CHECK(rig.backend().lost());
   CHECK_EQ(av::fake_vulkan.submits, 0u); }
 
-TEST(vulkan_event_parking, destroying_the_event_drops_its_batches_without_submitting_or_losing_the_device)
+TEST(vulkan_event_parking, destroying_the_event_of_a_parked_batch_loses_the_device_without_submitting_it)
 { Armed rig;
   CHECK(rig.submit(rig.queue, rig.waiting(rig.event_handle), rig.fence()));
   CHECK(rig.destroy_event(rig.event_handle));
   CHECK_EQ(av::fake_vulkan.events_destroyed, 1u);
   CHECK_EQ(rig.probe.parked().count(), 0u);
   CHECK_EQ(av::fake_vulkan.submits, 0u);
-  CHECK(!rig.backend().lost()); }
+  CHECK(rig.backend().lost()); }
 
 TEST(vulkan_event_parking, closing_the_context_drops_parked_batches_without_submitting_and_drains)
 { Armed rig;

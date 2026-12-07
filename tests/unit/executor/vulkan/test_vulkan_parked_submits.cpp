@@ -146,22 +146,36 @@ TEST(vulkan_parked_submits, a_replay_that_fails_loses_the_device_and_drops_the_r
   CHECK_EQ(rig.host.released_count, 2u);
   CHECK(!rig.parked.pending()); }
 
-TEST(vulkan_parked_submits, dropping_an_event_or_a_device_releases_the_marks_without_replaying)
+TEST(vulkan_parked_submits, dropping_a_device_releases_its_marks_without_replaying_or_losing)
 { Rig rig;
   rig.host.unset[5] = true;
   rig.host.unset[6] = true;
   CHECK(rig.park(1u, 1u, 5u, 0u, 0u, 11u, 1u) == av::Status::ok);
   CHECK(rig.park(2u, 2u, 6u, 0u, 0u, 12u, 2u) == av::Status::ok);
   CHECK(rig.park(3u, 3u, 7u, 0u, 0u, 13u, 3u) == av::Status::ok);
-  rig.parked.drop_event(5u);
-  CHECK_EQ(rig.parked.count(), 2u);
+  rig.parked.drop_event(8u);
+  CHECK_EQ(rig.parked.count(), 3u);
   rig.parked.drop_device(2u);
-  CHECK_EQ(rig.parked.count(), 1u);
-  CHECK_EQ(rig.host.released_count, 2u);
+  CHECK_EQ(rig.parked.count(), 2u);
+  CHECK_EQ(rig.host.released_count, 1u);
   CHECK_EQ(rig.host.replayed, 0u);
   rig.parked.drop_all();
   CHECK_EQ(rig.host.released_count, 3u);
   CHECK_EQ(rig.host.lost, 0u); }
+
+TEST(vulkan_parked_submits, dropping_an_event_a_batch_waits_on_loses_the_device_and_releases_every_batch_unreplayed)
+{ Rig rig;
+  rig.host.unset[5] = true;
+  CHECK(rig.park(1u, 1u, 5u, 0u, 0u, 11u) == av::Status::ok);
+  CHECK(rig.park(2u, 1u, 0u, 0u, 0u, 12u) == av::Status::ok);
+  CHECK(rig.park(3u, 2u, 0u, 0u, 0u, 13u) == av::Status::ok);
+  rig.parked.drop_event(5u);
+  CHECK_EQ(rig.host.lost, 1u);
+  CHECK_EQ(rig.parked.count(), 0u);
+  CHECK_EQ(rig.host.released_count, 3u);
+  rig.parked.service();
+  CHECK_EQ(rig.host.replayed, 0u);
+  CHECK(rig.parked.invariants_hold()); }
 
 TEST(vulkan_parked_submits, the_parked_count_is_bounded)
 { Rig rig;
