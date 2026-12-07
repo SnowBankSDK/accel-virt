@@ -222,6 +222,7 @@ void VulkanBackend::ended(uint64_t raw)
     push_constants_.forget(raw);
     query_pools_.forget(raw);
     groups_.forget(raw);
+    subresources_.forget(raw);
     handles_.forget(raw);
     buffer_device_ = BufferDevice{};
 }
@@ -796,7 +797,10 @@ VkResult VulkanBackend::on_vkCreateImage(VkDevice device, const VkImageCreateInf
             bindable = false;
         }
     }
-    if (result == VK_SUCCESS && !copies_.record(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create)) {
+    if (result == VK_SUCCESS &&
+        (!copies_.record(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) ||
+         subresources_.take(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) != Status::ok)) {
+        copies_.forget(reinterpret_cast<uint64_t>(*pImage));
         RealVulkanDispatch::on_vkDestroyImage(device, *pImage, nullptr);
         *pImage = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -973,6 +977,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     push_constants_.forget_device(reinterpret_cast<uint64_t>(device));
     query_pools_.forget_device(reinterpret_cast<uint64_t>(device));
     groups_.forget_device(reinterpret_cast<uint64_t>(device));
+    subresources_.forget_device(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
     progress_.forget(device);
     timing_.forget(device, idle);

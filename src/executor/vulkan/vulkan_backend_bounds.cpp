@@ -255,4 +255,35 @@ void VulkanBackend::descriptor_written(VkDevice device, const VkDescriptorGetInf
     __builtin_memcpy(pDescriptor, scratch, dataSize);
 }
 
+bool VulkanBackend::subresource_admitted(VkImage image, const VkImageSubresource &subresource)
+{
+    AV_SCOPE("VulkanBackend::subresource_admitted");
+    if (subresources_.admits(number(image), subresource)) return true;
+    return refuse_addresses("a subresource layout names a mip level, layer or aspect its image does not have");
+}
+
+void VulkanBackend::on_vkGetImageSubresourceLayout(VkDevice device, VkImage image, const VkImageSubresource *pSubresource,
+                                                   VkSubresourceLayout *pLayout)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetImageSubresourceLayout");
+    if (!subresource_admitted(image, *pSubresource)) return;
+    RealVulkanDispatch::on_vkGetImageSubresourceLayout(device, image, pSubresource, pLayout);
+}
+
+void VulkanBackend::on_vkGetImageSubresourceLayout2KHR(VkDevice device, VkImage image,
+                                                       const VkImageSubresource2 *pSubresource, VkSubresourceLayout2 *pLayout)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetImageSubresourceLayout2KHR");
+    if (!subresource_admitted(image, pSubresource->imageSubresource)) return;
+    RealVulkanDispatch::on_vkGetImageSubresourceLayout2KHR(device, image, pSubresource, pLayout);
+}
+
+void VulkanBackend::on_vkGetImageSubresourceLayout2EXT(VkDevice device, VkImage image,
+                                                       const VkImageSubresource2 *pSubresource, VkSubresourceLayout2 *pLayout)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetImageSubresourceLayout2EXT");
+    if (!subresource_admitted(image, pSubresource->imageSubresource)) return;
+    RealVulkanDispatch::on_vkGetImageSubresourceLayout2EXT(device, image, pSubresource, pLayout);
+}
+
 }

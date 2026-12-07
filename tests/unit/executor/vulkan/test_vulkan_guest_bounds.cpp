@@ -24,6 +24,7 @@ struct BoundsDriver {
     std::size_t descriptor_write = 64u;
     std::uint32_t descriptor_reads = 0u;
     const void *descriptor_target = nullptr;
+    std::uint32_t layout_reads = 0u;
 };
 
 BoundsDriver bounds;
@@ -132,6 +133,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice, const VkImageCreateInfo *
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice, VkImage, const VkAllocationCallbacks *) {}
 
+VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(VkDevice, VkImage, const VkImageSubresource *, VkSubresourceLayout *)
+{
+    bounds.layout_reads++;
+}
+
+static VKAPI_ATTR void VKAPI_CALL fake_layout2(VkDevice, VkImage, const VkImageSubresource2 *, VkSubresourceLayout2 *)
+{
+    bounds.layout_reads++;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_to_image(VkDevice, const VkCopyMemoryToImageInfo *)
 {
     bounds.host_copies++;
@@ -193,6 +204,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
     if (std::strcmp(name, "vkCopyMemoryToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_memory_to_image);
     if (std::strcmp(name, "vkCopyImageToMemoryEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_memory);
     if (std::strcmp(name, "vkCopyImageToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_image);
+    if (std::strcmp(name, "vkGetImageSubresourceLayout2KHR") == 0 || std::strcmp(name, "vkGetImageSubresourceLayout2EXT") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&fake_layout2);
     if (std::strcmp(name, "vkGetDescriptorEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_get_descriptor);
     if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_shaders);
     if (std::strcmp(name, "vkGetRayTracingShaderGroupHandlesKHR") == 0)
@@ -426,6 +439,20 @@ struct Rig : av::VulkanWireRig {
         info.type = VK_DESCRIPTOR_TYPE_SAMPLER;
         info.data.pSampler = &sampler;
         backend().on_vkGetDescriptorEXT(as_device(), &info, bytes, into);
+    }
+
+    void layout(VkImage image, VkImageAspectFlags aspect, std::uint32_t level, std::uint32_t layer)
+    {
+        const VkImageSubresource subresource = {aspect, level, layer};
+        VkSubresourceLayout made = {};
+        backend().on_vkGetImageSubresourceLayout(as_device(), image, &subresource, &made);
+        VkImageSubresource2 wide = {};
+        wide.sType = VK_STRUCTURE_TYPE_IMAGE_SUBRESOURCE_2;
+        wide.imageSubresource = subresource;
+        VkSubresourceLayout2 wide_made = {};
+        wide_made.sType = VK_STRUCTURE_TYPE_SUBRESOURCE_LAYOUT_2;
+        backend().on_vkGetImageSubresourceLayout2KHR(as_device(), image, &wide, &wide_made);
+        backend().on_vkGetImageSubresourceLayout2EXT(as_device(), image, &wide, &wide_made);
     }
 
     VkDevice as_device() const { return reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(device)); }
@@ -774,3 +801,23 @@ TEST(vulkan_guest_bounds, a_descriptor_into_no_bytes_or_with_unknown_sizes_never
   huge.descriptor(room, sizeof room);
   CHECK_EQ(bounds.descriptor_reads, 0u);
   CHECK(huge.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_subresource_layout_of_a_mip_and_layer_the_image_has_reaches_the_driver)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  rig.layout(image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, 1u);
+  CHECK_EQ(bounds.layout_reads, 3u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_subresource_layout_past_the_images_mips_layers_or_planes_never_reaches_the_driver)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  rig.layout(image, VK_IMAGE_ASPECT_COLOR_BIT, 2u, 0u);
+  CHECK(rig.backend().lost());
+  Rig layered;
+  layered.layout(layered.host_image(), VK_IMAGE_ASPECT_COLOR_BIT, 0u, 2u);
+  CHECK(layered.backend().lost());
+  Rig planar;
+  planar.layout(planar.host_image(), VK_IMAGE_ASPECT_PLANE_2_BIT, 0u, 0u);
+  CHECK(planar.backend().lost());
+  CHECK_EQ(bounds.layout_reads, 0u); }

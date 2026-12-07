@@ -37,6 +37,7 @@
 #include "executor/vulkan/vulkan_query_pools.hpp"
 #include "executor/vulkan/shader_group_counts.hpp"
 #include "executor/vulkan/specialization_entries.hpp"
+#include "executor/vulkan/image_subresources.hpp"
 #include "executor/shim/physical_device_list.hpp"
 #include "proto/generated/vulkan/vk_real_dispatch.h"
 #include "proto/wire/wire_reader.hpp"
@@ -303,6 +304,12 @@ public:
     VkResult on_vkCopyMemoryToImageEXT(VkDevice device, const VkCopyMemoryToImageInfo *pCopyMemoryToImageInfo) override;
     VkResult on_vkCopyImageToMemoryEXT(VkDevice device, const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo) override;
     VkResult on_vkCopyImageToImageEXT(VkDevice device, const VkCopyImageToImageInfo *pCopyImageToImageInfo) override;
+    void     on_vkGetImageSubresourceLayout(VkDevice device, VkImage image, const VkImageSubresource *pSubresource,
+                                            VkSubresourceLayout *pLayout) override;
+    void     on_vkGetImageSubresourceLayout2KHR(VkDevice device, VkImage image, const VkImageSubresource2 *pSubresource,
+                                                VkSubresourceLayout2 *pLayout) override;
+    void     on_vkGetImageSubresourceLayout2EXT(VkDevice device, VkImage image, const VkImageSubresource2 *pSubresource,
+                                                VkSubresourceLayout2 *pLayout) override;
     VkResult on_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT *pCreateInfos,
                                    const VkAllocationCallbacks *pAllocator, VkShaderEXT *pShaders) override;
     VkResult on_vkGetShaderBinaryDataEXT(VkDevice device, VkShaderEXT shader, size_t *pDataSize, void *pData) override;
@@ -522,6 +529,7 @@ private:
     VkResult         host_copy_verdict(VkHostImageCopyFlags flags, bool regions_fit);
     void             descriptor_written(VkDevice device, const VkDescriptorGetInfoEXT *info, size_t dataSize,
                                         void *pDescriptor);
+    bool             subresource_admitted(VkImage image, const VkImageSubresource &subresource);
 
     static constexpr uint32_t lowest_api_version = 1u << 22;
 
@@ -585,6 +593,7 @@ private:
     VulkanQueryPools    query_pools_{blocks_};
     ShaderGroupCounts   groups_{blocks_};
     SpecializationEntries specializations_{blocks_};
+    ImageSubresources   subresources_{blocks_};
     bool                limits_learnt_ = false;
     size_t              descriptor_bytes_ = 0u;
 };
