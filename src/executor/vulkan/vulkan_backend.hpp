@@ -39,6 +39,7 @@
 #include "executor/vulkan/shader_group_counts.hpp"
 #include "executor/vulkan/specialization_entries.hpp"
 #include "executor/vulkan/image_subresources.hpp"
+#include "executor/vulkan/pipeline_state_bounds.hpp"
 #include "executor/vulkan/vulkan_timeline_waits.hpp"
 #include "executor/shim/physical_device_list.hpp"
 #include "proto/generated/vulkan/vk_real_dispatch.h"
@@ -311,6 +312,40 @@ public:
     void on_vkCmdPushConstants(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stageFlags,
                                uint32_t offset, uint32_t size, const void *pValues) override;
     void on_vkCmdPushConstants2KHR(VkCommandBuffer commandBuffer, const VkPushConstantsInfo *pPushConstantsInfo) override;
+    void on_vkCmdSetViewport(VkCommandBuffer commandBuffer, uint32_t firstViewport, uint32_t viewportCount,
+                             const VkViewport *pViewports) override;
+    void on_vkCmdSetScissor(VkCommandBuffer commandBuffer, uint32_t firstScissor, uint32_t scissorCount,
+                            const VkRect2D *pScissors) override;
+    void on_vkCmdSetViewportWithCount(VkCommandBuffer commandBuffer, uint32_t viewportCount,
+                                      const VkViewport *pViewports) override;
+    void on_vkCmdSetViewportWithCountEXT(VkCommandBuffer commandBuffer, uint32_t viewportCount,
+                                         const VkViewport *pViewports) override;
+    void on_vkCmdSetScissorWithCount(VkCommandBuffer commandBuffer, uint32_t scissorCount,
+                                     const VkRect2D *pScissors) override;
+    void on_vkCmdSetScissorWithCountEXT(VkCommandBuffer commandBuffer, uint32_t scissorCount,
+                                        const VkRect2D *pScissors) override;
+    void on_vkCmdSetVertexInputEXT(VkCommandBuffer commandBuffer, uint32_t vertexBindingDescriptionCount,
+                                   const VkVertexInputBindingDescription2EXT *pVertexBindingDescriptions,
+                                   uint32_t vertexAttributeDescriptionCount,
+                                   const VkVertexInputAttributeDescription2EXT *pVertexAttributeDescriptions) override;
+    void on_vkCmdSetSampleLocationsEXT(VkCommandBuffer commandBuffer,
+                                       const VkSampleLocationsInfoEXT *pSampleLocationsInfo) override;
+    void on_vkCmdSetColorBlendEnableEXT(VkCommandBuffer commandBuffer, uint32_t firstAttachment, uint32_t attachmentCount,
+                                        const VkBool32 *pColorBlendEnables) override;
+    void on_vkCmdSetColorBlendEquationEXT(VkCommandBuffer commandBuffer, uint32_t firstAttachment,
+                                          uint32_t attachmentCount,
+                                          const VkColorBlendEquationEXT *pColorBlendEquations) override;
+    void on_vkCmdSetColorWriteMaskEXT(VkCommandBuffer commandBuffer, uint32_t firstAttachment, uint32_t attachmentCount,
+                                      const VkColorComponentFlags *pColorWriteMasks) override;
+    void on_vkCmdSetColorBlendAdvancedEXT(VkCommandBuffer commandBuffer, uint32_t firstAttachment,
+                                          uint32_t attachmentCount,
+                                          const VkColorBlendAdvancedEXT *pColorBlendAdvanced) override;
+    void on_vkCmdSetColorWriteEnableEXT(VkCommandBuffer commandBuffer, uint32_t attachmentCount,
+                                        const VkBool32 *pColorWriteEnables) override;
+    void on_vkCmdSetRenderingAttachmentLocationsKHR(VkCommandBuffer commandBuffer,
+                                                    const VkRenderingAttachmentLocationInfo *pLocationInfo) override;
+    void on_vkCmdSetRenderingInputAttachmentIndicesKHR(
+        VkCommandBuffer commandBuffer, const VkRenderingInputAttachmentIndexInfo *pInputAttachmentIndexInfo) override;
     VkResult on_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
                                   const VkAllocationCallbacks *pAllocator, VkQueryPool *pQueryPool) override;
     VkResult on_vkGetQueryPoolResults(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount,
@@ -561,6 +596,7 @@ private:
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,
                                      const VkAccelerationStructureBuildRangeInfoKHR *const *ranges);
     void             learn_limits(uint64_t device);
+    const PipelineStateBounds &state_of(VkCommandBuffer commandBuffer);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
     VkResult         keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,
@@ -639,6 +675,7 @@ private:
     ImageSubresources   subresources_{blocks_};
     bool                limits_learnt_ = false;
     size_t              descriptor_bytes_ = 0u;
+    PipelineStateBounds state_bounds_;
 };
 
 }

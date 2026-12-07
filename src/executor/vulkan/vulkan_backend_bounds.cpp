@@ -50,8 +50,11 @@ void VulkanBackend::learn_limits(uint64_t device)
     const auto physical = reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(device));
     if (limits_learnt_ || physical == VK_NULL_HANDLE) return;
     limits_learnt_ = true;
+    VkPhysicalDeviceSampleLocationsPropertiesEXT locations = {};
+    locations.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT;
     VkPhysicalDeviceMaintenance6Properties combined = {};
     combined.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_PROPERTIES;
+    combined.pNext = &locations;
     VkPhysicalDeviceDescriptorBufferDensityMapPropertiesEXT density = {};
     density.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_DENSITY_MAP_PROPERTIES_EXT;
     density.pNext = &combined;
@@ -66,6 +69,7 @@ void VulkanBackend::learn_limits(uint64_t device)
     properties.pNext = &ray;
     RealVulkanDispatch::on_vkGetPhysicalDeviceProperties2(physical, &properties);
     push_constants_.limit(properties.properties.limits.maxPushConstantsSize);
+    state_bounds_.learn(properties);
     groups_.handle_size(ray.shaderGroupHandleSize);
     descriptor_bytes_ = largest_descriptor(descriptors, density.combinedImageSamplerDensityMapDescriptorSize,
                                            combined.maxCombinedImageSamplerDescriptorCount);

@@ -1,0 +1,45 @@
+#ifndef AV_PIPELINE_STATE_BOUNDS_HPP
+#define AV_PIPELINE_STATE_BOUNDS_HPP
+
+#include <vulkan/vulkan.h>
+
+#include <stdint.h>
+
+namespace av {
+
+// Drivers keep graphics state in fixed arrays sized by these limits and check guest indices with asserts only.
+class PipelineStateBounds {
+public:
+    static constexpr uint32_t most_viewports = 16u;
+    static constexpr uint32_t most_vertex_bindings = 32u;
+    static constexpr uint32_t most_vertex_attributes = 32u;
+    static constexpr uint32_t most_color_attachments = 8u;
+    static constexpr uint32_t most_sample_locations = 32u;
+
+    PipelineStateBounds();
+    PipelineStateBounds(const PipelineStateBounds &) = delete;
+    PipelineStateBounds &operator=(const PipelineStateBounds &) = delete;
+
+    void learn(const VkPhysicalDeviceProperties2 &properties);
+    bool viewports(uint32_t first, uint32_t count) const;
+    bool vertex_input(const VkVertexInputBindingDescription2EXT *bindings, uint32_t binding_count,
+                      const VkVertexInputAttributeDescription2EXT *attributes, uint32_t attribute_count) const;
+    bool attachments(uint32_t first, uint32_t count) const;
+    bool sample_locations(const VkSampleLocationsInfoEXT &locations) const;
+    bool attachment_locations(const VkRenderingAttachmentLocationInfo &locations) const;
+    bool input_indices(const VkRenderingInputAttachmentIndexInfo &indices) const;
+
+    bool invariants_hold() const;
+
+private:
+    uint32_t           viewports_;
+    uint32_t           vertex_bindings_;
+    uint32_t           vertex_attributes_;
+    uint32_t           color_attachments_;
+    VkExtent2D         location_grid_;
+    VkSampleCountFlags location_counts_;
+};
+
+}
+
+#endif
