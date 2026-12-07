@@ -1,5 +1,6 @@
 #include "core/log/driver_log.hpp"
 #include "device/abi/av_executor.h"
+#include "executor/owned_fd.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -28,6 +29,8 @@ struct MemoryDriver {
     std::uint32_t imports = 0u;
     std::uint32_t frees = 0u;
     std::uint64_t freed[most_frees] = {};
+    std::uint32_t exports = 0u;
+    std::uint32_t semaphore_imports = 0u;
 };
 
 MemoryDriver driver;
@@ -74,6 +77,7 @@ public:
 
     VulkanBackend    &backend() { return backend_; }
     av::RecordingLog &sink() { return sink_; }
+    int               fd() const { return fd_; }
 
 private:
     av::RecordingLog sink_;
@@ -122,8 +126,27 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
   return nullptr; }
 
+static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_fd(VkDevice, const VkMemoryGetFdInfoKHR *, int *fd)
+{ driver.exports++;
+  *fd = memfd_create("exported", 0);
+  return VK_SUCCESS; }
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_semaphore_fd(VkDevice, const VkSemaphoreGetFdInfoKHR *, int *fd)
+{ driver.exports++;
+  *fd = memfd_create("exported", 0);
+  return VK_SUCCESS; }
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_import_semaphore(VkDevice, const VkImportSemaphoreFdInfoKHR *info)
+{ driver.semaphore_imports++;
+  close(info->fd);
+  return VK_SUCCESS; }
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
 { if (std::strcmp(name, "vkFreeMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkFreeMemory);
+  if (std::strcmp(name, "vkGetMemoryFdKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_memory_fd);
+  if (std::strcmp(name, "vkGetSemaphoreFdKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_semaphore_fd);
+  if (std::strcmp(name, "vkImportSemaphoreFdKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_import_semaphore);
   if (std::strcmp(name, "vkAllocateMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkAllocateMemory);
   if (std::strcmp(name, "vkGetMemoryFdPropertiesKHR") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetMemoryFdPropertiesKHR);
@@ -178,3 +201,41 @@ TEST(vulkan_share_memory, memory_the_guest_allocated_itself_is_still_freed_by_vk
   CHECK_EQ(driver.freed[1], imported);
   CHECK(!rig.backend().knows_handle(imported));
   CHECK(!rig.sink().holding("refused")); }
+
+TEST(vulkan_share_memory, a_share_exports_or_imports_only_a_handle_of_the_kind_it_names)
+{ Rig rig;
+  constexpr std::uint64_t buffer = 0x4000u;
+  constexpr std::uint64_t memory = 0x5000u;
+  constexpr std::uint64_t semaphore = 0x6000u;
+  rig.backend().made_through(device);
+  rig.backend().made(HandleKind::buffer, buffer);
+  rig.backend().made(HandleKind::device_memory, memory);
+  rig.backend().made(HandleKind::semaphore, semaphore);
+  rig.backend().made_through(0u);
+  std::uint32_t handle_kind = 7u;
+  av::OwnedFd   refused;
+  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, buffer, handle_kind, refused));
+  CHECK_EQ(handle_kind, 0u);
+  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, semaphore, handle_kind, refused));
+  CHECK(!rig.backend().export_object(AV_SHARED_MONITORED_FENCE, memory, handle_kind, refused));
+  CHECK(!rig.backend().export_object(AV_SHARED_NATIVE_FENCE, buffer, handle_kind, refused));
+  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, 0x9999u, handle_kind, refused));
+  CHECK_EQ(driver.exports, 0u);
+  av::OwnedFd shared;
+  CHECK(rig.backend().export_object(AV_SHARED_MEMORY, memory, handle_kind, shared));
+  CHECK_EQ(handle_kind, static_cast<std::uint32_t>(AV_SHARED_HANDLE_DMA_BUF));
+  av::OwnedFd fenced;
+  CHECK(rig.backend().export_object(AV_SHARED_MONITORED_FENCE, semaphore, handle_kind, fenced));
+  CHECK_EQ(handle_kind, static_cast<std::uint32_t>(AV_SHARED_HANDLE_OPAQUE_FD));
+  CHECK_EQ(driver.exports, 2u);
+  std::uint64_t made = 0u;
+  std::uint64_t detail = 0u;
+  CHECK(!rig.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
+                                     av::SharedImageShape(), buffer, made, detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
+                                     av::SharedImageShape(), memory, made, detail));
+  CHECK_EQ(driver.semaphore_imports, 0u);
+  CHECK(rig.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
+                                    av::SharedImageShape(), semaphore, made, detail));
+  CHECK_EQ(made, semaphore);
+  CHECK_EQ(driver.semaphore_imports, 1u); }

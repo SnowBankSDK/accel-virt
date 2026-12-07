@@ -220,6 +220,13 @@ bool VulkanBackend::names(vkproto::HandleKind kind, uint64_t wire) const
     return device == frame_device_;
 }
 
+bool VulkanBackend::holds_as(uint64_t wire, vkproto::HandleKind kind) const
+{
+    AV_SCOPE("VulkanBackend::holds_as");
+    VulkanObjectKind held = VulkanObjectKind::plain;
+    return wire != 0u && handles_.find_any(wire, held) != nullptr && held_as(held, kind);
+}
+
 void VulkanBackend::begin_command()
 {
     AV_SCOPE("VulkanBackend::begin_command");
@@ -1383,15 +1390,16 @@ bool VulkanBackend::export_object(uint32_t kind, uint64_t wire_handle, uint32_t 
 {
     AV_SCOPE("VulkanBackend::export_object");
     handle_kind = 0u;
-    if (wire_handle == 0u || !handles_.holds(wire_handle)) return false;
+    const bool fence = kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE;
+    if (!fence && kind != AV_SHARED_MEMORY) return false;
+    if (!holds_as(wire_handle, fence ? vkproto::HandleKind::semaphore : vkproto::HandleKind::device_memory)) return false;
     GuestDevice *const owner = owner_of(wire_handle);
     if (owner == nullptr) return false;
-    if (kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE) {
+    if (fence) {
         if (!owner->memory().export_semaphore(wire_handle, descriptor)) return false;
         handle_kind = AV_SHARED_HANDLE_OPAQUE_FD;
         return true;
     }
-    if (kind != AV_SHARED_MEMORY) return false;
     if (!owner->memory().export_memory(wire_handle, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, descriptor))
         return false;
     handle_kind = AV_SHARED_HANDLE_DMA_BUF;
@@ -1445,7 +1453,7 @@ bool VulkanBackend::import_memory(GuestDevice &device, int fd, uint64_t size, ui
 bool VulkanBackend::import_payload(int fd, uint64_t into, uint64_t &wire_handle, uint64_t &detail)
 {
     AV_SCOPE("VulkanBackend::import_payload");
-    if (!handles_.holds(into)) return false;
+    if (!holds_as(into, vkproto::HandleKind::semaphore)) return false;
     GuestDevice *const owner = owner_of(into);
     if (owner == nullptr || !owner->memory().import_semaphore_payload(fd, into)) return false;
     wire_handle = into;

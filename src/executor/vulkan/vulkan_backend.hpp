@@ -580,6 +580,7 @@ private:
     bool     command_refused(uint32_t command_id) const;
     bool     family_flags(VkDevice device, uint32_t family, uint32_t &flags);
     bool     names(vkproto::HandleKind kind, uint64_t wire) const;
+    bool     holds_as(uint64_t wire, vkproto::HandleKind kind) const;
     void     begin_command();
     bool     template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set, uint64_t device,
                             const VulkanSetLayout *pushed);
