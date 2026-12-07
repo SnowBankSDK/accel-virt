@@ -220,6 +220,7 @@ void VulkanBackend::ended(uint64_t raw)
     templates_.forget(raw);
     layouts_.forget(raw);
     push_constants_.forget(raw);
+    query_pools_.forget(raw);
     handles_.forget(raw);
     buffer_device_ = BufferDevice{};
 }
@@ -969,6 +970,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     addresses_.forget_device(reinterpret_cast<uint64_t>(device));
     layouts_.forget_device(reinterpret_cast<uint64_t>(device));
     push_constants_.forget_device(reinterpret_cast<uint64_t>(device));
+    query_pools_.forget_device(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
     progress_.forget(device);
     timing_.forget(device, idle);

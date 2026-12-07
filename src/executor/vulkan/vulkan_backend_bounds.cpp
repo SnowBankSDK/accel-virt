@@ -52,4 +52,39 @@ void VulkanBackend::on_vkCmdPushConstants2KHR(VkCommandBuffer commandBuffer, con
     RealVulkanDispatch::on_vkCmdPushConstants2KHR(commandBuffer, pPushConstantsInfo);
 }
 
+VkResult VulkanBackend::on_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
+                                             const VkAllocationCallbacks *, VkQueryPool *pQueryPool)
+{
+    AV_SCOPE("VulkanBackend::on_vkCreateQueryPool");
+    const VkResult made = RealVulkanDispatch::on_vkCreateQueryPool(device, pCreateInfo, nullptr, pQueryPool);
+    if (made != VK_SUCCESS || query_pools_.take(number(*pQueryPool), number(device), *pCreateInfo) == Status::ok) return made;
+    RealVulkanDispatch::on_vkDestroyQueryPool(device, *pQueryPool, nullptr);
+    *pQueryPool = VK_NULL_HANDLE;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+VkResult VulkanBackend::on_vkGetQueryPoolResults(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery,
+                                                 uint32_t queryCount, size_t dataSize, void *pData, VkDeviceSize stride,
+                                                 VkQueryResultFlags flags)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetQueryPoolResults");
+    if (!query_pools_.results_fit(number(queryPool), firstQuery, queryCount, dataSize, stride, flags)) {
+        refuse_addresses("a query result read names queries outside its pool or more bytes than its buffer holds");
+        return VK_ERROR_DEVICE_LOST;
+    }
+    // The guest's driver waits by polling; a wait here could hold this thread on a query that is never submitted.
+    return RealVulkanDispatch::on_vkGetQueryPoolResults(device, queryPool, firstQuery, queryCount, dataSize, pData, stride,
+                                                        flags & ~VkQueryResultFlags{VK_QUERY_RESULT_WAIT_BIT});
+}
+
+void VulkanBackend::on_vkResetQueryPool(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount)
+{
+    AV_SCOPE("VulkanBackend::on_vkResetQueryPool");
+    if (!query_pools_.covers(number(queryPool), firstQuery, queryCount)) {
+        refuse_addresses("a host query reset names queries outside its pool");
+        return;
+    }
+    RealVulkanDispatch::on_vkResetQueryPool(device, queryPool, firstQuery, queryCount);
+}
+
 }

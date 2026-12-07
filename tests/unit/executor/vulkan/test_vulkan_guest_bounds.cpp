@@ -11,6 +11,9 @@ struct BoundsDriver {
     std::uint32_t push_limit = 128u;
     std::uint32_t pushes = 0u;
     std::uint32_t layouts_destroyed = 0u;
+    std::uint32_t result_reads = 0u;
+    VkQueryResultFlags read_flags = 0u;
+    std::uint32_t host_resets = 0u;
 };
 
 BoundsDriver bounds;
@@ -44,6 +47,28 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout,
                                               const void *)
 {
     bounds.pushes++;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo *, const VkAllocationCallbacks *,
+                                                 VkQueryPool *pool)
+{
+    *pool = reinterpret_cast<VkQueryPool>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice, VkQueryPool, const VkAllocationCallbacks *) {}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice, VkQueryPool, uint32_t, uint32_t, size_t, void *,
+                                                     VkDeviceSize, VkQueryResultFlags flags)
+{
+    bounds.result_reads++;
+    bounds.read_flags = flags;
+    return VK_NOT_READY;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkResetQueryPool(VkDevice, VkQueryPool, uint32_t, uint32_t)
+{
+    bounds.host_resets++;
 }
 
 static VKAPI_ATTR void VKAPI_CALL fake_push_constants2(VkCommandBuffer, const VkPushConstantsInfo *)
@@ -97,6 +122,43 @@ struct Rig : av::VulkanWireRig {
         const std::uint8_t values[256] = {};
         writer.write(values, size);
         return send(av::vkproto::kCmd_vkCmdPushConstants, writer);
+    }
+
+    std::uint64_t query_pool(std::uint32_t queries)
+    {
+        av::WireWriter writer = frame();
+        writer.write_pod(device);
+        VkQueryPoolCreateInfo create = {};
+        create.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        create.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        create.queryCount = queries;
+        av::vkproto::serialize_VkQueryPoolCreateInfo(writer, identity(), create);
+        if (!send(av::vkproto::kCmd_vkCreateQueryPool, writer) || result() != VK_SUCCESS) return 0u;
+        return answered_handle();
+    }
+
+    bool read_results(std::uint64_t pool, std::uint32_t first, std::uint32_t count, std::uint64_t bytes,
+                      std::uint64_t stride, VkQueryResultFlags flags)
+    {
+        av::WireWriter writer = frame();
+        writer.write_pod(device);
+        writer.write_pod(pool);
+        writer.write_pod(first);
+        writer.write_pod(count);
+        writer.write_pod(bytes);
+        writer.write_pod(stride);
+        writer.write_pod(flags);
+        return send(av::vkproto::kCmd_vkGetQueryPoolResults, writer);
+    }
+
+    bool host_reset(std::uint64_t pool, std::uint32_t first, std::uint32_t count)
+    {
+        av::WireWriter writer = frame();
+        writer.write_pod(device);
+        writer.write_pod(pool);
+        writer.write_pod(first);
+        writer.write_pod(count);
+        return send(av::vkproto::kCmd_vkResetQueryPool, writer);
     }
 
     void push2(std::uint64_t recorder_handle, std::uint64_t layout, std::uint32_t offset, std::uint32_t size)
@@ -180,3 +242,46 @@ TEST(vulkan_guest_bounds, a_layout_with_more_push_ranges_than_stage_bits_is_not_
   CHECK_EQ(rig.pipeline_layout(ranges, 33u), 0u);
   CHECK_EQ(rig.result(), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK_EQ(bounds.layouts_destroyed, 1u); }
+
+TEST(vulkan_guest_bounds, on_vkGetQueryPoolResults_with_too_small_a_buffer_for_its_stride_never_reaches_the_driver)
+{ Rig rig;
+  const std::uint64_t pool = rig.query_pool(1000u);
+  CHECK(pool != 0u);
+  CHECK(rig.read_results(pool, 0u, 1000u, 8u, 4096u, VK_QUERY_RESULT_64_BIT));
+  CHECK_EQ(bounds.result_reads, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_result_read_past_the_end_of_its_pool_never_reaches_the_driver)
+{ Rig rig;
+  const std::uint64_t pool = rig.query_pool(4u);
+  CHECK(rig.read_results(pool, 2u, 4u, 4096u, 8u, VK_QUERY_RESULT_64_BIT));
+  CHECK_EQ(bounds.result_reads, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_result_read_inside_its_pool_reaches_the_driver_without_the_wait_bit)
+{ Rig rig;
+  const std::uint64_t pool = rig.query_pool(4u);
+  CHECK(rig.read_results(pool, 0u, 4u, 32u, 8u, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+  CHECK_EQ(bounds.result_reads, 1u);
+  CHECK_EQ(bounds.read_flags, VkQueryResultFlags{VK_QUERY_RESULT_64_BIT});
+  CHECK_EQ(rig.result(), VK_NOT_READY);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, on_vkResetQueryPool_past_the_end_of_its_pool_never_reaches_the_driver)
+{ Rig rig;
+  const std::uint64_t pool = rig.query_pool(4u);
+  CHECK(rig.host_reset(pool, 0u, 4u));
+  CHECK_EQ(bounds.host_resets, 1u);
+  CHECK(!rig.backend().lost());
+  CHECK(rig.host_reset(pool, 3u, 2u));
+  CHECK_EQ(bounds.host_resets, 1u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_destroyed_query_pool_is_forgotten)
+{ Rig rig;
+  const std::uint64_t pool = rig.query_pool(4u);
+  rig.backend().ended(pool);
+  rig.backend().on_vkResetQueryPool(reinterpret_cast<VkDevice>(av::VulkanWireRig::device),
+                                    reinterpret_cast<VkQueryPool>(pool), 0u, 1u);
+  CHECK_EQ(bounds.host_resets, 0u);
+  CHECK(rig.backend().lost()); }
