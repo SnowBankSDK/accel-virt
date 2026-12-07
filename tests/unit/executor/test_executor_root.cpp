@@ -7,8 +7,11 @@
 #include "executor/sharing/d3d_shares.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
+#include "executor/session_lease.hpp"
+#include "executor/vram_account.hpp"
 #include "executor/watcher_exit.hpp"
 #include "proto/resources/surface_point.hpp"
+#include "proto/submission/lease_record.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
@@ -1401,6 +1404,40 @@ TEST(executor_root_concurrency, a_session_whose_device_is_lost_and_never_drains_
   CHECK_EQ(backend.shut_downs(), 0u);
   CHECK_EQ(backend.finished_drains(), 0u);
   CHECK_EQ(backend.left_devices(), 1u);
+  CHECK(root.invariants_hold()); }
+
+TEST(executor_root_concurrency, a_leaked_session_gives_its_gpu_s_ledger_back_its_idle_lease_and_the_charge_refunded_into_it)
+{ Opened opened;
+  ExecutorRoot       &root = opened.root();
+  ExecutorRootProbe   probe(root);
+  const std::uint32_t domain = opened.held().domain_of(intel);
+  constexpr std::uint64_t mib = std::uint64_t{1} << 20u;
+  av::VramLedger     &ledger = opened.apis().ledger();
+  ledger.learn(64u * mib);
+  const std::uint64_t before = ledger.used();
+  static std::uint8_t block[4096];
+  MockSessionBackend  backend;
+  ContextSession *const session = &probe.session_at(0u);
+  CHECK_STATUS(session->initialize(backend, block, sizeof block), Status::ok);
+  probe.shares_at(0u).bind(*opened.apis().shares(0u), domain, backend);
+  probe.remember(0u, AV_EXECUTOR_SUB_API_VULKAN, 0u);
+  session->lease().bind(&ledger, &opened.apis().host_ram());
+  session->lease().open();
+  CHECK_EQ(ledger.used(), before + av::LeaseRecord::initial_bytes[static_cast<std::uint32_t>(av::LeaseRecord::Kind::device)]);
+  av::VramAccount allocations(ledger);
+  allocations.reserve_from(&session->lease());
+  CHECK(allocations.take(8u * mib));
+  CHECK_EQ(ledger.used(), before + 8u * mib);
+  CHECK_EQ(allocations.close(), 8u * mib);
+  CHECK_EQ(session->lease().idle(av::LeaseRecord::Kind::device), 8u * mib);
+  backend.set_drains_in_time(false);
+  backend.lose_elsewhere();
+  probe.leak_lost_after(0u);
+  root.close(session);
+  for (std::uint32_t looks = 0u; looks < 100u && session->live(); looks++) nap_for(50);
+  CHECK(!session->live());
+  CHECK_EQ(backend.left_devices(), 1u);
+  CHECK_EQ(ledger.used(), before);
   CHECK(root.invariants_hold()); }
 
 TEST(executor_root_concurrency, a_lost_session_is_not_let_go_before_the_grace_is_over)
