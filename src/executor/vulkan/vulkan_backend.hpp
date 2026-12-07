@@ -126,6 +126,7 @@ public:
     VkResult on_vkQueueWaitIdle(VkQueue queue) override;
     VkResult on_vkDeviceWaitIdle(VkDevice device) override;
     void     on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator) override;
+    void     on_vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *pAllocator) override;
     VkResult on_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences) override;
     void     on_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
                                  VkQueue *pQueue) override;

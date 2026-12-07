@@ -1489,6 +1489,7 @@ void VulkanBackend::shut_down()
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });
     vram_.close();
+    progress_.reset();
     templates_.clear();
     layouts_.clear();
     families_.clear();

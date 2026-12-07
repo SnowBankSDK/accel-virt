@@ -28,6 +28,7 @@ public:
     bool                 settle_device(uint64_t device, uint64_t nanoseconds);
     bool                 settle_marks(uint64_t device, const uint64_t *marks, uint32_t count, uint64_t nanoseconds);
     void                 forget(VkDevice device);
+    void                 reset();
     bool                 owns(uint64_t device) const;
     bool                 lost() const;
 

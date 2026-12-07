@@ -35,12 +35,15 @@ bool VulkanBackend::replay(uint32_t command, const uint8_t *frame, size_t bytes)
     arena.overflow_into(blocks_);
     const uint64_t kept = parent_;
     replaying_ = true;
-    last_submit_ = VK_SUCCESS;
+    // Only a submission that reached the driver writes its answer here; one that stopped before it stays a failure.
+    last_submit_ = VK_ERROR_UNKNOWN;
     guard_.begin_frame(false);
     const bool decoded = vkproto::dispatch_command(*this, command, reader, reply, arena);
     replaying_ = false;
     parent_ = kept;
-    return decoded && last_submit_ == VK_SUCCESS;
+    if (decoded && last_submit_ == VK_SUCCESS) return true;
+    lines_.note("a parked submission failed when it was sent at last, result", static_cast<uint32_t>(last_submit_));
+    return false;
 }
 
 void VulkanBackend::release_mark(uint64_t mark)
@@ -52,7 +55,7 @@ void VulkanBackend::release_mark(uint64_t mark)
 void VulkanBackend::lose()
 {
     AV_SCOPE("VulkanBackend::lose");
-    lines_.write("a parked submission waited too long for its event; the device is lost");
+    lines_.write("a parked submission waited too long for its event or could not be sent; the device is lost");
     lost_ = true;
 }
 

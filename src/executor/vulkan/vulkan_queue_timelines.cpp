@@ -248,6 +248,16 @@ void VulkanQueueTimelines::forget(VkDevice device)
     }
 }
 
+void VulkanQueueTimelines::reset()
+{
+    AV_SCOPE("VulkanQueueTimelines::reset");
+    devices_.truncate(0u);
+    open_.truncate(0u);
+    pending_.truncate(0u);
+    lines_.truncate(0u);
+    lost_ = false;
+}
+
 bool VulkanQueueTimelines::owns(uint64_t device) const
 {
     AV_SCOPE("VulkanQueueTimelines::owns");

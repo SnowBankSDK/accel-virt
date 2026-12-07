@@ -68,7 +68,14 @@ void VulkanBackend::on_vkDestroyFence(VkDevice device, VkFence fence, const VkAl
     AV_SCOPE("VulkanBackend::on_vkDestroyFence");
     if (fence_watch_.armed() != 0u) fence_watch_.settle();
     fence_targets_.forget(fence);
-    RealVulkanDispatch::on_vkDestroyFence(device, fence, nullptr);
+    guard_.destroy(VulkanDestroyKind::fence, reinterpret_cast<uint64_t>(device), 0u, reinterpret_cast<uint64_t>(fence));
+}
+
+void VulkanBackend::on_vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *)
+{
+    AV_SCOPE("VulkanBackend::on_vkDestroySemaphore");
+    guard_.destroy(VulkanDestroyKind::semaphore, reinterpret_cast<uint64_t>(device), 0u,
+                   reinterpret_cast<uint64_t>(semaphore));
 }
 
 VkResult VulkanBackend::on_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences)
