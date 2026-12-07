@@ -91,7 +91,7 @@ VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
       memory_import_(false), handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
       frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
-      timeline_submit_(blocks), fence_targets_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
+      timeline_submit_(blocks), fence_targets_(blocks), timeline_waits_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
 {
     AV_SCOPE("VulkanBackend::VulkanBackend");
 }
@@ -214,6 +214,7 @@ void VulkanBackend::made_through(uint64_t parent)
 void VulkanBackend::ended(uint64_t raw)
 {
     AV_SCOPE("VulkanBackend::ended");
+    if (share_held(raw)) return;
     copies_.forget(raw);
     addresses_.forget_buffer(raw);
     addresses_.forget_structure(raw);
@@ -533,8 +534,9 @@ VkResult VulkanBackend::create_lowered(VkPhysicalDevice physicalDevice, const Vk
     VkResult           result = VK_ERROR_INITIALIZATION_FAILED;
     const bool         lowers = lowered.offered_by(physicalDevice) && lowered.apply(prioritised);
     if (lowers) result = create_host_device(physicalDevice, &prioritised, lowered.extension(), pDevice);
-    if (!lowers || result != VK_SUCCESS) result = create_host_device(physicalDevice, base, nullptr, pDevice);
-    return result;
+    if (lowers && result == VK_SUCCESS) return result;
+    lowered.strip(*base);
+    return create_host_device(physicalDevice, base, nullptr, pDevice);
 }
 
 void VulkanBackend::on_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures2 *pFeatures)
@@ -969,7 +971,10 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     fence_watch_.settle();
     fence_targets_.clear();
     parked_.drop_device(reinterpret_cast<uint64_t>(device));
+    forget_waits_of(reinterpret_cast<uint64_t>(device));
+    unstall(device);
     const bool idle = guard_.release_all(reinterpret_cast<uint64_t>(device));
+    timeline_waits_.forget_device(reinterpret_cast<uint64_t>(device));
     templates_.forget_device(reinterpret_cast<uint64_t>(device));
     copies_.forget_device(reinterpret_cast<uint64_t>(device));
     addresses_.forget_device(reinterpret_cast<uint64_t>(device));
@@ -1006,6 +1011,10 @@ void VulkanBackend::on_vkFreeMemory(VkDevice device, VkDeviceMemory memory, cons
 {
     AV_SCOPE("VulkanBackend::on_vkFreeMemory");
     const uint64_t            handle = reinterpret_cast<uint64_t>(memory);
+    if (share_held(handle)) {
+        lines_.write("memory an open share holds was freed with vkFreeMemory; refused, closing the share frees it");
+        return;
+    }
     bindable_.forget(handle);
     if (source_ != nullptr && imports_ != nullptr) source_->drop_placed(reinterpret_cast<uint64_t>(imports_), handle);
     const SourceMemory *const imported = imports_ != nullptr ? imports_->named(handle) : nullptr;
@@ -1371,6 +1380,13 @@ bool VulkanBackend::kept_on(const GuestDevice &device, uint64_t made)
            Status::ok;
 }
 
+bool VulkanBackend::share_held(uint64_t memory) const
+{
+    AV_SCOPE("VulkanBackend::share_held");
+    // Only memory imported from a share keeps its payload; the share's holder is its one owner.
+    return dedicated_.payload(memory) >= 0;
+}
+
 GuestDevice *VulkanBackend::forgot(uint64_t made)
 {
     AV_SCOPE("VulkanBackend::forgot");
@@ -1502,6 +1518,8 @@ void VulkanBackend::shut_down()
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });
     vram_.close();
+    progress_.reset();
+    timeline_waits_.clear();
     templates_.clear();
     layouts_.clear();
     families_.clear();

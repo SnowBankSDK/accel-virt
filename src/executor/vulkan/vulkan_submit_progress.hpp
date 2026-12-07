@@ -32,6 +32,7 @@ public:
     bool     timelined(uint64_t device) const override;
     void     commit_timeline(uint64_t mark, uint64_t queue, uint64_t value) override;
     void     forget(VkDevice device);
+    void     reset();
     bool     enable_timelines(VkDevice device);
 
     uint32_t stuck(uint64_t device) const;

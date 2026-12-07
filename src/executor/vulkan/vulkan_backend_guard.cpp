@@ -86,6 +86,13 @@ void VulkanBackend::destroy(VulkanDestroyKind kind, uint64_t device, uint64_t pa
         RealVulkanDispatch::on_vkDestroyIndirectExecutionSetEXT(
             made_by, reinterpret_cast<VkIndirectExecutionSetEXT>(handle), nullptr);
         return;
+    case VulkanDestroyKind::fence:
+        RealVulkanDispatch::on_vkDestroyFence(made_by, reinterpret_cast<VkFence>(handle), nullptr);
+        return;
+    case VulkanDestroyKind::semaphore:
+        timeline_waits_.forget(handle);
+        RealVulkanDispatch::on_vkDestroySemaphore(made_by, reinterpret_cast<VkSemaphore>(handle), nullptr);
+        return;
     case VulkanDestroyKind::imported_memory: {
         GuestDevice *const owner = device_of(device);
         if (owner != nullptr) owner->memory().release(handle);

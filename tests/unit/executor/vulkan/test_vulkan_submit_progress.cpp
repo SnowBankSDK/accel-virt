@@ -468,6 +468,33 @@ TEST(vulkan_submit_progress, a_lost_device_s_work_never_counts_as_done_for_the_w
   CHECK(!rig.progress.drain(device, budget.budget()));
   CHECK(rig.progress.invariants_hold()); }
 
+TEST(vulkan_submit_progress, a_reset_forgets_a_loss_and_every_slot_so_nothing_of_it_reaches_the_next_session)
+{ Rig rig;
+  CHECK_EQ(rig.submit(), 1u);
+  CHECK_EQ(rig.submit(other_device), 2u);
+  driver.fences[0].lost = true;
+  CHECK(!rig.progress.wait_idle(device));
+  CHECK(rig.progress.lost());
+  rig.progress.reset();
+  CHECK(!rig.progress.lost());
+  CHECK_EQ(rig.progress.reached(device), rig.progress.marked());
+  CHECK_EQ(rig.progress.reached(other_device), rig.progress.marked());
+  CHECK(rig.progress.wait_idle(device));
+  CHECK(rig.progress.invariants_hold()); }
+
+TEST(vulkan_timeline_progress, a_reset_forgets_a_timeline_s_loss_and_its_lines)
+{ Rig rig;
+  CHECK(rig.progress.enable_timelines(device_of(device)));
+  CHECK_EQ(rig.stamped(), 1u);
+  timeline_driver.lose = true;
+  rig.progress.begin_poll();
+  static_cast<void>(rig.progress.reached(device));
+  CHECK(rig.progress.lost());
+  rig.progress.reset();
+  CHECK(!rig.progress.lost());
+  CHECK(!rig.progress.timelined(device));
+  CHECK(rig.progress.invariants_hold()); }
+
 TEST(vulkan_submit_progress, a_lost_device_s_fences_are_leaked_when_it_is_forgotten)
 { Rig rig;
   CHECK_EQ(rig.submit(), 1u);
@@ -706,3 +733,19 @@ TEST(vulkan_queue_timelines, a_settle_that_finds_the_device_lost_fails_and_repor
   const std::uint64_t marks[] = {1u};
   CHECK(!rig.timelines.settle_marks(device, marks, 1u, 7u));
   CHECK(rig.timelines.lost()); }
+
+TEST(vulkan_queue_timelines, a_reset_forgets_a_loss_and_every_line_open_mark_and_pending_value)
+{ TimelinesRig rig;
+  CHECK(rig.timelines.enable(device_of(device)) == av::Status::ok);
+  CHECK(rig.issue(1u, queue));
+  CHECK(rig.timelines.open(2u, device) == av::Status::ok);
+  timeline_driver.lose = true;
+  const std::uint64_t marks[] = {1u};
+  CHECK(!rig.timelines.settle_marks(device, marks, 1u, 7u));
+  CHECK(rig.timelines.lost());
+  rig.timelines.reset();
+  CHECK(!rig.timelines.lost());
+  CHECK(!rig.timelines.enabled(device));
+  CHECK(!rig.timelines.owns(device));
+  CHECK_EQ(rig.timelines.floor(device, 100u), 100u);
+  CHECK(rig.timelines.invariants_hold()); }

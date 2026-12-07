@@ -244,6 +244,17 @@ void VulkanSubmitProgress::forget(VkDevice device)
     }
 }
 
+void VulkanSubmitProgress::reset()
+{
+    AV_SCOPE("VulkanSubmitProgress::reset");
+    timelines_.reset();
+    for (Slot &slot : slots_)
+        if (slot.state_ != State::vacant) slot = Slot{};
+    lost_ = false;
+    cached_ = false;
+    stale_ = true;
+}
+
 bool VulkanSubmitProgress::lost() const
 {
     AV_SCOPE("VulkanSubmitProgress::lost");

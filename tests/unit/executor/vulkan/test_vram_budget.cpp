@@ -257,6 +257,27 @@ TEST(vram_budget, closing_returns_everything_the_backend_held)
   CHECK_EQ(ledger.used(), std::uint64_t{0});
   CHECK_EQ(budget.held(), std::uint64_t{0}); }
 
+TEST(vram_budget, closing_forgets_every_allocation_so_a_reused_handle_is_booked_anew_and_releases_only_its_own_bytes)
+{ av::FailingBlocks blocks;
+  VramLedger ledger;
+  ledger.learn(8 * gib);
+  VramBudget budget(blocks);
+  budget.bind(&ledger, nullptr);
+  budget.learn(guest_view());
+  CHECK(budget.admit(0u, 2 * gib));
+  CHECK(budget.commit(0u, 0x10u, 2 * gib) == av::Status::ok);
+  budget.close();
+  CHECK_EQ(budget.used(0u), std::uint64_t{0});
+  CHECK(budget.admit(0u, 1 * gib));
+  CHECK(budget.commit(0u, 0x10u, 1 * gib) == av::Status::ok);
+  CHECK(budget.admit(0u, 4 * gib));
+  CHECK(budget.commit(0u, 0x20u, 4 * gib) == av::Status::ok);
+  budget.release(0x10u);
+  CHECK_EQ(budget.held(), 4 * gib);
+  CHECK_EQ(ledger.used(), 4 * gib);
+  CHECK_EQ(budget.used(0u), 4 * gib);
+  CHECK(budget.invariants_hold()); }
+
 TEST(vulkan_vram_cap, the_guest_sees_the_capped_heap_and_a_budget_that_shrinks_as_it_allocates)
 { Rig rig;
   CHECK_EQ(rig.properties().memoryHeaps[0].size, 7 * gib);
@@ -435,6 +456,19 @@ TEST(vulkan_vram_cap, shutting_down_gives_the_held_memory_back)
   CHECK_EQ(rig.ledger().used(), 3 * gib);
   rig.backend().shut_down();
   CHECK_EQ(rig.ledger().used(), std::uint64_t{0}); }
+
+TEST(vulkan_vram_cap, a_session_after_a_shut_down_gets_memory_whose_handle_the_last_session_never_freed)
+{ Rig rig;
+  static_cast<void>(rig.properties());
+  VkDeviceMemory made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), 3 * gib, made)), static_cast<int>(VK_SUCCESS));
+  rig.backend().shut_down();
+  driver.next = 0x4000u;
+  static_cast<void>(rig.properties());
+  VkDeviceMemory again = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), 1 * gib, again)), static_cast<int>(VK_SUCCESS));
+  CHECK(again == made);
+  CHECK_EQ(rig.ledger().used(), 1 * gib); }
 
 TEST(vram_budget, memory_in_a_heap_that_is_not_capped_never_touches_the_ledger)
 { av::FailingBlocks blocks;

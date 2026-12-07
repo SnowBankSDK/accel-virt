@@ -30,7 +30,9 @@ enum class VulkanDestroyKind : uint8_t {
     acceleration_structure,
     shader,
     indirect_commands_layout,
-    indirect_execution_set
+    indirect_execution_set,
+    fence,
+    semaphore
 };
 
 }

@@ -301,3 +301,23 @@ TEST(vulkan_device_destroy, the_egl_librarys_thread_exit_destructor_of_a_thread_
     CHECK_EQ(exit_race.destructors.load(), 2u);
     CHECK(!exit_race.overlapped.load()); }
   CHECK_EQ(exit_race.egl.inside(), 0u); }
+
+TEST(vulkan_device_destroy, a_backend_shut_down_after_its_device_was_lost_at_destroy_starts_the_next_session_not_lost)
+{ Rig rig;
+  CHECK(rig.submit(rig.queue, rig.recorder, rig.fence()));
+  av::fake_vulkan.wait_result = VK_ERROR_DEVICE_LOST;
+  CHECK(rig.destroy_device());
+  CHECK(rig.backend().lost());
+  rig.backend().shut_down();
+  CHECK(!rig.backend().lost());
+  av::fake_vulkan.wait_result = VK_SUCCESS;
+  av::fake_vulkan.fence_status = VK_SUCCESS;
+  rig.known(0u, av::vkproto::HandleKind::instance, av::VulkanWireRig::instance);
+  rig.known(av::VulkanWireRig::instance, av::vkproto::HandleKind::physical_device, av::VulkanWireRig::physical);
+  rig.known(av::VulkanWireRig::physical, av::vkproto::HandleKind::device, av::VulkanWireRig::device);
+  rig.known(av::VulkanWireRig::device, av::vkproto::HandleKind::queue, av::VulkanWireRig::queue);
+  CHECK(rig.submit(rig.queue, 0u, rig.fence()));
+  CHECK(!rig.backend().lost());
+  av::GenerousBudget budget;
+  CHECK(rig.backend().drain(budget.budget()));
+  CHECK(!rig.backend().lost()); }

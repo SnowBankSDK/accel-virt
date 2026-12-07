@@ -315,3 +315,41 @@ TEST(vulkan_event_parking, a_second_style_submit_with_no_host_wait_reaches_the_d
            static_cast<int>(VK_ERROR_DEVICE_LOST));
   CHECK_EQ(submit2_driver.submits, 4u);
   CHECK_EQ(rig.probe.parked().count(), 0u); }
+
+TEST(vulkan_event_parking, destroying_the_device_forgets_every_host_wait_its_buffers_and_events_held)
+{ Armed rig;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle);
+  CHECK(rig.probe.host_waits().waits(buffer, rig.event_handle));
+  CHECK(rig.destroy_device());
+  CHECK(!rig.probe.host_waits().any());
+  CHECK(rig.probe.host_waits().invariants_hold()); }
+
+TEST(vulkan_event_parking, a_later_device_s_buffer_that_reuses_a_destroyed_buffer_s_handle_waits_on_no_stale_event)
+{ Armed rig;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle);
+  CHECK(rig.destroy_device());
+  rig.known(av::VulkanWireRig::physical, av::vkproto::HandleKind::device, av::VulkanWireRig::device);
+  rig.known(av::VulkanWireRig::device, av::vkproto::HandleKind::queue, av::VulkanWireRig::queue);
+  rig.known(rig.pool(0u), av::vkproto::HandleKind::command_buffer, buffer);
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(av::fake_vulkan.event_polls, 0u);
+  CHECK_EQ(rig.probe.parked().count(), 0u);
+  CHECK_EQ(av::fake_vulkan.submits, 1u); }
+
+TEST(vulkan_event_parking, a_parked_batch_whose_replay_stops_before_the_driver_loses_the_device_instead_of_vanishing)
+{ Armed rig;
+  const std::uint64_t buffer = rig.waiting(rig.event_handle);
+  CHECK(rig.submit(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(rig.probe.parked().count(), 1u);
+  av::fake_vulkan.fence_status = VK_NOT_READY;
+  av::fake_vulkan.wait_result = VK_TIMEOUT;
+  std::uint32_t sent = 0u;
+  while (rig.submit(rig.other_queue, rig.recorder, rig.fence())) sent++;
+  CHECK_EQ(rig.result(), VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(av::fake_vulkan.submits, sent);
+  CHECK(!rig.backend().lost());
+  CHECK(rig.set_event(rig.event_handle));
+  CHECK_EQ(av::fake_vulkan.submits, sent);
+  CHECK_EQ(rig.probe.parked().count(), 0u);
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("failed when it was sent at last")); }

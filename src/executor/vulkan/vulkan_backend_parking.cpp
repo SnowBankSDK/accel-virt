@@ -35,12 +35,15 @@ bool VulkanBackend::replay(uint32_t command, const uint8_t *frame, size_t bytes)
     arena.overflow_into(blocks_);
     const uint64_t kept = parent_;
     replaying_ = true;
-    last_submit_ = VK_SUCCESS;
+    // Only a submission that reached the driver writes its answer here; one that stopped before it stays a failure.
+    last_submit_ = VK_ERROR_UNKNOWN;
     guard_.begin_frame(false);
     const bool decoded = vkproto::dispatch_command(*this, command, reader, reply, arena);
     replaying_ = false;
     parent_ = kept;
-    return decoded && last_submit_ == VK_SUCCESS;
+    if (decoded && last_submit_ == VK_SUCCESS) return true;
+    lines_.note("a parked submission failed when it was sent at last, result", static_cast<uint32_t>(last_submit_));
+    return false;
 }
 
 void VulkanBackend::release_mark(uint64_t mark)
@@ -52,7 +55,7 @@ void VulkanBackend::release_mark(uint64_t mark)
 void VulkanBackend::lose()
 {
     AV_SCOPE("VulkanBackend::lose");
-    lines_.write("a parked submission waited too long for its event; the device is lost");
+    lines_.write("a parked submission waited too long for its event or could not be sent; the device is lost");
     lost_ = true;
 }
 
@@ -176,6 +179,7 @@ VkResult VulkanBackend::on_vkQueueSubmit(VkQueue queue, uint32_t submitCount, co
         return result;
     }
     guard_.submitted(mark, device, number(queue), pSubmits, submitCount, sent.value_);
+    timeline_waits_.waited(pSubmits, submitCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     pace_window(mark, device);
     return result;
@@ -206,6 +210,7 @@ VkResult VulkanBackend::on_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, c
         return result;
     }
     guard_.submitted(mark, device, number(queue), pSubmits, submitCount, sent.value_);
+    timeline_waits_.waited(pSubmits, submitCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     pace_window(mark, device);
     return result;
@@ -236,6 +241,7 @@ VkResult VulkanBackend::on_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount
         return result;
     }
     guard_.submitted(mark, device, number(queue), pSubmits, submitCount, sent.value_);
+    timeline_waits_.waited(pSubmits, submitCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     pace_window(mark, device);
     return result;
@@ -352,6 +358,16 @@ void VulkanBackend::forget_waits_under(uint64_t pool)
     AV_SCOPE("VulkanBackend::forget_waits_under");
     if (!host_waits_.any()) return;
     handles_.for_each_child(pool, [this](uint64_t child) { host_waits_.forget_buffer(child); });
+}
+
+void VulkanBackend::forget_waits_of(uint64_t device)
+{
+    AV_SCOPE("VulkanBackend::forget_waits_of");
+    if (!host_waits_.any()) return;
+    handles_.for_each_child(device, [this](uint64_t child) {
+        host_waits_.forget_event(child);
+        forget_waits_under(child);
+    });
 }
 
 void VulkanBackend::pace_window(uint64_t mark, uint64_t device)
