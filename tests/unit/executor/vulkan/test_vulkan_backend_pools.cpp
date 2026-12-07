@@ -617,10 +617,12 @@ TEST(vulkan_backend_pools, a_command_buffer_forgotten_and_made_again_under_anoth
   rig.record(cb, set);
   CHECK_EQ(rig.probe().guard().devices(), 1u);
   rig.backend().ended(cb);
+  constexpr std::uint64_t other_device_set = 0x802u;
   rig.backend().made_through(other_device);
   rig.backend().made(HandleKind::command_buffer, cb);
+  rig.backend().made(HandleKind::descriptor_set, other_device_set);
   rig.backend().made_through(0u);
-  rig.record(cb, set);
+  rig.record(cb, other_device_set);
   CHECK_EQ(rig.probe().guard().devices(), 2u); }
 
 TEST(vulkan_backend_pools, destroying_the_device_a_wake_waits_on_ends_the_wake_first)

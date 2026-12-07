@@ -37,6 +37,7 @@ bool VulkanBackend::replay(uint32_t command, const uint8_t *frame, size_t bytes)
     replaying_ = true;
     last_submit_ = VK_SUCCESS;
     guard_.begin_frame(false);
+    begin_command();
     const bool decoded = vkproto::dispatch_command(*this, command, reader, reply, arena);
     replaying_ = false;
     parent_ = kept;

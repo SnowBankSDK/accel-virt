@@ -453,6 +453,8 @@ private:
     bool     extension_admits(uint32_t command_id, const WireReader &payload) const;
     bool     command_refused(uint32_t command_id) const;
     bool     family_flags(VkDevice device, uint32_t family, uint32_t &flags);
+    bool     names(vkproto::HandleKind kind, uint64_t wire) const;
+    void     begin_command();
     bool     template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set, uint64_t device,
                             const VulkanSetLayout *pushed);
     const VulkanSetLayout *template_target(uint64_t made, uint64_t set, const VulkanSetLayout *pushed,
@@ -554,6 +556,7 @@ private:
     IssuedBinaries       issued_;
     VulkanAddresses      addresses_;
     bool                 ray_limits_learnt_ = false;
+    mutable uint64_t     frame_device_ = 0u;
     HostCopyImages       copies_;
     VramBudget           vram_;
     BindableMemory       bindable_;

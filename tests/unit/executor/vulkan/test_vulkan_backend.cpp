@@ -710,3 +710,116 @@ TEST(vulkan_backend, the_guest_s_types_are_the_source_s_learnt_once_per_context)
   CHECK_EQ(guest.memoryTypeCount, 3u);
   CHECK_EQ(probe.types().source_type(1u), 1u);
   backend.shut_down(); }
+
+TEST(vulkan_backend, a_handle_named_where_another_kind_is_expected_is_refused)
+{ Rig rig;
+  VulkanBackend backend(rig.lines);
+  CHECK(backend.room_for(8u));
+  backend.made(av::vkproto::HandleKind::device, 0x300u);
+  backend.made_through(0x300u);
+  backend.made(av::vkproto::HandleKind::buffer, 0x400u);
+  backend.made(av::vkproto::HandleKind::pipeline, 0x500u);
+  backend.made(av::vkproto::HandleKind::image, 0x600u);
+  backend.made_through(0u);
+  std::uint64_t handle = 0u;
+  CHECK(backend.handle_for(av::vkproto::HandleKind::pipeline, 0x500u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::buffer, 0x400u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::image, 0x600u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::pipeline, 0x400u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::image, 0x400u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::buffer, 0x600u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::device, 0x400u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::buffer, 0x300u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::buffer, 0u, handle));
+  CHECK_EQ(handle, 0u);
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::device, 0u, handle));
+  backend.ended(0x300u);
+  backend.shut_down(); }
+
+TEST(vulkan_backend, a_template_is_found_as_a_template_and_as_nothing_else)
+{ Rig rig;
+  VulkanBackend      backend(rig.lines);
+  av::VulkanBackendProbe probe(backend);
+  backend.made(av::vkproto::HandleKind::device, 0x300u);
+  const VkDescriptorSetLayoutBinding binding = {0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, VK_SHADER_STAGE_ALL, nullptr};
+  VkDescriptorSetLayoutCreateInfo    create = {};
+  create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  create.bindingCount = 1u;
+  create.pBindings = &binding;
+  CHECK_STATUS(probe.add_layout(0x700u, 0x300u, create), av::Status::ok);
+  VkDescriptorUpdateTemplateEntry entry = {};
+  entry.descriptorCount = 1u;
+  entry.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  CHECK_STATUS(probe.add_template(0x800u, 0x300u, 0x700u, &entry, 1u), av::Status::ok);
+  std::uint64_t handle = 0u;
+  CHECK(backend.handle_for(av::vkproto::HandleKind::descriptor_update_template, 0x800u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::buffer, 0x800u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::descriptor_set_layout, 0x800u, handle));
+  backend.ended(0x300u);
+  backend.shut_down(); }
+
+TEST(vulkan_backend, a_handle_of_another_device_is_refused_within_one_command_and_admitted_in_its_own)
+{ Rig rig;
+  VulkanBackend      backend(rig.lines);
+  av::VulkanBackendProbe probe(backend);
+  CHECK(backend.room_for(8u));
+  backend.made(av::vkproto::HandleKind::instance, 0x100u);
+  backend.made_through(0x100u);
+  backend.made(av::vkproto::HandleKind::physical_device, 0x200u);
+  backend.made(av::vkproto::HandleKind::surface_khr, 0x250u);
+  backend.made_through(0x200u);
+  backend.made(av::vkproto::HandleKind::device, 0x300u);
+  backend.made(av::vkproto::HandleKind::device, 0x310u);
+  backend.made_through(0x300u);
+  backend.made(av::vkproto::HandleKind::buffer, 0x400u);
+  backend.made_through(0x310u);
+  backend.made(av::vkproto::HandleKind::buffer, 0x410u);
+  backend.made_through(0u);
+  std::uint64_t handle = 0u;
+  probe.begin_frame(false);
+  CHECK(backend.handle_for(av::vkproto::HandleKind::device, 0x300u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::buffer, 0x400u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::buffer, 0x410u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::surface_khr, 0x250u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::physical_device, 0x200u, handle));
+  probe.begin_frame(false);
+  CHECK(backend.handle_for(av::vkproto::HandleKind::device, 0x310u, handle));
+  CHECK(backend.handle_for(av::vkproto::HandleKind::buffer, 0x410u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::buffer, 0x400u, handle));
+  probe.begin_frame(false);
+  CHECK(backend.handle_for(av::vkproto::HandleKind::buffer, 0x400u, handle));
+  CHECK(!backend.handle_for(av::vkproto::HandleKind::device, 0x310u, handle));
+  backend.ended(0x300u);
+  backend.ended(0x310u);
+  backend.ended(0x100u);
+  backend.shut_down(); }
+
+TEST(vulkan_backend, a_command_naming_a_handle_of_the_wrong_kind_or_device_does_not_decode)
+{ Rig rig;
+  VulkanBackend backend(rig.lines);
+  CHECK(backend.room_for(8u));
+  backend.made(av::vkproto::HandleKind::device, 0x300u);
+  backend.made(av::vkproto::HandleKind::device, 0x310u);
+  backend.made_through(0x300u);
+  backend.made(av::vkproto::HandleKind::pipeline, 0x500u);
+  backend.made_through(0x310u);
+  backend.made(av::vkproto::HandleKind::buffer, 0x410u);
+  backend.made_through(0u);
+  std::uint8_t block[block_bytes];
+  WireArena    arena(block, sizeof block);
+  const std::uint64_t named[2][2] = {{0x300u, 0x500u}, {0x300u, 0x410u}};
+  for (const auto &pair : named) {
+      std::uint8_t frame[16];
+      WireWriter   writer(frame, sizeof frame);
+      writer.write_pod<std::uint64_t>(pair[0]);
+      writer.write_pod<std::uint64_t>(pair[1]);
+      std::uint8_t reply[64] = {};
+      WireReader   payload(frame, writer.offset());
+      WireWriter   answer(reply, sizeof reply);
+      CHECK(!backend.run(av::vkproto::kCmd_vkDestroyBuffer, payload, answer, arena));
+  }
+  CHECK(backend.knows_handle(0x500u));
+  CHECK(backend.knows_handle(0x410u));
+  backend.ended(0x300u);
+  backend.ended(0x310u);
+  backend.shut_down(); }

@@ -11,6 +11,7 @@ VulkanBackendProbe::VulkanBackendProbe(VulkanBackend &target) : backend(target) 
 bool VulkanBackendProbe::run_through(vkproto::ServerDispatch &driver, uint32_t command_id,
                                      WireReader &payload, WireWriter &reply, WireArena &arena)
 {
+    backend.begin_command();
     const bool decoded = vkproto::dispatch_command(driver, command_id, payload, reply, arena);
     backend.parent_ = 0u;
     if (decoded) backend.ran_++;
@@ -41,7 +42,11 @@ void VulkanBackendProbe::enable_placement(VkDevice device)
 
 bool VulkanBackendProbe::memory_import() const { return backend.memory_import_; }
 
-void VulkanBackendProbe::begin_frame(bool recording) { backend.guard_.begin_frame(recording); }
+void VulkanBackendProbe::begin_frame(bool recording)
+{
+    backend.guard_.begin_frame(recording);
+    backend.begin_command();
+}
 
 Status VulkanBackendProbe::add_layout(uint64_t made, uint64_t device, const VkDescriptorSetLayoutCreateInfo &create)
 {

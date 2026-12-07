@@ -38,8 +38,23 @@ constexpr VulkanObjectKind object_kind(vkproto::HandleKind kind)
     case vkproto::HandleKind::device: return VulkanObjectKind::device;
     case vkproto::HandleKind::queue: return VulkanObjectKind::queue;
     case vkproto::HandleKind::command_buffer: return VulkanObjectKind::command_buffer;
-    default: return VulkanObjectKind::other;
+    default:
+        return static_cast<VulkanObjectKind>(static_cast<uint8_t>(VulkanObjectKind::plain) +
+                                             static_cast<uint8_t>(kind));
     }
+}
+
+constexpr bool dispatchable(vkproto::HandleKind kind)
+{
+    return object_kind(kind) < VulkanObjectKind::external_image;
+}
+
+bool held_as(VulkanObjectKind held, vkproto::HandleKind kind)
+{
+    AV_SCOPE("held_as");
+    if (held == object_kind(kind)) return true;
+    if (kind == vkproto::HandleKind::image) return held == VulkanObjectKind::external_image;
+    return kind == vkproto::HandleKind::descriptor_update_template && held == VulkanObjectKind::descriptor_template;
 }
 
 template <typename Slot>
@@ -182,9 +197,7 @@ void VulkanBackend::made(vkproto::HandleKind kind, uint64_t handle)
 bool VulkanBackend::handle_for(vkproto::HandleKind kind, uint64_t wire, uint64_t &handle) const
 {
     AV_SCOPE("VulkanBackend::handle_for");
-    const VulkanObjectKind judged = object_kind(kind);
-    const bool named = judged == VulkanObjectKind::other ? knows_handle(wire) : knows_handle(wire, judged);
-    if (!named) return false;
+    if (!names(kind, wire)) return false;
     const VulkanGuard::Needs needs = guard_.needs(kind, wire);
     if (needs.reference_) {
         const uint64_t device = needs.device_ ? device_of_buffer(wire) : 0u;
@@ -193,6 +206,24 @@ bool VulkanBackend::handle_for(vkproto::HandleKind kind, uint64_t wire, uint64_t
     }
     handle = wire;
     return true;
+}
+
+bool VulkanBackend::names(vkproto::HandleKind kind, uint64_t wire) const
+{
+    AV_SCOPE("VulkanBackend::names");
+    if (wire == 0u) return !dispatchable(kind);
+    VulkanObjectKind held = VulkanObjectKind::plain;
+    if (handles_.find_any(wire, held) == nullptr || !held_as(held, kind)) return false;
+    const uint64_t device = owning_device(wire);
+    if (device == 0u) return true;
+    if (frame_device_ == 0u) frame_device_ = device;
+    return device == frame_device_;
+}
+
+void VulkanBackend::begin_command()
+{
+    AV_SCOPE("VulkanBackend::begin_command");
+    frame_device_ = 0u;
 }
 
 void VulkanBackend::keep(uint64_t raw, VulkanObjectKind kind, uint64_t bytes)
@@ -448,6 +479,7 @@ bool VulkanBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
     frame_ = payload;
     frame_command_ = command_id;
     framed_ = true;
+    begin_command();
     const bool decoded = vkproto::dispatch_command(*this, command_id, payload, reply, arena);
     framed_ = false;
     parent_ = 0u;
@@ -1385,8 +1417,8 @@ GuestDevice *VulkanBackend::owner_of(uint64_t made)
 bool VulkanBackend::kept_on(const GuestDevice &device, uint64_t made)
 {
     AV_SCOPE("VulkanBackend::kept_on");
-    return handles_.remember(made, VulkanObjectKind::other, reinterpret_cast<uint64_t>(device.device()), 0u) ==
-           Status::ok;
+    return handles_.remember(made, object_kind(vkproto::HandleKind::device_memory),
+                             reinterpret_cast<uint64_t>(device.device()), 0u) == Status::ok;
 }
 
 GuestDevice *VulkanBackend::forgot(uint64_t made)

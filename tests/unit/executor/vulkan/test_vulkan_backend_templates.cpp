@@ -368,3 +368,21 @@ TEST(vulkan_backend_templates, a_push_through_a_set_that_is_not_a_push_set_or_a_
   blob.buffer_info(0u, buffer_a);
   CHECK(!rig.push(blob.bytes));
   CHECK(!rig.push(blob.bytes, forged)); }
+
+TEST(vulkan_backend_templates, an_update_naming_a_handle_of_another_kind_than_its_descriptor_reads_is_refused)
+{ Rig rig;
+  const VkDescriptorUpdateTemplateEntry entries[2] = {
+      entry_of(0u, 0u, 1u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u),
+      entry_of(1u, 0u, 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64u, 0u)};
+  CHECK(rig.add(entries, 2u));
+  Blob blob;
+  blob.image_info(0u, buffer_a, 0u);
+  blob.buffer_info(64u, buffer_b);
+  CHECK(!rig.update(blob.bytes));
+  CHECK(!rig.held(0u, 0u, buffer_a));
+  blob.image_info(0u, view_a, 0u);
+  blob.buffer_info(64u, view_a);
+  CHECK(!rig.update(blob.bytes));
+  blob.buffer_info(64u, buffer_b);
+  CHECK(rig.update(blob.bytes));
+  CHECK(rig.held(1u, 0u, buffer_b)); }
