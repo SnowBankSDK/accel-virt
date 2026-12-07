@@ -156,6 +156,9 @@ void VramBudget::close()
     AV_SCOPE("VramBudget::close");
     static_cast<void>(account_.close());
     static_cast<void>(host_account_.close());
+    // What was charged is given back whole, so no allocation of the session may be released again in the next.
+    allocations_.clear();
+    for (uint64_t &heap : used_) heap = 0u;
 }
 
 uint64_t VramBudget::held() const
