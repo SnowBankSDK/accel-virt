@@ -33,6 +33,7 @@
 #include "executor/vulkan/vulkan_set_layouts.hpp"
 #include "executor/vulkan/vulkan_templates.hpp"
 #include "executor/vulkan/vulkan_timeline_submit.hpp"
+#include "executor/vulkan/push_constant_layouts.hpp"
 #include "executor/shim/physical_device_list.hpp"
 #include "proto/generated/vulkan/vk_real_dispatch.h"
 #include "proto/wire/wire_reader.hpp"
@@ -284,6 +285,9 @@ public:
                                                  const VkGeneratedCommandsInfoEXT *pGeneratedCommandsInfo) override;
     void on_vkGetDescriptorEXT(VkDevice device, const VkDescriptorGetInfoEXT *pDescriptorInfo, size_t dataSize,
                                void *pDescriptor) override;
+    void on_vkCmdPushConstants(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stageFlags,
+                               uint32_t offset, uint32_t size, const void *pValues) override;
+    void on_vkCmdPushConstants2KHR(VkCommandBuffer commandBuffer, const VkPushConstantsInfo *pPushConstantsInfo) override;
     VkResult on_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT *pCreateInfos,
                                    const VkAllocationCallbacks *pAllocator, VkShaderEXT *pShaders) override;
     VkResult on_vkGetShaderBinaryDataEXT(VkDevice device, VkShaderEXT shader, size_t *pDataSize, void *pData) override;
@@ -494,6 +498,9 @@ private:
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,
                                      const VkAccelerationStructureBuildRangeInfoKHR *const *ranges,
                                      const uint32_t *const *maxima);
+    void             learn_limits(uint64_t device);
+    bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
+                                   uint32_t offset, uint32_t size);
 
     static constexpr uint32_t lowest_api_version = 1u << 22;
 
@@ -553,6 +560,8 @@ private:
     uint64_t ran_;
     bool     lost_;
     bool     devices_leaked_;
+    PushConstantLayouts push_constants_{blocks_};
+    bool                limits_learnt_ = false;
 };
 
 }

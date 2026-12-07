@@ -219,6 +219,7 @@ void VulkanBackend::ended(uint64_t raw)
     addresses_.forget_structure(raw);
     templates_.forget(raw);
     layouts_.forget(raw);
+    push_constants_.forget(raw);
     handles_.forget(raw);
     buffer_device_ = BufferDevice{};
 }
@@ -359,9 +360,12 @@ VkResult VulkanBackend::on_vkCreatePipelineLayout(VkDevice device, const VkPipel
 {
     AV_SCOPE("VulkanBackend::on_vkCreatePipelineLayout");
     const VkResult made = RealVulkanDispatch::on_vkCreatePipelineLayout(device, pCreateInfo, nullptr, pPipelineLayout);
-    if (made != VK_SUCCESS || layouts_.take_pipeline(reinterpret_cast<uint64_t>(*pPipelineLayout), reinterpret_cast<uint64_t>(device),
-                                                     pCreateInfo->pSetLayouts, pCreateInfo->setLayoutCount) == Status::ok)
+    if (made != VK_SUCCESS || (layouts_.take_pipeline(reinterpret_cast<uint64_t>(*pPipelineLayout), reinterpret_cast<uint64_t>(device),
+                                                      pCreateInfo->pSetLayouts, pCreateInfo->setLayoutCount) == Status::ok &&
+                               push_constants_.take(reinterpret_cast<uint64_t>(*pPipelineLayout), reinterpret_cast<uint64_t>(device),
+                                                    pCreateInfo->pPushConstantRanges, pCreateInfo->pushConstantRangeCount) == Status::ok))
         return made;
+    layouts_.forget(reinterpret_cast<uint64_t>(*pPipelineLayout));
     RealVulkanDispatch::on_vkDestroyPipelineLayout(device, *pPipelineLayout, nullptr);
     *pPipelineLayout = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -964,6 +968,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     copies_.forget_device(reinterpret_cast<uint64_t>(device));
     addresses_.forget_device(reinterpret_cast<uint64_t>(device));
     layouts_.forget_device(reinterpret_cast<uint64_t>(device));
+    push_constants_.forget_device(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
     progress_.forget(device);
     timing_.forget(device, idle);
@@ -1495,6 +1500,7 @@ void VulkanBackend::shut_down()
     devices_leaked_ = false;
     imports_ = nullptr;
     types_learnt_ = false;
+    limits_learnt_ = false;
     gpu_ = nullptr;
     ran_ = 0u;
 }
