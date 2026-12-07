@@ -43,6 +43,8 @@ public:
     uint64_t      idle_at() const;
     void          allocated_from_pool(uint64_t pool);
     uint64_t      pool() const;
+    void          allocated_as_secondary();
+    bool          secondary() const;
     DeviceCommandGate &gate();
 
     bool invariants_hold() const;
@@ -60,6 +62,7 @@ private:
     uint64_t                  idle_fence_;
     uint64_t                  idle_at_;
     uint64_t                  pool_;
+    bool                      secondary_;
     DeviceCommandGate         gate_;
 
     friend struct LoaderHandleProbe;

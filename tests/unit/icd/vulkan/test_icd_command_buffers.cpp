@@ -18,6 +18,7 @@
 #include "proto/wire/wire_writer.hpp"
 
 #include <cstdint>
+#include <cstring>
 
 using av::CommandHeader;
 using av::IcdRig;
@@ -125,7 +126,7 @@ public:
     Function entry(const char *name) { return rig_.entry<Function>(instance_, name); }
 
     VkResult allocate(std::uint32_t count, VkCommandBuffer *command_buffers, std::uint64_t pool = pool_host,
-                      std::uint64_t first = command_buffer_host)
+                      std::uint64_t first = command_buffer_host, VkCommandBufferLevel level = VK_COMMAND_BUFFER_LEVEL_PRIMARY)
     {
         std::uint8_t answer[MockKmt::max_answer] = {};
         WireWriter   writer(answer, sizeof answer);
@@ -136,6 +137,7 @@ public:
         info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         info.commandPool = reinterpret_cast<VkCommandPool>(pool);
         info.commandBufferCount = count;
+        info.level = level;
         const VkResult result = entry<AllocateCommandBuffers>("vkAllocateCommandBuffers")(device_, &info, command_buffers);
         CHECK(rig_.root().invariants_hold());
         return result;
@@ -194,6 +196,30 @@ private:
     VkDevice         device_ = VK_NULL_HANDLE;
     std::uint32_t    before_device_ = 0u;
 };
+
+struct SentBegin {
+    std::uint32_t size = 0u;
+    std::uint8_t  bytes[256] = {};
+};
+
+SentBegin sent_begin(DeviceRig &rig, VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo &info)
+{
+    SentBegin sent;
+    CHECK_EQ(rig.entry<BeginCommandBuffer>("vkBeginCommandBuffer")(command_buffer, &info), VK_SUCCESS);
+    CHECK_EQ(rig.end(command_buffer), VK_SUCCESS);
+    ShippedBatch shipped(rig.kmt(), rig.ring());
+    CHECK_STATUS(shipped.read(), Status::ok);
+    CHECK_EQ(shipped.header(0u).id(), static_cast<std::uint32_t>(kCmd_vkBeginCommandBuffer));
+    sent.size = shipped.header(0u).size();
+    const std::uint32_t body = sent.size - CommandHeader::encoded_size;
+    std::memcpy(sent.bytes, shipped.body(0u), body < sizeof sent.bytes ? body : sizeof sent.bytes);
+    return sent;
+}
+
+bool same(const SentBegin &one, const SentBegin &other)
+{
+    return one.size == other.size && std::memcmp(one.bytes, other.bytes, sizeof one.bytes) == 0;
+}
 
 WireReader last_body(MockKmt &kmt)
 {
@@ -664,3 +690,36 @@ TEST(icd_command_buffers, a_pool_of_a_foreign_device_is_neither_destroyed_nor_re
   CHECK_EQ(rig.kmt().commands(), commands);
   CHECK_EQ(rig.rig().log().holding("vkDestroyCommandPool on a device this driver did not make"), 1u);
   CHECK_EQ(rig.rig().log().holding("vkResetCommandPool on a device this driver did not make"), 1u); }
+
+TEST(icd_command_buffers, a_primary_s_inheritance_is_ignored_so_a_wild_one_is_neither_followed_nor_sent)
+{ DeviceRig rig;
+  VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &command_buffer), VK_SUCCESS);
+  VkCommandBufferBeginInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  const SentBegin plain = sent_begin(rig, command_buffer, info);
+  info.pInheritanceInfo = reinterpret_cast<const VkCommandBufferInheritanceInfo *>(std::uintptr_t{0xDEADBEE0u});
+  CHECK(same(sent_begin(rig, command_buffer, info), plain)); }
+
+TEST(icd_command_buffers, a_secondary_sends_its_inheritance_but_its_render_pass_only_when_it_continues_one)
+{ DeviceRig rig;
+  VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &command_buffer, pool_host, command_buffer_host, VK_COMMAND_BUFFER_LEVEL_SECONDARY),
+           VK_SUCCESS);
+  VkCommandBufferInheritanceInfo inheritance = {};
+  inheritance.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
+  VkCommandBufferBeginInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  info.pInheritanceInfo = &inheritance;
+  const SentBegin cleared = sent_begin(rig, command_buffer, info);
+  inheritance.renderPass = reinterpret_cast<VkRenderPass>(std::uintptr_t{0x4400u});
+  inheritance.framebuffer = reinterpret_cast<VkFramebuffer>(std::uintptr_t{0x4500u});
+  CHECK(same(sent_begin(rig, command_buffer, info), cleared));
+  CHECK(inheritance.renderPass == reinterpret_cast<VkRenderPass>(std::uintptr_t{0x4400u}));
+  info.flags = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+  const SentBegin continued = sent_begin(rig, command_buffer, info);
+  CHECK(continued.size == cleared.size);
+  CHECK(!same(continued, cleared));
+  info.pInheritanceInfo = nullptr;
+  CHECK(sent_begin(rig, command_buffer, info).size < cleared.size); }

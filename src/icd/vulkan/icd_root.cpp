@@ -1560,12 +1560,14 @@ void *IcdRoot::wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &
 }
 
 // The pool is kept on the wrapper under the handle lock, since another pool's sweep reads every command buffer's.
-void *IcdRoot::wrap_command_buffer(uint64_t host, LoaderHandle &device, VkCommandPool pool)
+void *IcdRoot::wrap_command_buffer(uint64_t host, LoaderHandle &device, const VkCommandBufferAllocateInfo &info)
 {
     AV_SCOPE("IcdRoot::wrap_command_buffer");
     const ThreadLockHold release(lock_);
     LoaderHandle *const  made = wrap_under(LoaderHandle::Kind::command_buffer, host, device.connection(), &device);
-    if (made != nullptr) made->allocated_from_pool(HandleBits(pool).value());
+    if (made == nullptr) return made;
+    made->allocated_from_pool(HandleBits(info.commandPool).value());
+    if (info.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY) made->allocated_as_secondary();
     return made;
 }
 
@@ -1646,7 +1648,7 @@ VkResult IcdRoot::allocate_command_buffers(VkDevice device, const VkCommandBuffe
     if (result != VK_SUCCESS) return result;
     for (uint32_t wrapped = 0u; wrapped < count; wrapped++) {
         command_buffers[wrapped] =
-            static_cast<VkCommandBuffer>(wrap_command_buffer(hosts[wrapped], *made, info->commandPool));
+            static_cast<VkCommandBuffer>(wrap_command_buffer(hosts[wrapped], *made, *info));
         if (command_buffers[wrapped] != VK_NULL_HANDLE) continue;
         free_command_buffers(device, info->commandPool, wrapped, command_buffers);
         free_unwrapped(*made->connection(), device, info->commandPool, hosts + wrapped, count - wrapped,
@@ -1716,9 +1718,32 @@ VkResult IcdRoot::begin_command_buffer(VkCommandBuffer command_buffer, const VkC
         return VK_ERROR_DEVICE_LOST;
     CommandBatch &batch = record_target(command_buffer);
     batch.discard();
-    if (vkproto::av_vkBeginCommandBuffer(batch, translation_, command_buffer, info) == VK_SUCCESS) return VK_SUCCESS;
+    VkCommandBufferInheritanceInfo inherited = {};
+    const VkCommandBufferBeginInfo begin = begin_as_sent(command_buffer, *info, inherited);
+    if (vkproto::av_vkBeginCommandBuffer(batch, translation_, command_buffer, &begin) == VK_SUCCESS) return VK_SUCCESS;
     lines_.write("vkBeginCommandBuffer: no memory to record into");
     return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+// Vulkan ignores a primary command buffer's inheritance, and the render pass and framebuffer of a secondary one that
+// continues no render pass, so an application may leave stale or wild values there: they are neither followed nor sent.
+VkCommandBufferBeginInfo IcdRoot::begin_as_sent(VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo &info,
+                                                VkCommandBufferInheritanceInfo &inherited)
+{
+    AV_SCOPE("IcdRoot::begin_as_sent");
+    VkCommandBufferBeginInfo begin = info;
+    const LoaderHandle *const made = handle_of(command_buffer, LoaderHandle::Kind::command_buffer);
+    if (made == nullptr || !made->secondary()) {
+        begin.pInheritanceInfo = nullptr;
+        return begin;
+    }
+    if (begin.pInheritanceInfo == nullptr || (begin.flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) != 0u)
+        return begin;
+    inherited = *begin.pInheritanceInfo;
+    inherited.renderPass = VK_NULL_HANDLE;
+    inherited.framebuffer = VK_NULL_HANDLE;
+    begin.pInheritanceInfo = &inherited;
+    return begin;
 }
 
 VkResult IcdRoot::end_command_buffer(VkCommandBuffer command_buffer)

@@ -200,7 +200,9 @@ private:
     void                 free_unwrapped(Connection &connection, VkDevice device, VkCommandPool pool,
                                         const uint64_t *hosts, uint32_t count, VkCommandBuffer *names);
     void                *wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &parent);
-    void                *wrap_command_buffer(uint64_t host, LoaderHandle &device, VkCommandPool pool);
+    void                *wrap_command_buffer(uint64_t host, LoaderHandle &device, const VkCommandBufferAllocateInfo &info);
+    VkCommandBufferBeginInfo begin_as_sent(VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo &info,
+                                           VkCommandBufferInheritanceInfo &inherited);
     LoaderHandle        *handle_of(void *handle, LoaderHandle::Kind kind);
     LoaderHandle        *child_of(const LoaderHandle &parent, LoaderHandle::Kind kind, uint32_t index);
     uint32_t             handles_on_connections() const;

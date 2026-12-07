@@ -44,3 +44,16 @@ TEST(loader_handle, a_command_buffer_keeps_the_pool_it_came_from_and_nothing_els
   CHECK(queue.invariants_hold());
   queue.allocated_from_pool(0x9900u);
   CHECK(!queue.invariants_hold()); }
+
+TEST(loader_handle, only_a_command_buffer_may_be_secondary_and_none_is_until_told)
+{ int token = 0;
+  av::icd::Connection *const connection = reinterpret_cast<av::icd::Connection *>(&token);
+  LoaderHandle instance(LoaderHandle::Kind::instance, 0x1100u, connection, nullptr);
+  LoaderHandle command_buffer(LoaderHandle::Kind::command_buffer, 0x5500u, connection, &instance);
+  CHECK(!command_buffer.secondary());
+  command_buffer.allocated_as_secondary();
+  CHECK(command_buffer.secondary());
+  CHECK(command_buffer.invariants_hold());
+  LoaderHandle queue(LoaderHandle::Kind::queue, queue_host, connection, &instance);
+  queue.allocated_as_secondary();
+  CHECK(!queue.invariants_hold()); }
