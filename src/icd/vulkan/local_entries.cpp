@@ -195,6 +195,53 @@ VKAPI_ATTR void VKAPI_CALL local_vkFreeCommandBuffers(VkDevice device, VkCommand
     icd_binding.root().free_command_buffers(device, commandPool, commandBufferCount, pCommandBuffers);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL local_vkCopyMemoryToImageEXT(VkDevice device,
+                                                            const VkCopyMemoryToImageInfo *pCopyMemoryToImageInfo)
+{
+    AV_SCOPE("local_vkCopyMemoryToImageEXT");
+    return icd_binding.root().copy_memory_to_image(device, pCopyMemoryToImageInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkCopyImageToMemoryEXT(VkDevice device,
+                                                            const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo)
+{
+    AV_SCOPE("local_vkCopyImageToMemoryEXT");
+    return icd_binding.root().copy_image_to_memory(device, pCopyImageToMemoryInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkCopyImageToImageEXT(VkDevice device,
+                                                           const VkCopyImageToImageInfo *pCopyImageToImageInfo)
+{
+    AV_SCOPE("local_vkCopyImageToImageEXT");
+    return icd_binding.root().copy_image_to_image(device, pCopyImageToImageInfo);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkGetImageSubresourceLayout2EXT(VkDevice device, VkImage image,
+                                                                 const VkImageSubresource2 *pSubresource,
+                                                                 VkSubresourceLayout2 *pLayout)
+{
+    AV_SCOPE("local_vkGetImageSubresourceLayout2EXT");
+    icd_binding.root().image_subresource_layout2(&vkicd::generated::Wrap_vkGetImageSubresourceLayout2EXT, device,
+                                                 image, pSubresource, pLayout);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkGetImageSubresourceLayout2KHR(VkDevice device, VkImage image,
+                                                                 const VkImageSubresource2 *pSubresource,
+                                                                 VkSubresourceLayout2 *pLayout)
+{
+    AV_SCOPE("local_vkGetImageSubresourceLayout2KHR");
+    icd_binding.root().image_subresource_layout2(&vkicd::generated::Wrap_vkGetImageSubresourceLayout2KHR, device,
+                                                 image, pSubresource, pLayout);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkGetDeviceImageSubresourceLayoutKHR(VkDevice device,
+                                                                      const VkDeviceImageSubresourceInfo *pInfo,
+                                                                      VkSubresourceLayout2 *pLayout)
+{
+    AV_SCOPE("local_vkGetDeviceImageSubresourceLayoutKHR");
+    icd_binding.root().device_image_subresource_layout(device, pInfo, pLayout);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL local_vkSetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
                                                       VkPrivateDataSlot privateDataSlot, uint64_t data)
 {

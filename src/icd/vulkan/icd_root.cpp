@@ -76,6 +76,15 @@ const Entry        local_rows[] = {
     {"vkFreeCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkFreeCommandBuffers), Level::device},
     {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyCommandPool), Level::device},
     {"vkSetPrivateData", reinterpret_cast<PFN_vkVoidFunction>(&local_vkSetPrivateData), Level::device},
+    {"vkCopyMemoryToImageEXT", reinterpret_cast<PFN_vkVoidFunction>(&local_vkCopyMemoryToImageEXT), Level::device},
+    {"vkCopyImageToMemoryEXT", reinterpret_cast<PFN_vkVoidFunction>(&local_vkCopyImageToMemoryEXT), Level::device},
+    {"vkCopyImageToImageEXT", reinterpret_cast<PFN_vkVoidFunction>(&local_vkCopyImageToImageEXT), Level::device},
+    {"vkGetImageSubresourceLayout2EXT", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetImageSubresourceLayout2EXT),
+            Level::device},
+    {"vkGetImageSubresourceLayout2KHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetImageSubresourceLayout2KHR),
+            Level::device},
+    {"vkGetDeviceImageSubresourceLayoutKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceImageSubresourceLayoutKHR), Level::device},
     {"vkGetPrivateData", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetPrivateData), Level::device},
     {"vkDestroyPrivateDataSlot", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyPrivateDataSlot),
             Level::device},
@@ -320,7 +329,7 @@ IcdRoot::IcdRoot(BlockSource &memory, Kmt &kmt, SharedThreadLock &lock, ThreadLo
       api_version_(vulkan_1_3), before_instance_(local_rows, before_instance_rows),
       entry_points_(local_rows, local_row_count),
       extensions_(reported_extensions, reported_extension_count), batches_(memory), memories_(memory), handles_(memory), shared_handles_(kmt, lock, memory), connections_(memory), spans_(memory),
-      entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory), private_data_(memory),
+      entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory), private_data_(memory), memcpy_sizes_(memory),
       translation_(lock, handles_, templates_, host_copies_),
       externals_(lock, memory), kernel_refusal_(0u), idle_skipped_(0u), idle_waited_(0u),
       memory_handles_(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT,
@@ -791,7 +800,10 @@ VkResult IcdRoot::create_image(VkDevice device, const VkImageCreateInfo *create,
     bool recorded = false;
     {
         const ThreadLockHold held(lock_);
-        recorded = host_copies_.record(HandleBits(*made).value(), HandleBits(device).value(), *create);
+        const uint64_t       image = HandleBits(*made).value();
+        recorded = host_copies_.record(image, HandleBits(device).value(), *create) &&
+                   memcpy_sizes_.record(image, HandleBits(device).value(), *create);
+        if (!recorded) host_copies_.forget(image);
     }
     if (recorded) return VK_SUCCESS;
     vkicd::generated::Wrap_vkDestroyImage(device, *made, allocator);
@@ -805,8 +817,59 @@ void IcdRoot::destroy_image(VkDevice device, VkImage image, const VkAllocationCa
     {
         const ThreadLockHold held(lock_);
         host_copies_.forget(HandleBits(image).value());
+        memcpy_sizes_.forget(HandleBits(image).value());
     }
     vkicd::generated::Wrap_vkDestroyImage(device, image, allocator);
+}
+
+// The host driver's memcpy layout is its own and the blob is sized from the region, so a memcpy copy goes as the
+// plain copy it is equal to: the VUs force offset 0, the whole extent and a tightly packed host side.
+VkResult IcdRoot::copy_memory_to_image(VkDevice device, const VkCopyMemoryToImageInfo *info)
+{
+    AV_SCOPE("IcdRoot::copy_memory_to_image");
+    if (info == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    VkCopyMemoryToImageInfo plain = *info;
+    plain.flags &= ~static_cast<VkHostImageCopyFlags>(VK_HOST_IMAGE_COPY_MEMCPY_EXT);
+    return vkicd::generated::Wrap_vkCopyMemoryToImageEXT(device, &plain);
+}
+
+VkResult IcdRoot::copy_image_to_memory(VkDevice device, const VkCopyImageToMemoryInfo *info)
+{
+    AV_SCOPE("IcdRoot::copy_image_to_memory");
+    if (info == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    VkCopyImageToMemoryInfo plain = *info;
+    plain.flags &= ~static_cast<VkHostImageCopyFlags>(VK_HOST_IMAGE_COPY_MEMCPY_EXT);
+    return vkicd::generated::Wrap_vkCopyImageToMemoryEXT(device, &plain);
+}
+
+VkResult IcdRoot::copy_image_to_image(VkDevice device, const VkCopyImageToImageInfo *info)
+{
+    AV_SCOPE("IcdRoot::copy_image_to_image");
+    if (info == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    VkCopyImageToImageInfo plain = *info;
+    plain.flags &= ~static_cast<VkHostImageCopyFlags>(VK_HOST_IMAGE_COPY_MEMCPY_EXT);
+    return vkicd::generated::Wrap_vkCopyImageToImageEXT(device, &plain);
+}
+
+// The memcpy size the host driver reports is for its own layout; the guest's is the tightly packed one.
+void IcdRoot::image_subresource_layout2(PFN_vkGetImageSubresourceLayout2KHR forward, VkDevice device, VkImage image,
+                                        const VkImageSubresource2 *subresource, VkSubresourceLayout2 *layout)
+{
+    AV_SCOPE("IcdRoot::image_subresource_layout2");
+    forward(device, image, subresource, layout);
+    if (subresource == nullptr || layout == nullptr) return;
+    const ThreadLockHold held(lock_);
+    memcpy_sizes_.answer(HandleBits(image).value(), subresource->imageSubresource, *layout);
+}
+
+void IcdRoot::device_image_subresource_layout(VkDevice device, const VkDeviceImageSubresourceInfo *info,
+                                              VkSubresourceLayout2 *layout)
+{
+    AV_SCOPE("IcdRoot::device_image_subresource_layout");
+    vkicd::generated::Wrap_vkGetDeviceImageSubresourceLayoutKHR(device, info, layout);
+    if (info == nullptr || info->pCreateInfo == nullptr || info->pSubresource == nullptr || layout == nullptr) return;
+    const ThreadLockHold held(lock_);
+    memcpy_sizes_.answer_for(*info->pCreateInfo, info->pSubresource->imageSubresource, *layout);
 }
 
 VkFlags IcdRoot::memory_share_type(const Connection &connection) const
@@ -1190,6 +1253,7 @@ void IcdRoot::destroy_device(VkDevice device, const VkAllocationCallbacks *alloc
     {
         const ThreadLockHold held(lock_);
         host_copies_.forget_device(HandleBits(device).value());
+        memcpy_sizes_.forget_device(HandleBits(device).value());
     }
     LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
     if (made == nullptr) return;
@@ -1961,7 +2025,7 @@ bool IcdRoot::invariants_hold() const
     if (!memories_.all_of([](const DeviceMemory &memory) { return memory.invariants_hold(); })) return false;
     if (!spans_.invariants_hold() || !spans_.all_of([](const InstanceSpan &span) { return span.invariants_hold(); }))
         return false;
-    if (!private_data_.invariants_hold()) return false;
+    if (!private_data_.invariants_hold() || !memcpy_sizes_.invariants_hold()) return false;
     return connections_.all_of([](const Connection &connection) {
         return connection.opened() && connection.invariants_hold();
     });

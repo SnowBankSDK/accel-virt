@@ -65,6 +65,21 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkAllocateCommandBuffers(VkDevice device,
 VKAPI_ATTR void VKAPI_CALL local_vkFreeCommandBuffers(VkDevice device, VkCommandPool commandPool,
                                                       uint32_t commandBufferCount,
                                                       const VkCommandBuffer *pCommandBuffers);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkCopyMemoryToImageEXT(VkDevice device,
+                                                            const VkCopyMemoryToImageInfo *pCopyMemoryToImageInfo);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkCopyImageToMemoryEXT(VkDevice device,
+                                                            const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkCopyImageToImageEXT(VkDevice device,
+                                                           const VkCopyImageToImageInfo *pCopyImageToImageInfo);
+VKAPI_ATTR void VKAPI_CALL local_vkGetImageSubresourceLayout2EXT(VkDevice device, VkImage image,
+                                                                 const VkImageSubresource2 *pSubresource,
+                                                                 VkSubresourceLayout2 *pLayout);
+VKAPI_ATTR void VKAPI_CALL local_vkGetImageSubresourceLayout2KHR(VkDevice device, VkImage image,
+                                                                 const VkImageSubresource2 *pSubresource,
+                                                                 VkSubresourceLayout2 *pLayout);
+VKAPI_ATTR void VKAPI_CALL local_vkGetDeviceImageSubresourceLayoutKHR(VkDevice device,
+                                                                      const VkDeviceImageSubresourceInfo *pInfo,
+                                                                      VkSubresourceLayout2 *pLayout);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkSetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
                                                       VkPrivateDataSlot privateDataSlot, uint64_t data);
 VKAPI_ATTR void VKAPI_CALL local_vkGetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,

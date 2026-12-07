@@ -18,6 +18,7 @@
 #include "proto/vulkan/host_copy_images.hpp"
 #include "icd/vulkan/guest_handle_translation.hpp"
 #include "icd/vulkan/guest_private_data.hpp"
+#include "icd/vulkan/host_memcpy_sizes.hpp"
 #include "icd/common/shared_handles.hpp"
 #include "icd/vulkan/external_objects.hpp"
 #include "icd/vulkan/icd_binding.hpp"
@@ -148,6 +149,13 @@ public:
     VkResult create_image(VkDevice device, const VkImageCreateInfo *create, const VkAllocationCallbacks *allocator,
                           VkImage *made);
     void     destroy_image(VkDevice device, VkImage image, const VkAllocationCallbacks *allocator);
+    VkResult copy_memory_to_image(VkDevice device, const VkCopyMemoryToImageInfo *info);
+    VkResult copy_image_to_memory(VkDevice device, const VkCopyImageToMemoryInfo *info);
+    VkResult copy_image_to_image(VkDevice device, const VkCopyImageToImageInfo *info);
+    void     image_subresource_layout2(PFN_vkGetImageSubresourceLayout2KHR forward, VkDevice device, VkImage image,
+                                       const VkImageSubresource2 *subresource, VkSubresourceLayout2 *layout);
+    void     device_image_subresource_layout(VkDevice device, const VkDeviceImageSubresourceInfo *info,
+                                             VkSubresourceLayout2 *layout);
     VkResult export_memory_handle(VkDevice device, const MemoryGetWin32HandleRecord *request, void **handle);
     VkResult export_semaphore_handle(VkDevice device, const SemaphoreGetWin32HandleRecord *request,
                                      void **handle);
@@ -228,6 +236,7 @@ private:
     DescriptorTemplateTable templates_;
     HostCopyImages          host_copies_;
     GuestPrivateData        private_data_;
+    HostMemcpySizes         memcpy_sizes_;
     GuestHandleTranslation  translation_;
     ExternalObjects         externals_;
     uint32_t                kernel_refusal_;
