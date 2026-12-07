@@ -416,3 +416,55 @@ TEST(pipeline_state_bounds, pipeline_sample_locations_and_rendering_formats_fit_
   CHECK(!bounds.graphics(create));
   create.renderPass = reinterpret_cast<VkRenderPass>(std::uintptr_t{0x10});
   CHECK(bounds.graphics(create)); }
+
+namespace {
+
+struct Wide {
+    VkPhysicalDeviceTransformFeedbackPropertiesEXT feedback = {};
+    VkPhysicalDeviceProperties2                    properties = {};
+
+    explicit Wide(std::uint32_t sets)
+    {
+        feedback.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT;
+        feedback.maxTransformFeedbackBuffers = 4u;
+        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties.pNext = &feedback;
+        properties.properties.limits.maxVertexInputBindings = 32u;
+        properties.properties.limits.maxBoundDescriptorSets = sets;
+        properties.properties.limits.maxDescriptorSetUniformBuffersDynamic = 8u;
+        properties.properties.limits.maxDescriptorSetStorageBuffersDynamic = 4u;
+    }
+};
+
+}
+
+TEST(pipeline_state_bounds, vertex_buffer_and_transform_feedback_ranges_end_inside_the_device_limits)
+{ PipelineStateBounds bounds;
+  CHECK(!bounds.vertex_buffers(0u, 1u));
+  CHECK(!bounds.feedback_buffers(0u, 1u));
+  bounds.learn(Wide(8u).properties);
+  CHECK(bounds.vertex_buffers(0u, 32u));
+  CHECK(bounds.vertex_buffers(31u, 1u));
+  CHECK(!bounds.vertex_buffers(31u, 2u));
+  CHECK(!bounds.vertex_buffers(0x00800000u, 1u));
+  CHECK(bounds.feedback_buffers(3u, 1u));
+  CHECK(bounds.feedback_buffers(0u, 4u));
+  CHECK(!bounds.feedback_buffers(0u, 5u));
+  CHECK(!bounds.feedback_buffers(1000u, 1u));
+  CHECK(bounds.invariants_hold()); }
+
+TEST(pipeline_state_bounds, a_pipeline_layout_holds_no_more_sets_or_dynamic_buffers_than_the_device_binds)
+{ PipelineStateBounds bounds;
+  CHECK(bounds.pipeline_layout(0u, 0u, 0u));
+  CHECK(!bounds.pipeline_layout(1u, 0u, 0u));
+  bounds.learn(Wide(8u).properties);
+  CHECK(bounds.pipeline_layout(8u, 8u, 4u));
+  CHECK(!bounds.pipeline_layout(9u, 0u, 0u));
+  CHECK(!bounds.pipeline_layout(1000u, 0u, 0u));
+  CHECK(!bounds.pipeline_layout(1u, 9u, 0u));
+  CHECK(!bounds.pipeline_layout(1u, 0u, 5u));
+  CHECK(!bounds.pipeline_layout(1u, 0x100000000ull, 0u));
+  bounds.learn(Wide(1000u).properties);
+  CHECK(bounds.pipeline_layout(32u, 0u, 0u));
+  CHECK(!bounds.pipeline_layout(33u, 0u, 0u));
+  CHECK(bounds.invariants_hold()); }

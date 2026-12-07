@@ -38,6 +38,13 @@ public:
     const VulkanSetLayout *of_set(uint64_t set, uint32_t &variable) const;
     const VulkanSetLayout *of_template(uint64_t made) const;
     const VulkanSetLayout *of_pipeline(uint64_t pipeline, uint32_t set) const;
+    uint32_t               sets_of(uint64_t pipeline) const;
+    bool                   binds(uint64_t pipeline, uint32_t first, const VkDescriptorSet *sets, uint32_t count,
+                                 uint32_t offsets) const;
+    bool                   binds(const VkPipelineLayoutCreateInfo &create, uint32_t first, const VkDescriptorSet *sets,
+                                 uint32_t count, uint32_t offsets) const;
+    bool                   dynamic_totals(const VkPipelineLayoutCreateInfo &create, uint64_t &uniforms,
+                                          uint64_t &storage) const;
     uint32_t               count() const;
     uint32_t               layouts() const;
 
@@ -61,6 +68,7 @@ private:
 
     [[nodiscard]] Status    use(uint64_t made, const VulkanSetLayout &layout, uint32_t variable, Role role);
     const VulkanSetLayout  *used(uint64_t made, Role role, uint32_t &variable) const;
+    bool                    bound(const VulkanSetLayout *expected, VkDescriptorSet set, uint64_t &dynamics) const;
     void                    let_go(VulkanSetLayout *layout);
     void                    let_go(Pipeline *pipeline);
 

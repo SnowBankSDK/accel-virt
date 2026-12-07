@@ -29,6 +29,7 @@ std::uint64_t as_wire(H handle)
   std::memcpy(&raw, &handle, sizeof handle);
   return raw; }
 
+constexpr std::uint64_t physical = 0x200u;
 constexpr std::uint64_t device = 0x300u;
 constexpr std::uint64_t set = 0x800u;
 constexpr std::uint64_t view = 0x900u;
@@ -47,6 +48,8 @@ class Rig {
 public:
     Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_), probe_(backend_)
     {
+        backend_.made(HandleKind::physical_device, physical);
+        backend_.made_through(physical);
         backend_.made(HandleKind::device, device);
         backend_.made_through(device);
         backend_.made(HandleKind::descriptor_set, set);
@@ -163,6 +166,11 @@ private:
 }
 
 extern "C" {
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2 *properties)
+{ properties->properties = {};
+  properties->properties.limits.maxBoundDescriptorSets = 8u;
+  properties->properties.limits.maxPushConstantsSize = 256u; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorSetLayout(VkDevice, const VkDescriptorSetLayoutCreateInfo *,
                                                            const VkAllocationCallbacks *, VkDescriptorSetLayout *out)

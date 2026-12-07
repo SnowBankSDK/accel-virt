@@ -15,6 +15,8 @@ public:
     static constexpr uint32_t most_vertex_attributes = 32u;
     static constexpr uint32_t most_color_attachments = 8u;
     static constexpr uint32_t most_sample_locations = 32u;
+    static constexpr uint32_t most_sets = 32u;
+    static constexpr uint32_t most_feedback_buffers = 4u;
 
     PipelineStateBounds();
     PipelineStateBounds(const PipelineStateBounds &) = delete;
@@ -33,6 +35,9 @@ public:
     bool render_pass(const VkRenderPassCreateInfo &create) const;
     bool render_pass(const VkRenderPassCreateInfo2 &create) const;
     bool graphics(const VkGraphicsPipelineCreateInfo &create) const;
+    bool vertex_buffers(uint32_t first, uint32_t count) const;
+    bool feedback_buffers(uint32_t first, uint32_t count) const;
+    bool pipeline_layout(uint32_t sets, uint64_t dynamic_uniforms, uint64_t dynamic_storage) const;
 
     bool invariants_hold() const;
 
@@ -53,6 +58,10 @@ private:
     uint32_t           vertex_bindings_;
     uint32_t           vertex_attributes_;
     uint32_t           color_attachments_;
+    uint32_t           sets_;
+    uint32_t           dynamic_uniforms_;
+    uint32_t           dynamic_storage_;
+    uint32_t           feedback_buffers_;
     VkExtent2D         location_grid_;
     VkSampleCountFlags location_counts_;
 };

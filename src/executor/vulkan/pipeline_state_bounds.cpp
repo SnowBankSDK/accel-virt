@@ -114,8 +114,8 @@ bool rasterizes(const VkGraphicsPipelineCreateInfo &create)
 }
 
 PipelineStateBounds::PipelineStateBounds()
-    : viewports_(0u), vertex_bindings_(0u), vertex_attributes_(0u), color_attachments_(0u), location_grid_{0u, 0u},
-      location_counts_(0u)
+    : viewports_(0u), vertex_bindings_(0u), vertex_attributes_(0u), color_attachments_(0u), sets_(0u),
+      dynamic_uniforms_(0u), dynamic_storage_(0u), feedback_buffers_(0u), location_grid_{0u, 0u}, location_counts_(0u)
 {
     AV_SCOPE("PipelineStateBounds::PipelineStateBounds");
 }
@@ -128,11 +128,18 @@ void PipelineStateBounds::learn(const VkPhysicalDeviceProperties2 &properties)
     vertex_bindings_ = capped(limits.maxVertexInputBindings, most_vertex_bindings);
     vertex_attributes_ = capped(limits.maxVertexInputAttributes, most_vertex_attributes);
     color_attachments_ = capped(limits.maxColorAttachments, most_color_attachments);
+    sets_ = capped(limits.maxBoundDescriptorSets, most_sets);
+    dynamic_uniforms_ = limits.maxDescriptorSetUniformBuffersDynamic;
+    dynamic_storage_ = limits.maxDescriptorSetStorageBuffersDynamic;
     for (const auto *link = static_cast<const VkBaseInStructure *>(properties.pNext); link != nullptr; link = link->pNext) {
-        if (link->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT) continue;
-        const auto *const locations = reinterpret_cast<const VkPhysicalDeviceSampleLocationsPropertiesEXT *>(link);
-        location_grid_ = locations->maxSampleLocationGridSize;
-        location_counts_ = locations->sampleLocationSampleCounts & every_sample_count;
+        if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT) {
+            const auto *const locations = reinterpret_cast<const VkPhysicalDeviceSampleLocationsPropertiesEXT *>(link);
+            location_grid_ = locations->maxSampleLocationGridSize;
+            location_counts_ = locations->sampleLocationSampleCounts & every_sample_count;
+        } else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT) {
+            const auto *const feedback = reinterpret_cast<const VkPhysicalDeviceTransformFeedbackPropertiesEXT *>(link);
+            feedback_buffers_ = capped(feedback->maxTransformFeedbackBuffers, most_feedback_buffers);
+        }
     }
 }
 
@@ -377,11 +384,30 @@ bool PipelineStateBounds::graphics(const VkGraphicsPipelineCreateInfo &create) c
            create.pColorBlendState == nullptr || blend_state(*create.pColorBlendState, dynamics);
 }
 
+bool PipelineStateBounds::vertex_buffers(uint32_t first, uint32_t count) const
+{
+    AV_SCOPE("PipelineStateBounds::vertex_buffers");
+    return fits(first, count, vertex_bindings_);
+}
+
+bool PipelineStateBounds::feedback_buffers(uint32_t first, uint32_t count) const
+{
+    AV_SCOPE("PipelineStateBounds::feedback_buffers");
+    return fits(first, count, feedback_buffers_);
+}
+
+bool PipelineStateBounds::pipeline_layout(uint32_t sets, uint64_t dynamic_uniforms, uint64_t dynamic_storage) const
+{
+    AV_SCOPE("PipelineStateBounds::pipeline_layout");
+    return sets <= sets_ && dynamic_uniforms <= dynamic_uniforms_ && dynamic_storage <= dynamic_storage_;
+}
+
 bool PipelineStateBounds::invariants_hold() const
 {
     AV_SCOPE("PipelineStateBounds::invariants_hold");
     return viewports_ <= most_viewports && vertex_bindings_ <= most_vertex_bindings &&
            vertex_attributes_ <= most_vertex_attributes && color_attachments_ <= most_color_attachments &&
+           sets_ <= most_sets && feedback_buffers_ <= most_feedback_buffers &&
            (location_counts_ & ~every_sample_count) == 0u;
 }
 

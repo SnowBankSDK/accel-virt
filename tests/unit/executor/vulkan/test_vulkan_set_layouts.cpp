@@ -187,3 +187,54 @@ TEST(vulkan_set_layouts, a_layout_the_host_cannot_find_room_for_is_kept_nowhere)
       CHECK_EQ(layouts.layout(10u)->users(), 1u);
       CHECK(layouts.invariants_hold());
   } }
+
+TEST(vulkan_set_layouts, a_pipeline_binds_only_sets_of_its_own_layouts_inside_its_set_count_with_one_offset_per_dynamic_buffer)
+{ av::MockPlatform platform;
+  VulkanSetLayouts layouts(platform);
+  const VkDescriptorSetLayoutBinding dynamic[2] = {binding_of(0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2u),
+                                                   binding_of(1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)};
+  const VkDescriptorSetLayoutBinding sampled[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)};
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(dynamic, 2u)), av::Status::ok);
+  CHECK_STATUS(make(layouts, 11u, 1u, create_of(sampled, 1u)), av::Status::ok);
+  CHECK_STATUS(layouts.make_room(3u), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(30u, *layouts.layout(10u), 0u), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(31u, *layouts.layout(11u), 0u), av::Status::ok);
+  const VkDescriptorSetLayout set_layouts[2] = {layout_handle(10u), layout_handle(11u)};
+  CHECK_STATUS(layouts.take_pipeline(20u, 1u, set_layouts, 2u), av::Status::ok);
+  CHECK_EQ(layouts.sets_of(20u), 2u);
+  CHECK_EQ(layouts.sets_of(21u), 0u);
+  const VkDescriptorSet both[2] = {reinterpret_cast<VkDescriptorSet>(std::uintptr_t{30u}),
+                                   reinterpret_cast<VkDescriptorSet>(std::uintptr_t{31u})};
+  const VkDescriptorSet swapped[2] = {both[1], both[0]};
+  const VkDescriptorSet unknown[1] = {reinterpret_cast<VkDescriptorSet>(std::uintptr_t{99u})};
+  const VkDescriptorSet none[1] = {VK_NULL_HANDLE};
+  CHECK(layouts.binds(20u, 0u, both, 2u, 3u));
+  CHECK(!layouts.binds(20u, 0u, both, 2u, 2u));
+  CHECK(!layouts.binds(20u, 0u, both, 2u, 4u));
+  CHECK(!layouts.binds(20u, 0u, swapped, 2u, 3u));
+  CHECK(layouts.binds(20u, 1u, both + 1, 1u, 0u));
+  CHECK(!layouts.binds(20u, 2u, both + 1, 1u, 0u));
+  CHECK(!layouts.binds(20u, 0x01000000u, both, 1u, 3u));
+  CHECK(!layouts.binds(20u, 0u, unknown, 1u, 0u));
+  CHECK(layouts.binds(20u, 0u, none, 1u, 0u));
+  CHECK(!layouts.binds(21u, 0u, both, 1u, 3u));
+  CHECK(!layouts.binds(20u, 0u, nullptr, 1u, 0u));
+  VkPipelineLayoutCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  create.setLayoutCount = 2u;
+  create.pSetLayouts = set_layouts;
+  CHECK(layouts.binds(create, 0u, both, 2u, 3u));
+  CHECK(!layouts.binds(create, 0u, swapped, 2u, 3u));
+  CHECK(!layouts.binds(create, 1u, both, 2u, 0u));
+  std::uint64_t uniforms = 9u;
+  std::uint64_t storage = 9u;
+  CHECK(layouts.dynamic_totals(create, uniforms, storage));
+  CHECK_EQ(uniforms, 2u);
+  CHECK_EQ(storage, 1u);
+  const VkDescriptorSetLayout forged[1] = {layout_handle(77u)};
+  create.setLayoutCount = 1u;
+  create.pSetLayouts = forged;
+  CHECK(!layouts.dynamic_totals(create, uniforms, storage));
+  create.pSetLayouts = nullptr;
+  CHECK(!layouts.dynamic_totals(create, uniforms, storage));
+  CHECK(layouts.invariants_hold()); }

@@ -427,6 +427,15 @@ VkResult VulkanBackend::on_vkCreatePipelineLayout(VkDevice device, const VkPipel
                                                   const VkAllocationCallbacks *, VkPipelineLayout *pPipelineLayout)
 {
     AV_SCOPE("VulkanBackend::on_vkCreatePipelineLayout");
+    learn_limits(reinterpret_cast<uint64_t>(device));
+    uint64_t uniforms = 0u;
+    uint64_t storage = 0u;
+    if (!layouts_.dynamic_totals(*pCreateInfo, uniforms, storage) ||
+        !state_bounds_.pipeline_layout(pCreateInfo->setLayoutCount, uniforms, storage)) {
+        lines_.write("a pipeline layout holds more sets or dynamic buffers than the device binds; refused");
+        *pPipelineLayout = VK_NULL_HANDLE;
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult made = RealVulkanDispatch::on_vkCreatePipelineLayout(device, pCreateInfo, nullptr, pPipelineLayout);
     if (made != VK_SUCCESS || (layouts_.take_pipeline(reinterpret_cast<uint64_t>(*pPipelineLayout), reinterpret_cast<uint64_t>(device),
                                                       pCreateInfo->pSetLayouts, pCreateInfo->setLayoutCount) == Status::ok &&

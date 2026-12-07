@@ -50,8 +50,11 @@ void VulkanBackend::learn_limits(uint64_t device)
     const auto physical = reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(device));
     if (limits_learnt_ || physical == VK_NULL_HANDLE) return;
     limits_learnt_ = true;
+    VkPhysicalDeviceTransformFeedbackPropertiesEXT feedback = {};
+    feedback.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT;
     VkPhysicalDeviceSampleLocationsPropertiesEXT locations = {};
     locations.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT;
+    locations.pNext = &feedback;
     VkPhysicalDeviceMaintenance6Properties combined = {};
     combined.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_PROPERTIES;
     combined.pNext = &locations;

@@ -324,6 +324,15 @@ uint32_t VulkanSetLayout::most_variable() const
     return varies() ? bindings_.at(bindings_.size() - 1u).count_ : 0u;
 }
 
+uint64_t VulkanSetLayout::descriptors_of(VkDescriptorType type) const
+{
+    AV_SCOPE("VulkanSetLayout::descriptors_of");
+    uint64_t total = 0u;
+    for (uint32_t index = 0u; index < bindings_.size(); index++)
+        if (bindings_.at(index).type_ == type) total += bindings_.at(index).count_;
+    return total;
+}
+
 uint64_t VulkanSetLayout::device() const
 {
     AV_SCOPE("VulkanSetLayout::device");

@@ -357,6 +357,29 @@ public:
     void on_vkCmdClearAttachments(VkCommandBuffer commandBuffer, uint32_t attachmentCount,
                                   const VkClearAttachment *pAttachments, uint32_t rectCount,
                                   const VkClearRect *pRects) override;
+    void on_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
+                                    VkPipelineLayout layout, uint32_t firstSet, uint32_t descriptorSetCount,
+                                    const VkDescriptorSet *pDescriptorSets, uint32_t dynamicOffsetCount,
+                                    const uint32_t *pDynamicOffsets) override;
+    void on_vkCmdBindDescriptorSets2KHR(VkCommandBuffer commandBuffer,
+                                        const VkBindDescriptorSetsInfo *pBindDescriptorSetsInfo) override;
+    void on_vkCmdBindVertexBuffers(VkCommandBuffer commandBuffer, uint32_t firstBinding, uint32_t bindingCount,
+                                   const VkBuffer *pBuffers, const VkDeviceSize *pOffsets) override;
+    void on_vkCmdBindVertexBuffers2(VkCommandBuffer commandBuffer, uint32_t firstBinding, uint32_t bindingCount,
+                                    const VkBuffer *pBuffers, const VkDeviceSize *pOffsets, const VkDeviceSize *pSizes,
+                                    const VkDeviceSize *pStrides) override;
+    void on_vkCmdBindVertexBuffers2EXT(VkCommandBuffer commandBuffer, uint32_t firstBinding, uint32_t bindingCount,
+                                       const VkBuffer *pBuffers, const VkDeviceSize *pOffsets,
+                                       const VkDeviceSize *pSizes, const VkDeviceSize *pStrides) override;
+    void on_vkCmdBindTransformFeedbackBuffersEXT(VkCommandBuffer commandBuffer, uint32_t firstBinding,
+                                                 uint32_t bindingCount, const VkBuffer *pBuffers,
+                                                 const VkDeviceSize *pOffsets, const VkDeviceSize *pSizes) override;
+    void on_vkCmdBeginTransformFeedbackEXT(VkCommandBuffer commandBuffer, uint32_t firstCounterBuffer,
+                                           uint32_t counterBufferCount, const VkBuffer *pCounterBuffers,
+                                           const VkDeviceSize *pCounterBufferOffsets) override;
+    void on_vkCmdEndTransformFeedbackEXT(VkCommandBuffer commandBuffer, uint32_t firstCounterBuffer,
+                                         uint32_t counterBufferCount, const VkBuffer *pCounterBuffers,
+                                         const VkDeviceSize *pCounterBufferOffsets) override;
     VkResult on_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
                                   const VkAllocationCallbacks *pAllocator, VkQueryPool *pQueryPool) override;
     VkResult on_vkGetQueryPoolResults(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount,
@@ -610,6 +633,8 @@ private:
     void             learn_limits(uint64_t device);
     const PipelineStateBounds &state_of(VkCommandBuffer commandBuffer);
     VkResult         pass_verdict(bool fits, VkRenderPass *pRenderPass);
+    bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,
+                                   uint32_t count, uint32_t offsets, const uint32_t *values);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
     VkResult         keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,

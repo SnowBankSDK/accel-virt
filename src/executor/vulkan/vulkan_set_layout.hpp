@@ -37,6 +37,7 @@ public:
     bool                 pushed() const;
     bool                 varies() const;
     uint32_t             most_variable() const;
+    uint64_t             descriptors_of(VkDescriptorType type) const;
     uint64_t             device() const;
     void                 retain();
     [[nodiscard]] bool   release();

@@ -181,6 +181,74 @@ const VulkanSetLayout *VulkanSetLayouts::of_pipeline(uint64_t pipeline, uint32_t
     return (*found)->sets_.at(set);
 }
 
+uint32_t VulkanSetLayouts::sets_of(uint64_t pipeline) const
+{
+    AV_SCOPE("VulkanSetLayouts::sets_of");
+    Pipeline *const *const found = pipelines_.find(pipeline);
+    return found != nullptr ? (*found)->sets_.size() : 0u;
+}
+
+bool VulkanSetLayouts::binds(uint64_t pipeline, uint32_t first, const VkDescriptorSet *sets, uint32_t count,
+                             uint32_t offsets) const
+{
+    AV_SCOPE("VulkanSetLayouts::binds");
+    Pipeline *const *const found = pipelines_.find(pipeline);
+    if (found == nullptr || (count != 0u && sets == nullptr)) return false;
+    const uint32_t held = (*found)->sets_.size();
+    if (first > held || count > held - first) return false;
+    uint64_t dynamics = 0u;
+    for (uint32_t at = 0u; at < count; at++)
+        if (!bound((*found)->sets_.at(first + at), sets[at], dynamics)) return false;
+    return dynamics == offsets;
+}
+
+bool VulkanSetLayouts::binds(const VkPipelineLayoutCreateInfo &create, uint32_t first, const VkDescriptorSet *sets,
+                             uint32_t count, uint32_t offsets) const
+{
+    AV_SCOPE("VulkanSetLayouts::binds");
+    if (first > create.setLayoutCount || count > create.setLayoutCount - first) return false;
+    if (count != 0u && (sets == nullptr || create.pSetLayouts == nullptr)) return false;
+    uint64_t dynamics = 0u;
+    for (uint32_t at = 0u; at < count; at++) {
+        uint32_t variable = 0u;
+        const VulkanSetLayout *const expected =
+            used(reinterpret_cast<uint64_t>(create.pSetLayouts[first + at]), Role::layout, variable);
+        if (!bound(expected, sets[at], dynamics)) return false;
+    }
+    return dynamics == offsets;
+}
+
+bool VulkanSetLayouts::bound(const VulkanSetLayout *expected, VkDescriptorSet set, uint64_t &dynamics) const
+{
+    AV_SCOPE("VulkanSetLayouts::bound");
+    if (set == VK_NULL_HANDLE) return true;
+    uint32_t                     variable = 0u;
+    const VulkanSetLayout *const held = used(reinterpret_cast<uint64_t>(set), Role::set, variable);
+    if (held == nullptr || expected == nullptr || !held->matches(*expected)) return false;
+    dynamics += held->descriptors_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) +
+                held->descriptors_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC);
+    return true;
+}
+
+bool VulkanSetLayouts::dynamic_totals(const VkPipelineLayoutCreateInfo &create, uint64_t &uniforms,
+                                      uint64_t &storage) const
+{
+    AV_SCOPE("VulkanSetLayouts::dynamic_totals");
+    uniforms = 0u;
+    storage = 0u;
+    if (create.setLayoutCount != 0u && create.pSetLayouts == nullptr) return false;
+    for (uint32_t at = 0u; at < create.setLayoutCount; at++) {
+        if (create.pSetLayouts[at] == VK_NULL_HANDLE) continue;
+        uint32_t                     variable = 0u;
+        const VulkanSetLayout *const named =
+            used(reinterpret_cast<uint64_t>(create.pSetLayouts[at]), Role::layout, variable);
+        if (named == nullptr) return false;
+        uniforms += named->descriptors_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
+        storage += named->descriptors_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC);
+    }
+    return true;
+}
+
 uint32_t VulkanSetLayouts::count() const
 {
     AV_SCOPE("VulkanSetLayouts::count");
