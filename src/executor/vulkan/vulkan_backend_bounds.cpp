@@ -128,4 +128,13 @@ VkResult VulkanBackend::on_vkGetRayTracingShaderGroupHandlesKHR(VkDevice device,
                                                                        pData);
 }
 
+VkResult VulkanBackend::specialization_verdict(VkDevice device, const VkSpecializationInfo *info)
+{
+    AV_SCOPE("VulkanBackend::specialization_verdict");
+    if (specializations_.admits(info)) return VK_SUCCESS;
+    lines_.write("a specialization map entry reads past its data or repeats a constant ID; refused");
+    const GuestDevice *const owner = device_of(number(device));
+    return owner != nullptr ? owner->shader_refusal() : VK_ERROR_UNKNOWN;
+}
+
 }

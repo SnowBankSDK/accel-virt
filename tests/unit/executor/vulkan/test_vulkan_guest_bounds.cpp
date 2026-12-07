@@ -17,12 +17,23 @@ struct BoundsDriver {
     std::uint32_t handle_size = 32u;
     std::uint32_t handle_reads = 0u;
     std::uint32_t pipelines_destroyed = 0u;
+    std::uint32_t pipelines_made = 0u;
+    std::uint32_t shaders_made = 0u;
 };
 
 BoundsDriver bounds;
 
 constexpr VkQueueFlags universal = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
 constexpr VkShaderStageFlags vertex = VK_SHADER_STAGE_VERTEX_BIT;
+
+const std::uint32_t compute_nop[] = {
+    0x07230203u, 0x00010600u, 0x00070000u, 0x00000005u, 0x00000000u, 0x00020011u, 0x00000001u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0005000fu, 0x00000005u, 0x00000001u, 0x6e69616du, 0x00000000u, 0x00060010u,
+    0x00000001u, 0x00000011u, 0x00000001u, 0x00000001u, 0x00000001u, 0x00020013u, 0x00000002u, 0x00030021u,
+    0x00000003u, 0x00000002u, 0x00050036u, 0x00000002u, 0x00000001u, 0x00000000u, 0x00000003u, 0x000200f8u,
+    0x00000004u, 0x000100fdu, 0x00010038u};
+
+const std::uint8_t constants[16] = {};
 
 }
 
@@ -83,10 +94,37 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice, VkPipeline, const VkAlloc
     bounds.pipelines_destroyed++;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                         const VkGraphicsPipelineCreateInfo *,
+                                                         const VkAllocationCallbacks *, VkPipeline *pipelines)
+{
+    bounds.pipelines_made += count;
+    for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateComputePipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                        const VkComputePipelineCreateInfo *,
+                                                        const VkAllocationCallbacks *, VkPipeline *pipelines)
+{
+    bounds.pipelines_made += count;
+    for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_create_shaders(VkDevice, uint32_t count, const VkShaderCreateInfoEXT *,
+                                                          const VkAllocationCallbacks *, VkShaderEXT *shaders)
+{
+    bounds.shaders_made += count;
+    for (uint32_t at = 0u; at < count; at++) shaders[at] = reinterpret_cast<VkShaderEXT>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_create_ray_tracing(VkDevice, VkDeferredOperationKHR deferred, VkPipelineCache,
                                                               uint32_t count, const VkRayTracingPipelineCreateInfoKHR *,
                                                               const VkAllocationCallbacks *, VkPipeline *pipelines)
 {
+    bounds.pipelines_made += count;
     for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
     return deferred != VK_NULL_HANDLE ? VK_OPERATION_DEFERRED_KHR : VK_SUCCESS;
 }
@@ -107,6 +145,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
     if (std::strcmp(name, "vkCmdPushConstants2KHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_push_constants2);
     if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_ray_tracing);
+    if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_shaders);
     if (std::strcmp(name, "vkGetRayTracingShaderGroupHandlesKHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&fake_group_handles);
     return nullptr;
@@ -210,6 +249,58 @@ struct Rig : av::VulkanWireRig {
     {
         std::uint8_t data[256] = {};
         return backend().on_vkGetRayTracingShaderGroupHandlesKHR(as_device(), pipeline, first, count, bytes, data);
+    }
+
+    VkResult compute(const VkSpecializationInfo &special, VkPipeline &made)
+    {
+        VkComputePipelineCreateInfo create = {};
+        create.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        create.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        create.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        create.stage.module = reinterpret_cast<VkShaderModule>(std::uintptr_t{0x77});
+        create.stage.pSpecializationInfo = &special;
+        return backend().on_vkCreateComputePipelines(as_device(), VK_NULL_HANDLE, 1u, &create, nullptr, &made);
+    }
+
+    VkResult graphics(const VkSpecializationInfo &special, VkPipeline &made)
+    {
+        VkPipelineShaderStageCreateInfo stages[2] = {};
+        stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].pSpecializationInfo = &special;
+        VkGraphicsPipelineCreateInfo create = {};
+        create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        create.stageCount = 2u;
+        create.pStages = stages;
+        return backend().on_vkCreateGraphicsPipelines(as_device(), VK_NULL_HANDLE, 1u, &create, nullptr, &made);
+    }
+
+    VkResult ray_stage(const VkSpecializationInfo &special, VkPipeline &made)
+    {
+        VkPipelineShaderStageCreateInfo stage = {};
+        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stage.stage = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+        stage.pSpecializationInfo = &special;
+        VkRayTracingPipelineCreateInfoKHR create = {};
+        create.sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR;
+        create.stageCount = 1u;
+        create.pStages = &stage;
+        return backend().on_vkCreateRayTracingPipelinesKHR(as_device(), VK_NULL_HANDLE, VK_NULL_HANDLE, 1u, &create,
+                                                           nullptr, &made);
+    }
+
+    VkResult shader_object(const VkSpecializationInfo &special, VkShaderEXT &made)
+    {
+        VkShaderCreateInfoEXT create = {};
+        create.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT;
+        create.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        create.codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT;
+        create.codeSize = sizeof compute_nop;
+        create.pCode = compute_nop;
+        create.pName = "main";
+        create.pSpecializationInfo = &special;
+        return backend().on_vkCreateShadersEXT(as_device(), 1u, &create, nullptr, &made);
     }
 
     VkDevice as_device() const { return reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(device)); }
@@ -383,3 +474,60 @@ TEST(vulkan_guest_bounds, a_deferred_ray_tracing_creation_is_made_at_once_and_an
   CHECK_EQ(rig.group_handles(pipeline, 0u, 2u, 2u * bounds.handle_size), VK_SUCCESS);
   rig.backend().ended(reinterpret_cast<std::uint64_t>(pipeline));
   CHECK_EQ(rig.group_handles(pipeline, 0u, 1u, bounds.handle_size), VK_ERROR_DEVICE_LOST); }
+
+namespace {
+
+VkSpecializationInfo special_of(const VkSpecializationMapEntry *entries, std::uint32_t count)
+{ VkSpecializationInfo info = {};
+  info.mapEntryCount = count;
+  info.pMapEntries = entries;
+  info.dataSize = sizeof constants;
+  info.pData = constants;
+  return info; }
+
+}
+
+TEST(vulkan_guest_bounds, pipelines_and_shader_objects_whose_constants_lie_in_their_data_reach_the_driver)
+{ Rig rig;
+  const VkSpecializationMapEntry map[2] = {{0u, 0u, 4u}, {1u, 8u, 8u}};
+  const VkSpecializationInfo special = special_of(map, 2u);
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(rig.compute(special, pipeline), VK_SUCCESS);
+  CHECK_EQ(rig.graphics(special, pipeline), VK_SUCCESS);
+  CHECK_EQ(rig.ray_stage(special, pipeline), VK_SUCCESS);
+  VkShaderEXT shader = VK_NULL_HANDLE;
+  CHECK_EQ(rig.shader_object(special, shader), VK_SUCCESS);
+  CHECK_EQ(bounds.pipelines_made, 3u);
+  CHECK_EQ(bounds.shaders_made, 1u); }
+
+TEST(vulkan_guest_bounds, a_compute_pipeline_whose_constant_reads_past_its_data_never_reaches_the_driver)
+{ Rig rig;
+  const VkSpecializationMapEntry map[1] = {{0u, 12u, 8u}};
+  VkPipeline pipeline = reinterpret_cast<VkPipeline>(std::uintptr_t{1});
+  CHECK(rig.compute(special_of(map, 1u), pipeline) != VK_SUCCESS);
+  CHECK(pipeline == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.pipelines_made, 0u); }
+
+TEST(vulkan_guest_bounds, a_graphics_pipeline_that_repeats_a_constant_id_never_reaches_the_driver)
+{ Rig rig;
+  const VkSpecializationMapEntry map[2] = {{3u, 0u, 4u}, {3u, 4u, 4u}};
+  VkPipeline pipeline = reinterpret_cast<VkPipeline>(std::uintptr_t{1});
+  CHECK(rig.graphics(special_of(map, 2u), pipeline) != VK_SUCCESS);
+  CHECK(pipeline == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.pipelines_made, 0u); }
+
+TEST(vulkan_guest_bounds, a_ray_tracing_stage_whose_constant_wraps_never_reaches_the_driver)
+{ Rig rig;
+  const VkSpecializationMapEntry map[1] = {{0u, 0xFFFFFFFFu, 2u}};
+  VkPipeline pipeline = reinterpret_cast<VkPipeline>(std::uintptr_t{1});
+  CHECK(rig.ray_stage(special_of(map, 1u), pipeline) != VK_SUCCESS);
+  CHECK(pipeline == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.pipelines_made, 0u); }
+
+TEST(vulkan_guest_bounds, a_shader_object_whose_constant_reads_past_its_data_never_reaches_the_driver)
+{ Rig rig;
+  const VkSpecializationMapEntry map[1] = {{0u, 8u, ~std::size_t{0} - 4u}};
+  VkShaderEXT shader = reinterpret_cast<VkShaderEXT>(std::uintptr_t{1});
+  CHECK(rig.shader_object(special_of(map, 1u), shader) != VK_SUCCESS);
+  CHECK(shader == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.shaders_made, 0u); }

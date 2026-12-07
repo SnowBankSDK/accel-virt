@@ -21,6 +21,8 @@ VkResult VulkanBackend::stage_verdicts(VkDevice device, const VkPipelineShaderSt
 {
     AV_SCOPE("VulkanBackend::stage_verdicts");
     for (uint32_t at = 0u; at < count; at++) {
+        const VkResult special = specialization_verdict(device, stages[at].pSpecializationInfo);
+        if (special != VK_SUCCESS) return special;
         for (auto *link = static_cast<const VkBaseInStructure *>(stages[at].pNext); link != nullptr; link = link->pNext) {
             if (link->sType != VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) continue;
             const auto *const module = reinterpret_cast<const VkShaderModuleCreateInfo *>(link);
