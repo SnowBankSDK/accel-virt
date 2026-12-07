@@ -1505,6 +1505,7 @@ void VulkanBackend::shut_down()
     imports_ = nullptr;
     types_learnt_ = false;
     limits_learnt_ = false;
+    descriptor_bytes_ = 0u;
     gpu_ = nullptr;
     ran_ = 0u;
 }

@@ -13,6 +13,35 @@ uint64_t number(const void *handle)
     return reinterpret_cast<uint64_t>(handle);
 }
 
+constexpr size_t   most_descriptor_bytes = 2048u;
+constexpr uint32_t most_descriptor_planes = 3u;
+
+size_t largest_descriptor(const VkPhysicalDeviceDescriptorBufferPropertiesEXT &sizes, size_t density_map,
+                          uint32_t combined_count)
+{
+    AV_SCOPE("largest_descriptor");
+    const size_t each[] = {sizes.samplerDescriptorSize,
+                           sizes.combinedImageSamplerDescriptorSize,
+                           sizes.sampledImageDescriptorSize,
+                           sizes.storageImageDescriptorSize,
+                           sizes.uniformTexelBufferDescriptorSize,
+                           sizes.robustUniformTexelBufferDescriptorSize,
+                           sizes.storageTexelBufferDescriptorSize,
+                           sizes.robustStorageTexelBufferDescriptorSize,
+                           sizes.uniformBufferDescriptorSize,
+                           sizes.robustUniformBufferDescriptorSize,
+                           sizes.storageBufferDescriptorSize,
+                           sizes.robustStorageBufferDescriptorSize,
+                           sizes.inputAttachmentDescriptorSize,
+                           sizes.accelerationStructureDescriptorSize,
+                           density_map};
+    size_t largest = 0u;
+    for (const size_t one : each) largest = one > largest ? one : largest;
+    const size_t planes = combined_count > most_descriptor_planes ? combined_count : most_descriptor_planes;
+    size_t       bound = 0u;
+    return __builtin_mul_overflow(largest, planes, &bound) ? 0u : bound;
+}
+
 }
 
 void VulkanBackend::learn_limits(uint64_t device)
@@ -21,14 +50,25 @@ void VulkanBackend::learn_limits(uint64_t device)
     const auto physical = reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(device));
     if (limits_learnt_ || physical == VK_NULL_HANDLE) return;
     limits_learnt_ = true;
+    VkPhysicalDeviceMaintenance6Properties combined = {};
+    combined.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_PROPERTIES;
+    VkPhysicalDeviceDescriptorBufferDensityMapPropertiesEXT density = {};
+    density.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_DENSITY_MAP_PROPERTIES_EXT;
+    density.pNext = &combined;
+    VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptors = {};
+    descriptors.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
+    descriptors.pNext = &density;
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray = {};
     ray.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
+    ray.pNext = &descriptors;
     VkPhysicalDeviceProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     properties.pNext = &ray;
     RealVulkanDispatch::on_vkGetPhysicalDeviceProperties2(physical, &properties);
     push_constants_.limit(properties.properties.limits.maxPushConstantsSize);
     groups_.handle_size(ray.shaderGroupHandleSize);
+    descriptor_bytes_ = largest_descriptor(descriptors, density.combinedImageSamplerDensityMapDescriptorSize,
+                                           combined.maxCombinedImageSamplerDescriptorCount);
 }
 
 bool VulkanBackend::push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
@@ -194,6 +234,25 @@ VkResult VulkanBackend::on_vkCopyImageToImageEXT(VkDevice device, const VkCopyIm
     const VkResult verdict = host_copy_verdict(info.flags, fit);
     if (verdict != VK_SUCCESS) return verdict;
     return RealVulkanDispatch::on_vkCopyImageToImageEXT(device, pCopyImageToImageInfo);
+}
+
+void VulkanBackend::descriptor_written(VkDevice device, const VkDescriptorGetInfoEXT *info, size_t dataSize,
+                                       void *pDescriptor)
+{
+    AV_SCOPE("VulkanBackend::descriptor_written");
+    learn_limits(number(device));
+    if (dataSize == 0u || descriptor_bytes_ == 0u || descriptor_bytes_ > most_descriptor_bytes) {
+        refuse_addresses("a descriptor was asked for into no bytes, or this device's descriptor sizes are unknown or too large");
+        return;
+    }
+    if (dataSize >= descriptor_bytes_) {
+        RealVulkanDispatch::on_vkGetDescriptorEXT(device, info, dataSize, pDescriptor);
+        return;
+    }
+    // The driver writes a whole descriptor of the type whatever dataSize says, so a short buffer gets a copy.
+    uint8_t scratch[most_descriptor_bytes] = {};
+    RealVulkanDispatch::on_vkGetDescriptorEXT(device, info, dataSize, scratch);
+    __builtin_memcpy(pDescriptor, scratch, dataSize);
 }
 
 }

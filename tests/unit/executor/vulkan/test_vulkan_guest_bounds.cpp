@@ -20,6 +20,10 @@ struct BoundsDriver {
     std::uint32_t pipelines_made = 0u;
     std::uint32_t shaders_made = 0u;
     std::uint32_t host_copies = 0u;
+    std::size_t descriptor_size = 32u;
+    std::size_t descriptor_write = 64u;
+    std::uint32_t descriptor_reads = 0u;
+    const void *descriptor_target = nullptr;
 };
 
 BoundsDriver bounds;
@@ -45,6 +49,12 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPh
     properties->properties = {};
     properties->properties.limits.maxPushConstantsSize = bounds.push_limit;
     for (auto *link = static_cast<VkBaseOutStructure *>(properties->pNext); link != nullptr; link = link->pNext) {
+        if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT) {
+            auto *const sizes = reinterpret_cast<VkPhysicalDeviceDescriptorBufferPropertiesEXT *>(link);
+            sizes->samplerDescriptorSize = bounds.descriptor_size;
+            sizes->combinedImageSamplerDescriptorSize = bounds.descriptor_size;
+            sizes->storageBufferDescriptorSize = bounds.descriptor_size / 2u;
+        }
         if (link->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR) continue;
         reinterpret_cast<VkPhysicalDeviceRayTracingPipelinePropertiesKHR *>(link)->shaderGroupHandleSize = bounds.handle_size;
     }
@@ -140,6 +150,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL fake_image_to_image(VkDevice, const VkCopy
     return VK_SUCCESS;
 }
 
+static VKAPI_ATTR void VKAPI_CALL fake_get_descriptor(VkDevice, const VkDescriptorGetInfoEXT *, size_t, void *descriptor)
+{
+    bounds.descriptor_reads++;
+    bounds.descriptor_target = descriptor;
+    std::memset(descriptor, 0xAB, bounds.descriptor_write);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_create_shaders(VkDevice, uint32_t count, const VkShaderCreateInfoEXT *,
                                                           const VkAllocationCallbacks *, VkShaderEXT *shaders)
 {
@@ -176,6 +193,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
     if (std::strcmp(name, "vkCopyMemoryToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_memory_to_image);
     if (std::strcmp(name, "vkCopyImageToMemoryEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_memory);
     if (std::strcmp(name, "vkCopyImageToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_image);
+    if (std::strcmp(name, "vkGetDescriptorEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_get_descriptor);
     if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_shaders);
     if (std::strcmp(name, "vkGetRayTracingShaderGroupHandlesKHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&fake_group_handles);
@@ -398,6 +416,16 @@ struct Rig : av::VulkanWireRig {
         info.regionCount = 1u;
         info.pRegions = &region;
         return backend().on_vkCopyImageToImageEXT(as_device(), &info);
+    }
+
+    void descriptor(std::uint8_t *into, std::size_t bytes)
+    {
+        const VkSampler sampler = reinterpret_cast<VkSampler>(std::uintptr_t{0x5A});
+        VkDescriptorGetInfoEXT info = {};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT;
+        info.type = VK_DESCRIPTOR_TYPE_SAMPLER;
+        info.data.pSampler = &sampler;
+        backend().on_vkGetDescriptorEXT(as_device(), &info, bytes, into);
     }
 
     VkDevice as_device() const { return reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(device)); }
@@ -708,3 +736,41 @@ TEST(vulkan_guest_bounds, an_image_to_image_copy_between_shapes_or_past_either_i
            VK_ERROR_DEVICE_LOST);
   CHECK_EQ(bounds.host_copies, 0u);
   static_cast<void>(twin); }
+
+TEST(vulkan_guest_bounds, a_descriptor_into_room_for_any_descriptor_is_written_by_the_driver_in_place)
+{ Rig rig;
+  std::uint8_t room[256] = {};
+  rig.descriptor(room, sizeof room);
+  CHECK_EQ(bounds.descriptor_reads, 1u);
+  CHECK(bounds.descriptor_target == room);
+  CHECK_EQ(room[63], 0xABu);
+  CHECK_EQ(room[64], 0u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_descriptor_into_a_short_buffer_gets_only_the_bytes_it_asked_for)
+{ Rig rig;
+  std::uint8_t room[256] = {};
+  rig.descriptor(room, 8u);
+  CHECK_EQ(bounds.descriptor_reads, 1u);
+  CHECK(bounds.descriptor_target != room);
+  CHECK_EQ(room[7], 0xABu);
+  CHECK_EQ(room[8], 0u);
+  CHECK_EQ(room[63], 0u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_descriptor_into_no_bytes_or_with_unknown_sizes_never_reaches_the_driver)
+{ Rig rig;
+  std::uint8_t room[256] = {};
+  rig.descriptor(room, 0u);
+  CHECK_EQ(bounds.descriptor_reads, 0u);
+  CHECK(rig.backend().lost());
+  Rig unknown;
+  bounds.descriptor_size = 0u;
+  unknown.descriptor(room, sizeof room);
+  CHECK_EQ(bounds.descriptor_reads, 0u);
+  CHECK(unknown.backend().lost());
+  Rig huge;
+  bounds.descriptor_size = 1024u;
+  huge.descriptor(room, sizeof room);
+  CHECK_EQ(bounds.descriptor_reads, 0u);
+  CHECK(huge.backend().lost()); }

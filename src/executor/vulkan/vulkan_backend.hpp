@@ -520,6 +520,8 @@ private:
                                  const VkRayTracingPipelineCreateInfoKHR *infos, VkPipeline *pipelines);
     VkResult         specialization_verdict(VkDevice device, const VkSpecializationInfo *info);
     VkResult         host_copy_verdict(VkHostImageCopyFlags flags, bool regions_fit);
+    void             descriptor_written(VkDevice device, const VkDescriptorGetInfoEXT *info, size_t dataSize,
+                                        void *pDescriptor);
 
     static constexpr uint32_t lowest_api_version = 1u << 22;
 
@@ -584,6 +586,7 @@ private:
     ShaderGroupCounts   groups_{blocks_};
     SpecializationEntries specializations_{blocks_};
     bool                limits_learnt_ = false;
+    size_t              descriptor_bytes_ = 0u;
 };
 
 }
