@@ -391,6 +391,10 @@ public:
     void on_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT(
         VkCommandBuffer                                    commandBuffer,
         const VkBindDescriptorBufferEmbeddedSamplersInfoEXT *pBindDescriptorBufferEmbeddedSamplersInfo) override;
+    VkResult on_vkCreatePipelineCache(VkDevice device, const VkPipelineCacheCreateInfo *pCreateInfo,
+                                      const VkAllocationCallbacks *pAllocator, VkPipelineCache *pPipelineCache) override;
+    VkResult on_vkGetPipelineCacheData(VkDevice device, VkPipelineCache pipelineCache, size_t *pDataSize,
+                                       void *pData) override;
     VkResult on_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
                                   const VkAllocationCallbacks *pAllocator, VkQueryPool *pQueryPool) override;
     VkResult on_vkGetQueryPoolResults(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount,

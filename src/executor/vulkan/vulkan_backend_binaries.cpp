@@ -125,4 +125,31 @@ VkResult VulkanBackend::on_vkGetPipelineKeyKHR(VkDevice device, const VkPipeline
     return RealVulkanDispatch::on_vkGetPipelineKeyKHR(device, pPipelineCreateInfo, pPipelineKey);
 }
 
+
+VkResult VulkanBackend::on_vkCreatePipelineCache(VkDevice device, const VkPipelineCacheCreateInfo *pCreateInfo,
+                                                 const VkAllocationCallbacks *, VkPipelineCache *pPipelineCache)
+{
+    AV_SCOPE("VulkanBackend::on_vkCreatePipelineCache");
+    VkPipelineCacheCreateInfo asked = *pCreateInfo;
+    if (asked.initialDataSize != 0u &&
+        !issued_.issued(IssuedBinaries::Kind::pipeline_cache, asked.pInitialData, asked.initialDataSize)) {
+        // A cache blob holds driver binaries the driver trusts; one this host did not hand out starts the cache
+        // empty, as a driver does with data it cannot use.
+        lines_.write("a pipeline cache's initial data was not handed out by this host; the cache starts empty");
+        asked.initialDataSize = 0u;
+        asked.pInitialData = nullptr;
+    }
+    return RealVulkanDispatch::on_vkCreatePipelineCache(device, &asked, nullptr, pPipelineCache);
+}
+
+VkResult VulkanBackend::on_vkGetPipelineCacheData(VkDevice device, VkPipelineCache pipelineCache, size_t *pDataSize,
+                                                  void *pData)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetPipelineCacheData");
+    const VkResult result = RealVulkanDispatch::on_vkGetPipelineCacheData(device, pipelineCache, pDataSize, pData);
+    if (result == VK_SUCCESS && pData != nullptr)
+        issued_.issue(IssuedBinaries::Kind::pipeline_cache, pData, *pDataSize);
+    return result;
+}
+
 }

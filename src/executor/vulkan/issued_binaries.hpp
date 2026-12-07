@@ -8,7 +8,7 @@ namespace av {
 
 class IssuedBinaries {
 public:
-    enum class Kind : uint8_t { shader, pipeline };
+    enum class Kind : uint8_t { shader, pipeline, pipeline_cache };
 
     static constexpr uint32_t capacity = 2048u;
 

@@ -14,15 +14,21 @@ namespace {
 struct BinaryDriver {
     std::uint32_t shader_creates = 0u;
     std::uint32_t pipeline_creates = 0u;
+    std::uint32_t cache_creates = 0u;
+    std::size_t   cache_bytes = 0u;
+    const void   *cache_data = nullptr;
 };
 
 BinaryDriver driver;
 
 constexpr std::size_t blob_bytes = 48u;
 
-void fill_blob(void *out)
+void fill_blob_prefix(void *out, std::size_t bytes_wanted)
 { auto *bytes = static_cast<std::uint8_t *>(out);
-  for (std::size_t at = 0u; at < blob_bytes; at++) bytes[at] = static_cast<std::uint8_t>(at * 7u + 3u); }
+  for (std::size_t at = 0u; at < bytes_wanted; at++) bytes[at] = static_cast<std::uint8_t>(at * 7u + 3u); }
+
+void fill_blob(void *out)
+{ fill_blob_prefix(out, blob_bytes); }
 
 class Rig {
 public:
@@ -196,3 +202,75 @@ TEST(vulkan_binaries, a_shader_binary_is_not_a_pipeline_binary_and_a_full_regist
   CHECK(!issued.issued(av::IssuedBinaries::Kind::shader, blob, blob_bytes));
   CHECK(issued.invariants_hold());
   CHECK(issued.refused() > 0u); }
+
+extern "C" {
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineCache(VkDevice, const VkPipelineCacheCreateInfo *info,
+                                                     const VkAllocationCallbacks *, VkPipelineCache *cache)
+{
+    driver.cache_creates++;
+    driver.cache_bytes = info->initialDataSize;
+    driver.cache_data = info->pInitialData;
+    *cache = reinterpret_cast<VkPipelineCache>(std::uintptr_t{0x900});
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetPipelineCacheData(VkDevice, VkPipelineCache, size_t *size, void *data)
+{
+    if (data == nullptr) {
+        *size = blob_bytes;
+        return VK_SUCCESS;
+    }
+    const std::size_t written = *size < blob_bytes ? *size : blob_bytes;
+    fill_blob_prefix(data, written);
+    *size = written;
+    return written < blob_bytes ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+}
+
+namespace {
+
+VkResult create_cache(av::VulkanBackend &backend, VkDevice device, const void *data, std::size_t bytes)
+{ VkPipelineCacheCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  info.initialDataSize = bytes;
+  info.pInitialData = data;
+  VkPipelineCache made = VK_NULL_HANDLE;
+  return backend.on_vkCreatePipelineCache(device, &info, nullptr, &made); }
+
+}
+
+TEST(vulkan_binaries, a_pipeline_cache_seeded_with_data_the_host_did_not_hand_out_starts_empty)
+{ Rig rig;
+  std::uint8_t foreign[blob_bytes];
+  fill_blob(foreign);
+  CHECK_EQ(static_cast<int>(create_cache(rig.backend(), rig.device(), foreign, blob_bytes)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.cache_creates, 1u);
+  CHECK_EQ(driver.cache_bytes, 0u);
+  CHECK(driver.cache_data == nullptr);
+  CHECK_EQ(static_cast<int>(create_cache(rig.backend(), rig.device(), nullptr, 0u)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.cache_bytes, 0u); }
+
+TEST(vulkan_binaries, a_pipeline_cache_seeded_with_whole_data_the_host_handed_out_keeps_it_and_nothing_else)
+{ Rig rig;
+  std::uint8_t blob[blob_bytes] = {};
+  std::size_t  size = 0u;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkGetPipelineCacheData(rig.device(), VK_NULL_HANDLE, &size, nullptr)),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(size, blob_bytes);
+  size = blob_bytes - 8u;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkGetPipelineCacheData(rig.device(), VK_NULL_HANDLE, &size, blob)),
+           static_cast<int>(VK_INCOMPLETE));
+  CHECK_EQ(static_cast<int>(create_cache(rig.backend(), rig.device(), blob, size)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.cache_bytes, 0u);
+  size = blob_bytes;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkGetPipelineCacheData(rig.device(), VK_NULL_HANDLE, &size, blob)),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(static_cast<int>(create_cache(rig.backend(), rig.device(), blob, blob_bytes)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.cache_bytes, blob_bytes);
+  CHECK(driver.cache_data == blob);
+  blob[5] ^= 0x01u;
+  CHECK_EQ(static_cast<int>(create_cache(rig.backend(), rig.device(), blob, blob_bytes)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.cache_bytes, 0u);
+  CHECK_EQ(driver.cache_creates, 3u); }
