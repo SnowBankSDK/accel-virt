@@ -173,6 +173,10 @@ void VulkanBackend::on_vkCmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuff
                                                      const VkDescriptorBufferBindingInfoEXT *pBindingInfos)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdBindDescriptorBuffersEXT");
+    if (!state_of(commandBuffer).descriptor_buffers(bufferCount)) {
+        refuse_addresses("a descriptor buffer binding runs past the device's descriptor buffer bindings");
+        return;
+    }
     const uint64_t device = owning_device(number(commandBuffer));
     for (uint32_t at = 0u; at < bufferCount; at++) {
         if (!addresses_.covers(device, pBindingInfos[at].address, 1u)) {

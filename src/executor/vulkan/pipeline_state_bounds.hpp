@@ -17,6 +17,7 @@ public:
     static constexpr uint32_t most_sample_locations = 32u;
     static constexpr uint32_t most_sets = 32u;
     static constexpr uint32_t most_feedback_buffers = 4u;
+    static constexpr uint32_t most_descriptor_buffers = 32u;
 
     PipelineStateBounds();
     PipelineStateBounds(const PipelineStateBounds &) = delete;
@@ -38,6 +39,8 @@ public:
     bool vertex_buffers(uint32_t first, uint32_t count) const;
     bool feedback_buffers(uint32_t first, uint32_t count) const;
     bool pipeline_layout(uint32_t sets, uint64_t dynamic_uniforms, uint64_t dynamic_storage) const;
+    bool descriptor_buffers(uint32_t count) const;
+    bool buffer_indices(const uint32_t *indices, uint32_t count) const;
 
     bool invariants_hold() const;
 
@@ -62,6 +65,7 @@ private:
     uint32_t           dynamic_uniforms_;
     uint32_t           dynamic_storage_;
     uint32_t           feedback_buffers_;
+    uint32_t           descriptor_buffers_;
     VkExtent2D         location_grid_;
     VkSampleCountFlags location_counts_;
 };

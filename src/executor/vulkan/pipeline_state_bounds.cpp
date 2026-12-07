@@ -115,7 +115,8 @@ bool rasterizes(const VkGraphicsPipelineCreateInfo &create)
 
 PipelineStateBounds::PipelineStateBounds()
     : viewports_(0u), vertex_bindings_(0u), vertex_attributes_(0u), color_attachments_(0u), sets_(0u),
-      dynamic_uniforms_(0u), dynamic_storage_(0u), feedback_buffers_(0u), location_grid_{0u, 0u}, location_counts_(0u)
+      dynamic_uniforms_(0u), dynamic_storage_(0u), feedback_buffers_(0u), descriptor_buffers_(0u),
+      location_grid_{0u, 0u}, location_counts_(0u)
 {
     AV_SCOPE("PipelineStateBounds::PipelineStateBounds");
 }
@@ -139,6 +140,9 @@ void PipelineStateBounds::learn(const VkPhysicalDeviceProperties2 &properties)
         } else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT) {
             const auto *const feedback = reinterpret_cast<const VkPhysicalDeviceTransformFeedbackPropertiesEXT *>(link);
             feedback_buffers_ = capped(feedback->maxTransformFeedbackBuffers, most_feedback_buffers);
+        } else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT) {
+            const auto *const buffers = reinterpret_cast<const VkPhysicalDeviceDescriptorBufferPropertiesEXT *>(link);
+            descriptor_buffers_ = capped(buffers->maxDescriptorBufferBindings, most_descriptor_buffers);
         }
     }
 }
@@ -402,12 +406,28 @@ bool PipelineStateBounds::pipeline_layout(uint32_t sets, uint64_t dynamic_unifor
     return sets <= sets_ && dynamic_uniforms <= dynamic_uniforms_ && dynamic_storage <= dynamic_storage_;
 }
 
+bool PipelineStateBounds::descriptor_buffers(uint32_t count) const
+{
+    AV_SCOPE("PipelineStateBounds::descriptor_buffers");
+    return count <= descriptor_buffers_;
+}
+
+bool PipelineStateBounds::buffer_indices(const uint32_t *indices, uint32_t count) const
+{
+    AV_SCOPE("PipelineStateBounds::buffer_indices");
+    if (count != 0u && indices == nullptr) return false;
+    for (uint32_t at = 0u; at < count; at++)
+        if (indices[at] >= descriptor_buffers_) return false;
+    return true;
+}
+
 bool PipelineStateBounds::invariants_hold() const
 {
     AV_SCOPE("PipelineStateBounds::invariants_hold");
     return viewports_ <= most_viewports && vertex_bindings_ <= most_vertex_bindings &&
            vertex_attributes_ <= most_vertex_attributes && color_attachments_ <= most_color_attachments &&
            sets_ <= most_sets && feedback_buffers_ <= most_feedback_buffers &&
+           descriptor_buffers_ <= most_descriptor_buffers &&
            (location_counts_ & ~every_sample_count) == 0u;
 }
 

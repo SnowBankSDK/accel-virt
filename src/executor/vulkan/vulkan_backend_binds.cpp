@@ -11,6 +11,9 @@ constexpr const char *sets_refused = "a descriptor set bind runs past its pipeli
 constexpr const char *vertex_refused = "a vertex buffer bind runs past the device's vertex input bindings; refused";
 constexpr const char *feedback_refused =
     "a transform feedback range runs past the device's transform feedback buffers; refused";
+constexpr const char *buffer_sets_refused = "a descriptor buffer set range runs past its pipeline layout's sets or names "
+                                            "a buffer binding past the device's descriptor buffer bindings; refused";
+constexpr const char *samplers_refused = "embedded samplers are bound to a set its pipeline layout does not have; refused";
 
 uint64_t number(const void *handle)
 {
@@ -41,6 +44,37 @@ bool VulkanBackend::sets_admitted(VkPipelineLayout layout, const void *next, uin
     const VkPipelineLayoutCreateInfo *const create = layout_chained(next);
     if (create != nullptr && layouts_.binds(*create, first, sets, count, offsets)) return true;
     return refuse_addresses(sets_refused);
+}
+
+uint32_t VulkanBackend::sets_in(VkPipelineLayout layout, const void *next) const
+{
+    AV_SCOPE("VulkanBackend::sets_in");
+    if (layout != VK_NULL_HANDLE) return layouts_.sets_of(number(layout));
+    const VkPipelineLayoutCreateInfo *const create = layout_chained(next);
+    return create != nullptr && create->pSetLayouts != nullptr ? create->setLayoutCount : 0u;
+}
+
+bool VulkanBackend::offsets_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, const void *next,
+                                     uint32_t first, uint32_t count, const uint32_t *indices)
+{
+    AV_SCOPE("VulkanBackend::offsets_admitted");
+    const PipelineStateBounds &bounds = state_of(commandBuffer);
+    const uint32_t             sets = sets_in(layout, next);
+    if (first <= sets && count <= sets - first && bounds.buffer_indices(indices, count)) return true;
+    return refuse_addresses(buffer_sets_refused);
+}
+
+bool VulkanBackend::samplers_admitted(VkPipelineLayout layout, const void *next, uint32_t set)
+{
+    AV_SCOPE("VulkanBackend::samplers_admitted");
+    const VulkanSetLayout *held = nullptr;
+    if (layout != VK_NULL_HANDLE) {
+        held = layouts_.of_pipeline(number(layout), set);
+    } else if (set < sets_in(layout, next)) {
+        held = layouts_.layout(number(layout_chained(next)->pSetLayouts[set]));
+    }
+    if (held != nullptr) return true;
+    return refuse_addresses(samplers_refused);
 }
 
 void VulkanBackend::on_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
@@ -141,6 +175,45 @@ void VulkanBackend::on_vkCmdEndTransformFeedbackEXT(VkCommandBuffer commandBuffe
     }
     RealVulkanDispatch::on_vkCmdEndTransformFeedbackEXT(commandBuffer, firstCounterBuffer, counterBufferCount,
                                                         pCounterBuffers, pCounterBufferOffsets);
+}
+
+void VulkanBackend::on_vkCmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer,
+                                                          VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout,
+                                                          uint32_t firstSet, uint32_t setCount,
+                                                          const uint32_t *pBufferIndices, const VkDeviceSize *pOffsets)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetDescriptorBufferOffsetsEXT");
+    if (!offsets_admitted(commandBuffer, layout, nullptr, firstSet, setCount, pBufferIndices)) return;
+    RealVulkanDispatch::on_vkCmdSetDescriptorBufferOffsetsEXT(commandBuffer, pipelineBindPoint, layout, firstSet, setCount,
+                                                              pBufferIndices, pOffsets);
+}
+
+void VulkanBackend::on_vkCmdSetDescriptorBufferOffsets2EXT(
+    VkCommandBuffer commandBuffer, const VkSetDescriptorBufferOffsetsInfoEXT *pSetDescriptorBufferOffsetsInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetDescriptorBufferOffsets2EXT");
+    const VkSetDescriptorBufferOffsetsInfoEXT &set = *pSetDescriptorBufferOffsetsInfo;
+    if (!offsets_admitted(commandBuffer, set.layout, set.pNext, set.firstSet, set.setCount, set.pBufferIndices)) return;
+    RealVulkanDispatch::on_vkCmdSetDescriptorBufferOffsets2EXT(commandBuffer, pSetDescriptorBufferOffsetsInfo);
+}
+
+void VulkanBackend::on_vkCmdBindDescriptorBufferEmbeddedSamplersEXT(VkCommandBuffer commandBuffer,
+                                                                    VkPipelineBindPoint pipelineBindPoint,
+                                                                    VkPipelineLayout layout, uint32_t set)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdBindDescriptorBufferEmbeddedSamplersEXT");
+    if (!samplers_admitted(layout, nullptr, set)) return;
+    RealVulkanDispatch::on_vkCmdBindDescriptorBufferEmbeddedSamplersEXT(commandBuffer, pipelineBindPoint, layout, set);
+}
+
+void VulkanBackend::on_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT(
+    VkCommandBuffer commandBuffer, const VkBindDescriptorBufferEmbeddedSamplersInfoEXT *pBindDescriptorBufferEmbeddedSamplersInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT");
+    const VkBindDescriptorBufferEmbeddedSamplersInfoEXT &bind = *pBindDescriptorBufferEmbeddedSamplersInfo;
+    if (!samplers_admitted(bind.layout, bind.pNext, bind.set)) return;
+    RealVulkanDispatch::on_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT(commandBuffer,
+                                                                         pBindDescriptorBufferEmbeddedSamplersInfo);
 }
 
 }

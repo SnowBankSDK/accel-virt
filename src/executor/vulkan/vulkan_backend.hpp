@@ -380,6 +380,17 @@ public:
     void on_vkCmdEndTransformFeedbackEXT(VkCommandBuffer commandBuffer, uint32_t firstCounterBuffer,
                                          uint32_t counterBufferCount, const VkBuffer *pCounterBuffers,
                                          const VkDeviceSize *pCounterBufferOffsets) override;
+    void on_vkCmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
+                                               VkPipelineLayout layout, uint32_t firstSet, uint32_t setCount,
+                                               const uint32_t *pBufferIndices, const VkDeviceSize *pOffsets) override;
+    void on_vkCmdSetDescriptorBufferOffsets2EXT(
+        VkCommandBuffer commandBuffer, const VkSetDescriptorBufferOffsetsInfoEXT *pSetDescriptorBufferOffsetsInfo) override;
+    void on_vkCmdBindDescriptorBufferEmbeddedSamplersEXT(VkCommandBuffer commandBuffer,
+                                                         VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout,
+                                                         uint32_t set) override;
+    void on_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT(
+        VkCommandBuffer                                    commandBuffer,
+        const VkBindDescriptorBufferEmbeddedSamplersInfoEXT *pBindDescriptorBufferEmbeddedSamplersInfo) override;
     VkResult on_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
                                   const VkAllocationCallbacks *pAllocator, VkQueryPool *pQueryPool) override;
     VkResult on_vkGetQueryPoolResults(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount,
@@ -635,6 +646,10 @@ private:
     VkResult         pass_verdict(bool fits, VkRenderPass *pRenderPass);
     bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,
                                    uint32_t count, uint32_t offsets, const uint32_t *values);
+    uint32_t         sets_in(VkPipelineLayout layout, const void *next) const;
+    bool             offsets_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, const void *next,
+                                      uint32_t first, uint32_t count, const uint32_t *indices);
+    bool             samplers_admitted(VkPipelineLayout layout, const void *next, uint32_t set);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
     VkResult         keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,
