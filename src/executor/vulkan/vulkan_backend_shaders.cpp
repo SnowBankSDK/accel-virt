@@ -1,5 +1,6 @@
 #include "executor/vulkan/vulkan_backend.hpp"
 
+#include "core/log/driver_log.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 
@@ -33,6 +34,18 @@ VkResult VulkanBackend::stage_verdicts(VkDevice device, const VkPipelineShaderSt
     return VK_SUCCESS;
 }
 
+VkResult VulkanBackend::graphics_verdict(VkDevice device, const VkGraphicsPipelineCreateInfo &create)
+{
+    AV_SCOPE("VulkanBackend::graphics_verdict");
+    const VkResult stages = stage_verdicts(device, create.pStages, create.stageCount);
+    if (stages != VK_SUCCESS) return stages;
+    learn_limits(reinterpret_cast<uint64_t>(device));
+    if (state_bounds_.graphics(create)) return VK_SUCCESS;
+    lines_.write("a graphics pipeline's state names bindings, locations, viewports or attachments past the device's "
+                 "limits, or leaves out an array it uses; refused");
+    return VK_ERROR_INITIALIZATION_FAILED;
+}
+
 VkResult VulkanBackend::on_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *pCreateInfo,
                                                 const VkAllocationCallbacks *, VkShaderModule *pShaderModule)
 {
@@ -50,7 +63,7 @@ VkResult VulkanBackend::on_vkCreateGraphicsPipelines(VkDevice device, VkPipeline
 {
     AV_SCOPE("VulkanBackend::on_vkCreateGraphicsPipelines");
     for (uint32_t at = 0u; at < createInfoCount; at++) {
-        const VkResult verdict = stage_verdicts(device, pCreateInfos[at].pStages, pCreateInfos[at].stageCount);
+        const VkResult verdict = graphics_verdict(device, pCreateInfos[at]);
         if (verdict == VK_SUCCESS) continue;
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pPipelines[clear] = VK_NULL_HANDLE;
         return verdict;

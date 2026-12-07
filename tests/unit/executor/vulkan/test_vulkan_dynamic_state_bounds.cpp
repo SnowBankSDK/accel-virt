@@ -16,6 +16,8 @@ struct StateDriver {
     std::uint32_t write_enables = 0u;
     std::uint32_t locations = 0u;
     std::uint32_t input_indices = 0u;
+    std::uint32_t pipelines = 0u;
+    std::uint32_t keys = 0u;
 };
 
 StateDriver state;
@@ -107,6 +109,21 @@ static VKAPI_ATTR void VKAPI_CALL fake_input_indices(VkCommandBuffer, const VkRe
     state.input_indices++;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                         const VkGraphicsPipelineCreateInfo *,
+                                                         const VkAllocationCallbacks *, VkPipeline *pipelines)
+{
+    state.pipelines++;
+    for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(std::uintptr_t{0xA00} + at);
+    return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_pipeline_key(VkDevice, const VkPipelineCreateInfoKHR *, VkPipelineBinaryKeyKHR *)
+{
+    state.keys++;
+    return VK_SUCCESS;
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
 {
     struct Entry {
@@ -125,6 +142,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
         {"vkCmdSetScissorWithCountEXT", reinterpret_cast<PFN_vkVoidFunction>(&vkCmdSetScissorWithCount)},
         {"vkCmdSetRenderingAttachmentLocationsKHR", reinterpret_cast<PFN_vkVoidFunction>(&fake_locations)},
         {"vkCmdSetRenderingInputAttachmentIndicesKHR", reinterpret_cast<PFN_vkVoidFunction>(&fake_input_indices)},
+        {"vkGetPipelineKeyKHR", reinterpret_cast<PFN_vkVoidFunction>(&fake_pipeline_key)},
     };
     for (const Entry &entry : entries)
         if (std::strcmp(name, entry.name) == 0) return entry.function;
@@ -279,3 +297,70 @@ TEST(vulkan_dynamic_state_bounds, attachment_locations_and_input_indices_past_th
   CHECK(indexed.backend().lost());
   CHECK_EQ(state.locations, 0u);
   CHECK_EQ(state.input_indices, 0u); }
+
+namespace {
+
+VkResult create_graphics(Rig &rig, const VkGraphicsPipelineCreateInfo &create)
+{ VkPipeline made[2] = {reinterpret_cast<VkPipeline>(std::uintptr_t{1}), reinterpret_cast<VkPipeline>(std::uintptr_t{1})};
+  VkGraphicsPipelineCreateInfo both[2] = {};
+  both[0].sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  both[1] = create;
+  const VkResult result = rig.backend().on_vkCreateGraphicsPipelines(
+      reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(rig.device)), VK_NULL_HANDLE, 2u, both, nullptr, made);
+  if (result != VK_SUCCESS) CHECK(made[0] == VK_NULL_HANDLE && made[1] == VK_NULL_HANDLE);
+  return result; }
+
+}
+
+TEST(vulkan_dynamic_state_bounds, a_graphics_pipeline_whose_state_fits_the_device_reaches_the_driver)
+{ Rig rig;
+  VkVertexInputBindingDescription binding = {31u, 16u, VK_VERTEX_INPUT_RATE_VERTEX};
+  VkPipelineVertexInputStateCreateInfo vertex = {};
+  vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+  vertex.vertexBindingDescriptionCount = 1u;
+  vertex.pVertexBindingDescriptions = &binding;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  create.pVertexInputState = &vertex;
+  CHECK_EQ(static_cast<int>(create_graphics(rig, create)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(state.pipelines, 1u); }
+
+TEST(vulkan_dynamic_state_bounds, a_graphics_pipeline_whose_state_runs_past_the_device_never_reaches_the_driver)
+{ Rig rig;
+  VkVertexInputBindingDescription binding = {0x10000000u, 0x41414141u, VK_VERTEX_INPUT_RATE_VERTEX};
+  VkPipelineVertexInputStateCreateInfo vertex = {};
+  vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+  vertex.vertexBindingDescriptionCount = 1u;
+  vertex.pVertexBindingDescriptions = &binding;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  create.pVertexInputState = &vertex;
+  CHECK_EQ(static_cast<int>(create_graphics(rig, create)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  create.pVertexInputState = nullptr;
+  VkPipelineColorBlendStateCreateInfo blend = {};
+  blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+  blend.attachmentCount = 4u;
+  create.pColorBlendState = &blend;
+  CHECK_EQ(static_cast<int>(create_graphics(rig, create)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(state.pipelines, 0u);
+  CHECK(rig.sink().holding("a graphics pipeline's state names bindings, locations, viewports or attachments")); }
+
+TEST(vulkan_dynamic_state_bounds, a_pipeline_key_for_graphics_state_past_the_device_never_reaches_the_driver)
+{ Rig rig;
+  VkPipelineViewportStateCreateInfo viewport = {};
+  viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+  viewport.viewportCount = 1000u;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  VkPipelineCreateInfoKHR info = {};
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_INFO_KHR;
+  info.pNext = &create;
+  VkPipelineBinaryKeyKHR key = {};
+  key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+  const VkDevice host = reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(rig.device));
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkGetPipelineKeyKHR(host, &info, &key)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(state.keys, 1u);
+  create.pViewportState = &viewport;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkGetPipelineKeyKHR(host, &info, &key)),
+           static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(state.keys, 1u); }

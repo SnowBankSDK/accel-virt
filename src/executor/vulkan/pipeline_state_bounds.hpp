@@ -32,6 +32,7 @@ public:
     bool clears(const VkClearAttachment *clears, uint32_t count) const;
     bool render_pass(const VkRenderPassCreateInfo &create) const;
     bool render_pass(const VkRenderPassCreateInfo2 &create) const;
+    bool graphics(const VkGraphicsPipelineCreateInfo &create) const;
 
     bool invariants_hold() const;
 
@@ -39,6 +40,14 @@ private:
     bool subpass(const VkSubpassDescription &described, uint32_t attachments) const;
     bool subpass(const VkSubpassDescription2 &described, uint32_t attachments) const;
     bool pass_chain(const VkRenderPassCreateInfo &create) const;
+    bool vertex_state(const VkPipelineVertexInputStateCreateInfo &state) const;
+    bool viewport_state(const VkPipelineViewportStateCreateInfo &state,
+                        const VkPipelineDynamicStateCreateInfo *dynamics) const;
+    bool multisample_state(const VkPipelineMultisampleStateCreateInfo &state,
+                           const VkPipelineDynamicStateCreateInfo *dynamics) const;
+    bool blend_state(const VkPipelineColorBlendStateCreateInfo &state,
+                     const VkPipelineDynamicStateCreateInfo *dynamics) const;
+    bool rendering_state(const VkGraphicsPipelineCreateInfo &create) const;
 
     uint32_t           viewports_;
     uint32_t           vertex_bindings_;

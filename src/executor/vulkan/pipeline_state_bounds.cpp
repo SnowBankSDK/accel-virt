@@ -7,6 +7,9 @@ namespace av {
 namespace {
 
 constexpr VkSampleCountFlags every_sample_count = 0x7Fu;
+constexpr VkGraphicsPipelineLibraryFlagsEXT every_part =
+    VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+    VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
 
 bool fits(uint32_t first, uint32_t count, uint32_t most)
 {
@@ -81,6 +84,31 @@ bool dependencies(const Create &create)
             return false;
     }
     return true;
+}
+
+bool dynamic(const VkPipelineDynamicStateCreateInfo *dynamics, VkDynamicState wanted)
+{
+    AV_SCOPE("dynamic");
+    if (dynamics == nullptr || dynamics->pDynamicStates == nullptr) return false;
+    for (uint32_t at = 0u; at < dynamics->dynamicStateCount; at++)
+        if (dynamics->pDynamicStates[at] == wanted) return true;
+    return false;
+}
+
+VkGraphicsPipelineLibraryFlagsEXT parts_of(const VkGraphicsPipelineCreateInfo &create)
+{
+    AV_SCOPE("parts_of");
+    const auto *const library = reinterpret_cast<const VkGraphicsPipelineLibraryCreateInfoEXT *>(
+        chained(create.pNext, VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT));
+    return library != nullptr ? library->flags : every_part;
+}
+
+bool rasterizes(const VkGraphicsPipelineCreateInfo &create)
+{
+    AV_SCOPE("rasterizes");
+    const VkPipelineRasterizationStateCreateInfo *const raster = create.pRasterizationState;
+    return raster == nullptr || raster->rasterizerDiscardEnable == VK_FALSE ||
+           dynamic(create.pDynamicState, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE);
 }
 
 }
@@ -241,6 +269,112 @@ bool PipelineStateBounds::render_pass(const VkRenderPassCreateInfo2 &create) con
     for (uint32_t at = 0u; at < create.subpassCount; at++)
         if (!subpass(create.pSubpasses[at], create.attachmentCount)) return false;
     return dependencies(create);
+}
+
+bool PipelineStateBounds::vertex_state(const VkPipelineVertexInputStateCreateInfo &state) const
+{
+    AV_SCOPE("PipelineStateBounds::vertex_state");
+    const uint32_t bindings = state.vertexBindingDescriptionCount;
+    const uint32_t attributes = state.vertexAttributeDescriptionCount;
+    if (bindings > vertex_bindings_ || attributes > vertex_attributes_) return false;
+    if ((bindings != 0u && state.pVertexBindingDescriptions == nullptr) ||
+        (attributes != 0u && state.pVertexAttributeDescriptions == nullptr))
+        return false;
+    for (uint32_t at = 0u; at < bindings; at++)
+        if (state.pVertexBindingDescriptions[at].binding >= vertex_bindings_) return false;
+    for (uint32_t at = 0u; at < attributes; at++) {
+        const VkVertexInputAttributeDescription &attribute = state.pVertexAttributeDescriptions[at];
+        if (attribute.location >= vertex_attributes_ || attribute.binding >= vertex_bindings_) return false;
+    }
+    const auto *const divisors = reinterpret_cast<const VkPipelineVertexInputDivisorStateCreateInfo *>(
+        chained(state.pNext, VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO));
+    if (divisors == nullptr) return true;
+    if (divisors->vertexBindingDivisorCount > vertex_bindings_ ||
+        (divisors->vertexBindingDivisorCount != 0u && divisors->pVertexBindingDivisors == nullptr))
+        return false;
+    for (uint32_t at = 0u; at < divisors->vertexBindingDivisorCount; at++)
+        if (divisors->pVertexBindingDivisors[at].binding >= vertex_bindings_) return false;
+    return true;
+}
+
+bool PipelineStateBounds::viewport_state(const VkPipelineViewportStateCreateInfo &state,
+                                         const VkPipelineDynamicStateCreateInfo *dynamics) const
+{
+    AV_SCOPE("PipelineStateBounds::viewport_state");
+    if (state.viewportCount > viewports_ || state.scissorCount > viewports_) return false;
+    const bool viewports_dynamic = dynamic(dynamics, VK_DYNAMIC_STATE_VIEWPORT) ||
+                                   dynamic(dynamics, VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT);
+    const bool scissors_dynamic = dynamic(dynamics, VK_DYNAMIC_STATE_SCISSOR) ||
+                                  dynamic(dynamics, VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT);
+    if (state.viewportCount != 0u && state.pViewports == nullptr && !viewports_dynamic) return false;
+    return state.scissorCount == 0u || state.pScissors != nullptr || scissors_dynamic;
+}
+
+bool PipelineStateBounds::multisample_state(const VkPipelineMultisampleStateCreateInfo &state,
+                                            const VkPipelineDynamicStateCreateInfo *dynamics) const
+{
+    AV_SCOPE("PipelineStateBounds::multisample_state");
+    const auto *const placed = reinterpret_cast<const VkPipelineSampleLocationsStateCreateInfoEXT *>(
+        chained(state.pNext, VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT));
+    if (placed == nullptr || placed->sampleLocationsEnable == VK_FALSE ||
+        dynamic(dynamics, VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_EXT))
+        return true;
+    return sample_locations(placed->sampleLocationsInfo);
+}
+
+bool PipelineStateBounds::blend_state(const VkPipelineColorBlendStateCreateInfo &state,
+                                      const VkPipelineDynamicStateCreateInfo *dynamics) const
+{
+    AV_SCOPE("PipelineStateBounds::blend_state");
+    if (state.attachmentCount > color_attachments_) return false;
+    const bool attachments_dynamic = dynamic(dynamics, VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT) &&
+                                     dynamic(dynamics, VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT) &&
+                                     dynamic(dynamics, VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT);
+    if (state.attachmentCount != 0u && state.pAttachments == nullptr && !attachments_dynamic) return false;
+    const auto *const writes = reinterpret_cast<const VkPipelineColorWriteCreateInfoEXT *>(
+        chained(state.pNext, VK_STRUCTURE_TYPE_PIPELINE_COLOR_WRITE_CREATE_INFO_EXT));
+    if (writes == nullptr) return true;
+    return writes->attachmentCount <= color_attachments_ &&
+           (writes->attachmentCount == 0u || writes->pColorWriteEnables != nullptr ||
+            dynamic(dynamics, VK_DYNAMIC_STATE_COLOR_WRITE_ENABLE_EXT));
+}
+
+bool PipelineStateBounds::rendering_state(const VkGraphicsPipelineCreateInfo &create) const
+{
+    AV_SCOPE("PipelineStateBounds::rendering_state");
+    const auto *const located = reinterpret_cast<const VkRenderingAttachmentLocationInfo *>(
+        chained(create.pNext, VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_LOCATION_INFO));
+    const auto *const indexed = reinterpret_cast<const VkRenderingInputAttachmentIndexInfo *>(
+        chained(create.pNext, VK_STRUCTURE_TYPE_RENDERING_INPUT_ATTACHMENT_INDEX_INFO));
+    if ((located != nullptr && !attachment_locations(*located)) || (indexed != nullptr && !input_indices(*indexed)))
+        return false;
+    if (create.renderPass != VK_NULL_HANDLE) return true;
+    const auto *const rendering = reinterpret_cast<const VkPipelineRenderingCreateInfo *>(
+        chained(create.pNext, VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO));
+    return rendering == nullptr || (rendering->colorAttachmentCount <= color_attachments_ &&
+                                    (rendering->colorAttachmentCount == 0u || rendering->pColorAttachmentFormats != nullptr));
+}
+
+bool PipelineStateBounds::graphics(const VkGraphicsPipelineCreateInfo &create) const
+{
+    AV_SCOPE("PipelineStateBounds::graphics");
+    const VkGraphicsPipelineLibraryFlagsEXT parts = parts_of(create);
+    const VkPipelineDynamicStateCreateInfo *const dynamics = create.pDynamicState;
+    if ((parts & VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) != 0u && create.pVertexInputState != nullptr &&
+        !dynamic(dynamics, VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) && !vertex_state(*create.pVertexInputState))
+        return false;
+    if (!rendering_state(create)) return false;
+    if (!rasterizes(create)) return true;
+    if ((parts & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) != 0u && create.pViewportState != nullptr &&
+        !viewport_state(*create.pViewportState, dynamics))
+        return false;
+    const VkGraphicsPipelineLibraryFlagsEXT fragment =
+        VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
+    if ((parts & fragment) != 0u && create.pMultisampleState != nullptr &&
+        !multisample_state(*create.pMultisampleState, dynamics))
+        return false;
+    return (parts & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) == 0u ||
+           create.pColorBlendState == nullptr || blend_state(*create.pColorBlendState, dynamics);
 }
 
 bool PipelineStateBounds::invariants_hold() const

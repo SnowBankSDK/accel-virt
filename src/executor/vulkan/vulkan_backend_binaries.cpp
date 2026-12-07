@@ -23,8 +23,7 @@ VkResult VulkanBackend::pipeline_verdicts(VkDevice device, const VkPipelineCreat
         VkResult verdict = VK_SUCCESS;
         switch (link->sType) {
         case VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO: {
-            const auto *const create = reinterpret_cast<const VkGraphicsPipelineCreateInfo *>(link);
-            verdict = stage_verdicts(device, create->pStages, create->stageCount);
+            verdict = graphics_verdict(device, *reinterpret_cast<const VkGraphicsPipelineCreateInfo *>(link));
             break;
         }
         case VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO:

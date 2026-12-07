@@ -284,3 +284,135 @@ TEST(pipeline_state_bounds, a_render_pass2_bounds_its_colour_and_depth_resolve_a
   CHECK(bounds.render_pass(create));
   subpass.pColorAttachments = nullptr;
   CHECK(!bounds.render_pass(create)); }
+
+TEST(pipeline_state_bounds, a_pipeline_vertex_input_names_bindings_and_locations_inside_the_device_limits)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  VkVertexInputBindingDescription binding = {31u, 16u, VK_VERTEX_INPUT_RATE_VERTEX};
+  VkVertexInputAttributeDescription attribute = {31u, 31u, VK_FORMAT_R32_SFLOAT, 0u};
+  VkPipelineVertexInputStateCreateInfo vertex = {};
+  vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+  vertex.vertexBindingDescriptionCount = 1u;
+  vertex.pVertexBindingDescriptions = &binding;
+  vertex.vertexAttributeDescriptionCount = 1u;
+  vertex.pVertexAttributeDescriptions = &attribute;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  create.pVertexInputState = &vertex;
+  CHECK(bounds.graphics(create));
+  binding.binding = 0x10000000u;
+  CHECK(!bounds.graphics(create));
+  binding.binding = 0u;
+  attribute.location = 32u;
+  CHECK(!bounds.graphics(create));
+  attribute.location = 0u;
+  vertex.vertexBindingDescriptionCount = 33u;
+  CHECK(!bounds.graphics(create));
+  vertex.vertexBindingDescriptionCount = 1u;
+  vertex.pVertexAttributeDescriptions = nullptr;
+  CHECK(!bounds.graphics(create));
+  vertex.pVertexAttributeDescriptions = &attribute;
+  VkVertexInputBindingDivisorDescription divisor = {40u, 1u};
+  VkPipelineVertexInputDivisorStateCreateInfo divisors = {};
+  divisors.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO;
+  divisors.vertexBindingDivisorCount = 1u;
+  divisors.pVertexBindingDivisors = &divisor;
+  vertex.pNext = &divisors;
+  CHECK(!bounds.graphics(create));
+  const VkDynamicState inputs[1] = {VK_DYNAMIC_STATE_VERTEX_INPUT_EXT};
+  VkPipelineDynamicStateCreateInfo dynamics = {};
+  dynamics.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+  dynamics.dynamicStateCount = 1u;
+  dynamics.pDynamicStates = inputs;
+  create.pDynamicState = &dynamics;
+  CHECK(bounds.graphics(create));
+  create.pDynamicState = nullptr;
+  VkGraphicsPipelineLibraryCreateInfoEXT library = {};
+  library.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT;
+  library.flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT;
+  create.pNext = &library;
+  CHECK(bounds.graphics(create));
+  library.flags = VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT;
+  CHECK(!bounds.graphics(create)); }
+
+TEST(pipeline_state_bounds, pipeline_viewports_and_blend_attachments_fit_the_device_and_are_given_unless_dynamic)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  const VkRect2D scissors[1] = {};
+  VkPipelineViewportStateCreateInfo viewport = {};
+  viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+  viewport.viewportCount = 1000u;
+  viewport.scissorCount = 1u;
+  viewport.pScissors = scissors;
+  VkPipelineRasterizationStateCreateInfo raster = {};
+  raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  create.pViewportState = &viewport;
+  create.pRasterizationState = &raster;
+  CHECK(!bounds.graphics(create));
+  raster.rasterizerDiscardEnable = VK_TRUE;
+  CHECK(bounds.graphics(create));
+  raster.rasterizerDiscardEnable = VK_FALSE;
+  viewport.viewportCount = 1u;
+  CHECK(!bounds.graphics(create));
+  const VkDynamicState viewports_dynamic[1] = {VK_DYNAMIC_STATE_VIEWPORT};
+  VkPipelineDynamicStateCreateInfo dynamics = {};
+  dynamics.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+  dynamics.dynamicStateCount = 1u;
+  dynamics.pDynamicStates = viewports_dynamic;
+  create.pDynamicState = &dynamics;
+  CHECK(bounds.graphics(create));
+  VkPipelineColorBlendStateCreateInfo blend = {};
+  blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+  blend.attachmentCount = 4u;
+  create.pColorBlendState = &blend;
+  CHECK(!bounds.graphics(create));
+  VkPipelineColorBlendAttachmentState attachments[9] = {};
+  blend.pAttachments = attachments;
+  CHECK(bounds.graphics(create));
+  blend.attachmentCount = 9u;
+  CHECK(!bounds.graphics(create));
+  blend.attachmentCount = 4u;
+  blend.pAttachments = nullptr;
+  const VkDynamicState blending_dynamic[4] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
+                                              VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT,
+                                              VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT};
+  dynamics.dynamicStateCount = 4u;
+  dynamics.pDynamicStates = blending_dynamic;
+  CHECK(bounds.graphics(create));
+  VkPipelineColorWriteCreateInfoEXT writes = {};
+  writes.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_WRITE_CREATE_INFO_EXT;
+  writes.attachmentCount = 9u;
+  blend.pNext = &writes;
+  CHECK(!bounds.graphics(create)); }
+
+TEST(pipeline_state_bounds, pipeline_sample_locations_and_rendering_formats_fit_the_device)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  VkPipelineSampleLocationsStateCreateInfoEXT placed = {};
+  placed.sType = VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT;
+  placed.sampleLocationsEnable = VK_TRUE;
+  placed.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_4_BIT, {2u, 2u}, 64u, nullptr);
+  VkPipelineMultisampleStateCreateInfo samples = {};
+  samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+  samples.pNext = &placed;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  create.pMultisampleState = &samples;
+  CHECK(!bounds.graphics(create));
+  placed.sampleLocationsEnable = VK_FALSE;
+  CHECK(bounds.graphics(create));
+  const VkFormat formats[9] = {};
+  VkPipelineRenderingCreateInfo rendering = {};
+  rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+  rendering.colorAttachmentCount = 9u;
+  rendering.pColorAttachmentFormats = formats;
+  create.pNext = &rendering;
+  CHECK(!bounds.graphics(create));
+  rendering.colorAttachmentCount = 8u;
+  CHECK(bounds.graphics(create));
+  rendering.pColorAttachmentFormats = nullptr;
+  CHECK(!bounds.graphics(create));
+  create.renderPass = reinterpret_cast<VkRenderPass>(std::uintptr_t{0x10});
+  CHECK(bounds.graphics(create)); }

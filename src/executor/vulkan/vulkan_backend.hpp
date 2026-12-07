@@ -602,6 +602,7 @@ private:
     VkResult         shader_verdict(VkDevice device, const uint32_t *code, size_t bytes);
     VkResult         stage_verdicts(VkDevice device, const VkPipelineShaderStageCreateInfo *stages, uint32_t count);
     VkResult         pipeline_verdicts(VkDevice device, const VkPipelineCreateInfoKHR *info);
+    VkResult         graphics_verdict(VkDevice device, const VkGraphicsPipelineCreateInfo &create);
     void             learn_ray_limits(VkPhysicalDevice physical);
     bool             refuse_addresses(const char *what);
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,
