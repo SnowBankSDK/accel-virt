@@ -41,8 +41,6 @@ using CopyImage = void(VKAPI_PTR *)(VkCommandBuffer, VkImage, VkImageLayout, VkI
                                     const VkImageCopy *);
 using Submit = VkResult(VKAPI_PTR *)(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
 
-constexpr uint32_t present_family = 0u;
-
 }
 
 PresentDevice::PresentDevice(EntryLookup &entries, VkDevice device, VkPhysicalDevice physical)
@@ -251,10 +249,14 @@ VkResult PresentDevice::finish(uint32_t slot)
     AV_SCOPE("PresentDevice::finish");
     if (slot >= slots || fences_[slot] == VK_NULL_HANDLE) return VK_ERROR_INITIALIZATION_FAILED;
     const VkResult waited = call<WaitFences>("vkWaitForFences")(device_, 1u, &fences_[slot], VK_TRUE, copy_timeout_ns);
-    const VkResult reset = call<ResetFences>("vkResetFences")(device_, 1u, &fences_[slot]);
+    if (waited != VK_SUCCESS) {
+        // The copy may still be pending: its fence stays tied to it and the slot stays doubted, so it is never
+        // re-recorded or resubmitted before it ends.
+        doubted_[slot] = true;
+        return waited == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : waited;
+    }
     doubted_[slot] = false;
-    if (waited != VK_SUCCESS) return waited == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : waited;
-    return reset;
+    return call<ResetFences>("vkResetFences")(device_, 1u, &fences_[slot]);
 }
 
 VkFence PresentDevice::fence(uint32_t slot) const

@@ -230,6 +230,39 @@ TEST(present_device, a_slot_s_copy_is_waited_for_by_finish_and_a_stalled_one_is_
   CHECK_EQ(device.finish(1u), VK_ERROR_DEVICE_LOST);
   CHECK(device.invariants_hold()); }
 
+TEST(present_device, a_copy_whose_wait_timed_out_is_never_recorded_or_submitted_again)
+{ ScriptedVulkanDevice host;
+  PresentDevice device(host, host.device(), host.physical());
+  CHECK_EQ(device.make_readback(frame_bytes), VK_SUCCESS);
+  const VkImage image = image_of(device, host);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
+  CHECK_EQ(host.submits(), 1u);
+  host.stall_copy();
+  CHECK_EQ(device.finish(0u), VK_ERROR_DEVICE_LOST);
+  CHECK(device.invariants_hold());
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(device.copy_into(host.queue(), image, image, extent, 0u), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(host.submits(), 1u);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 1u), VK_SUCCESS);
+  CHECK_EQ(host.submits(), 2u);
+  CHECK(device.invariants_hold()); }
+
+TEST(present_device, a_slot_whose_wait_failed_is_waited_for_again_before_its_next_copy)
+{ ScriptedVulkanDevice host;
+  PresentDevice device(host, host.device(), host.physical());
+  CHECK_EQ(device.make_readback(frame_bytes), VK_SUCCESS);
+  const VkImage image = image_of(device, host);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
+  host.refuse("vkWaitForFences", 1u, VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(device.finish(0u), VK_ERROR_OUT_OF_HOST_MEMORY);
+  host.refuse("vkWaitForFences", 1u, VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(host.submits(), 1u);
+  host.refuse(nullptr, 0u, VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
+  CHECK_EQ(host.submits(), 2u);
+  CHECK(device.invariants_hold()); }
+
 TEST(present_device, a_doubted_slot_is_finished_before_it_is_copied_into_again)
 { ScriptedVulkanDevice host;
   PresentDevice device(host, host.device(), host.physical());
