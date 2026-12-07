@@ -43,6 +43,7 @@ VkAccelerationStructureGeometryKHR triangles(std::uint64_t vertices, std::uint64
   geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
   geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
   geometry.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+  geometry.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
   geometry.geometry.triangles.vertexData.deviceAddress = vertices;
   geometry.geometry.triangles.vertexStride = 12u;
   geometry.geometry.triangles.maxVertex = 8u;
@@ -125,6 +126,76 @@ TEST(vulkan_addresses, a_giant_primitive_count_reads_past_its_buffer_and_is_refu
   VkAccelerationStructureGeometryKHR unknown = {};
   unknown.geometryType = static_cast<VkGeometryTypeKHR>(0x7FFF);
   CHECK(!rig.addresses().geometry_admitted(device, unknown, sane, 1u)); }
+
+TEST(vulkan_addresses, triangles_without_indices_read_three_vertices_a_primitive_from_their_offset_and_first_vertex)
+{ Rig rig;
+  VkAccelerationStructureGeometryKHR geometry = triangles(vertices_base, 0u);
+  geometry.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
+  geometry.geometry.triangles.maxVertex = 1000u;
+  const VkAccelerationStructureBuildRangeInfoKHR last = {2u, 4024u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, geometry, last, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR over = {2u, 4028u, 0u, 0u};
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, over, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR skipping = {2u, 4u, 335u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, geometry, skipping, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR skipping_over = {2u, 8u, 335u, 0u};
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, skipping_over, 2u));
+  geometry.geometry.triangles.maxVertex = 2u;
+  const VkAccelerationStructureBuildRangeInfoKHR many = {400u, 0u, 0u, 0u};
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, many, 400u)); }
+
+TEST(vulkan_addresses, indexed_triangles_read_whole_vertices_up_to_the_highest_one_past_the_first)
+{ Rig rig;
+  VkAccelerationStructureGeometryKHR geometry = triangles(vertices_base, indices_base);
+  geometry.geometry.triangles.vertexStride = 4u;
+  geometry.geometry.triangles.maxVertex = 1021u;
+  const VkAccelerationStructureBuildRangeInfoKHR range = {2u, 0u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, geometry, range, 2u));
+  geometry.geometry.triangles.maxVertex = 1022u;
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, range, 2u));
+  geometry.geometry.triangles.maxVertex = 1020u;
+  const VkAccelerationStructureBuildRangeInfoKHR first = {2u, 0u, 1u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, geometry, first, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR second = {2u, 0u, 2u, 0u};
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, second, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR indices_last = {2u, 4084u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, geometry, indices_last, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR indices_over = {2u, 4086u, 0u, 0u};
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, indices_over, 2u)); }
+
+TEST(vulkan_addresses, a_vertex_format_the_host_cannot_size_is_refused)
+{ Rig rig;
+  VkAccelerationStructureGeometryKHR geometry = triangles(vertices_base, indices_base);
+  const VkAccelerationStructureBuildRangeInfoKHR range = {2u, 0u, 0u, 0u};
+  geometry.geometry.triangles.vertexFormat = VK_FORMAT_UNDEFINED;
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, range, 2u));
+  geometry.geometry.triangles.vertexFormat = VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+  CHECK(!rig.addresses().geometry_admitted(device, geometry, range, 2u));
+  geometry.geometry.triangles.vertexFormat = VK_FORMAT_R16G16_SFLOAT;
+  CHECK(rig.addresses().geometry_admitted(device, geometry, range, 2u)); }
+
+TEST(vulkan_addresses, aabbs_closer_than_their_size_read_the_last_one_whole_from_their_offset)
+{ Rig rig;
+  VkAccelerationStructureGeometryKHR aabbs = {};
+  aabbs.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+  aabbs.geometry.aabbs.data.deviceAddress = vertices_base;
+  aabbs.geometry.aabbs.stride = 8u;
+  const VkAccelerationStructureBuildRangeInfoKHR last = {2u, 4064u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, aabbs, last, 2u));
+  const VkAccelerationStructureBuildRangeInfoKHR over = {2u, 4072u, 0u, 0u};
+  CHECK(!rig.addresses().geometry_admitted(device, aabbs, over, 2u));
+  aabbs.geometry.aabbs.stride = 0u;
+  const VkAccelerationStructureBuildRangeInfoKHR same = {100u, 4072u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, aabbs, same, 100u)); }
+
+TEST(vulkan_addresses, a_geometry_with_no_primitives_reads_nothing_and_needs_no_address)
+{ Rig rig;
+  const VkAccelerationStructureBuildRangeInfoKHR none = {0u, 0u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, triangles(0u, 0u), none, 0u));
+  CHECK(rig.addresses().geometry_admitted(device, instances(0u), none, 0u));
+  VkAccelerationStructureGeometryKHR aabbs = {};
+  aabbs.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+  CHECK(rig.addresses().geometry_admitted(device, aabbs, none, 0u)); }
 
 TEST(vulkan_addresses, a_shader_binding_table_outside_every_buffer_or_a_trace_too_large_is_refused)
 { Rig rig;

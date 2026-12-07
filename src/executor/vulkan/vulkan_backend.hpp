@@ -510,8 +510,7 @@ private:
     void             learn_ray_limits(VkPhysicalDevice physical);
     bool             refuse_addresses(const char *what);
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,
-                                     const VkAccelerationStructureBuildRangeInfoKHR *const *ranges,
-                                     const uint32_t *const *maxima);
+                                     const VkAccelerationStructureBuildRangeInfoKHR *const *ranges);
 
     static constexpr uint32_t lowest_api_version = 1u << 22;
 

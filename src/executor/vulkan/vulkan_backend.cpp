@@ -515,6 +515,7 @@ bool VulkanBackend::command_refused(uint32_t command_id) const
     case vkproto::kCmd_vkGetDeviceMemoryOpaqueCaptureAddressKHR:
     case vkproto::kCmd_vkCmdCopyAccelerationStructureToMemoryKHR:
     case vkproto::kCmd_vkCmdCopyMemoryToAccelerationStructureKHR:
+    case vkproto::kCmd_vkCmdBuildAccelerationStructuresIndirectKHR:
     case vkproto::kCmd_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR: return true;
     default: return false;
     }
