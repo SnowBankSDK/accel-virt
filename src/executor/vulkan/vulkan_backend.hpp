@@ -61,6 +61,9 @@ class VulkanSubmitSet;
 
 class VulkanBackend final : public vkproto::RealVulkanDispatch, public SessionBackend, private VulkanDestroyer, private VulkanParkHost {
 public:
+    // The stock ICD slices every wait it sends to at most this, so its waits are never cut short.
+    static constexpr uint64_t longest_wait_ns = 500000000u;
+
     explicit VulkanBackend(DriverLog &lines);
     VulkanBackend(BlockSource &blocks, DriverLog &lines);
 
@@ -118,6 +121,10 @@ public:
     void     on_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator) override;
     VkResult on_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences, VkBool32 waitAll,
                                 uint64_t timeout) override;
+    VkResult on_vkWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout) override;
+    VkResult on_vkWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout) override;
+    VkResult on_vkQueueWaitIdle(VkQueue queue) override;
+    VkResult on_vkDeviceWaitIdle(VkDevice device) override;
     void     on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator) override;
     VkResult on_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences) override;
     void     on_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
@@ -425,6 +432,9 @@ private:
     void wait_events2(VkCommandBuffer commandBuffer, uint32_t count, const VkEvent *events,
                       const VkDependencyInfo *dependencies);
     void forget_waits_under(uint64_t pool);
+    void forget_waits_of(uint64_t device);
+    uint64_t bounded(uint64_t timeout) const;
+    VkResult idle_within(uint64_t device);
 
     [[nodiscard]] Status enable_identity(VkInstanceCreateInfo &create);
     void adopt_host_version(VkInstanceCreateInfo &create);

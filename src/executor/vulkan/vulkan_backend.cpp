@@ -959,6 +959,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     fence_watch_.settle();
     fence_targets_.clear();
     parked_.drop_device(reinterpret_cast<uint64_t>(device));
+    forget_waits_of(reinterpret_cast<uint64_t>(device));
     const bool idle = guard_.release_all(reinterpret_cast<uint64_t>(device));
     templates_.forget_device(reinterpret_cast<uint64_t>(device));
     copies_.forget_device(reinterpret_cast<uint64_t>(device));

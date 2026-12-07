@@ -1,16 +1,23 @@
 #include "executor/vulkan/vulkan_backend.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/teardown_budget.hpp"
 #include "proto/vulkan/fence_wake.hpp"
 
 namespace av {
+
+uint64_t VulkanBackend::bounded(uint64_t timeout) const
+{
+    AV_SCOPE("VulkanBackend::bounded");
+    return timeout < longest_wait_ns ? timeout : longest_wait_ns;
+}
 
 VkResult VulkanBackend::on_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences,
                                            VkBool32 waitAll, uint64_t timeout)
 {
     AV_SCOPE("VulkanBackend::on_vkWaitForFences");
     if (!vkproto::FenceWake().arms(timeout))
-        return RealVulkanDispatch::on_vkWaitForFences(device, fenceCount, pFences, waitAll, timeout);
+        return RealVulkanDispatch::on_vkWaitForFences(device, fenceCount, pFences, waitAll, bounded(timeout));
     const VkResult asked = RealVulkanDispatch::on_vkWaitForFences(device, fenceCount, pFences, waitAll, 0u);
     if (asked != VK_TIMEOUT) return asked;
     VulkanFenceWatch::Target targets[VulkanFenceWatch::most_fences] = {};
@@ -21,6 +28,39 @@ VkResult VulkanBackend::on_vkWaitForFences(VkDevice device, uint32_t fenceCount,
         targets[at] = VulkanFenceWatch::Target{found.semaphore_, found.value_};
     }
     return fence_watch_.arm(device, pFences, fenceCount, waitAll, mapped ? targets : nullptr) ? VK_TIMEOUT : VK_NOT_READY;
+}
+
+VkResult VulkanBackend::on_vkWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout)
+{
+    AV_SCOPE("VulkanBackend::on_vkWaitSemaphores");
+    return RealVulkanDispatch::on_vkWaitSemaphores(device, pWaitInfo, bounded(timeout));
+}
+
+VkResult VulkanBackend::on_vkWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout)
+{
+    AV_SCOPE("VulkanBackend::on_vkWaitSemaphoresKHR");
+    return RealVulkanDispatch::on_vkWaitSemaphoresKHR(device, pWaitInfo, bounded(timeout));
+}
+
+VkResult VulkanBackend::idle_within(uint64_t device)
+{
+    AV_SCOPE("VulkanBackend::idle_within");
+    // The driver's own idle waits have no timeout; every submission holds a mark, so the marks are waited instead.
+    TeardownBudget budget(park_clock_, longest_wait_ns);
+    if (progress_.drain(device, budget)) return VK_SUCCESS;
+    return progress_.lost() ? VK_ERROR_DEVICE_LOST : VK_TIMEOUT;
+}
+
+VkResult VulkanBackend::on_vkQueueWaitIdle(VkQueue queue)
+{
+    AV_SCOPE("VulkanBackend::on_vkQueueWaitIdle");
+    return idle_within(handles_.parent_of(reinterpret_cast<uint64_t>(queue)));
+}
+
+VkResult VulkanBackend::on_vkDeviceWaitIdle(VkDevice device)
+{
+    AV_SCOPE("VulkanBackend::on_vkDeviceWaitIdle");
+    return idle_within(reinterpret_cast<uint64_t>(device));
 }
 
 void VulkanBackend::on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *)

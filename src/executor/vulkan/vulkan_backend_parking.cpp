@@ -354,6 +354,16 @@ void VulkanBackend::forget_waits_under(uint64_t pool)
     handles_.for_each_child(pool, [this](uint64_t child) { host_waits_.forget_buffer(child); });
 }
 
+void VulkanBackend::forget_waits_of(uint64_t device)
+{
+    AV_SCOPE("VulkanBackend::forget_waits_of");
+    if (!host_waits_.any()) return;
+    handles_.for_each_child(device, [this](uint64_t child) {
+        host_waits_.forget_event(child);
+        forget_waits_under(child);
+    });
+}
+
 void VulkanBackend::pace_window(uint64_t mark, uint64_t device)
 {
     AV_SCOPE("VulkanBackend::pace_window");
