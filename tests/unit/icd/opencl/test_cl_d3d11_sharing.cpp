@@ -680,6 +680,7 @@ TEST(cl_d3d11_sharing, a_texture_the_device_shares_a_twin_of_is_an_image_over_th
   rig.host().shared_object(0u, host_image);
   host_says_image(rig);
   const std::uint32_t sent = rig.kmt().commands();
+  const std::uint32_t closes = rig.kmt().calls(av::MockKmt::Call::close_shared_object);
   cl_int              error = CL_INVALID_VALUE;
   const cl_mem        image = shared.from_texture2d(CL_MEM_READ_WRITE, shared.texture(), 0u, error);
   CHECK_EQ(error, CL_SUCCESS);
@@ -688,7 +689,10 @@ TEST(cl_d3d11_sharing, a_texture_the_device_shares_a_twin_of_is_an_image_over_th
   CHECK_EQ(rig.kmt().commands(), sent + 2u);
   CHECK_EQ(rig.kmt().command_id(sent), av::CommandHeader::open_shared_object_id);
   CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clGetMemObjectInfo);
-  CHECK_EQ(rig.d3d11().closed(), 0u);
+  // The shared handle table keeps only handles it minted, so the twin's handle, which Direct3D made, is closed once
+  // by the bridge that made it as soon as it is opened, and not through the kernel thunks.
+  CHECK_EQ(rig.d3d11().closed(), 1u);
+  CHECK_EQ(rig.kmt().calls(av::MockKmt::Call::close_shared_object), closes);
   CHECK_EQ(rig.d3d11().references(&twin), 1);
   CHECK_EQ(rig.d3d11().references(shared.texture()), 1);
 
