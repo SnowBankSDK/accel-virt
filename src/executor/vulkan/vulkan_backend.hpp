@@ -35,6 +35,7 @@
 #include "executor/vulkan/vulkan_timeline_submit.hpp"
 #include "executor/vulkan/push_constant_layouts.hpp"
 #include "executor/vulkan/vulkan_query_pools.hpp"
+#include "executor/vulkan/shader_group_counts.hpp"
 #include "executor/shim/physical_device_list.hpp"
 #include "proto/generated/vulkan/vk_real_dispatch.h"
 #include "proto/wire/wire_reader.hpp"
@@ -296,6 +297,8 @@ public:
                                       VkQueryResultFlags flags) override;
     void     on_vkResetQueryPool(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery,
                                  uint32_t queryCount) override;
+    VkResult on_vkGetRayTracingShaderGroupHandlesKHR(VkDevice device, VkPipeline pipeline, uint32_t firstGroup,
+                                                     uint32_t groupCount, size_t dataSize, void *pData) override;
     VkResult on_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT *pCreateInfos,
                                    const VkAllocationCallbacks *pAllocator, VkShaderEXT *pShaders) override;
     VkResult on_vkGetShaderBinaryDataEXT(VkDevice device, VkShaderEXT shader, size_t *pDataSize, void *pData) override;
@@ -509,6 +512,8 @@ private:
     void             learn_limits(uint64_t device);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
+    VkResult         keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,
+                                 const VkRayTracingPipelineCreateInfoKHR *infos, VkPipeline *pipelines);
 
     static constexpr uint32_t lowest_api_version = 1u << 22;
 
@@ -570,6 +575,7 @@ private:
     bool     devices_leaked_;
     PushConstantLayouts push_constants_{blocks_};
     VulkanQueryPools    query_pools_{blocks_};
+    ShaderGroupCounts   groups_{blocks_};
     bool                limits_learnt_ = false;
 };
 

@@ -1,5 +1,6 @@
 #include "executor/vulkan/vulkan_backend.hpp"
 
+#include "core/log/driver_log.hpp"
 #include "core/trace/function_scope.hpp"
 
 namespace av {
@@ -20,10 +21,14 @@ void VulkanBackend::learn_limits(uint64_t device)
     const auto physical = reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(device));
     if (limits_learnt_ || physical == VK_NULL_HANDLE) return;
     limits_learnt_ = true;
+    VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray = {};
+    ray.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
     VkPhysicalDeviceProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &ray;
     RealVulkanDispatch::on_vkGetPhysicalDeviceProperties2(physical, &properties);
     push_constants_.limit(properties.properties.limits.maxPushConstantsSize);
+    groups_.handle_size(ray.shaderGroupHandleSize);
 }
 
 bool VulkanBackend::push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
@@ -85,6 +90,42 @@ void VulkanBackend::on_vkResetQueryPool(VkDevice device, VkQueryPool queryPool, 
         return;
     }
     RealVulkanDispatch::on_vkResetQueryPool(device, queryPool, firstQuery, queryCount);
+}
+
+VkResult VulkanBackend::keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,
+                                    const VkRayTracingPipelineCreateInfoKHR *infos, VkPipeline *pipelines)
+{
+    AV_SCOPE("VulkanBackend::keep_groups");
+    bool kept = true;
+    for (uint32_t at = 0u; at < count && kept; at++) {
+        if (pipelines[at] == VK_NULL_HANDLE) continue;
+        const VkPipelineLibraryCreateInfoKHR *const libraries = infos[at].pLibraryInfo;
+        kept = groups_.take(number(pipelines[at]), number(device), infos[at].groupCount,
+                            libraries != nullptr ? libraries->pLibraries : nullptr,
+                            libraries != nullptr ? libraries->libraryCount : 0u) == Status::ok;
+    }
+    if (kept) return made == VK_SUCCESS && deferred ? VK_OPERATION_NOT_DEFERRED_KHR : made;
+    lines_.write("a ray tracing pipeline's shader groups could not be kept: a library this device never made, or no memory; refused");
+    for (uint32_t at = 0u; at < count; at++) {
+        if (pipelines[at] == VK_NULL_HANDLE) continue;
+        groups_.forget(number(pipelines[at]));
+        RealVulkanDispatch::on_vkDestroyPipeline(device, pipelines[at], nullptr);
+        pipelines[at] = VK_NULL_HANDLE;
+    }
+    return VK_ERROR_INITIALIZATION_FAILED;
+}
+
+VkResult VulkanBackend::on_vkGetRayTracingShaderGroupHandlesKHR(VkDevice device, VkPipeline pipeline, uint32_t firstGroup,
+                                                                uint32_t groupCount, size_t dataSize, void *pData)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetRayTracingShaderGroupHandlesKHR");
+    learn_limits(number(device));
+    if (!groups_.admits(number(pipeline), firstGroup, groupCount, dataSize)) {
+        refuse_addresses("a shader group handle read names groups its pipeline does not have or more bytes than its buffer holds");
+        return VK_ERROR_DEVICE_LOST;
+    }
+    return RealVulkanDispatch::on_vkGetRayTracingShaderGroupHandlesKHR(device, pipeline, firstGroup, groupCount, dataSize,
+                                                                       pData);
 }
 
 }

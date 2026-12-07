@@ -90,8 +90,12 @@ VkResult VulkanBackend::on_vkCreateRayTracingPipelinesKHR(VkDevice device, VkDef
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pPipelines[clear] = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
-    return RealVulkanDispatch::on_vkCreateRayTracingPipelinesKHR(device, deferredOperation, pipelineCache,
-                                                                 createInfoCount, pCreateInfos, nullptr, pPipelines);
+    // pCreateInfos and pPipelines live in this command's decode arena, so the driver must not finish the
+    // creation later, on a join; it is made now and answered as not deferred.
+    const VkResult made = RealVulkanDispatch::on_vkCreateRayTracingPipelinesKHR(device, VK_NULL_HANDLE, pipelineCache,
+                                                                                createInfoCount, pCreateInfos, nullptr,
+                                                                                pPipelines);
+    return keep_groups(device, deferredOperation != VK_NULL_HANDLE, made, createInfoCount, pCreateInfos, pPipelines);
 }
 
 VkResult VulkanBackend::on_vkDeferredOperationJoinKHR(VkDevice device, VkDeferredOperationKHR operation)

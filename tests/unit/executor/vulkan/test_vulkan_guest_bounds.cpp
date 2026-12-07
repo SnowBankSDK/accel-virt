@@ -14,6 +14,9 @@ struct BoundsDriver {
     std::uint32_t result_reads = 0u;
     VkQueryResultFlags read_flags = 0u;
     std::uint32_t host_resets = 0u;
+    std::uint32_t handle_size = 32u;
+    std::uint32_t handle_reads = 0u;
+    std::uint32_t pipelines_destroyed = 0u;
 };
 
 BoundsDriver bounds;
@@ -29,6 +32,10 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPh
 {
     properties->properties = {};
     properties->properties.limits.maxPushConstantsSize = bounds.push_limit;
+    for (auto *link = static_cast<VkBaseOutStructure *>(properties->pNext); link != nullptr; link = link->pNext) {
+        if (link->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR) continue;
+        reinterpret_cast<VkPhysicalDeviceRayTracingPipelinePropertiesKHR *>(link)->shaderGroupHandleSize = bounds.handle_size;
+    }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice, const VkPipelineLayoutCreateInfo *,
@@ -71,6 +78,25 @@ VKAPI_ATTR void VKAPI_CALL vkResetQueryPool(VkDevice, VkQueryPool, uint32_t, uin
     bounds.host_resets++;
 }
 
+VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice, VkPipeline, const VkAllocationCallbacks *)
+{
+    bounds.pipelines_destroyed++;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_create_ray_tracing(VkDevice, VkDeferredOperationKHR deferred, VkPipelineCache,
+                                                              uint32_t count, const VkRayTracingPipelineCreateInfoKHR *,
+                                                              const VkAllocationCallbacks *, VkPipeline *pipelines)
+{
+    for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+    return deferred != VK_NULL_HANDLE ? VK_OPERATION_DEFERRED_KHR : VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_group_handles(VkDevice, VkPipeline, uint32_t, uint32_t, size_t, void *)
+{
+    bounds.handle_reads++;
+    return VK_SUCCESS;
+}
+
 static VKAPI_ATTR void VKAPI_CALL fake_push_constants2(VkCommandBuffer, const VkPushConstantsInfo *)
 {
     bounds.pushes++;
@@ -79,6 +105,10 @@ static VKAPI_ATTR void VKAPI_CALL fake_push_constants2(VkCommandBuffer, const Vk
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
 {
     if (std::strcmp(name, "vkCmdPushConstants2KHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_push_constants2);
+    if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_ray_tracing);
+    if (std::strcmp(name, "vkGetRayTracingShaderGroupHandlesKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&fake_group_handles);
     return nullptr;
 }
 
@@ -160,6 +190,29 @@ struct Rig : av::VulkanWireRig {
         writer.write_pod(count);
         return send(av::vkproto::kCmd_vkResetQueryPool, writer);
     }
+
+    VkResult ray_tracing(std::uint32_t groups, const VkPipeline *libraries, std::uint32_t library_count, VkPipeline &made,
+                         VkDeferredOperationKHR deferred = VK_NULL_HANDLE)
+    {
+        VkPipelineLibraryCreateInfoKHR linked = {};
+        linked.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
+        linked.libraryCount = library_count;
+        linked.pLibraries = libraries;
+        VkRayTracingPipelineCreateInfoKHR create = {};
+        create.sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR;
+        create.groupCount = groups;
+        create.pLibraryInfo = library_count != 0u ? &linked : nullptr;
+        return backend().on_vkCreateRayTracingPipelinesKHR(as_device(), deferred, VK_NULL_HANDLE, 1u, &create, nullptr,
+                                                           &made);
+    }
+
+    VkResult group_handles(VkPipeline pipeline, std::uint32_t first, std::uint32_t count, std::size_t bytes)
+    {
+        std::uint8_t data[256] = {};
+        return backend().on_vkGetRayTracingShaderGroupHandlesKHR(as_device(), pipeline, first, count, bytes, data);
+    }
+
+    VkDevice as_device() const { return reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(device)); }
 
     void push2(std::uint64_t recorder_handle, std::uint64_t layout, std::uint32_t offset, std::uint32_t size)
     {
@@ -285,3 +338,48 @@ TEST(vulkan_guest_bounds, a_destroyed_query_pool_is_forgotten)
                                     reinterpret_cast<VkQueryPool>(pool), 0u, 1u);
   CHECK_EQ(bounds.host_resets, 0u);
   CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, on_vkGetRayTracingShaderGroupHandlesKHR_inside_its_pipeline_and_buffer_reaches_the_driver)
+{ Rig rig;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(4u, nullptr, 0u, pipeline), VK_SUCCESS);
+  CHECK_EQ(rig.group_handles(pipeline, 0u, 4u, 4u * bounds.handle_size), VK_SUCCESS);
+  CHECK_EQ(rig.group_handles(pipeline, 3u, 1u, bounds.handle_size), VK_SUCCESS);
+  CHECK_EQ(bounds.handle_reads, 2u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_group_handle_read_with_too_small_a_buffer_never_reaches_the_driver)
+{ Rig rig;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(4u, nullptr, 0u, pipeline), VK_SUCCESS);
+  CHECK_EQ(rig.group_handles(pipeline, 0u, 4u, 8u), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(bounds.handle_reads, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_group_handle_read_past_its_pipelines_groups_never_reaches_the_driver)
+{ Rig rig;
+  VkPipeline library = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(2u, nullptr, 0u, library), VK_SUCCESS);
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(1u, &library, 1u, pipeline), VK_SUCCESS);
+  CHECK_EQ(rig.group_handles(pipeline, 2u, 1u, 256u), VK_SUCCESS);
+  CHECK_EQ(rig.group_handles(pipeline, 2u, 2u, 256u), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(bounds.handle_reads, 1u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_ray_tracing_pipeline_linking_a_library_never_made_is_destroyed_and_refused)
+{ Rig rig;
+  const VkPipeline stranger = reinterpret_cast<VkPipeline>(std::uintptr_t{0xBAD0});
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(1u, &stranger, 1u, pipeline), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK(pipeline == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.pipelines_destroyed, 1u); }
+
+TEST(vulkan_guest_bounds, a_deferred_ray_tracing_creation_is_made_at_once_and_answered_as_not_deferred)
+{ Rig rig;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  const VkDeferredOperationKHR deferred = reinterpret_cast<VkDeferredOperationKHR>(std::uintptr_t{0xDEF0});
+  CHECK_EQ(rig.ray_tracing(2u, nullptr, 0u, pipeline, deferred), VK_OPERATION_NOT_DEFERRED_KHR);
+  CHECK_EQ(rig.group_handles(pipeline, 0u, 2u, 2u * bounds.handle_size), VK_SUCCESS);
+  rig.backend().ended(reinterpret_cast<std::uint64_t>(pipeline));
+  CHECK_EQ(rig.group_handles(pipeline, 0u, 1u, bounds.handle_size), VK_ERROR_DEVICE_LOST); }
