@@ -108,11 +108,12 @@ bool ConstantRing::update(ID3D11Device5 *device, ID3D11DeviceContext4 *context, 
     Kept &kept = kept_[index];
     kept.bytes_ = bytes;
     __builtin_memcpy(kept.shadow_, data, bytes);
+    DeviceBindings *const current = bindings_of(device_id);
     if (!write(device, context, kept)) {
         kept_[index] = kept_[--kept_count_];
+        if (current != nullptr) rebind(context, *current);
         return false;
     }
-    DeviceBindings *const current = bindings_of(device_id);
     if (current == nullptr) return true;
     if (wrapped_) {
         rebind(context, *current);
@@ -211,19 +212,21 @@ void ConstantRing::cleared(uint32_t device_id)
         for (Binding &slot : stage) slot = Binding{0u, none, 0u, 0u, nullptr};
 }
 
-void ConstantRing::release(ID3D11DeviceContext4 *context, uint32_t device_id, uint32_t id, ID3D11Buffer *buffer)
+HRESULT ConstantRing::release(ID3D11DeviceContext4 *context, uint32_t device_id, uint32_t id, ID3D11Buffer *buffer)
 {
     AV_SCOPE("ConstantRing::release");
     const uint32_t index = kept_index(id);
-    if (index == none) return;
+    if (index == none) return S_OK;
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (SUCCEEDED(context->Map(buffer, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped))) {
+    const HRESULT            written = context->Map(buffer, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+    if (SUCCEEDED(written)) {
         __builtin_memcpy(mapped.pData, kept_[index].shadow_, kept_[index].bytes_);
         context->Unmap(buffer, 0u);
     }
     kept_[index] = kept_[--kept_count_];
     DeviceBindings *const current = bindings_of(device_id);
     if (current != nullptr) rebind(context, *current);
+    return written;
 }
 
 void ConstantRing::forget(uint32_t id)

@@ -227,6 +227,7 @@ private:
     D3dBatchCounter::Marks completed() const;
     bool leave_slice(ID3D11Buffer *buffer, const SliceBindings::Binding &was);
     void drop_slice(uint32_t id);
+    [[nodiscard]] bool write_back_constants(uint32_t id, ID3D11Resource *resource);
     friend struct D3dBackendProbe;
 
     static constexpr uint32_t stage_count = 6u;
