@@ -74,6 +74,8 @@ const Entry        local_rows[] = {
     {"vkGetDeviceQueue2", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceQueue2), Level::device},
     {"vkAllocateCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAllocateCommandBuffers), Level::device},
     {"vkFreeCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkFreeCommandBuffers), Level::device},
+    {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyCommandPool), Level::device},
+    {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetCommandPool), Level::device},
     {"vkBeginCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkBeginCommandBuffer), Level::device},
     {"vkEndCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkEndCommandBuffer), Level::device},
     {"vkResetCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetCommandBuffer), Level::device},
@@ -1473,6 +1475,16 @@ void *IcdRoot::wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &
     return wrap_under(kind, host, parent.connection(), &parent);
 }
 
+// The pool is kept on the wrapper under the handle lock, since another pool's sweep reads every command buffer's.
+void *IcdRoot::wrap_command_buffer(uint64_t host, LoaderHandle &device, VkCommandPool pool)
+{
+    AV_SCOPE("IcdRoot::wrap_command_buffer");
+    const ThreadLockHold release(lock_);
+    LoaderHandle *const  made = wrap_under(LoaderHandle::Kind::command_buffer, host, device.connection(), &device);
+    if (made != nullptr) made->allocated_from_pool(HandleBits(pool).value());
+    return made;
+}
+
 LoaderHandle *IcdRoot::handle_of(void *handle, LoaderHandle::Kind kind)
 {
     AV_SCOPE("IcdRoot::handle_of");
@@ -1550,7 +1562,7 @@ VkResult IcdRoot::allocate_command_buffers(VkDevice device, const VkCommandBuffe
     if (result != VK_SUCCESS) return result;
     for (uint32_t wrapped = 0u; wrapped < count; wrapped++) {
         command_buffers[wrapped] =
-            static_cast<VkCommandBuffer>(wrap_child(LoaderHandle::Kind::command_buffer, hosts[wrapped], *made));
+            static_cast<VkCommandBuffer>(wrap_command_buffer(hosts[wrapped], *made, info->commandPool));
         if (command_buffers[wrapped] != VK_NULL_HANDLE) continue;
         free_command_buffers(device, info->commandPool, wrapped, command_buffers);
         free_unwrapped(*made->connection(), device, info->commandPool, hosts + wrapped, count - wrapped,
@@ -1581,6 +1593,36 @@ void IcdRoot::free_command_buffers(VkDevice device, VkCommandPool pool, uint32_t
     for (uint32_t index = 0u; index < count; index++)
         if (command_buffers[index] != VK_NULL_HANDLE)
             destroy_wrapper(command_buffers[index], LoaderHandle::Kind::command_buffer);
+}
+
+// A destroyed pool frees its command buffers, so their wrappers and batches go with it.
+void IcdRoot::destroy_command_pool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator)
+{
+    AV_SCOPE("IcdRoot::destroy_command_pool");
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made == nullptr) {
+        lines_.write("vkDestroyCommandPool on a device this driver did not make");
+        return;
+    }
+    vkicd::generated::Wrap_vkDestroyCommandPool(device, pool, allocator);
+    const ThreadLockHold release(lock_);
+    static_cast<void>(handles_.free_pool(*made, HandleBits(pool).value()));
+}
+
+// A reset pool puts each of its command buffers back to the initial state, which drops what each was recording.
+VkResult IcdRoot::reset_command_pool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
+{
+    AV_SCOPE("IcdRoot::reset_command_pool");
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made == nullptr) {
+        lines_.write("vkResetCommandPool on a device this driver did not make");
+        return VK_ERROR_DEVICE_LOST;
+    }
+    {
+        const SharedLockHold looking(lock_);
+        static_cast<void>(handles_.reset_pool(*made, HandleBits(pool).value()));
+    }
+    return vkicd::generated::Wrap_vkResetCommandPool(device, pool, flags);
 }
 
 VkResult IcdRoot::begin_command_buffer(VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo *info)

@@ -195,6 +195,20 @@ VKAPI_ATTR void VKAPI_CALL local_vkFreeCommandBuffers(VkDevice device, VkCommand
     icd_binding.root().free_command_buffers(device, commandPool, commandBufferCount, pCommandBuffers);
 }
 
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool,
+                                                      const VkAllocationCallbacks *pAllocator)
+{
+    AV_SCOPE("local_vkDestroyCommandPool");
+    icd_binding.root().destroy_command_pool(device, commandPool, pAllocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetCommandPool(VkDevice device, VkCommandPool commandPool,
+                                                        VkCommandPoolResetFlags flags)
+{
+    AV_SCOPE("local_vkResetCommandPool");
+    return icd_binding.root().reset_command_pool(device, commandPool, flags);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL local_vkBeginCommandBuffer(VkCommandBuffer commandBuffer,
                                                           const VkCommandBufferBeginInfo *pBeginInfo)
 {

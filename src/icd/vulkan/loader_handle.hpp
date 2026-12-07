@@ -39,6 +39,8 @@ public:
     uint64_t      idle_fence() const;
     void          mark_idle(uint64_t submissions);
     uint64_t      idle_at() const;
+    void          allocated_from_pool(uint64_t pool);
+    uint64_t      pool() const;
 
     bool invariants_hold() const;
 
@@ -54,6 +56,7 @@ private:
     DeviceMemory             *memory_;
     uint64_t                  idle_fence_;
     uint64_t                  idle_at_;
+    uint64_t                  pool_;
 
     friend struct LoaderHandleProbe;
 };

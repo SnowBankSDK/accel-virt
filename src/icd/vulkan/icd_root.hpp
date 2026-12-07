@@ -110,6 +110,8 @@ public:
                                                 VkCommandBuffer *command_buffers);
     void               free_command_buffers(VkDevice device, VkCommandPool pool, uint32_t count,
                                             const VkCommandBuffer *command_buffers);
+    void               destroy_command_pool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator);
+    VkResult           reset_command_pool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags);
     VkResult           begin_command_buffer(VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo *info);
     VkResult           end_command_buffer(VkCommandBuffer command_buffer);
     VkResult           reset_command_buffer(VkCommandBuffer command_buffer, VkCommandBufferResetFlags flags);
@@ -181,6 +183,7 @@ private:
     void                 free_unwrapped(Connection &connection, VkDevice device, VkCommandPool pool,
                                         const uint64_t *hosts, uint32_t count, VkCommandBuffer *names);
     void                *wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &parent);
+    void                *wrap_command_buffer(uint64_t host, LoaderHandle &device, VkCommandPool pool);
     LoaderHandle        *handle_of(void *handle, LoaderHandle::Kind kind);
     LoaderHandle        *child_of(const LoaderHandle &parent, LoaderHandle::Kind kind, uint32_t index);
     uint32_t             handles_on_connections() const;

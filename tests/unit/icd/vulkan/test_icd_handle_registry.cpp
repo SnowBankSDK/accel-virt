@@ -708,3 +708,83 @@ TEST(handle_registry, invariants_refuse_an_index_with_an_entry_too_many_and_a_co
   CHECK(!registry.invariants_hold());
   HandleRegistryProbe::set_unindexed(registry, 0u);
   CHECK(registry.invariants_hold()); }
+
+TEST(handle_registry, a_pool_takes_every_command_buffer_allocated_from_it_and_no_other)
+{ MockPlatform platform;
+  BatchSource source;
+  HandleRegistry registry(platform);
+  Tree tree(registry);
+  constexpr std::uint64_t pool = 0x9900u;
+  constexpr std::uint32_t pooled = 70u;
+  tree.command_buffer->allocated_from_pool(pool + 1u);
+  LoaderHandle *other_device = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::device, device_host + 1u, first, tree.physical_device, other_device), Status::ok);
+  LoaderHandle *elsewhere = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::command_buffer, 0x6000u, first, other_device, elsewhere), Status::ok);
+  elsewhere->allocated_from_pool(pool);
+  for (std::uint32_t index = 0u; index < pooled; index++) {
+      LoaderHandle *made = nullptr;
+      CHECK_STATUS(registry.wrap(Kind::command_buffer, 0x7000u + index, first, tree.device, made), Status::ok);
+      made->allocated_from_pool(pool);
+      made->record_into(source.batches(), source.make());
+  }
+  CHECK(registry.invariants_hold());
+  const std::uint32_t live = registry.live();
+  CHECK_EQ(registry.free_pool(*tree.device, 0u), 0u);
+  LoaderHandle stranger(Kind::device, device_host, first, tree.physical_device);
+  CHECK_EQ(registry.free_pool(stranger, pool), 0u);
+  CHECK_EQ(registry.live(), live);
+  CHECK_EQ(registry.free_pool(*tree.device, pool), pooled);
+  CHECK(registry.invariants_hold());
+  CHECK_EQ(registry.live(), live - pooled);
+  CHECK_EQ(source.batches().live(), 0u);
+  CHECK(registry.made(tree.command_buffer, Kind::command_buffer) == tree.command_buffer);
+  CHECK(registry.made(elsewhere, Kind::command_buffer) == elsewhere);
+  CHECK_EQ(registry.free_pool(*tree.device, pool), 0u); }
+
+TEST(handle_registry, a_pool_reset_drops_what_its_command_buffers_recorded_and_keeps_them)
+{ MockPlatform platform;
+  BatchSource source;
+  HandleRegistry registry(platform);
+  Tree tree(registry);
+  constexpr std::uint64_t pool = 0x9900u;
+  tree.command_buffer->allocated_from_pool(pool);
+  tree.command_buffer->record_into(source.batches(), source.make());
+  LoaderHandle *unrecorded = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::command_buffer, 0x5501u, first, tree.device, unrecorded), Status::ok);
+  unrecorded->allocated_from_pool(pool);
+  LoaderHandle *other = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::command_buffer, 0x5502u, first, tree.device, other), Status::ok);
+  other->allocated_from_pool(pool + 1u);
+  other->record_into(source.batches(), source.make());
+  const std::uint32_t live = registry.live();
+  CHECK_EQ(registry.reset_pool(*tree.device, 0u), 0u);
+  LoaderHandle stranger(Kind::device, device_host, first, tree.physical_device);
+  CHECK_EQ(registry.reset_pool(stranger, pool), 0u);
+  CHECK_EQ(registry.reset_pool(*tree.device, pool), 1u);
+  CHECK_EQ(registry.reset_pool(*tree.device, pool + 1u), 1u);
+  CHECK_EQ(registry.live(), live);
+  CHECK_EQ(source.batches().live(), 2u);
+  CHECK(registry.invariants_hold()); }
+
+TEST(handle_registry, a_host_value_wrapped_under_another_parent_is_a_new_handle_and_the_stale_one_goes)
+{ MockPlatform platform;
+  BatchSource source;
+  HandleRegistry registry(platform);
+  Tree tree(registry);
+  tree.command_buffer->record_into(source.batches(), source.make());
+  LoaderHandle *other_device = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::device, device_host + 1u, first, tree.physical_device, other_device), Status::ok);
+  const std::uint32_t live = registry.live();
+  LoaderHandle *again = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::command_buffer, 0x5500u, first, other_device, again), Status::ok);
+  CHECK(registry.invariants_hold());
+  CHECK(again != nullptr);
+  CHECK(again->parent() == other_device);
+  CHECK(again->batch() == nullptr);
+  CHECK_EQ(registry.live(), live);
+  CHECK_EQ(source.batches().live(), 0u);
+  LoaderHandle *same = nullptr;
+  CHECK_STATUS(registry.wrap(Kind::command_buffer, 0x5500u, first, other_device, same), Status::ok);
+  CHECK(same == again);
+  CHECK_EQ(registry.live(), live); }
