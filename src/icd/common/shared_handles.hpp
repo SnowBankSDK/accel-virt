@@ -20,7 +20,6 @@ struct SharedHandleSlot {
     uint64_t handle_;
     uint64_t object_id_;
     uint32_t device_;
-    uint32_t resource_;
 };
 
 class SharedHandles {
@@ -32,7 +31,8 @@ public:
     SharedHandles &operator=(const SharedHandles &) = delete;
 
     [[nodiscard]] Status mint(uint32_t device, uint32_t carrier, uint64_t object_id, uint64_t &handle);
-    [[nodiscard]] Status adopt(uint32_t device, uint64_t handle, uint64_t &object_id);
+    [[nodiscard]] Status adopt(uint32_t device, uint64_t handle, uint64_t &object_id, uint32_t &resource);
+    void                 let_go(uint32_t device, uint32_t resource);
     bool                 resolve(uint64_t handle, uint64_t &object_id) const;
     void                 forget(uint64_t handle);
     void                 forget_device(uint32_t device);

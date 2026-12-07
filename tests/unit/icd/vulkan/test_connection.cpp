@@ -80,7 +80,7 @@ struct OpenedObjectsProbe {
     static void add_a_nameless_row(OpenedObjects &opened)
     {
         std::uint32_t slot = 0u;
-        CHECK_STATUS(opened.opens_[0].insert(0u, OpenedObjectRow{0u, 0u, 0u}, slot), Status::ok);
+        CHECK_STATUS(opened.opens_[0].insert(0u, OpenedObjectRow{0u, 0u, 0u, 0u, 0u}, slot), Status::ok);
     }
     static void clear(OpenedObjects &opened) { opened.opens_[0].clear(); }
 };
@@ -597,3 +597,16 @@ TEST(connection, invariants_see_a_lost_latch_beside_a_channel_that_is_not_and_a_
   CHECK(!connection.invariants_hold());
   ConnectionProbe::set_opened(connection, false);
   CHECK(connection.invariants_hold()); }
+
+TEST(connection, keeps_one_fence_watch_epoch_that_moves_only_while_a_driven_wait_is_on_it)
+{ Rig rig;
+  av::icd::FenceWatchEpoch &epoch = rig.connection().fence_epoch();
+  CHECK(&epoch == &rig.connection().fence_epoch());
+  CHECK_EQ(epoch.current(), 0u);
+  CHECK(!epoch.cancel());
+  epoch.enter();
+  CHECK(epoch.cancel());
+  CHECK_EQ(epoch.current(), 1u);
+  epoch.leave();
+  CHECK(!epoch.cancel());
+  CHECK(rig.connection().invariants_hold()); }

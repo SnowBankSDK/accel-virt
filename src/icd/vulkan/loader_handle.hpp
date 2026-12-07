@@ -1,6 +1,8 @@
 #ifndef AV_ICD_LOADER_HANDLE_HPP
 #define AV_ICD_LOADER_HANDLE_HPP
 
+#include "icd/vulkan/device_command_gate.hpp"
+
 #include <stdint.h>
 
 namespace av {
@@ -39,6 +41,9 @@ public:
     uint64_t      idle_fence() const;
     void          mark_idle(uint64_t submissions);
     uint64_t      idle_at() const;
+    void          allocated_from_pool(uint64_t pool);
+    uint64_t      pool() const;
+    DeviceCommandGate &gate();
 
     bool invariants_hold() const;
 
@@ -54,6 +59,8 @@ private:
     DeviceMemory             *memory_;
     uint64_t                  idle_fence_;
     uint64_t                  idle_at_;
+    uint64_t                  pool_;
+    DeviceCommandGate         gate_;
 
     friend struct LoaderHandleProbe;
 };

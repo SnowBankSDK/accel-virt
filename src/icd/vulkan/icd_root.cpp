@@ -74,6 +74,12 @@ const Entry        local_rows[] = {
     {"vkGetDeviceQueue2", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceQueue2), Level::device},
     {"vkAllocateCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAllocateCommandBuffers), Level::device},
     {"vkFreeCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkFreeCommandBuffers), Level::device},
+    {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyCommandPool), Level::device},
+    {"vkSetPrivateData", reinterpret_cast<PFN_vkVoidFunction>(&local_vkSetPrivateData), Level::device},
+    {"vkGetPrivateData", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetPrivateData), Level::device},
+    {"vkDestroyPrivateDataSlot", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyPrivateDataSlot),
+            Level::device},
+    {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetCommandPool), Level::device},
     {"vkBeginCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkBeginCommandBuffer), Level::device},
     {"vkEndCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkEndCommandBuffer), Level::device},
     {"vkResetCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetCommandBuffer), Level::device},
@@ -172,6 +178,16 @@ const Entry        local_rows[] = {
     {"vkGetSwapchainImagesKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetSwapchainImagesKHR), Level::device},
     {"vkAcquireNextImageKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAcquireNextImageKHR), Level::device},
     {"vkQueuePresentKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkQueuePresentKHR), Level::device},
+    {"vkResetFences", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetFences), Level::device},
+    {"vkDestroyFence", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyFence), Level::device},
+    {"vkAcquireNextImage2KHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAcquireNextImage2KHR), Level::device},
+    {"vkGetDeviceGroupPresentCapabilitiesKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceGroupPresentCapabilitiesKHR), Level::device},
+    {"vkGetDeviceGroupSurfacePresentModesKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceGroupSurfacePresentModesKHR), Level::device},
+    {"vkGetPhysicalDevicePresentRectanglesKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetPhysicalDevicePresentRectanglesKHR),
+            Level::physical_device},
 };
 constexpr uint32_t local_row_count = sizeof local_rows / sizeof local_rows[0];
 constexpr uint32_t vulkan_1_3 = (1u << 22u) | (3u << 12u);
@@ -303,8 +319,8 @@ IcdRoot::IcdRoot(BlockSource &memory, Kmt &kmt, SharedThreadLock &lock, ThreadLo
       binding_(binding),
       api_version_(vulkan_1_3), before_instance_(local_rows, before_instance_rows),
       entry_points_(local_rows, local_row_count),
-      extensions_(reported_extensions, reported_extension_count), batches_(memory), memories_(memory), handles_(memory), shared_handles_(kmt, lock, memory), connections_(memory), pending_(nullptr), spans_(memory),
-      entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory),
+      extensions_(reported_extensions, reported_extension_count), batches_(memory), memories_(memory), handles_(memory), shared_handles_(kmt, lock, memory), connections_(memory), spans_(memory),
+      entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory), private_data_(memory),
       translation_(lock, handles_, templates_, host_copies_),
       externals_(lock, memory), kernel_refusal_(0u), idle_skipped_(0u), idle_waited_(0u),
       memory_handles_(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT,
@@ -353,8 +369,10 @@ PFN_vkVoidFunction IcdRoot::physical_device_proc_addr(const char *name) const
 PFN_vkVoidFunction IcdRoot::device_proc_addr(VkDevice device, const char *name)
 {
     AV_SCOPE("IcdRoot::device_proc_addr");
-    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) return nullptr;
-    return entry_points_.find_at_level(vkicd::generated::DispatchLevel::device, name);
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made == nullptr) return nullptr;
+    const PFN_vkVoidFunction found = entry_points_.find_at_level(vkicd::generated::DispatchLevel::device, name);
+    return found != nullptr && made->gate().admits(name) ? found : nullptr;
 }
 
 VkResult IcdRoot::enumerate_instance_extensions(const char *layer, uint32_t *count, VkExtensionProperties *properties)
@@ -412,20 +430,18 @@ VkResult IcdRoot::create_instance(const VkInstanceCreateInfo *create, const VkAl
         lines_.note("vkCreateInstance: no Vulkan connection to an avgpu adapter, status", static_cast<uint64_t>(status));
         return status == Status::no_memory ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_INCOMPATIBLE_DRIVER;
     }
-    pending_ = opened;
     HostExtensionList asked(memory_);
     const Status taken = asked.take(create->ppEnabledExtensionNames, create->enabledExtensionCount);
     if (taken != Status::ok) {
         lines_.note("vkCreateInstance: the extensions it names are not a list this driver can pass on, count",
              create->enabledExtensionCount);
         release_connection(opened);
-        pending_ = nullptr;
         return taken == Status::no_memory ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_EXTENSION_NOT_PRESENT;
     }
     VkInstanceCreateInfo forwarded = *create;
     forwarded.enabledExtensionCount = asked.count();
     forwarded.ppEnabledExtensionNames = asked.names();
-    const VkResult result = vkicd::generated::Wrap_vkCreateInstance(&forwarded, allocator, instance);
+    const VkResult result = make_instance(*opened, forwarded, allocator, *instance);
     if (result != VK_SUCCESS) {
         lines_.note("vkCreateInstance: the host refused, result", static_cast<uint32_t>(result));
         return result;
@@ -436,6 +452,22 @@ VkResult IcdRoot::create_instance(const VkInstanceCreateInfo *create, const VkAl
     }
     release_connection(opened);
     return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+// The connection is handed to the host call itself, never left where another thread's instance could take it.
+VkResult IcdRoot::make_instance(Connection &opened, const VkInstanceCreateInfo &forwarded,
+                                const VkAllocationCallbacks *allocator, VkInstance &instance)
+{
+    AV_SCOPE("IcdRoot::make_instance");
+    instance = VK_NULL_HANDLE;
+    uint64_t       host = 0u;
+    const VkResult made = vkproto::av_vkCreateInstance(opened.transport(), translation_, &forwarded, allocator, &host);
+    if (made != VK_SUCCESS) {
+        release_connection(&opened);
+        return made;
+    }
+    instance = static_cast<VkInstance>(wrap(LoaderHandle::Kind::instance, host, &opened));
+    return VK_SUCCESS;
 }
 
 void IcdRoot::span_adapters(const VkInstanceCreateInfo &forwarded, const VkAllocationCallbacks *allocator,
@@ -467,9 +499,8 @@ void IcdRoot::span_adapters(const VkInstanceCreateInfo &forwarded, const VkAlloc
                         static_cast<uint64_t>(status));
             continue;
         }
-        pending_ = opened;
         VkInstance     sibling = VK_NULL_HANDLE;
-        const VkResult made = vkicd::generated::Wrap_vkCreateInstance(&forwarded, allocator, &sibling);
+        const VkResult made = make_instance(*opened, forwarded, allocator, sibling);
         if (made != VK_SUCCESS) {
             lines_.note("vkCreateInstance: another adapter's host refused, result", static_cast<uint32_t>(made));
             continue;
@@ -696,9 +727,10 @@ VkResult IcdRoot::create_device(VkPhysicalDevice physical_device, const VkDevice
     if (result != VK_SUCCESS) return result;
     *device = static_cast<VkDevice>(wrap_child(LoaderHandle::Kind::device, host, *made));
     if (*device == VK_NULL_HANDLE) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    LoaderHandle *const created = handle_of(*device, LoaderHandle::Kind::device);
+    created->gate().enable(create->ppEnabledExtensionNames, create->enabledExtensionCount);
     if (asked.named(descriptor_buffer_extension)) {
-        LoaderHandle *const created = handle_of(*device, LoaderHandle::Kind::device);
-        DeviceMemory *const placing = created != nullptr ? memory_of(*created) : nullptr;
+        DeviceMemory *const placing = memory_of(*created);
         if (placing != nullptr) placing->enable_placement();
     }
     return VK_SUCCESS;
@@ -849,13 +881,14 @@ VkResult IcdRoot::export_memory_handle(VkDevice device, const MemoryGetWin32Hand
     if (foreign_enum(request->type_) != static_cast<int32_t>(memory_get_win32_handle_info) ||
         request->handle_type_ != opaque_win32_memory)
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-    const uint64_t named = externals_.handle_of_memory(request->memory_);
-    if (named == 0u) {
+    const ThreadLockHold release(memory_lock_);
+    ExternalObjectSlot   row = {};
+    if (!externals_.row_of_memory(request->memory_, row)) {
         lines_.write("vkGetMemoryWin32HandleKHR names memory this process never declared exportable");
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     }
-    *handle = reinterpret_cast<void *>(static_cast<uintptr_t>(named));
-    return VK_SUCCESS;
+    return hand_out(*allocating_device(device), row, "vkGetMemoryWin32HandleKHR: no NT handle to hand out, NTSTATUS",
+                    handle);
 }
 
 VkResult IcdRoot::export_semaphore_handle(VkDevice device, const SemaphoreGetWin32HandleRecord *request,
@@ -868,17 +901,31 @@ VkResult IcdRoot::export_semaphore_handle(VkDevice device, const SemaphoreGetWin
         request->handle_type_ != opaque_win32_semaphore)
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     LoaderHandle *const made = allocating_device(device);
-    uint64_t named = externals_.handle_of_semaphore(request->semaphore_);
-    if (named == 0u) {
-        if (request->semaphore_ == VK_NULL_HANDLE) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    if (request->semaphore_ == VK_NULL_HANDLE) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    const ThreadLockHold release(memory_lock_);
+    ExternalObjectSlot   row = {};
+    if (!externals_.row_of_semaphore(request->semaphore_, row)) {
         if (made->connection()->refuses("vkGetSemaphoreWin32HandleKHR")) return VK_ERROR_DEVICE_LOST;
         const VkResult published =
-            publish(*made, device, SharedObjectKind::monitored_fence, 0u, VK_NULL_HANDLE,
-                    request->semaphore_);
+            publish(*made, device, SharedObjectKind::monitored_fence, 0u, VK_NULL_HANDLE, request->semaphore_);
         if (published != VK_SUCCESS) return published;
-        named = externals_.handle_of_semaphore(request->semaphore_);
+        if (!externals_.row_of_semaphore(request->semaphore_, row)) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     }
-    *handle = reinterpret_cast<void *>(static_cast<uintptr_t>(named));
+    return hand_out(*made, row, "vkGetSemaphoreWin32HandleKHR: no NT handle to hand out, NTSTATUS", handle);
+}
+
+// An NT handle an export answers belongs to the application, which closes it; so each export is a new handle to the
+// object's carrier, and the one the driver minted at publication stays the driver's own to close.
+VkResult IcdRoot::hand_out(LoaderHandle &made, const ExternalObjectSlot &row, const char *refusal, void **handle)
+{
+    AV_SCOPE("IcdRoot::hand_out");
+    uint64_t     fresh = 0u;
+    const Status shared = kmt_.share_object(made.connection()->device(), row.carrier_, fresh);
+    if (shared != Status::ok) {
+        refused(refusal);
+        return VK_ERROR_TOO_MANY_OBJECTS;
+    }
+    *handle = reinterpret_cast<void *>(static_cast<uintptr_t>(fresh));
     return VK_SUCCESS;
 }
 
@@ -1153,12 +1200,18 @@ void IcdRoot::destroy_device(VkDevice device, const VkAllocationCallbacks *alloc
         made->connection()->opened_objects().give_back_into(made->connection()->transport(), made->host());
     }
     presentation_.forget_device(device);
+    {
+        const ThreadLockHold held(lock_);
+        private_data_.forget_device(HandleBits(device).value());
+    }
     release_device_memory(*made);
     release_idle_fences(*made);
     lines_.note("queue idle waits answered without the host", __atomic_load_n(&idle_skipped_, __ATOMIC_RELAXED));
     lines_.note("queue idle waits sent to the host", __atomic_load_n(&idle_waited_, __ATOMIC_RELAXED));
+    Connection &connection = *made->connection();
     vkicd::generated::Wrap_vkDestroyDevice(device, allocator);
     destroy_wrapper(device, LoaderHandle::Kind::device);
+    watches_cancelled(connection);
 }
 
 void IcdRoot::release_idle_fences(LoaderHandle &device)
@@ -1395,14 +1448,6 @@ void IcdRoot::physical_device_properties2(VkPhysicalDevice physical_device, VkPh
     view.properties2(physical_device, properties);
 }
 
-Connection *IcdRoot::acquire_connection()
-{
-    AV_SCOPE("IcdRoot::acquire_connection");
-    Connection *const adopted = pending_;
-    pending_ = nullptr;
-    return adopted;
-}
-
 void IcdRoot::release_connection(Connection *connection)
 {
     AV_SCOPE("IcdRoot::release_connection");
@@ -1444,6 +1489,16 @@ void *IcdRoot::wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &
     AV_SCOPE("IcdRoot::wrap_child");
     const ThreadLockHold release(lock_);
     return wrap_under(kind, host, parent.connection(), &parent);
+}
+
+// The pool is kept on the wrapper under the handle lock, since another pool's sweep reads every command buffer's.
+void *IcdRoot::wrap_command_buffer(uint64_t host, LoaderHandle &device, VkCommandPool pool)
+{
+    AV_SCOPE("IcdRoot::wrap_command_buffer");
+    const ThreadLockHold release(lock_);
+    LoaderHandle *const  made = wrap_under(LoaderHandle::Kind::command_buffer, host, device.connection(), &device);
+    if (made != nullptr) made->allocated_from_pool(HandleBits(pool).value());
+    return made;
 }
 
 LoaderHandle *IcdRoot::handle_of(void *handle, LoaderHandle::Kind kind)
@@ -1523,7 +1578,7 @@ VkResult IcdRoot::allocate_command_buffers(VkDevice device, const VkCommandBuffe
     if (result != VK_SUCCESS) return result;
     for (uint32_t wrapped = 0u; wrapped < count; wrapped++) {
         command_buffers[wrapped] =
-            static_cast<VkCommandBuffer>(wrap_child(LoaderHandle::Kind::command_buffer, hosts[wrapped], *made));
+            static_cast<VkCommandBuffer>(wrap_command_buffer(hosts[wrapped], *made, info->commandPool));
         if (command_buffers[wrapped] != VK_NULL_HANDLE) continue;
         free_command_buffers(device, info->commandPool, wrapped, command_buffers);
         free_unwrapped(*made->connection(), device, info->commandPool, hosts + wrapped, count - wrapped,
@@ -1554,6 +1609,36 @@ void IcdRoot::free_command_buffers(VkDevice device, VkCommandPool pool, uint32_t
     for (uint32_t index = 0u; index < count; index++)
         if (command_buffers[index] != VK_NULL_HANDLE)
             destroy_wrapper(command_buffers[index], LoaderHandle::Kind::command_buffer);
+}
+
+// A destroyed pool frees its command buffers, so their wrappers and batches go with it.
+void IcdRoot::destroy_command_pool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator)
+{
+    AV_SCOPE("IcdRoot::destroy_command_pool");
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made == nullptr) {
+        lines_.write("vkDestroyCommandPool on a device this driver did not make");
+        return;
+    }
+    vkicd::generated::Wrap_vkDestroyCommandPool(device, pool, allocator);
+    const ThreadLockHold release(lock_);
+    static_cast<void>(handles_.free_pool(*made, HandleBits(pool).value()));
+}
+
+// A reset pool puts each of its command buffers back to the initial state, which drops what each was recording.
+VkResult IcdRoot::reset_command_pool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
+{
+    AV_SCOPE("IcdRoot::reset_command_pool");
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made == nullptr) {
+        lines_.write("vkResetCommandPool on a device this driver did not make");
+        return VK_ERROR_DEVICE_LOST;
+    }
+    {
+        const SharedLockHold looking(lock_);
+        static_cast<void>(handles_.reset_pool(*made, HandleBits(pool).value()));
+    }
+    return vkicd::generated::Wrap_vkResetCommandPool(device, pool, flags);
 }
 
 VkResult IcdRoot::begin_command_buffer(VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo *info)
@@ -1591,6 +1676,83 @@ VkResult IcdRoot::reset_command_buffer(VkCommandBuffer command_buffer, VkCommand
     return vkicd::generated::Wrap_vkResetCommandBuffer(command_buffer, flags);
 }
 
+// The host can name only what it made, so a swapchain's or a surface's private data, or that of a handle no
+// translation knows, stays with the guest; a frame naming such an object would end the session.
+bool IcdRoot::kept_in_guest(VkObjectType type, uint64_t object)
+{
+    AV_SCOPE("IcdRoot::kept_in_guest");
+    switch (type) {
+    case VK_OBJECT_TYPE_SWAPCHAIN_KHR:
+    case VK_OBJECT_TYPE_SURFACE_KHR: return true;
+    case VK_OBJECT_TYPE_INSTANCE: return translation_.wire_for(vkproto::HandleKind::instance, object) == 0u;
+    case VK_OBJECT_TYPE_PHYSICAL_DEVICE:
+        return translation_.wire_for(vkproto::HandleKind::physical_device, object) == 0u;
+    case VK_OBJECT_TYPE_DEVICE: return translation_.wire_for(vkproto::HandleKind::device, object) == 0u;
+    case VK_OBJECT_TYPE_QUEUE: return translation_.wire_for(vkproto::HandleKind::queue, object) == 0u;
+    case VK_OBJECT_TYPE_COMMAND_BUFFER:
+        return translation_.wire_for(vkproto::HandleKind::command_buffer, object) == 0u;
+    default: return false;
+    }
+}
+
+VkResult IcdRoot::set_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                                   uint64_t data)
+{
+    AV_SCOPE("IcdRoot::set_private_data");
+    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) {
+        lines_.write("vkSetPrivateData on a device this driver did not make");
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (!kept_in_guest(type, object)) return vkicd::generated::Wrap_vkSetPrivateData(device, type, object, slot, data);
+    const ThreadLockHold held(lock_);
+    const Status kept = private_data_.set(HandleBits(device).value(), HandleBits(slot).value(), object, data);
+    if (kept == Status::ok) return VK_SUCCESS;
+    lines_.note("vkSetPrivateData: the guest could not keep a value, status", static_cast<uint64_t>(kept));
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+void IcdRoot::get_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                               uint64_t *data)
+{
+    AV_SCOPE("IcdRoot::get_private_data");
+    *data = 0u;
+    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) {
+        lines_.write("vkGetPrivateData on a device this driver did not make");
+        return;
+    }
+    if (!kept_in_guest(type, object)) {
+        vkicd::generated::Wrap_vkGetPrivateData(device, type, object, slot, data);
+        return;
+    }
+    const ThreadLockHold held(lock_);
+    *data = private_data_.get(HandleBits(device).value(), HandleBits(slot).value(), object);
+}
+
+void IcdRoot::destroy_private_data_slot(VkDevice device, VkPrivateDataSlot slot, const VkAllocationCallbacks *allocator)
+{
+    AV_SCOPE("IcdRoot::destroy_private_data_slot");
+    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) {
+        lines_.write("vkDestroyPrivateDataSlot on a device this driver did not make");
+        return;
+    }
+    {
+        const ThreadLockHold held(lock_);
+        private_data_.forget_slot(HandleBits(device).value(), HandleBits(slot).value());
+    }
+    vkicd::generated::Wrap_vkDestroyPrivateDataSlot(device, slot, allocator);
+}
+
+// A later swapchain given the same handle starts with no private data.
+void IcdRoot::destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain)
+{
+    AV_SCOPE("IcdRoot::destroy_swapchain");
+    {
+        const ThreadLockHold held(lock_);
+        private_data_.forget_object(HandleBits(device).value(), HandleBits(swapchain).value());
+    }
+    presentation_.destroy_swapchain(device, swapchain);
+}
+
 VkResult IcdRoot::wait_for_fences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 wait_all,
                                   uint64_t timeout)
 {
@@ -1602,10 +1764,36 @@ VkResult IcdRoot::wait_for_fences(VkDevice device, uint32_t count, const VkFence
     }
     if (made->connection()->refuses("vkWaitForFences")) return VK_ERROR_DEVICE_LOST;
     const bool         driven = made->connection()->wakes() && timeout >= wake_floor_ns;
-    FenceWaitProbe     probe(made->connection()->transport(), translation_, kmt_, wakes_, driven, device, count, fences, wait_all);
+    FenceWaitProbe     probe(made->connection()->transport(), translation_, kmt_, wakes_, made->connection()->fence_epoch(),
+                             driven, device, count, fences, wait_all);
     HostCompletionWait wait(kmt_, timeout);
     static_cast<void>(wait.run(probe));
     return probe.result();
+}
+
+// The host cancels every fence watch of the connection on these calls without waking anyone, so the waits that armed
+// one are told to arm again.
+VkResult IcdRoot::reset_fences(VkDevice device, uint32_t count, const VkFence *fences)
+{
+    AV_SCOPE("IcdRoot::reset_fences");
+    const VkResult reset = vkicd::generated::Wrap_vkResetFences(device, count, fences);
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made != nullptr) watches_cancelled(*made->connection());
+    return reset;
+}
+
+void IcdRoot::destroy_fence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+    AV_SCOPE("IcdRoot::destroy_fence");
+    vkicd::generated::Wrap_vkDestroyFence(device, fence, allocator);
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made != nullptr) watches_cancelled(*made->connection());
+}
+
+void IcdRoot::watches_cancelled(Connection &connection)
+{
+    AV_SCOPE("IcdRoot::watches_cancelled");
+    if (connection.fence_epoch().cancel()) wakes_.raise();
 }
 
 VkResult IcdRoot::wait_semaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout)
@@ -1617,7 +1805,7 @@ VkResult IcdRoot::wait_semaphores(VkDevice device, const VkSemaphoreWaitInfo *in
         return VK_ERROR_DEVICE_LOST;
     }
     if (made->connection()->refuses("vkWaitSemaphores")) return VK_ERROR_DEVICE_LOST;
-    SemaphoreWaitProbe probe(made->connection()->transport(), translation_, device, info);
+    SemaphoreWaitProbe probe(made->connection()->transport(), translation_, kmt_, device, info);
     HostCompletionWait wait(kmt_, timeout);
     static_cast<void>(wait.run(probe));
     return probe.result();
@@ -1668,6 +1856,7 @@ VkResult IcdRoot::queue_wait_idle(VkQueue queue)
         made->keep_idle_fence(HandleBits(fence).value());
     } else {
         const VkResult reset = vkproto::av_vkResetFences(transport, translation_, device, 1u, &fence);
+        watches_cancelled(connection);
         if (reset != VK_SUCCESS) return reset;
     }
     const VkResult submitted = vkproto::av_vkQueueSubmit(transport, translation_, queue, 0u, nullptr, fence);
@@ -1765,13 +1954,14 @@ void IcdRoot::report(StateWriter &writer)
 bool IcdRoot::invariants_hold() const
 {
     AV_SCOPE("IcdRoot::invariants_hold");
-    if (pending_ != nullptr || !handles_.invariants_hold() || handles_on_connections() != handles_.live()) return false;
+    if (!handles_.invariants_hold() || handles_on_connections() != handles_.live()) return false;
     if (!batches_.invariants_hold() || batches_.live() != handles_.batches()) return false;
     if (!batches_.all_of([](const CommandBatch &batch) { return batch.invariants_hold(); })) return false;
     if (!memories_.invariants_hold() || memories_.live() != handles_.memories()) return false;
     if (!memories_.all_of([](const DeviceMemory &memory) { return memory.invariants_hold(); })) return false;
     if (!spans_.invariants_hold() || !spans_.all_of([](const InstanceSpan &span) { return span.invariants_hold(); }))
         return false;
+    if (!private_data_.invariants_hold()) return false;
     return connections_.all_of([](const Connection &connection) {
         return connection.opened() && connection.invariants_hold();
     });

@@ -30,6 +30,8 @@ public:
     LoaderHandle *child(const LoaderHandle &parent, LoaderHandle::Kind kind, uint32_t index) const;
     LoaderHandle *instance_of(const Connection *connection) const;
     [[nodiscard]] Status destroy(LoaderHandle *handle);
+    uint32_t             free_pool(const LoaderHandle &device, uint64_t pool);
+    uint32_t             reset_pool(const LoaderHandle &device, uint64_t pool) const;
     uint32_t             live() const;
     uint32_t             live_on(const Connection *connection) const;
     uint32_t             batches() const;

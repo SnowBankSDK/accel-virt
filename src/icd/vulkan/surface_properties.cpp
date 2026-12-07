@@ -11,7 +11,6 @@ namespace {
 
 constexpr VkPresentModeKHR offered_modes[SurfaceProperties::mode_count] = {VK_PRESENT_MODE_FIFO_KHR,
                                                                            VK_PRESENT_MODE_IMMEDIATE_KHR};
-constexpr uint32_t max_extent = 16384u;
 
 }
 
@@ -33,15 +32,13 @@ VkResult SurfaceProperties::capabilities(VkSurfaceCapabilitiesKHR &answer)
     WindowExtent              window(windows_, window_);
     const WindowExtent::Look  seen = window.look();
     if (seen == WindowExtent::Look::gone) return VK_ERROR_SURFACE_LOST_KHR;
-    const uint32_t width = window.width();
-    const uint32_t height = window.height();
-    const bool     empty = seen == WindowExtent::Look::empty;
     answer = VkSurfaceCapabilitiesKHR{};
     answer.minImageCount = min_images;
     answer.maxImageCount = max_images;
-    answer.currentExtent = {width, height};
-    answer.minImageExtent = {empty ? 0u : 1u, empty ? 0u : 1u};
-    answer.maxImageExtent = {empty ? 0u : max_extent, empty ? 0u : max_extent};
+    const bool empty = seen == WindowExtent::Look::empty;
+    answer.currentExtent = {empty ? 0u : window.width(), empty ? 0u : window.height()};
+    answer.minImageExtent = answer.currentExtent;
+    answer.maxImageExtent = answer.currentExtent;
     answer.maxImageArrayLayers = 1u;
     answer.supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     answer.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -86,6 +83,21 @@ VkResult SurfaceProperties::present_modes(uint32_t &count, VkPresentModeKHR *mod
     const uint32_t written = fits(count, mode_count);
     for (uint32_t index = 0u; index < written; index++) modes[index] = offered_modes[index];
     return written < mode_count ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+VkResult SurfaceProperties::rectangles(uint32_t &count, VkRect2D *rectangles)
+{
+    AV_SCOPE("SurfaceProperties::rectangles");
+    if (rectangles == nullptr) {
+        count = 1u;
+        return VK_SUCCESS;
+    }
+    VkSurfaceCapabilitiesKHR capabilities = {};
+    const VkExtent2D extent =
+        this->capabilities(capabilities) == VK_SUCCESS ? capabilities.currentExtent : VkExtent2D{0u, 0u};
+    if (fits(count, 1u) == 0u) return VK_INCOMPLETE;
+    rectangles[0] = VkRect2D{{0, 0}, extent};
+    return VK_SUCCESS;
 }
 
 bool SurfaceProperties::offers_format(int32_t format, int32_t space) const

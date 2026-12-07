@@ -49,7 +49,7 @@ public:
     VkResult initialize(const VkSwapchainCreateInfoKHR &info, void *window, SurfaceProperties &surface);
     VkResult images(uint32_t &count, VkImage *images) const;
     VkResult acquire(uint64_t timeout, uint32_t &index);
-    VkResult present(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits);
+    VkResult present(VkQueue queue, uint32_t index);
     void     done(const VkFrame &frame, bool drawn);
     uint32_t flush_held() override;
     void     retire();
@@ -67,17 +67,15 @@ private:
     static constexpr uint32_t no_image = 0xFFFFFFFFu;
 
     VkResult               make_destination(void *window, VkFormat format, VkExtent2D extent);
-    VkResult               hand_over(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits);
-    VkResult               hold(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits);
-    VkResult               send(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits,
-                                uint32_t slot);
+    VkResult               hand_over(VkQueue queue, uint32_t index);
+    VkResult               hold(VkQueue queue, uint32_t index);
+    VkResult               send(VkQueue queue, uint32_t index, uint32_t slot);
     bool                   admitted();
     void                   drop_held();
     bool                   claim_held(uint32_t &index, VkQueue &queue);
     void                   settle_flush();
-    VkResult               present_now(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits);
-    VkResult               copy(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits,
-                                uint32_t slot);
+    VkResult               present_now(VkQueue queue, uint32_t index);
+    VkResult               copy(VkQueue queue, uint32_t index, uint32_t slot);
     VkFrame                frame(uint32_t slot);
     bool                   holds(uint32_t index);
     void                   give(uint32_t index, Holder holder);

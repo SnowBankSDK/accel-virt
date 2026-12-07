@@ -21,6 +21,7 @@ public:
     [[nodiscard]] bool register_with(Connection &connection);
     uint64_t           woken() const;
     void               await(uint64_t seen, uint64_t timeout);
+    void               raise();
 
 private:
     ServiceThread &thread_;

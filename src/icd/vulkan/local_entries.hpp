@@ -65,6 +65,16 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkAllocateCommandBuffers(VkDevice device,
 VKAPI_ATTR void VKAPI_CALL local_vkFreeCommandBuffers(VkDevice device, VkCommandPool commandPool,
                                                       uint32_t commandBufferCount,
                                                       const VkCommandBuffer *pCommandBuffers);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkSetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
+                                                      VkPrivateDataSlot privateDataSlot, uint64_t data);
+VKAPI_ATTR void VKAPI_CALL local_vkGetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
+                                                  VkPrivateDataSlot privateDataSlot, uint64_t *pData);
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyPrivateDataSlot(VkDevice device, VkPrivateDataSlot privateDataSlot,
+                                                          const VkAllocationCallbacks *pAllocator);
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool,
+                                                      const VkAllocationCallbacks *pAllocator);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetCommandPool(VkDevice device, VkCommandPool commandPool,
+                                                        VkCommandPoolResetFlags flags);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkBeginCommandBuffer(VkCommandBuffer commandBuffer,
                                                           const VkCommandBufferBeginInfo *pBeginInfo);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkEndCommandBuffer(VkCommandBuffer commandBuffer);
@@ -175,6 +185,17 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImageKHR(VkDevice device, VkSw
                                                            VkSemaphore semaphore, VkFence fence,
                                                            uint32_t *pImageIndex);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences);
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *pAcquireInfo,
+                                                            uint32_t *pImageIndex);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupPresentCapabilitiesKHR(
+    VkDevice device, VkDeviceGroupPresentCapabilitiesKHR *pDeviceGroupPresentCapabilities);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupSurfacePresentModesKHR(VkDevice device, VkSurfaceKHR surface,
+                                                                            VkDeviceGroupPresentModeFlagsKHR *pModes);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDevicePresentRectanglesKHR(VkPhysicalDevice physicalDevice,
+                                                                             VkSurfaceKHR surface, uint32_t *pRectCount,
+                                                                             VkRect2D *pRects);
 
 }
 

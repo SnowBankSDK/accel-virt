@@ -11,6 +11,7 @@
 #include "icd/common/leased_handles.hpp"
 #include "icd/common/loss_latch.hpp"
 #include "icd/common/opened_objects.hpp"
+#include "icd/vulkan/fence_watch_epoch.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -61,6 +62,7 @@ public:
     HostChannel         &channel();
     OpenedObjects       &opened_objects();
     LeasedHandles       &leased();
+    FenceWatchEpoch     &fence_epoch();
 
     void report(StateWriter &writer) const;
 
@@ -78,6 +80,7 @@ private:
     bool                           wakes_;
     OpenedObjects                  opened_objects_;
     LeasedHandles                  leased_;
+    FenceWatchEpoch                fence_epoch_;
 
     friend struct ConnectionProbe;
 };

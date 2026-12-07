@@ -33,6 +33,7 @@ public:
     virtual uint64_t wake_handle() const = 0;
     virtual uint64_t woken() const = 0;
     virtual void     await_woken(uint64_t seen, uint64_t timeout) = 0;
+    virtual void     raise_woken() = 0;
 
 protected:
     ServiceThread() = default;

@@ -84,12 +84,6 @@ VkResult Swapchain::judge(const VkSwapchainCreateInfoKHR &info, SurfacePropertie
     if (described != VK_SUCCESS) return described;
     if (capabilities.currentExtent.width == 0u || capabilities.currentExtent.height == 0u)
         return VK_ERROR_INITIALIZATION_FAILED;
-    if (info.imageExtent.width != capabilities.currentExtent.width ||
-        info.imageExtent.height != capabilities.currentExtent.height) {
-        refused("width, the window's", info.imageExtent.width, capabilities.currentExtent.width);
-        refused("height, the window's", info.imageExtent.height, capabilities.currentExtent.height);
-        return VK_ERROR_OUT_OF_DATE_KHR;
-    }
     struct Check {
         bool        holds;
         const char *what;
@@ -101,6 +95,10 @@ VkResult Swapchain::judge(const VkSwapchainCreateInfoKHR &info, SurfacePropertie
          static_cast<uint32_t>(foreign_enum(info.sType)), VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR},
         {info.minImageCount >= capabilities.minImageCount && info.minImageCount <= capabilities.maxImageCount,
          "image count, the most", info.minImageCount, capabilities.maxImageCount},
+        {info.imageExtent.width - 1u < SurfaceProperties::max_extent, "width, the most", info.imageExtent.width,
+         SurfaceProperties::max_extent},
+        {info.imageExtent.height - 1u < SurfaceProperties::max_extent, "height, the most", info.imageExtent.height,
+         SurfaceProperties::max_extent},
         {info.imageArrayLayers == 1u, "array layers", info.imageArrayLayers, 1u},
         {(info.imageUsage & ~capabilities.supportedUsageFlags) == 0u, "usage", info.imageUsage,
          capabilities.supportedUsageFlags},
@@ -175,7 +173,7 @@ VkResult Swapchain::acquire(uint64_t timeout, uint32_t &index)
     }
 }
 
-VkResult Swapchain::present(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits)
+VkResult Swapchain::present(VkQueue queue, uint32_t index)
 {
     AV_SCOPE("Swapchain::present");
     if (!holds(index)) return VK_ERROR_UNKNOWN;
@@ -184,21 +182,19 @@ VkResult Swapchain::present(VkQueue queue, uint32_t index, uint32_t wait_count, 
         give(index, Holder::none);
         return state;
     }
-    if (!admitted()) return hold(queue, index, wait_count, waits);
+    if (!admitted()) return hold(queue, index);
     settle_flush();
     if (through_chain_ && !chained_.opened()) {
         give(index, Holder::none);
-        const VkResult skipped = device_.skip(queue, wait_count, waits);
-        return skipped != VK_SUCCESS ? skipped : VK_ERROR_OUT_OF_DATE_KHR;
+        return VK_ERROR_OUT_OF_DATE_KHR;
     }
-    const VkResult shown = presents_.start() ? hand_over(queue, index, wait_count, waits)
-                                             : present_now(queue, index, wait_count, waits);
+    const VkResult shown = presents_.start() ? hand_over(queue, index) : present_now(queue, index);
     if (shown != VK_SUCCESS) return shown;
     presented_++;
     return VK_SUCCESS;
 }
 
-VkResult Swapchain::hand_over(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits)
+VkResult Swapchain::hand_over(VkQueue queue, uint32_t index)
 {
     AV_SCOPE("Swapchain::hand_over");
     const uint32_t slots = PresentDevice::slots;
@@ -206,10 +202,9 @@ VkResult Swapchain::hand_over(VkQueue queue, uint32_t index, uint32_t wait_count
                                               : presents_.free_slot(*this, slots, slots);
     if (slot == slots) {
         give(index, Holder::none);
-        if (lost()) return VK_ERROR_DEVICE_LOST;
-        return device_.skip(queue, wait_count, waits);
+        return lost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
     }
-    return send(queue, index, wait_count, waits, slot);
+    return send(queue, index, slot);
 }
 
 bool Swapchain::lost() const
@@ -218,11 +213,10 @@ bool Swapchain::lost() const
     return connection_.lost();
 }
 
-VkResult Swapchain::send(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits,
-                         uint32_t slot)
+VkResult Swapchain::send(VkQueue queue, uint32_t index, uint32_t slot)
 {
     AV_SCOPE("Swapchain::send");
-    const VkResult copied = copy(queue, index, wait_count, waits, slot);
+    const VkResult copied = copy(queue, index, slot);
     if (copied != VK_SUCCESS) {
         give(index, Holder::none);
         return copied;
@@ -237,13 +231,12 @@ VkResult Swapchain::send(VkQueue queue, uint32_t index, uint32_t wait_count, con
     return finished;
 }
 
-VkResult Swapchain::hold(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits)
+VkResult Swapchain::hold(VkQueue queue, uint32_t index)
 {
     AV_SCOPE("Swapchain::hold");
-    const VkResult skipped = device_.skip(queue, wait_count, waits);
-    if (skipped != VK_SUCCESS || retired_ || !presents_.start()) {
+    if (retired_ || !presents_.start()) {
         give(index, Holder::none);
-        return skipped;
+        return VK_SUCCESS;
     }
     presents_.acquire();
     if (held_index_ != no_image) holders_[held_index_] = Holder::none;
@@ -322,7 +315,7 @@ uint32_t Swapchain::flush_held()
     VkQueue  queue = VK_NULL_HANDLE;
     if (!claim_held(index, queue)) return 0u;
     VkResult shown = VK_ERROR_OUT_OF_DATE_KHR;
-    if (open) shown = send(queue, index, 0u, nullptr, slot);
+    if (open) shown = send(queue, index, slot);
     else give(index, Holder::none);
     presents_.acquire();
     flushing_ = false;
@@ -331,10 +324,10 @@ uint32_t Swapchain::flush_held()
     return 0u;
 }
 
-VkResult Swapchain::present_now(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits)
+VkResult Swapchain::present_now(VkQueue queue, uint32_t index)
 {
     AV_SCOPE("Swapchain::present_now");
-    VkResult copied = copy(queue, index, wait_count, waits, 0u);
+    VkResult copied = copy(queue, index, 0u);
     if (copied == VK_SUCCESS) copied = device_.finish(0u);
     give(index, Holder::none);
     if (copied != VK_SUCCESS) return copied;
@@ -344,13 +337,12 @@ VkResult Swapchain::present_now(VkQueue queue, uint32_t index, uint32_t wait_cou
     return state != VK_SUCCESS ? state : VK_ERROR_OUT_OF_DATE_KHR;
 }
 
-VkResult Swapchain::copy(VkQueue queue, uint32_t index, uint32_t wait_count, const VkSemaphore *waits,
-                         uint32_t slot)
+VkResult Swapchain::copy(VkQueue queue, uint32_t index, uint32_t slot)
 {
     AV_SCOPE("Swapchain::copy");
     const VkImage image = device_.made(index).image_;
-    if (through_chain_) return device_.copy_into(queue, image, chained_.slot(slot), extent_, wait_count, waits, slot);
-    return device_.copy(queue, image, extent_, wait_count, waits, slot);
+    if (through_chain_) return device_.copy_into(queue, image, chained_.slot(slot), extent_, slot);
+    return device_.copy(queue, image, extent_, slot);
 }
 
 VkFrame Swapchain::frame(uint32_t slot)

@@ -23,6 +23,14 @@ using av::icd::ExternalObjects;
 using av::icd::ExternalObjectSlot;
 using av::icd::ExternalObjectsProbe;
 
+std::uint64_t handle_of_memory(const ExternalObjects &objects, VkDeviceMemory memory)
+{ ExternalObjectSlot row = {};
+  return objects.row_of_memory(memory, row) ? row.handle_ : 0u; }
+
+std::uint64_t handle_of_semaphore(const ExternalObjects &objects, VkSemaphore semaphore)
+{ ExternalObjectSlot row = {};
+  return objects.row_of_semaphore(semaphore, row) ? row.handle_ : 0u; }
+
 VkDevice device_at(std::uint64_t value) { return reinterpret_cast<VkDevice>(value); }
 VkDeviceMemory memory_at(std::uint64_t value) { return reinterpret_cast<VkDeviceMemory>(value); }
 VkSemaphore semaphore_at(std::uint64_t value) { return reinterpret_cast<VkSemaphore>(value); }
@@ -51,10 +59,10 @@ private:
 TEST(external_objects, a_new_table_names_nothing)
 { Table table;
   CHECK_EQ(table.objects().live(), 0u);
-  CHECK_EQ(table.objects().handle_of_memory(memory_at(1u)), 0u);
-  CHECK_EQ(table.objects().handle_of_memory(VK_NULL_HANDLE), 0u);
-  CHECK_EQ(table.objects().handle_of_semaphore(semaphore_at(1u)), 0u);
-  CHECK_EQ(table.objects().handle_of_semaphore(VK_NULL_HANDLE), 0u);
+  CHECK_EQ(handle_of_memory(table.objects(), memory_at(1u)), 0u);
+  CHECK_EQ(handle_of_memory(table.objects(), VK_NULL_HANDLE), 0u);
+  CHECK_EQ(handle_of_semaphore(table.objects(), semaphore_at(1u)), 0u);
+  CHECK_EQ(handle_of_semaphore(table.objects(), VK_NULL_HANDLE), 0u);
   ExternalObjectSlot row = {};
   CHECK(!table.objects().take_memory(memory_at(1u), row));
   CHECK(!table.objects().take_semaphore(semaphore_at(1u), row));
@@ -66,8 +74,8 @@ TEST(external_objects_remember, an_exported_memory_answers_its_handle_and_carrie
 { Table table;
   CHECK(table.objects().remember(device_at(1u), memory_at(0x20u), VK_NULL_HANDLE, first_id, object_bytes, first_handle, carrier));
   CHECK_EQ(table.objects().live(), 1u);
-  CHECK_EQ(table.objects().handle_of_memory(memory_at(0x20u)), first_handle);
-  CHECK_EQ(table.objects().handle_of_semaphore(semaphore_at(0x20u)), 0u);
+  CHECK_EQ(handle_of_memory(table.objects(), memory_at(0x20u)), first_handle);
+  CHECK_EQ(handle_of_semaphore(table.objects(), semaphore_at(0x20u)), 0u);
   CHECK(table.objects().invariants_hold());
   ExternalObjectSlot row = {};
   CHECK(table.objects().take_memory(memory_at(0x20u), row));
@@ -83,7 +91,7 @@ TEST(external_objects_remember, an_exported_memory_answers_its_handle_and_carrie
 TEST(external_objects_remember, a_semaphore_row_keeps_the_carrier_its_identity_was_minted_into)
 { Table table;
   CHECK(table.objects().remember(device_at(1u), VK_NULL_HANDLE, semaphore_at(0x30u), first_id, 0u, first_handle, carrier));
-  CHECK_EQ(table.objects().handle_of_semaphore(semaphore_at(0x30u)), first_handle);
+  CHECK_EQ(handle_of_semaphore(table.objects(), semaphore_at(0x30u)), first_handle);
   ExternalObjectSlot row = {};
   CHECK(table.objects().take_semaphore(semaphore_at(0x30u), row));
   CHECK_EQ(row.carrier_, carrier);
@@ -109,7 +117,7 @@ TEST(external_objects, holds_more_than_any_fixed_table_did_and_nothing_without_m
   for (std::uint32_t i = 1u; i <= 100u; i++)
       CHECK(table.objects().remember(device_at(1u), memory_at(i), VK_NULL_HANDLE, first_id + i, object_bytes, first_handle + i * 4u, carrier));
   CHECK_EQ(table.objects().live(), 100u);
-  CHECK_EQ(table.objects().handle_of_memory(memory_at(100u)), first_handle + 400u);
+  CHECK_EQ(handle_of_memory(table.objects(), memory_at(100u)), first_handle + 400u);
   CHECK(table.objects().invariants_hold());
   Table empty;
   empty.memory().fail_allocation_at(1u);
@@ -133,7 +141,7 @@ TEST(external_objects_take_any_of_device, hands_back_every_row_of_that_device_an
   CHECK_EQ(seen, 2u);
   CHECK_EQ(carriers, 7u + carrier);
   CHECK_EQ(table.objects().live(), 1u);
-  CHECK_EQ(table.objects().handle_of_memory(memory_at(0x12u)), first_handle + 8u); }
+  CHECK_EQ(handle_of_memory(table.objects(), memory_at(0x12u)), first_handle + 8u); }
 
 TEST(external_objects_invariants, refuse_each_state_a_remember_never_leaves)
 { Table table;
@@ -177,10 +185,10 @@ TEST(external_objects_invariants, refuse_each_state_a_remember_never_leaves)
   CHECK(!fences.objects().invariants_hold());
   ExternalObjectsProbe::slot(fences.objects(), 1u).semaphore_ = semaphore_at(0x21u);
   CHECK(fences.objects().invariants_hold());
-  CHECK_EQ(fences.objects().handle_of_semaphore(semaphore_at(0x21u)), first_handle + 4u);
-  CHECK_EQ(fences.objects().handle_of_memory(memory_at(0x21u)), 0u);
-  CHECK_EQ(table.objects().handle_of_memory(memory_at(0x11u)), first_handle + 4u);
-  CHECK_EQ(table.objects().handle_of_semaphore(semaphore_at(0x11u)), 0u);
+  CHECK_EQ(handle_of_semaphore(fences.objects(), semaphore_at(0x21u)), first_handle + 4u);
+  CHECK_EQ(handle_of_memory(fences.objects(), memory_at(0x21u)), 0u);
+  CHECK_EQ(handle_of_memory(table.objects(), memory_at(0x11u)), first_handle + 4u);
+  CHECK_EQ(handle_of_semaphore(table.objects(), semaphore_at(0x11u)), 0u);
 
   second.device_ = VK_NULL_HANDLE;
   CHECK(!table.objects().invariants_hold());

@@ -195,6 +195,41 @@ VKAPI_ATTR void VKAPI_CALL local_vkFreeCommandBuffers(VkDevice device, VkCommand
     icd_binding.root().free_command_buffers(device, commandPool, commandBufferCount, pCommandBuffers);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL local_vkSetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
+                                                      VkPrivateDataSlot privateDataSlot, uint64_t data)
+{
+    AV_SCOPE("local_vkSetPrivateData");
+    return icd_binding.root().set_private_data(device, objectType, objectHandle, privateDataSlot, data);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkGetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
+                                                  VkPrivateDataSlot privateDataSlot, uint64_t *pData)
+{
+    AV_SCOPE("local_vkGetPrivateData");
+    icd_binding.root().get_private_data(device, objectType, objectHandle, privateDataSlot, pData);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyPrivateDataSlot(VkDevice device, VkPrivateDataSlot privateDataSlot,
+                                                          const VkAllocationCallbacks *pAllocator)
+{
+    AV_SCOPE("local_vkDestroyPrivateDataSlot");
+    icd_binding.root().destroy_private_data_slot(device, privateDataSlot, pAllocator);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool,
+                                                      const VkAllocationCallbacks *pAllocator)
+{
+    AV_SCOPE("local_vkDestroyCommandPool");
+    icd_binding.root().destroy_command_pool(device, commandPool, pAllocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetCommandPool(VkDevice device, VkCommandPool commandPool,
+                                                        VkCommandPoolResetFlags flags)
+{
+    AV_SCOPE("local_vkResetCommandPool");
+    return icd_binding.root().reset_command_pool(device, commandPool, flags);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL local_vkBeginCommandBuffer(VkCommandBuffer commandBuffer,
                                                           const VkCommandBufferBeginInfo *pBeginInfo)
 {
@@ -515,7 +550,7 @@ VKAPI_ATTR void VKAPI_CALL local_vkDestroySwapchainKHR(VkDevice device, VkSwapch
                                                        const VkAllocationCallbacks *)
 {
     AV_SCOPE("local_vkDestroySwapchainKHR");
-    icd_binding.root().presentation().destroy_swapchain(device, swapchain);
+    icd_binding.root().destroy_swapchain(device, swapchain);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL local_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR swapchain,
@@ -536,6 +571,46 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkQueuePresentKHR(VkQueue queue, const VkPr
 {
     AV_SCOPE("local_vkQueuePresentKHR");
     return icd_binding.root().presentation().present(queue, pPresentInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences)
+{
+    AV_SCOPE("local_vkResetFences");
+    return icd_binding.root().reset_fences(device, fenceCount, pFences);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator)
+{
+    AV_SCOPE("local_vkDestroyFence");
+    icd_binding.root().destroy_fence(device, fence, pAllocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *pAcquireInfo,
+                                                            uint32_t *pImageIndex)
+{
+    AV_SCOPE("local_vkAcquireNextImage2KHR");
+    return icd_binding.root().presentation().acquire2(device, pAcquireInfo, pImageIndex);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupPresentCapabilitiesKHR(
+    VkDevice, VkDeviceGroupPresentCapabilitiesKHR *pDeviceGroupPresentCapabilities)
+{
+    AV_SCOPE("local_vkGetDeviceGroupPresentCapabilitiesKHR");
+    return icd_binding.root().presentation().group_capabilities(pDeviceGroupPresentCapabilities);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupSurfacePresentModesKHR(VkDevice, VkSurfaceKHR surface,
+                                                                            VkDeviceGroupPresentModeFlagsKHR *pModes)
+{
+    AV_SCOPE("local_vkGetDeviceGroupSurfacePresentModesKHR");
+    return icd_binding.root().presentation().group_modes(surface, pModes);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDevicePresentRectanglesKHR(VkPhysicalDevice, VkSurfaceKHR surface,
+                                                                             uint32_t *pRectCount, VkRect2D *pRects)
+{
+    AV_SCOPE("local_vkGetPhysicalDevicePresentRectanglesKHR");
+    return icd_binding.root().presentation().present_rectangles(surface, pRectCount, pRects);
 }
 
 }

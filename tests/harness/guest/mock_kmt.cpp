@@ -1413,6 +1413,8 @@ void MockKmt::scribble_the_next_record() { scribble_record_ = true; }
 
 void MockKmt::hand_back_a_short_record() { short_record_ = true; }
 
+void MockKmt::share_next_as(std::uint64_t handle) { next_shared_handle_ = handle; }
+
 void MockKmt::carry_at_the_next_share(const std::uint8_t *bytes, std::uint32_t size)
 {
     carried_next_size_ = size < max_allocation_private ? size : max_allocation_private;

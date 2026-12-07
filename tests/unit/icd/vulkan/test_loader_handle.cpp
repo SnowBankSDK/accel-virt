@@ -30,3 +30,17 @@ TEST(loader_handle, a_queue_was_never_idle_until_marked_and_then_at_that_count)
   CHECK_EQ(queue.idle_fence(), 0u);
   queue.keep_idle_fence(0x8801u);
   CHECK_EQ(queue.idle_at(), 41u); }
+
+TEST(loader_handle, a_command_buffer_keeps_the_pool_it_came_from_and_nothing_else_may_have_one)
+{ int token = 0;
+  av::icd::Connection *const connection = reinterpret_cast<av::icd::Connection *>(&token);
+  LoaderHandle instance(LoaderHandle::Kind::instance, 0x1100u, connection, nullptr);
+  LoaderHandle command_buffer(LoaderHandle::Kind::command_buffer, 0x5500u, connection, &instance);
+  CHECK_EQ(command_buffer.pool(), 0u);
+  command_buffer.allocated_from_pool(0x9900u);
+  CHECK_EQ(command_buffer.pool(), 0x9900u);
+  CHECK(command_buffer.invariants_hold());
+  LoaderHandle queue(LoaderHandle::Kind::queue, queue_host, connection, &instance);
+  CHECK(queue.invariants_hold());
+  queue.allocated_from_pool(0x9900u);
+  CHECK(!queue.invariants_hold()); }

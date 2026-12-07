@@ -22,6 +22,12 @@ public:
         VkImageLayout to;
         std::uint32_t to_family;
     };
+    struct Submitted {
+        std::uint32_t waits;
+        std::uint32_t commands;
+        VkSemaphore   first_wait;
+        VkSemaphore   last_wait;
+    };
     struct Described {
         VkFormat                         format;
         VkImageCreateFlags               flags;
@@ -61,6 +67,7 @@ public:
     std::uint32_t       submits() const;
     std::uint32_t       last_wait_count() const;
     VkSemaphore         last_wait() const;
+    const Submitted    &submitted(std::uint32_t index) const;
     std::uint32_t       barriers() const;
     const Barrier      &barrier(std::uint32_t index) const;
     std::uint32_t       copies() const;
@@ -156,6 +163,7 @@ private:
     std::uint32_t submits_;
     std::uint32_t wait_count_;
     VkSemaphore   wait_;
+    Submitted     submitted_[max_barriers];
     std::uint32_t family_;
     Barrier       barriers_[max_barriers];
     std::uint32_t barrier_count_;

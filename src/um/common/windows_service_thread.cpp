@@ -92,13 +92,17 @@ void WindowsServiceThread::relay()
 {
     AV_SCOPE("WindowsServiceThread::relay");
     const HANDLE either[2] = {relay_quit_, driver_wake_};
-    while (WaitForMultipleObjects(2u, either, FALSE, INFINITE) == WAIT_OBJECT_0 + 1u) {
-        AcquireSRWLockExclusive(&woken_lock_);
-        ++woken_count_;
-        ReleaseSRWLockExclusive(&woken_lock_);
-        WakeAllConditionVariable(&woken_moved_);
-        static_cast<void>(SetEvent(woken_));
-    }
+    while (WaitForMultipleObjects(2u, either, FALSE, INFINITE) == WAIT_OBJECT_0 + 1u) raise_woken();
+}
+
+void WindowsServiceThread::raise_woken()
+{
+    AV_SCOPE("WindowsServiceThread::raise_woken");
+    AcquireSRWLockExclusive(&woken_lock_);
+    ++woken_count_;
+    ReleaseSRWLockExclusive(&woken_lock_);
+    WakeAllConditionVariable(&woken_moved_);
+    if (woken_ != nullptr) static_cast<void>(SetEvent(woken_));
 }
 
 void WindowsServiceThread::wait(HANDLE timer, DWORD milliseconds)

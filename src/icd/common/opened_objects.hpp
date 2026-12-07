@@ -22,6 +22,8 @@ struct OpenedObjectRow {
     uint64_t object_id_;
     uint64_t into_;
     uint64_t size_;
+    uint32_t device_;
+    uint32_t resource_;
 };
 
 class OpenedObjects {
@@ -47,6 +49,7 @@ private:
     KeyedSlots<uint64_t, OpenedObjectRow>       *opens_of(uint32_t kind);
     const KeyedSlots<uint64_t, OpenedObjectRow> *opens_of(uint32_t kind) const;
     bool opened_bytes(uint32_t kind, uint64_t size, uint64_t &bytes) const;
+    Status open_on_host(ClientTransport &wire, uint32_t kind, const OpenedObjectRow &row, uint64_t &made);
     bool row_holds(uint32_t kind, uint64_t made, const OpenedObjectRow &row) const;
     void release(ClientTransport &wire, uint32_t kind, uint64_t made, const OpenedObjectRow &row) const;
 

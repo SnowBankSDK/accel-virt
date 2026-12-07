@@ -9,6 +9,7 @@ namespace av::icd {
 
 namespace {
 constexpr const char *kind_names[] = {"instance", "physical_device", "device", "queue", "command_buffer"};
+constexpr uint32_t    pool_sweep = 64u;
 
 }
 
@@ -26,7 +27,10 @@ Status HandleRegistry::wrap(LoaderHandle::Kind kind, uint64_t host, Connection *
     if (host == 0u || connection == nullptr) return Status::invalid_parameter;
     if (!parent_fits(kind, connection, parent)) return Status::invalid_parameter;
     handle = existing(kind, host, connection);
-    if (handle != nullptr) return Status::ok;
+    if (handle != nullptr && handle->parent() == parent) return Status::ok;
+    // The host gives a live dispatchable object's value to no other, so a wrapper of it under another parent is one
+    // whose object the host freed without this driver seeing it go.
+    if (handle != nullptr) static_cast<void>(destroy(handle));
     if (kind == LoaderHandle::Kind::instance && instance_of(connection) == nullptr &&
         instances_.reserve(instances_.count() + 1u) != Status::ok)
         return Status::no_memory;
@@ -119,6 +123,40 @@ Status HandleRegistry::destroy(LoaderHandle *handle)
     tree_.for_subtree(*handle, [this](const LoaderHandle &going) { unindex(going); });
     static_cast<void>(tree_.destroy(*handle));
     return Status::ok;
+}
+
+// A destroyed pool frees every command buffer allocated from it; their wrappers are gathered a sweep at a time,
+// since destroying one unlinks it from the children being walked.
+uint32_t HandleRegistry::free_pool(const LoaderHandle &device, uint64_t pool)
+{
+    AV_SCOPE("HandleRegistry::free_pool");
+    if (pool == 0u || !tree_.holds(&device)) return 0u;
+    uint32_t freed = 0u;
+    for (;;) {
+        LoaderHandle *going[pool_sweep] = {};
+        uint32_t      found = 0u;
+        tree_.for_children(device, [&](const LoaderHandle &child) {
+            if (found < pool_sweep && child.kind() == LoaderHandle::Kind::command_buffer && child.pool() == pool)
+                going[found++] = const_cast<LoaderHandle *>(&child);
+        });
+        for (uint32_t index = 0u; index < found; index++) static_cast<void>(destroy(going[index]));
+        freed += found;
+        if (found < pool_sweep) return freed;
+    }
+}
+
+uint32_t HandleRegistry::reset_pool(const LoaderHandle &device, uint64_t pool) const
+{
+    AV_SCOPE("HandleRegistry::reset_pool");
+    if (pool == 0u || !tree_.holds(&device)) return 0u;
+    uint32_t reset = 0u;
+    tree_.for_children(device, [&](const LoaderHandle &child) {
+        if (child.kind() != LoaderHandle::Kind::command_buffer || child.pool() != pool || child.batch() == nullptr)
+            return;
+        child.batch()->discard();
+        reset++;
+    });
+    return reset;
 }
 
 uint32_t HandleRegistry::live() const

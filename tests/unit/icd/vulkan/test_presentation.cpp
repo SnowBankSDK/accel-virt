@@ -256,9 +256,9 @@ TEST(icd_presentation, the_old_swapchain_is_retired_even_when_its_recreation_fai
   const VkSwapchainKHR first = rig.create(create_info(rig.surface()));
   VkSwapchainCreateInfoKHR again = create_info(rig.surface());
   again.oldSwapchain = first;
-  again.imageExtent = {width + 1u, height};
+  again.imageArrayLayers = 2u;
   VkSwapchainKHR second = VK_NULL_HANDLE;
-  CHECK_EQ(rig.wsi().create_swapchain(rig.device(), &again, &second), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(rig.wsi().create_swapchain(rig.device(), &again, &second), VK_ERROR_INITIALIZATION_FAILED);
   CHECK(second == VK_NULL_HANDLE);
   std::uint32_t index = 9u;
   CHECK_EQ(rig.wsi().acquire(rig.device(), first, 0u, VK_NULL_HANDLE, VK_NULL_HANDLE, &index), VK_ERROR_OUT_OF_DATE_KHR);
@@ -304,7 +304,7 @@ TEST(icd_presentation, a_present_of_several_swapchains_answers_the_worst_result)
   CHECK_EQ(rig.rig().windows().blits(), 2u);
   CHECK(rig.wsi().invariants_hold()); }
 
-TEST(icd_presentation, the_present_s_semaphores_are_waited_on_once)
+TEST(icd_presentation, the_present_s_semaphores_are_waited_on_once_ahead_of_every_swapchain_s_copy)
 { PresentationRig rig;
   const VkSwapchainKHR first = rig.create(create_info(rig.surface()));
   const VkSwapchainKHR second = rig.create(create_info(rig.surface()));
@@ -312,17 +312,168 @@ TEST(icd_presentation, the_present_s_semaphores_are_waited_on_once)
   std::uint32_t indices[2] = {0u, 0u};
   for (std::uint32_t index = 0u; index < 2u; index++)
       CHECK_EQ(rig.wsi().acquire(rig.device(), chains[index], 0u, VK_NULL_HANDLE, VK_NULL_HANDLE, &indices[index]), VK_SUCCESS);
-  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x700u)};
+  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x700u), reinterpret_cast<VkSemaphore>(0x708u)};
   VkPresentInfoKHR present = {};
   present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-  present.waitSemaphoreCount = 1u;
+  present.waitSemaphoreCount = 2u;
   present.pWaitSemaphores = waits;
   present.swapchainCount = 2u;
   present.pSwapchains = chains;
   present.pImageIndices = indices;
   CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_SUCCESS);
+  CHECK_EQ(rig.host().submits(), 3u);
+  CHECK_EQ(rig.host().submitted(0u).waits, 2u);
+  CHECK_EQ(rig.host().submitted(0u).commands, 0u);
+  CHECK(rig.host().submitted(0u).first_wait == waits[0]);
+  CHECK(rig.host().submitted(0u).last_wait == waits[1]);
+  for (std::uint32_t copy = 1u; copy < 3u; copy++) {
+      CHECK_EQ(rig.host().submitted(copy).waits, 0u);
+      CHECK_EQ(rig.host().submitted(copy).commands, 1u);
+  } }
+
+TEST(icd_presentation, a_present_with_more_semaphores_than_one_submission_carries_waits_on_all_of_them)
+{ PresentationRig rig;
+  const VkSwapchainKHR swapchain = rig.create(create_info(rig.surface()));
+  std::uint32_t index = 9u;
+  CHECK_EQ(rig.wsi().acquire(rig.device(), swapchain, 0u, VK_NULL_HANDLE, VK_NULL_HANDLE, &index), VK_SUCCESS);
+  VkSemaphore waits[19] = {};
+  for (std::uint32_t at = 0u; at < 19u; at++) waits[at] = reinterpret_cast<VkSemaphore>(0x1000u + at * 8u);
+  VkPresentInfoKHR present = {};
+  present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+  present.waitSemaphoreCount = 19u;
+  present.pWaitSemaphores = waits;
+  present.swapchainCount = 1u;
+  present.pSwapchains = &swapchain;
+  present.pImageIndices = &index;
+  CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_SUCCESS);
+  CHECK_EQ(rig.host().submits(), 4u);
+  const std::uint32_t chunks[] = {8u, 8u, 3u};
+  std::uint32_t       seen = 0u;
+  for (std::uint32_t at = 0u; at < 3u; at++) {
+      CHECK_EQ(rig.host().submitted(at).waits, chunks[at]);
+      CHECK_EQ(rig.host().submitted(at).commands, 0u);
+      CHECK(rig.host().submitted(at).first_wait == waits[seen]);
+      seen += chunks[at];
+      CHECK(rig.host().submitted(at).last_wait == waits[seen - 1u]);
+  }
+  CHECK_EQ(rig.host().submitted(3u).waits, 0u);
+  CHECK_EQ(rig.host().submitted(3u).commands, 1u); }
+
+TEST(icd_presentation, a_present_that_fails_still_waits_on_its_semaphores)
+{ PresentationRig rig;
+  const VkSwapchainKHR swapchain = rig.create(create_info(rig.surface()));
+  const VkSwapchainKHR other = rig.create(create_info(rig.surface()));
+  std::uint32_t index = 9u;
+  CHECK_EQ(rig.wsi().acquire(rig.device(), swapchain, 0u, VK_NULL_HANDLE, VK_NULL_HANDLE, &index), VK_SUCCESS);
+  std::uint32_t other_index = 9u;
+  CHECK_EQ(rig.wsi().acquire(rig.device(), other, 0u, VK_NULL_HANDLE, VK_NULL_HANDLE, &other_index), VK_SUCCESS);
+  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x700u)};
+  const VkSwapchainKHR nowhere = reinterpret_cast<VkSwapchainKHR>(0x60u);
+  VkPresentInfoKHR present = {};
+  present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+  present.waitSemaphoreCount = 1u;
+  present.pWaitSemaphores = waits;
+  present.swapchainCount = 1u;
+  present.pSwapchains = &nowhere;
+  present.pImageIndices = &index;
+  CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(rig.host().submits(), 1u);
+  CHECK(rig.host().submitted(0u).first_wait == waits[0]);
+  rig.rig().windows().resize(rig.window(), width + 1u, height);
+  present.pSwapchains = &swapchain;
+  CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(rig.host().submits(), 2u);
-  CHECK_EQ(rig.host().last_wait_count(), 0u); }
+  CHECK_EQ(rig.host().submitted(1u).waits, 1u);
+  CHECK_EQ(rig.host().submitted(1u).commands, 0u);
+  rig.rig().windows().close_window(rig.window());
+  present.pSwapchains = &other;
+  present.pImageIndices = &other_index;
+  CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_ERROR_SURFACE_LOST_KHR);
+  CHECK_EQ(rig.host().submits(), 3u);
+  CHECK_EQ(rig.host().submitted(2u).waits, 1u);
+  CHECK(rig.wsi().invariants_hold()); }
+
+TEST(icd_presentation, a_present_whose_semaphores_cannot_be_waited_on_presents_nothing_and_says_why)
+{ PresentationRig rig;
+  const VkSwapchainKHR swapchain = rig.create(create_info(rig.surface()));
+  std::uint32_t index = 9u;
+  CHECK_EQ(rig.wsi().acquire(rig.device(), swapchain, 0u, VK_NULL_HANDLE, VK_NULL_HANDLE, &index), VK_SUCCESS);
+  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x700u)};
+  VkResult result = VK_SUCCESS;
+  VkPresentInfoKHR present = {};
+  present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+  present.waitSemaphoreCount = 1u;
+  present.pWaitSemaphores = waits;
+  present.swapchainCount = 1u;
+  present.pSwapchains = &swapchain;
+  present.pImageIndices = &index;
+  present.pResults = &result;
+  rig.host().refuse("vkQueueSubmit", 1u, VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(result, VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(rig.host().submits(), 0u);
+  CHECK_EQ(rig.host().image_copies() + rig.host().copies(), 0u);
+  CHECK(rig.wsi().invariants_hold()); }
+
+TEST(icd_presentation, acquiring_through_the_second_entry_holds_the_image_the_first_entry_would)
+{ PresentationRig rig;
+  const VkSwapchainKHR swapchain = rig.create(create_info(rig.surface()));
+  VkAcquireNextImageInfoKHR info = {};
+  info.sType = VK_STRUCTURE_TYPE_ACQUIRE_NEXT_IMAGE_INFO_KHR;
+  info.swapchain = swapchain;
+  info.timeout = 0u;
+  info.deviceMask = 1u;
+  std::uint32_t index = 9u;
+  CHECK_EQ(rig.wsi().acquire2(rig.device(), &info, &index), VK_SUCCESS);
+  CHECK_EQ(index, 0u);
+  std::uint32_t next = 9u;
+  CHECK_EQ(rig.wsi().acquire2(rig.device(), &info, &next), VK_SUCCESS);
+  CHECK_EQ(next, 1u);
+  CHECK_EQ(rig.wsi().acquire2(rig.device(), &info, &next), VK_NOT_READY);
+  VkPresentInfoKHR present = {};
+  present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+  present.swapchainCount = 1u;
+  present.pSwapchains = &swapchain;
+  present.pImageIndices = &index;
+  CHECK_EQ(rig.wsi().present(rig.host().queue(), &present), VK_SUCCESS);
+  info.swapchain = reinterpret_cast<VkSwapchainKHR>(0x60u);
+  CHECK_EQ(rig.wsi().acquire2(rig.device(), &info, &next), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK(rig.wsi().invariants_hold()); }
+
+TEST(icd_presentation, a_single_device_presents_its_own_images_locally_on_every_surface_it_knows)
+{ PresentationRig rig;
+  VkDeviceGroupPresentCapabilitiesKHR capabilities = {};
+  capabilities.sType = VK_STRUCTURE_TYPE_DEVICE_GROUP_PRESENT_CAPABILITIES_KHR;
+  capabilities.presentMask[3] = 7u;
+  CHECK_EQ(rig.wsi().group_capabilities(&capabilities), VK_SUCCESS);
+  CHECK_EQ(capabilities.presentMask[0], 1u);
+  CHECK_EQ(capabilities.presentMask[3], 0u);
+  CHECK_EQ(capabilities.modes, static_cast<VkDeviceGroupPresentModeFlagsKHR>(VK_DEVICE_GROUP_PRESENT_MODE_LOCAL_BIT_KHR));
+  VkDeviceGroupPresentModeFlagsKHR modes = 0u;
+  CHECK_EQ(rig.wsi().group_modes(rig.surface(), &modes), VK_SUCCESS);
+  CHECK_EQ(modes, static_cast<VkDeviceGroupPresentModeFlagsKHR>(VK_DEVICE_GROUP_PRESENT_MODE_LOCAL_BIT_KHR));
+  CHECK_EQ(rig.wsi().group_modes(reinterpret_cast<VkSurfaceKHR>(0x40u), &modes), VK_ERROR_SURFACE_LOST_KHR);
+  CHECK_EQ(modes, 0u); }
+
+TEST(icd_presentation, a_surface_s_one_present_rectangle_is_its_whole_window)
+{ PresentationRig rig;
+  std::uint32_t count = 0u;
+  CHECK_EQ(rig.wsi().present_rectangles(rig.surface(), &count, nullptr), VK_SUCCESS);
+  CHECK_EQ(count, 1u);
+  VkRect2D rectangle = {{5, 5}, {1u, 1u}};
+  CHECK_EQ(rig.wsi().present_rectangles(rig.surface(), &count, &rectangle), VK_SUCCESS);
+  CHECK_EQ(count, 1u);
+  CHECK_EQ(rectangle.offset.x, 0);
+  CHECK_EQ(rectangle.offset.y, 0);
+  CHECK_EQ(rectangle.extent.width, width);
+  CHECK_EQ(rectangle.extent.height, height);
+  count = 0u;
+  CHECK_EQ(rig.wsi().present_rectangles(rig.surface(), &count, &rectangle), VK_INCOMPLETE);
+  CHECK_EQ(count, 0u);
+  rig.rig().windows().resize(rig.window(), 0u, 0u);
+  count = 1u;
+  CHECK_EQ(rig.wsi().present_rectangles(rig.surface(), &count, &rectangle), VK_SUCCESS);
+  CHECK_EQ(rectangle.extent.width, 0u); }
 
 TEST(icd_presentation, a_device_that_goes_takes_its_swapchains)
 { PresentationRig rig;

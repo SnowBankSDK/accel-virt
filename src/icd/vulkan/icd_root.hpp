@@ -17,6 +17,7 @@
 #include "icd/vulkan/descriptor_template_table.hpp"
 #include "proto/vulkan/host_copy_images.hpp"
 #include "icd/vulkan/guest_handle_translation.hpp"
+#include "icd/vulkan/guest_private_data.hpp"
 #include "icd/common/shared_handles.hpp"
 #include "icd/vulkan/external_objects.hpp"
 #include "icd/vulkan/icd_binding.hpp"
@@ -110,20 +111,30 @@ public:
                                                 VkCommandBuffer *command_buffers);
     void               free_command_buffers(VkDevice device, VkCommandPool pool, uint32_t count,
                                             const VkCommandBuffer *command_buffers);
+    void               destroy_command_pool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator);
+    VkResult           reset_command_pool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags);
     VkResult           begin_command_buffer(VkCommandBuffer command_buffer, const VkCommandBufferBeginInfo *info);
     VkResult           end_command_buffer(VkCommandBuffer command_buffer);
     VkResult           reset_command_buffer(VkCommandBuffer command_buffer, VkCommandBufferResetFlags flags);
     VkResult           wait_for_fences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 wait_all,
                                        uint64_t timeout);
     VkResult           wait_semaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout);
+    VkResult           reset_fences(VkDevice device, uint32_t count, const VkFence *fences);
+    void               destroy_fence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator);
     VkResult           queue_wait_idle(VkQueue queue);
     VkResult           query_pool_results(VkDevice device, VkQueryPool pool, uint32_t first, uint32_t count,
                                           size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags);
     VkResult           device_wait_idle(VkDevice device);
     VkResult           signal_acquire(VkDevice device, VkSemaphore semaphore, VkFence fence);
+    VkResult           set_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                                        uint64_t data);
+    void               get_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                                        uint64_t *data);
+    void               destroy_private_data_slot(VkDevice device, VkPrivateDataSlot slot,
+                                                 const VkAllocationCallbacks *allocator);
+    void               destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain);
     VkResult           force_context_fault(VkDevice device);
 
-    Connection      *acquire_connection();
     void             release_connection(Connection *connection);
     void            *wrap(LoaderHandle::Kind kind, uint64_t host, Connection *connection);
     Presentation    &presentation();
@@ -165,6 +176,8 @@ public:
 
 private:
     [[nodiscard]] Status open_connection(Connection *&opened, uint64_t luid);
+    VkResult             make_instance(Connection &opened, const VkInstanceCreateInfo &forwarded,
+                                       const VkAllocationCallbacks *allocator, VkInstance &instance);
     void                 span_adapters(const VkInstanceCreateInfo &forwarded, const VkAllocationCallbacks *allocator,
                                        VkInstance own);
     InstanceSpan        *span_of(VkInstance instance);
@@ -179,6 +192,7 @@ private:
     void                 free_unwrapped(Connection &connection, VkDevice device, VkCommandPool pool,
                                         const uint64_t *hosts, uint32_t count, VkCommandBuffer *names);
     void                *wrap_child(LoaderHandle::Kind kind, uint64_t host, LoaderHandle &parent);
+    void                *wrap_command_buffer(uint64_t host, LoaderHandle &device, VkCommandPool pool);
     LoaderHandle        *handle_of(void *handle, LoaderHandle::Kind kind);
     LoaderHandle        *child_of(const LoaderHandle &parent, LoaderHandle::Kind kind, uint32_t index);
     uint32_t             handles_on_connections() const;
@@ -186,6 +200,10 @@ private:
     LoaderHandle        *allocating_device(VkDevice device);
     void                 release_device_memory(LoaderHandle &device);
     void                 release_idle_fences(LoaderHandle &device);
+    void                 watches_cancelled(Connection &connection);
+    bool                 kept_in_guest(VkObjectType type, uint64_t object);
+    VkResult             hand_out(LoaderHandle &made, const ExternalObjectSlot &row, const char *refusal,
+                                  void **handle);
 
     BlockSource           &memory_;
     Kmt                   &kmt_;
@@ -203,13 +221,13 @@ private:
     HandleRegistry         handles_;
     SharedHandles           shared_handles_;
     ObjectPool<Connection> connections_;
-    Connection            *pending_;
     ObjectPool<InstanceSpan> spans_;
     IcdEntryLookup         entries_;
     Presentation           presentation_;
     FenceWakes             wakes_;
     DescriptorTemplateTable templates_;
     HostCopyImages          host_copies_;
+    GuestPrivateData        private_data_;
     GuestHandleTranslation  translation_;
     ExternalObjects         externals_;
     uint32_t                kernel_refusal_;

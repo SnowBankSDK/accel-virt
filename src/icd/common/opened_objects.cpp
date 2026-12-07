@@ -48,24 +48,27 @@ Status OpenedObjects::open(ClientTransport &wire, uint32_t device, uint64_t hand
     made = 0u;
     uint64_t asked = 0u;
     if (handle == 0u || !opened_bytes(kind, size, asked)) return Status::invalid_parameter;
-    uint64_t     object_id = 0u;
-    const Status adopted = handles_.adopt(device, handle, object_id);
-    if (adopted == Status::no_memory) {
-        lines_.write("no memory to keep a Win32 handle");
-        return Status::no_memory;
-    }
-    if (adopted != Status::ok) {
-        lines_.write("a Win32 handle this process may not open");
-        return Status::not_found;
-    }
     KeyedSlots<uint64_t, OpenedObjectRow> &opens = *opens_of(kind);
     if (opens.reserve(opens.count() + 1u) != Status::ok) {
         lines_.write("no memory to keep an opened shared object");
         return Status::no_memory;
     }
+    OpenedObjectRow row{0u, into, asked, device, 0u};
+    if (handles_.adopt(device, handle, row.object_id_, row.resource_) != Status::ok) {
+        lines_.write("a Win32 handle this process may not open");
+        return Status::not_found;
+    }
+    const Status opened = open_on_host(wire, kind, row, made);
+    if (opened != Status::ok) handles_.let_go(device, row.resource_);
+    return opened;
+}
+
+Status OpenedObjects::open_on_host(ClientTransport &wire, uint32_t kind, const OpenedObjectRow &row, uint64_t &made)
+{
+    AV_SCOPE("OpenedObjects::open_on_host");
     SharedObjectCall call(wire);
     uint64_t         opened = 0u;
-    if (call.open(object_id, kind, asked, into, opened) != Status::ok) {
+    if (call.open(row.object_id_, kind, row.size_, row.into_, opened) != Status::ok) {
         if (call.device_status() == SharedObjectAnswer::conflict) {
             lines_.write("an object this context already opened into the same object");
             return Status::conflict;
@@ -73,22 +76,23 @@ Status OpenedObjects::open(ClientTransport &wire, uint32_t device, uint64_t hand
         lines_.note("the device would not open a shared object for this context, status", call.device_status());
         return Status::invalid_state;
     }
-    const OpenedObjectRow row{object_id, into, asked};
-    uint32_t              slot = 0u;
-    if (opens.insert(opened, row, slot) != Status::ok) {
+    uint32_t slot = 0u;
+    if (opens_of(kind)->insert(opened, row, slot) != Status::ok) {
         lines_.note("the device answered a name another object of this context holds", opened);
-        release(wire, kind, opened, row);
+        static_cast<void>(call.release(row.object_id_, kind, row.size_, opened));
         return Status::invalid_state;
     }
     made = opened;
     return Status::ok;
 }
 
+// The resource the handle was opened as stays open as long as the object is, and goes with it.
 void OpenedObjects::release(ClientTransport &wire, uint32_t kind, uint64_t made, const OpenedObjectRow &row) const
 {
     AV_SCOPE("OpenedObjects::release");
     SharedObjectCall call(wire);
     static_cast<void>(call.release(row.object_id_, kind, row.size_, made));
+    handles_.let_go(row.device_, row.resource_);
 }
 
 bool OpenedObjects::answered(uint32_t kind, uint64_t made) const

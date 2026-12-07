@@ -36,6 +36,8 @@ using WaitSemaphores = VkResult (*)(VkDevice, const VkSemaphoreWaitInfo *, std::
 using QueueWaitIdle = VkResult (*)(VkQueue);
 using DeviceWaitIdle = VkResult (*)(VkDevice);
 using DestroyDevice = void (*)(VkDevice, const VkAllocationCallbacks *);
+using ResetFences = VkResult (*)(VkDevice, std::uint32_t, const VkFence *);
+using DestroyFence = void (*)(VkDevice, VkFence, const VkAllocationCallbacks *);
 
 constexpr std::uint64_t ms = 1000000u;
 constexpr std::uint64_t slice_ticks = MockKmt::ticks_per_second / 2u;
@@ -148,6 +150,48 @@ TEST(icd_waits, a_connection_the_driver_wakes_arms_a_long_fence_wait_once_and_th
   CHECK(rig.rig().wake_thread().awaits() >= 1u);
   CHECK_EQ(rig.kmt().sleeps(), sleeps); }
 
+namespace {
+
+struct CancelDuringWait {
+    WaitRig      *rig;
+    bool          destroy;
+    std::uint32_t awaits;
+};
+
+void cancel_the_watches_once(void *context)
+{ auto *const during = static_cast<CancelDuringWait *>(context);
+  if (during->awaits++ != 0u) return;
+  const VkFence other = reinterpret_cast<VkFence>(fence_host + 8u);
+  if (during->destroy) during->rig->entry<DestroyFence>("vkDestroyFence")(during->rig->device(), other, nullptr);
+  else CHECK_EQ(during->rig->entry<ResetFences>("vkResetFences")(during->rig->device(), 1u, &other), VK_SUCCESS); }
+
+}
+
+TEST(icd_waits, a_fence_wait_whose_watch_another_thread_s_reset_or_destroy_cancelled_arms_it_again)
+{ const std::uint32_t cancels[] = {static_cast<std::uint32_t>(kCmd_vkResetFences),
+                                   static_cast<std::uint32_t>(kCmd_vkDestroyFence)};
+  for (std::uint32_t round = 0u; round < 2u; round++) {
+      WaitRig rig(true);
+      CancelDuringWait during = {&rig, round == 1u, 0u};
+      rig.rig().wake_thread().on_await(&cancel_the_watches_once, &during);
+      rig.answer(VK_TIMEOUT, 3u);
+      rig.answer(VK_SUCCESS, 1u);
+      const std::uint32_t sent = rig.kmt().commands();
+      CHECK_EQ(rig.wait_for_fence(SlicedWait::forever), VK_SUCCESS);
+      CHECK_EQ(rig.kmt().commands(), sent + 5u);
+      CHECK_EQ(rig.timeout_back(4u), av::vkproto::FenceWake().arm_timeout());
+      CHECK_EQ(rig.timeout_back(3u), 0u);
+      CHECK_EQ(rig.id_back(2u), cancels[round]);
+      CHECK_EQ(rig.id_back(1u), static_cast<std::uint32_t>(kCmd_vkWaitForFences));
+      CHECK_EQ(rig.timeout_back(1u), av::vkproto::FenceWake().arm_timeout());
+      CHECK_EQ(rig.timeout_back(0u), 0u);
+      CHECK_EQ(rig.rig().wake_thread().raises(), 1u);
+      const VkFence fence = reinterpret_cast<VkFence>(fence_host);
+      CHECK_EQ(rig.entry<ResetFences>("vkResetFences")(rig.device(), 1u, &fence), VK_SUCCESS);
+      CHECK_EQ(rig.id_back(0u), static_cast<std::uint32_t>(kCmd_vkResetFences));
+      CHECK_EQ(rig.rig().wake_thread().raises(), 1u);
+  } }
+
 TEST(icd_waits, a_wait_too_short_to_be_worth_a_wake_is_asked_without_one)
 { WaitRig rig(true);
   rig.answer(VK_TIMEOUT, 1u);
@@ -198,7 +242,7 @@ TEST(icd_waits, a_lost_device_answer_or_a_lost_transport_ends_the_wait)
   rig.kmt().withhold_answer_at(1u);
   CHECK_EQ(rig.wait_for_fence(SlicedWait::forever), VK_ERROR_DEVICE_LOST); }
 
-TEST(icd_waits, semaphores_wait_in_the_same_slices_under_either_spelling)
+TEST(icd_waits, semaphores_are_asked_without_blocking_the_host_under_either_spelling)
 { WaitRig rig;
   const VkSemaphore semaphore = reinterpret_cast<VkSemaphore>(semaphore_host);
   VkSemaphoreWaitInfo info = {};
@@ -211,13 +255,14 @@ TEST(icd_waits, semaphores_wait_in_the_same_slices_under_either_spelling)
   for (const char *name : spellings) {
       rig.answer(VK_TIMEOUT, 3u);
       const std::uint32_t sent = rig.kmt().commands();
+      const std::uint32_t sleeps = rig.kmt().sleeps();
       CHECK_EQ(rig.entry<WaitSemaphores>(name)(rig.device(), &info, 1200u * ms), VK_TIMEOUT);
       CHECK(rig.rig().root().invariants_hold());
       CHECK_EQ(rig.kmt().commands(), sent + 3u);
-      const std::uint64_t slices[] = {198u * ms, 500u * ms, 500u * ms};
+      CHECK(rig.kmt().sleeps() > sleeps);
       for (std::uint32_t back = 0u; back < 3u; back++) {
           CHECK_EQ(rig.id_back(back), static_cast<std::uint32_t>(kCmd_vkWaitSemaphores));
-          CHECK_EQ(rig.timeout_back(back), slices[back]);
+          CHECK_EQ(rig.timeout_back(back), 0u);
           CHECK_EQ(rig.body_back(back).read_u64(), ScriptedHost::vk_device);
       }
   }

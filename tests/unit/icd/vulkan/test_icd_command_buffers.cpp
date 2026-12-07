@@ -86,6 +86,8 @@ using GetDeviceQueue = void (*)(VkDevice, std::uint32_t, std::uint32_t, VkQueue 
 using GetDeviceQueue2 = void (*)(VkDevice, const VkDeviceQueueInfo2 *, VkQueue *);
 using AllocateCommandBuffers = VkResult (*)(VkDevice, const VkCommandBufferAllocateInfo *, VkCommandBuffer *);
 using FreeCommandBuffers = void (*)(VkDevice, VkCommandPool, std::uint32_t, const VkCommandBuffer *);
+using DestroyCommandPool = void (*)(VkDevice, VkCommandPool, const VkAllocationCallbacks *);
+using ResetCommandPool = VkResult (*)(VkDevice, VkCommandPool, VkCommandPoolResetFlags);
 using BeginCommandBuffer = VkResult (*)(VkCommandBuffer, const VkCommandBufferBeginInfo *);
 using EndCommandBuffer = VkResult (*)(VkCommandBuffer);
 using ResetCommandBuffer = VkResult (*)(VkCommandBuffer, VkCommandBufferResetFlags);
@@ -122,16 +124,17 @@ public:
     template <typename Function>
     Function entry(const char *name) { return rig_.entry<Function>(instance_, name); }
 
-    VkResult allocate(std::uint32_t count, VkCommandBuffer *command_buffers)
+    VkResult allocate(std::uint32_t count, VkCommandBuffer *command_buffers, std::uint64_t pool = pool_host,
+                      std::uint64_t first = command_buffer_host)
     {
         std::uint8_t answer[MockKmt::max_answer] = {};
         WireWriter   writer(answer, sizeof answer);
         writer.write_pod<std::int32_t>(VK_SUCCESS);
-        for (std::uint32_t index = 0u; index < count; index++) writer.write_pod(command_buffer_host + index);
+        for (std::uint32_t index = 0u; index < count; index++) writer.write_pod(first + index);
         rig_.kmt().queue_answer(answer, static_cast<std::uint32_t>(writer.offset()));
         VkCommandBufferAllocateInfo info = {};
         info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        info.commandPool = reinterpret_cast<VkCommandPool>(pool_host);
+        info.commandPool = reinterpret_cast<VkCommandPool>(pool);
         info.commandBufferCount = count;
         const VkResult result = entry<AllocateCommandBuffers>("vkAllocateCommandBuffers")(device_, &info, command_buffers);
         CHECK(rig_.root().invariants_hold());
@@ -529,9 +532,17 @@ TEST(icd_command_buffers, the_roots_methods_answer_as_its_entry_points_do)
   CHECK_EQ(root.reset_command_buffer(command_buffer, 0u), VK_SUCCESS);
   CHECK(root.invariants_hold());
   CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), static_cast<std::uint32_t>(kCmd_vkResetCommandBuffer));
+  CHECK_EQ(root.reset_command_pool(rig.device(), reinterpret_cast<VkCommandPool>(pool_host), 0u), VK_SUCCESS);
+  CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), static_cast<std::uint32_t>(kCmd_vkResetCommandPool));
   root.free_command_buffers(rig.device(), reinterpret_cast<VkCommandPool>(pool_host), 1u, &command_buffer);
   CHECK(root.invariants_hold());
-  CHECK(av::icd::connection_of(command_buffer) == nullptr); }
+  CHECK(av::icd::connection_of(command_buffer) == nullptr);
+  VkCommandBuffer pooled = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &pooled), VK_SUCCESS);
+  root.destroy_command_pool(rig.device(), reinterpret_cast<VkCommandPool>(pool_host), nullptr);
+  CHECK(root.invariants_hold());
+  CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), static_cast<std::uint32_t>(kCmd_vkDestroyCommandPool));
+  CHECK(av::icd::connection_of(pooled) == nullptr); }
 
 TEST(icd_command_buffers, invariants_see_a_batch_no_command_buffer_owns_or_one_that_does_not_frame)
 { DeviceRig rig;
@@ -571,3 +582,85 @@ TEST(icd_command_buffers, a_command_larger_than_its_room_that_the_batch_cannot_s
   CHECK_EQ(rig.kmt().calls(MockKmt::Call::submit), submitted);
   CHECK_EQ(rig.begin(command_buffer), VK_SUCCESS);
   CHECK_EQ(rig.end(command_buffer), VK_SUCCESS); }
+
+TEST(icd_command_buffers, destroying_a_pool_frees_the_wrappers_and_batches_of_its_command_buffers_and_no_other_pool_s)
+{ DeviceRig rig;
+  const std::uint32_t before = rig.rig().platform().live_allocations();
+  constexpr std::uint64_t other_pool = pool_host + 0x100u;
+  VkCommandBuffer pooled[2] = {};
+  CHECK_EQ(rig.allocate(2u, pooled), VK_SUCCESS);
+  VkCommandBuffer kept = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &kept, other_pool, command_buffer_host + 0x10u), VK_SUCCESS);
+  for (VkCommandBuffer command_buffer : pooled) {
+      CHECK_EQ(rig.begin(command_buffer), VK_SUCCESS);
+      rig.draw(command_buffer, 4u);
+  }
+  rig.entry<DestroyCommandPool>("vkDestroyCommandPool")(rig.device(), reinterpret_cast<VkCommandPool>(pool_host),
+                                                        nullptr);
+  CHECK(rig.rig().root().invariants_hold());
+  CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), static_cast<std::uint32_t>(kCmd_vkDestroyCommandPool));
+  WireReader body = last_body(rig.kmt());
+  CHECK_EQ(body.read_u64(), ScriptedHost::vk_device);
+  CHECK_EQ(body.read_u64(), pool_host);
+  CHECK(av::icd::connection_of(pooled[0]) == nullptr);
+  CHECK(av::icd::connection_of(pooled[1]) == nullptr);
+  CHECK(av::icd::connection_of(kept) == av::icd::connection_of(rig.instance()));
+  rig.entry<FreeCommandBuffers>("vkFreeCommandBuffers")(rig.device(), reinterpret_cast<VkCommandPool>(other_pool), 1u,
+                                                        &kept);
+  CHECK_EQ(rig.rig().platform().live_allocations(), before);
+  CHECK_EQ(rig.rig().log().holding("did not make"), 0u); }
+
+TEST(icd_command_buffers, a_command_buffer_allocated_after_its_pool_went_is_a_fresh_one_under_its_own_device)
+{ DeviceRig rig;
+  VkCommandBuffer first = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &first), VK_SUCCESS);
+  CHECK_EQ(rig.begin(first), VK_SUCCESS);
+  rig.draw(first, 7u);
+  const std::uint32_t batches = IcdRootProbe::batches(rig.rig().root()).live();
+  rig.entry<DestroyCommandPool>("vkDestroyCommandPool")(rig.device(), reinterpret_cast<VkCommandPool>(pool_host),
+                                                        nullptr);
+  CHECK_EQ(IcdRootProbe::batches(rig.rig().root()).live(), batches - 1u);
+  VkCommandBuffer second = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(1u, &second, pool_host + 0x100u), VK_SUCCESS);
+  CHECK(static_cast<LoaderHandle *>(static_cast<void *>(second))->parent() ==
+        static_cast<LoaderHandle *>(static_cast<void *>(rig.device())));
+  CHECK_EQ(rig.begin(second), VK_SUCCESS);
+  rig.draw(second, 8u);
+  CHECK_EQ(rig.end(second), VK_SUCCESS);
+  rig.check_recording(command_buffer_host, 8u, 1u); }
+
+TEST(icd_command_buffers, resetting_a_pool_drops_what_its_command_buffers_recorded_and_reaches_the_host)
+{ DeviceRig rig;
+  VkCommandBuffer pooled[2] = {};
+  CHECK_EQ(rig.allocate(2u, pooled), VK_SUCCESS);
+  for (VkCommandBuffer command_buffer : pooled) {
+      CHECK_EQ(rig.begin(command_buffer), VK_SUCCESS);
+      rig.draw(command_buffer, 5u);
+  }
+  CHECK_EQ(rig.entry<ResetCommandPool>("vkResetCommandPool")(rig.device(), reinterpret_cast<VkCommandPool>(pool_host),
+                                                             0u),
+           VK_SUCCESS);
+  CHECK(rig.rig().root().invariants_hold());
+  CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), static_cast<std::uint32_t>(kCmd_vkResetCommandPool));
+  WireReader body = last_body(rig.kmt());
+  CHECK_EQ(body.read_u64(), ScriptedHost::vk_device);
+  CHECK_EQ(body.read_u64(), pool_host);
+  CHECK(av::icd::connection_of(pooled[0]) == av::icd::connection_of(rig.instance()));
+  CHECK(av::icd::connection_of(pooled[1]) == av::icd::connection_of(rig.instance()));
+  CHECK_EQ(rig.end(pooled[1]), VK_SUCCESS);
+  ShippedBatch shipped(rig.kmt(), rig.ring());
+  CHECK_STATUS(shipped.read(), Status::ok);
+  CHECK_EQ(shipped.commands(), 1u);
+  CHECK_EQ(shipped.header(0u).id(), static_cast<std::uint32_t>(kCmd_vkEndCommandBuffer)); }
+
+TEST(icd_command_buffers, a_pool_of_a_foreign_device_is_neither_destroyed_nor_reset)
+{ DeviceRig rig;
+  int stack = 0;
+  const VkDevice foreign = reinterpret_cast<VkDevice>(&stack);
+  const std::uint32_t commands = rig.kmt().commands();
+  rig.entry<DestroyCommandPool>("vkDestroyCommandPool")(foreign, reinterpret_cast<VkCommandPool>(pool_host), nullptr);
+  CHECK_EQ(rig.entry<ResetCommandPool>("vkResetCommandPool")(foreign, reinterpret_cast<VkCommandPool>(pool_host), 0u),
+           VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(rig.kmt().commands(), commands);
+  CHECK_EQ(rig.rig().log().holding("vkDestroyCommandPool on a device this driver did not make"), 1u);
+  CHECK_EQ(rig.rig().log().holding("vkResetCommandPool on a device this driver did not make"), 1u); }

@@ -136,7 +136,7 @@ ScriptedVulkanDevice::ScriptedVulkanDevice()
     : outer_(bound), refusal_{nullptr, 0u, VK_SUCCESS}, calls_(0u), images_{}, memories_{}, buffer_bytes_{}, buffer_size_(0u),
       device_local_(true), host_visible_(true), any_type_(true), overcount_(false), stall_(false), pool_made_(false),
       fence_made_(false), recording_(false), image_count_(0u), memory_count_(0u), mappings_(0u), pools_(0u), fences_(0u),
-      submits_(0u), wait_count_(0u), wait_(VK_NULL_HANDLE), family_(0u), barriers_{}, barrier_count_(0u), copies_{},
+      submits_(0u), wait_count_(0u), wait_(VK_NULL_HANDLE), submitted_{}, family_(0u), barriers_{}, barrier_count_(0u), copies_{},
       copy_count_(0u), image_copies_{}, image_copy_count_(0u)
 {
     bound = this;
@@ -416,9 +416,13 @@ VkResult ScriptedVulkanDevice::submit(VkQueue, const VkSubmitInfo *info, VkFence
 {
     const VkResult refused = judge("vkQueueSubmit");
     if (refused != VK_SUCCESS) return refused;
+    const std::uint32_t waits = info->waitSemaphoreCount;
+    if (submits_ < max_barriers)
+        submitted_[submits_] = {waits, info->commandBufferCount, waits != 0u ? info->pWaitSemaphores[0] : VK_NULL_HANDLE,
+                                waits != 0u ? info->pWaitSemaphores[waits - 1u] : VK_NULL_HANDLE};
     submits_++;
-    wait_count_ = info->waitSemaphoreCount;
-    wait_ = info->waitSemaphoreCount != 0u ? info->pWaitSemaphores[0] : VK_NULL_HANDLE;
+    wait_count_ = waits;
+    wait_ = waits != 0u ? info->pWaitSemaphores[0] : VK_NULL_HANDLE;
     for (std::uint32_t index = 0u; index < copy_count_; index++) {
         const Image *const slot = image_of(copies_[index].image);
         if (slot == nullptr) continue;
@@ -462,6 +466,11 @@ std::uint32_t ScriptedVulkanDevice::memories() const { return memory_count_; }
 std::uint32_t ScriptedVulkanDevice::submits() const { return submits_; }
 std::uint32_t ScriptedVulkanDevice::last_wait_count() const { return wait_count_; }
 VkSemaphore   ScriptedVulkanDevice::last_wait() const { return wait_; }
+
+const ScriptedVulkanDevice::Submitted &ScriptedVulkanDevice::submitted(std::uint32_t index) const
+{
+    return submitted_[index < max_barriers ? index : max_barriers - 1u];
+}
 std::uint32_t ScriptedVulkanDevice::barriers() const { return barrier_count_; }
 std::uint32_t ScriptedVulkanDevice::copies() const { return copy_count_; }
 std::uint32_t ScriptedVulkanDevice::image_copies() const { return image_copy_count_; }

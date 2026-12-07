@@ -45,10 +45,10 @@ TEST(surface_properties, the_capabilities_are_the_window_s_client_area_and_what_
   CHECK_EQ(capabilities.maxImageCount, SurfaceProperties::max_images);
   CHECK_EQ(capabilities.currentExtent.width, width);
   CHECK_EQ(capabilities.currentExtent.height, height);
-  CHECK_EQ(capabilities.minImageExtent.width, 1u);
-  CHECK_EQ(capabilities.minImageExtent.height, 1u);
-  CHECK_EQ(capabilities.maxImageExtent.width, 16384u);
-  CHECK_EQ(capabilities.maxImageExtent.height, 16384u);
+  CHECK_EQ(capabilities.minImageExtent.width, width);
+  CHECK_EQ(capabilities.minImageExtent.height, height);
+  CHECK_EQ(capabilities.maxImageExtent.width, width);
+  CHECK_EQ(capabilities.maxImageExtent.height, height);
   CHECK_EQ(capabilities.maxImageArrayLayers, 1u);
   CHECK_EQ(capabilities.currentTransform, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR);
   CHECK_EQ(capabilities.supportedTransforms, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR);
@@ -57,7 +57,26 @@ TEST(surface_properties, the_capabilities_are_the_window_s_client_area_and_what_
   rig.windows().resize(rig.window(), 8u, 4u);
   CHECK_EQ(properties.capabilities(capabilities), VK_SUCCESS);
   CHECK_EQ(capabilities.currentExtent.width, 8u);
-  CHECK_EQ(capabilities.currentExtent.height, 4u); }
+  CHECK_EQ(capabilities.currentExtent.height, 4u);
+  CHECK_EQ(capabilities.minImageExtent.width, 8u);
+  CHECK_EQ(capabilities.minImageExtent.height, 4u);
+  CHECK_EQ(capabilities.maxImageExtent.width, 8u);
+  CHECK_EQ(capabilities.maxImageExtent.height, 4u); }
+
+TEST(surface_properties, a_window_with_no_height_or_no_width_offers_no_extent_in_either)
+{ WindowRig rig;
+  SurfaceProperties properties(rig.windows(), rig.window());
+  VkSurfaceCapabilitiesKHR capabilities = {};
+  rig.windows().resize(rig.window(), 8u, 0u);
+  CHECK_EQ(properties.capabilities(capabilities), VK_SUCCESS);
+  CHECK_EQ(capabilities.currentExtent.width, 0u);
+  CHECK_EQ(capabilities.currentExtent.height, 0u);
+  CHECK_EQ(capabilities.maxImageExtent.width, 0u);
+  rig.windows().resize(rig.window(), 0u, 4u);
+  CHECK_EQ(properties.capabilities(capabilities), VK_SUCCESS);
+  CHECK_EQ(capabilities.currentExtent.width, 0u);
+  CHECK_EQ(capabilities.currentExtent.height, 0u);
+  CHECK_EQ(capabilities.minImageExtent.height, 0u); }
 
 TEST(surface_properties, a_minimized_window_offers_no_extent_at_all)
 { WindowRig rig;
