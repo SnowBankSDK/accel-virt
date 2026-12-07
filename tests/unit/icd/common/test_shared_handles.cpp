@@ -153,31 +153,83 @@ TEST(shared_handles_adopt, a_handle_another_process_sent_is_opened_and_its_id_re
   av::RecordingThreadLock lock(trace, 'T');
   SharedHandles           importer(kernel.kmt(), lock, kernel.memory());
   std::uint64_t           id = 0u;
+  std::uint32_t           resource = 0u;
+  const std::uint32_t     before = kernel.kmt().open_objects();
   CHECK(!importer.resolve(handle, id));
-  CHECK_STATUS(importer.adopt(kernel.device(), handle, id), Status::ok);
+  CHECK_STATUS(importer.adopt(kernel.device(), handle, id, resource), Status::ok);
   CHECK_EQ(id, minted);
-  CHECK(importer.resolve(handle, id));
-  CHECK_EQ(id, minted);
-  CHECK_EQ(importer.live(), 1u);
+  CHECK(resource != 0u);
+  CHECK(!importer.resolve(handle, id));
+  CHECK_EQ(importer.live(), 0u);
   CHECK(importer.invariants_hold());
   std::uint64_t once_more = 0u;
-  CHECK_STATUS(importer.adopt(kernel.device(), handle, once_more), Status::ok);
+  std::uint32_t again = 0u;
+  CHECK_STATUS(importer.adopt(kernel.device(), handle, once_more, again), Status::ok);
   CHECK_EQ(once_more, minted);
-  CHECK_EQ(kernel.kmt().calls(MockKmt::Call::open_shared_object), 1u); }
+  CHECK(again != resource);
+  CHECK_EQ(kernel.kmt().calls(MockKmt::Call::open_shared_object), 2u);
+  CHECK_EQ(kernel.kmt().open_objects(), before + 2u);
+  importer.let_go(kernel.device(), resource);
+  importer.let_go(kernel.device(), again);
+  importer.let_go(kernel.device(), 0u);
+  CHECK_EQ(kernel.kmt().calls(MockKmt::Call::destroy_shared_allocation), 2u);
+  CHECK_EQ(kernel.kmt().open_objects(), before); }
+
+TEST(shared_handles_adopt, a_handle_value_windows_gave_to_another_object_opens_that_object)
+{ Kernel              kernel;
+  SharedHandles       handles(kernel.kmt(), kernel.lock(), kernel.memory());
+  std::uint64_t       first_id = 0u;
+  std::uint64_t       second_id = 0u;
+  const std::uint32_t first = kernel.create(first_id);
+  const std::uint32_t second = kernel.create(second_id);
+  std::uint64_t       handle = 0u;
+  CHECK_STATUS(kernel.kmt().share_object(kernel.device(), first, handle), Status::ok);
+  std::uint64_t id = 0u;
+  std::uint32_t resource = 0u;
+  CHECK_STATUS(handles.adopt(kernel.device(), handle, id, resource), Status::ok);
+  CHECK_EQ(id, first_id);
+  CHECK_STATUS(kernel.kmt().close_shared_object(handle), Status::ok);
+  kernel.kmt().share_next_as(handle);
+  std::uint64_t reused = 0u;
+  CHECK_STATUS(kernel.kmt().share_object(kernel.device(), second, reused), Status::ok);
+  CHECK_EQ(reused, handle);
+  std::uint32_t other = 0u;
+  CHECK_STATUS(handles.adopt(kernel.device(), reused, id, other), Status::ok);
+  CHECK_EQ(id, second_id);
+  handles.let_go(kernel.device(), resource);
+  handles.let_go(kernel.device(), other);
+  CHECK(handles.invariants_hold()); }
+
+TEST(shared_handles_adopt, a_handle_this_table_minted_and_holds_is_known_without_opening_it)
+{ Kernel              kernel;
+  SharedHandles       handles(kernel.kmt(), kernel.lock(), kernel.memory());
+  std::uint64_t       minted = 0u;
+  const std::uint32_t allocation = kernel.create(minted);
+  std::uint64_t       handle = 0u;
+  CHECK_STATUS(handles.mint(kernel.device(), allocation, minted, handle), Status::ok);
+  std::uint64_t id = 0u;
+  std::uint32_t resource = 9u;
+  CHECK_STATUS(handles.adopt(kernel.device(), handle, id, resource), Status::ok);
+  CHECK_EQ(id, minted);
+  CHECK_EQ(resource, 0u);
+  CHECK_EQ(kernel.kmt().calls(MockKmt::Call::open_shared_object), 0u); }
 
 TEST(shared_handles_adopt, a_handle_from_nowhere_is_refused_and_resolves_to_nothing)
 { Kernel        kernel;
   SharedHandles handles(kernel.kmt(), kernel.lock(), kernel.memory());
   std::uint64_t id = 9u;
-  CHECK_STATUS(handles.adopt(kernel.device(), 0u, id), Status::invalid_parameter);
+  std::uint32_t resource = 9u;
+  CHECK_STATUS(handles.adopt(kernel.device(), 0u, id, resource), Status::invalid_parameter);
   CHECK_EQ(id, 0u);
-  CHECK(handles.adopt(kernel.device(), MockKmt::first_shared_handle, id) != Status::ok);
+  CHECK_EQ(resource, 0u);
+  CHECK(handles.adopt(kernel.device(), MockKmt::first_shared_handle, id, resource) != Status::ok);
   CHECK_EQ(id, 0u);
+  CHECK_EQ(resource, 0u);
   CHECK(!handles.resolve(MockKmt::first_shared_handle, id));
   CHECK_EQ(handles.live(), 0u);
   CHECK(handles.invariants_hold()); }
 
-TEST(shared_handles_adopt, a_handle_whose_bytes_carry_no_identity_is_refused_and_given_back)
+TEST(shared_handles_adopt, an_adopted_handle_is_the_caller_s_and_forgetting_it_closes_nothing)
 { Kernel              kernel;
   SharedHandles       handles(kernel.kmt(), kernel.lock(), kernel.memory());
   std::uint64_t       minted = 0u;
@@ -185,14 +237,14 @@ TEST(shared_handles_adopt, a_handle_whose_bytes_carry_no_identity_is_refused_and
   std::uint64_t       handle = 0u;
   CHECK_STATUS(kernel.kmt().share_object(kernel.device(), allocation, handle), Status::ok);
   std::uint64_t id = 0u;
-  CHECK_STATUS(handles.adopt(kernel.device(), handle, id), Status::ok);
+  std::uint32_t resource = 0u;
+  CHECK_STATUS(handles.adopt(kernel.device(), handle, id, resource), Status::ok);
   CHECK_EQ(id, minted);
   handles.forget(handle);
-  CHECK(!handles.resolve(handle, id));
-  CHECK_EQ(handles.live(), 0u);
-  handles.forget(handle);
   handles.forget(0u);
+  CHECK_EQ(kernel.kmt().calls(MockKmt::Call::close_shared_object), 0u);
   CHECK_EQ(handles.live(), 0u);
+  handles.let_go(kernel.device(), resource);
   CHECK(handles.invariants_hold()); }
 
 TEST(shared_handles_forget_device, a_device_destroyed_takes_every_handle_it_holds)
@@ -246,13 +298,14 @@ TEST(shared_handles, no_memory_for_a_row_mints_and_opens_nothing)
   CHECK_EQ(kernel.kmt().calls(MockKmt::Call::share_object), shares);
   std::uint64_t sent = 0u;
   CHECK_STATUS(kernel.kmt().share_object(kernel.device(), allocation, sent), Status::ok);
-  const std::uint32_t opens = kernel.kmt().calls(MockKmt::Call::open_shared_object);
   kernel.memory().fail_allocation_at(1u);
   std::uint64_t id = 9u;
-  CHECK_STATUS(handles.adopt(kernel.device(), sent, id), Status::no_memory);
-  CHECK_EQ(id, 0u);
-  CHECK_EQ(kernel.kmt().calls(MockKmt::Call::open_shared_object), opens);
+  std::uint32_t resource = 0u;
+  CHECK_STATUS(handles.adopt(kernel.device(), sent, id, resource), Status::ok);
+  kernel.memory().fail_allocation_at(0u);
+  CHECK_EQ(id, minted);
   CHECK_EQ(handles.live(), 0u);
+  handles.let_go(kernel.device(), resource);
   CHECK(handles.invariants_hold()); }
 
 TEST(shared_handles_invariants, refuse_a_row_with_no_handle_no_id_or_either_held_twice)
@@ -297,8 +350,10 @@ TEST(shared_handles_adopt, bytes_that_carry_no_usable_record_are_each_refused_an
     CHECK_STATUS(kernel.kmt().share_object(kernel.device(), allocation, handle), Status::ok);
     kernel.kmt().hand_back_a_short_record();
     std::uint64_t id = 7u;
-    CHECK_STATUS(handles.adopt(kernel.device(), handle, id), Status::invalid_parameter);
+    std::uint32_t resource = 7u;
+    CHECK_STATUS(handles.adopt(kernel.device(), handle, id, resource), Status::invalid_parameter);
     CHECK_EQ(id, 0u);
+    CHECK_EQ(resource, 0u);
     CHECK_EQ(handles.live(), 0u);
     CHECK(handles.invariants_hold());
     CHECK_EQ(kernel.kmt().calls(MockKmt::Call::destroy_shared_allocation), 1u);
@@ -317,8 +372,10 @@ TEST(shared_handles_adopt, bytes_that_carry_no_usable_record_are_each_refused_an
     std::uint64_t handle = 0u;
     CHECK_STATUS(kernel.kmt().share_object(kernel.device(), carrier, handle), Status::ok);
     std::uint64_t id = 7u;
-    CHECK_STATUS(handles.adopt(kernel.device(), handle, id), Status::invalid_parameter);
+    std::uint32_t resource = 7u;
+    CHECK_STATUS(handles.adopt(kernel.device(), handle, id, resource), Status::invalid_parameter);
     CHECK_EQ(id, 0u);
+    CHECK_EQ(resource, 0u);
     CHECK_EQ(handles.live(), 0u);
     CHECK(handles.invariants_hold());
     CHECK_EQ(kernel.kmt().calls(MockKmt::Call::destroy_shared_allocation), 1u); }
@@ -339,13 +396,15 @@ TEST(shared_handles_adopt, bytes_that_carry_no_usable_record_are_each_refused_an
     std::uint64_t handle = 0u;
     CHECK_STATUS(kernel.kmt().share_object(kernel.device(), carrier, handle), Status::ok);
     std::uint64_t id = 7u;
-    CHECK_STATUS(handles.adopt(kernel.device(), handle, id), Status::invalid_parameter);
+    std::uint32_t resource = 7u;
+    CHECK_STATUS(handles.adopt(kernel.device(), handle, id, resource), Status::invalid_parameter);
     CHECK_EQ(id, 0u);
+    CHECK_EQ(resource, 0u);
     CHECK_EQ(handles.live(), 0u);
     CHECK(handles.invariants_hold());
     CHECK_EQ(kernel.kmt().calls(MockKmt::Call::destroy_shared_allocation), 1u); } }
 
-TEST(shared_handles_forget, two_handles_of_one_object_are_given_back_whichever_is_forgotten_first)
+TEST(shared_handles_adopt, two_handles_of_one_object_open_two_resources_each_let_go_on_its_own)
 { for (std::uint32_t order = 0u; order < 2u; order++) {
       Kernel              kernel;
       SharedHandles       handles(kernel.kmt(), kernel.lock(), kernel.memory());
@@ -356,14 +415,18 @@ TEST(shared_handles_forget, two_handles_of_one_object_are_given_back_whichever_i
       CHECK_STATUS(kernel.kmt().share_object(kernel.device(), allocation, first), Status::ok);
       CHECK_STATUS(kernel.kmt().share_object(kernel.device(), allocation, second), Status::ok);
       std::uint64_t id = 0u;
-      CHECK_STATUS(handles.adopt(kernel.device(), first, id), Status::ok);
-      CHECK_STATUS(handles.adopt(kernel.device(), second, id), Status::ok);
-      CHECK_EQ(handles.live(), 2u);
-      CHECK(handles.invariants_hold());
-      handles.forget(order == 0u ? first : second);
-      CHECK_EQ(handles.live(), 1u);
-      handles.forget(order == 0u ? second : first);
+      std::uint32_t first_resource = 0u;
+      std::uint32_t second_resource = 0u;
+      const std::uint32_t before = kernel.kmt().open_objects();
+      CHECK_STATUS(handles.adopt(kernel.device(), first, id, first_resource), Status::ok);
+      CHECK_STATUS(handles.adopt(kernel.device(), second, id, second_resource), Status::ok);
+      CHECK_EQ(id, minted);
+      CHECK(first_resource != second_resource);
       CHECK_EQ(handles.live(), 0u);
+      handles.let_go(kernel.device(), order == 0u ? first_resource : second_resource);
+      CHECK_EQ(kernel.kmt().open_objects(), before + 1u);
+      handles.let_go(kernel.device(), order == 0u ? second_resource : first_resource);
+      CHECK_EQ(kernel.kmt().open_objects(), before);
       CHECK(handles.invariants_hold());
   } }
 
@@ -394,7 +457,7 @@ TEST(shared_handles_invariants, catch_a_table_that_lost_count_a_row_under_no_key
   row.handle_ = first;
   CHECK(handles.invariants_hold());
 
-  SharedHandlesProbe::add_row(handles, 0u, av::icd::SharedHandleSlot{0u, 77u, kernel.device(), 0u});
+  SharedHandlesProbe::add_row(handles, 0u, av::icd::SharedHandleSlot{0u, 77u, kernel.device()});
   CHECK(!handles.invariants_hold());
   handles.forget(0u);
   SharedHandlesProbe::drop_row(handles, 0u);

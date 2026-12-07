@@ -114,6 +114,48 @@ TEST(memory_allocate_chain, dedicated_and_flags_nodes_are_carried_through)
   CHECK(buffered != nullptr);
   CHECK(buffered->buffer == dedicated.buffer); }
 
+TEST(memory_allocate_chain, every_node_an_advertised_extension_or_version_adds_is_taken)
+{ VkExportMemoryAllocateInfo exported = {};
+  exported.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+  exported.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+  VkMemoryPriorityAllocateInfoEXT priority = {};
+  priority.sType = VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT;
+  priority.priority = 0.75f;
+  priority.pNext = &exported;
+  VkMemoryOpaqueCaptureAddressAllocateInfo captured = {};
+  captured.sType = VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO;
+  captured.pNext = &priority;
+  VkMemoryAllocateFlagsInfo flags = {};
+  flags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+  flags.pNext = &captured;
+  VkMemoryDedicatedAllocateInfo dedicated = {};
+  dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+  dedicated.pNext = &flags;
+  struct {
+      VkStructureType type_;
+      const void     *next_;
+      const void     *attributes_;
+      std::uint32_t   access_;
+      const void     *name_;
+  } win32 = {av::icd::export_memory_win32_handle_info, &dedicated, nullptr, 0u, nullptr};
+  const VkMemoryAllocateInfo info = allocation(&win32);
+  const Win32HandleKind      kind = memory_kind();
+  MemoryAllocateChain        chain;
+  CHECK_STATUS(chain.take(info, kind, shared_as), Status::ok);
+  CHECK(chain.invariants_hold());
+  CHECK(chain.exports());
+  const VkMemoryAllocateInfo &sent = *chain.forwarded();
+  CHECK_EQ(nodes_of(sent), 4u);
+  const auto *const kept = static_cast<const VkMemoryPriorityAllocateInfoEXT *>(
+      node_of(sent, VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT));
+  CHECK(kept != nullptr);
+  CHECK(kept != &priority);
+  CHECK(kept->priority == 0.75f);
+  CHECK(node_of(sent, VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO) == nullptr);
+  CHECK(node_of(sent, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO) != nullptr);
+  CHECK(node_of(sent, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) != nullptr);
+  CHECK(node_of(sent, VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO) != nullptr); }
+
 TEST(memory_allocate_chain, an_import_record_is_not_a_chain_it_sends_and_leaves_nothing_forwarded)
 { ImportMemoryWin32HandleRecord importing = {};
   importing.type_ = av::icd::import_memory_win32_handle_info;
@@ -142,7 +184,14 @@ TEST(memory_allocate_chain, a_chain_it_cannot_carry_whole_is_refused)
 
   VkMemoryOpaqueCaptureAddressAllocateInfo captured = {};
   captured.sType = VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO;
-  CHECK_STATUS(chain.take(allocation(&captured), kind, shared_as), Status::not_supported);
+  captured.opaqueCaptureAddress = 0x10000u;
+  CHECK_STATUS(chain.take(allocation(&captured), kind, shared_as), Status::malformed);
+  VkMemoryPriorityAllocateInfoEXT priority = {};
+  priority.sType = VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT;
+  priority.priority = 1.5f;
+  CHECK_STATUS(chain.take(allocation(&priority), kind, shared_as), Status::malformed);
+  priority.priority = -0.25f;
+  CHECK_STATUS(chain.take(allocation(&priority), kind, shared_as), Status::malformed);
   VkBaseInStructure nonsense = {};
   nonsense.sType = static_cast<VkStructureType>(0x7FFFFFFF);
   CHECK_STATUS(chain.take(allocation(&nonsense), kind, shared_as), Status::not_supported);

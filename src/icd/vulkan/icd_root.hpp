@@ -189,6 +189,8 @@ private:
     void                 release_device_memory(LoaderHandle &device);
     void                 release_idle_fences(LoaderHandle &device);
     void                 watches_cancelled(Connection &connection);
+    VkResult             hand_out(LoaderHandle &made, const ExternalObjectSlot &row, const char *refusal,
+                                  void **handle);
 
     BlockSource           &memory_;
     Kmt                   &kmt_;

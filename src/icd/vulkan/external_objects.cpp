@@ -43,22 +43,26 @@ bool ExternalObjects::remember(VkDevice device, VkDeviceMemory memory, VkSemapho
            Status::ok;
 }
 
-uint64_t ExternalObjects::handle_of_memory(VkDeviceMemory memory) const
+bool ExternalObjects::row_of_memory(VkDeviceMemory memory, ExternalObjectSlot &row) const
 {
-    AV_SCOPE("ExternalObjects::handle_of_memory");
-    if (memory == VK_NULL_HANDLE) return 0u;
+    AV_SCOPE("ExternalObjects::row_of_memory");
+    if (memory == VK_NULL_HANDLE) return false;
     const ThreadLockHold released(lock_);
     const ExternalObjectSlot *const slot = find(memory, VK_NULL_HANDLE);
-    return slot != nullptr ? slot->handle_ : 0u;
+    if (slot == nullptr) return false;
+    row = *slot;
+    return true;
 }
 
-uint64_t ExternalObjects::handle_of_semaphore(VkSemaphore semaphore) const
+bool ExternalObjects::row_of_semaphore(VkSemaphore semaphore, ExternalObjectSlot &row) const
 {
-    AV_SCOPE("ExternalObjects::handle_of_semaphore");
-    if (semaphore == VK_NULL_HANDLE) return 0u;
+    AV_SCOPE("ExternalObjects::row_of_semaphore");
+    if (semaphore == VK_NULL_HANDLE) return false;
     const ThreadLockHold released(lock_);
     const ExternalObjectSlot *const slot = find(VK_NULL_HANDLE, semaphore);
-    return slot != nullptr ? slot->handle_ : 0u;
+    if (slot == nullptr) return false;
+    row = *slot;
+    return true;
 }
 
 bool ExternalObjects::holder_of(uint64_t object_id, ExternalObjectSlot &row) const

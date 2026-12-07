@@ -45,37 +45,47 @@ Status SharedHandles::mint(uint32_t device, uint32_t carrier, uint64_t object_id
     uint64_t     made = 0u;
     const Status shared = kmt_.share_object(device, carrier, made);
     if (shared != Status::ok) return shared;
-    keep(SharedHandleSlot{made, object_id, device, 0u});
+    keep(SharedHandleSlot{made, object_id, device});
     handle = made;
     return Status::ok;
 }
 
-Status SharedHandles::adopt(uint32_t device, uint64_t handle, uint64_t &object_id)
+// Only a handle this table minted, and so still holds open, is known by its value: any other value may be one the
+// application closed and Windows gave to another object since. Such a handle is opened each time, and the resource
+// opened for it is the caller's to let go when it is done with the object.
+Status SharedHandles::adopt(uint32_t device, uint64_t handle, uint64_t &object_id, uint32_t &resource)
 {
     AV_SCOPE("SharedHandles::adopt");
     object_id = 0u;
+    resource = 0u;
     if (handle == 0u) return Status::invalid_parameter;
-    ThreadLockHold held(lock_);
-    const SharedHandleSlot *const already = slots_.find(handle);
-    if (already != nullptr) {
-        object_id = already->object_id_;
-        return Status::ok;
+    {
+        ThreadLockHold                held(lock_);
+        const SharedHandleSlot *const minted = slots_.find(handle);
+        if (minted != nullptr) {
+            object_id = minted->object_id_;
+            return Status::ok;
+        }
     }
-    const Status room = make_room();
-    if (room != Status::ok) return room;
     uint8_t      carried[max_private] = {};
     uint32_t     written = 0u;
-    uint32_t     resource = 0u;
-    const Status opened = kmt_.open_shared_object(device, handle, resource, carried, max_private, written);
-    if (opened != Status::ok) return opened;
+    uint32_t     opened = 0u;
+    const Status open = kmt_.open_shared_object(device, handle, opened, carried, max_private, written);
+    if (open != Status::ok) return open;
     SharedAllocationData data;
     if (data.decode(carried, written) != Status::ok || !data.assigned()) {
-        static_cast<void>(kmt_.destroy_shared_allocation(device, resource));
+        let_go(device, opened);
         return Status::invalid_parameter;
     }
-    keep(SharedHandleSlot{handle, data.object_id(), device, resource});
     object_id = data.object_id();
+    resource = opened;
     return Status::ok;
+}
+
+void SharedHandles::let_go(uint32_t device, uint32_t resource)
+{
+    AV_SCOPE("SharedHandles::let_go");
+    if (resource != 0u) static_cast<void>(kmt_.destroy_shared_allocation(device, resource));
 }
 
 bool SharedHandles::resolve(uint64_t handle, uint64_t &object_id) const
@@ -92,8 +102,6 @@ void SharedHandles::give_back(const SharedHandleSlot &row)
 {
     AV_SCOPE("SharedHandles::give_back");
     static_cast<void>(kmt_.close_shared_object(row.handle_));
-    if (row.resource_ != 0u)
-        static_cast<void>(kmt_.destroy_shared_allocation(row.device_, row.resource_));
     const uint64_t *const named = handles_of_.find(row.object_id_);
     if (named != nullptr && *named == row.handle_) static_cast<void>(handles_of_.erase(row.object_id_));
 }

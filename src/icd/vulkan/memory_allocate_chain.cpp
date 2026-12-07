@@ -8,7 +8,7 @@
 namespace av::icd {
 
 MemoryAllocateChain::MemoryAllocateChain()
-    : info_{}, export_{}, dedicated_{}, flags_{}, last_(nullptr), exports_(false)
+    : info_{}, export_{}, dedicated_{}, flags_{}, priority_{}, last_(nullptr), exports_(false)
 {
     AV_SCOPE("MemoryAllocateChain::MemoryAllocateChain");
 }
@@ -26,30 +26,48 @@ Status MemoryAllocateChain::take(const VkMemoryAllocateInfo &info, const Win32Ha
         const VkStructureType type = static_cast<VkStructureType>(foreign_enum(node->sType));
         for (uint32_t earlier = 0u; earlier < read; earlier++)
             if (seen[earlier] == type) return refusal(Status::malformed);
-        if (type != VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO && type != export_memory_win32_handle_info &&
-            type != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO &&
-            type != VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO)
-            return refusal(Status::not_supported);
+        const Status carried = carry(node, type, kind, share_type);
+        if (carried != Status::ok) return refusal(carried);
         seen[read++] = type;
-        if (type == VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO) {
-            const auto *asked = reinterpret_cast<const VkExportMemoryAllocateInfo *>(node);
-            if (!kind.answers(asked->handleTypes)) return refusal(Status::not_supported);
-            export_.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
-            export_.handleTypes = share_type;
-            link(&export_);
-            exports_ = true;
-            continue;
-        }
-        if (type == export_memory_win32_handle_info) continue;
-        if (type == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) {
-            dedicated_ = *reinterpret_cast<const VkMemoryDedicatedAllocateInfo *>(node);
-            link(&dedicated_);
-            continue;
-        }
-        flags_ = *reinterpret_cast<const VkMemoryAllocateFlagsInfo *>(node);
-        link(&flags_);
     }
     return Status::ok;
+}
+
+// Every node the reported extensions and versions let an allocation carry is taken: the export is answered with the
+// host's own handle type, the Win32 export names nothing the host needs, and an opaque capture address can only be 0,
+// since the host hides capture replay; the rest go to the host as they are.
+Status MemoryAllocateChain::carry(const VkBaseInStructure *node, VkStructureType type, const Win32HandleKind &kind,
+                                  VkFlags share_type)
+{
+    AV_SCOPE("MemoryAllocateChain::carry");
+    switch (type) {
+    case VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO:
+        if (!kind.answers(reinterpret_cast<const VkExportMemoryAllocateInfo *>(node)->handleTypes))
+            return Status::not_supported;
+        export_.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+        export_.handleTypes = share_type;
+        link(&export_);
+        exports_ = true;
+        return Status::ok;
+    case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO:
+        dedicated_ = *reinterpret_cast<const VkMemoryDedicatedAllocateInfo *>(node);
+        link(&dedicated_);
+        return Status::ok;
+    case VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO:
+        flags_ = *reinterpret_cast<const VkMemoryAllocateFlagsInfo *>(node);
+        link(&flags_);
+        return Status::ok;
+    case VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT:
+        priority_ = *reinterpret_cast<const VkMemoryPriorityAllocateInfoEXT *>(node);
+        if (!(priority_.priority >= 0.0f && priority_.priority <= 1.0f)) return Status::malformed;
+        link(&priority_);
+        return Status::ok;
+    case VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO:
+        return reinterpret_cast<const VkMemoryOpaqueCaptureAddressAllocateInfo *>(node)->opaqueCaptureAddress == 0u
+                   ? Status::ok
+                   : Status::malformed;
+    default: return type == export_memory_win32_handle_info ? Status::ok : Status::not_supported;
+    }
 }
 
 void MemoryAllocateChain::clear()
@@ -59,6 +77,7 @@ void MemoryAllocateChain::clear()
     export_ = VkExportMemoryAllocateInfo{};
     dedicated_ = VkMemoryDedicatedAllocateInfo{};
     flags_ = VkMemoryAllocateFlagsInfo{};
+    priority_ = VkMemoryPriorityAllocateInfoEXT{};
     last_ = nullptr;
     exports_ = false;
 }
@@ -104,7 +123,8 @@ bool MemoryAllocateChain::invariants_hold() const
         nodes++;
         const bool own = node == reinterpret_cast<const VkBaseInStructure *>(&export_) ||
                          node == reinterpret_cast<const VkBaseInStructure *>(&dedicated_) ||
-                         node == reinterpret_cast<const VkBaseInStructure *>(&flags_);
+                         node == reinterpret_cast<const VkBaseInStructure *>(&flags_) ||
+                         node == reinterpret_cast<const VkBaseInStructure *>(&priority_);
         if (!own) return false;
     }
     return true;

@@ -92,6 +92,7 @@ public:
     av::RecordingLog         &log() { return log_; }
     av::icd::SharedHandles   &handles() { return handles_; }
     av::MockPlatform         &memory() { return memory_; }
+    av::MockKmt              &kmt() { return kmt_; }
     std::uint32_t             device() const { return device_; }
 
     std::uint64_t handle(std::uint32_t kind = SharedObjectKind::memory)
@@ -165,10 +166,35 @@ TEST(opened_objects, a_handle_another_process_sent_opens_as_whole_pages)
   CHECK_EQ(process.wire().last_command(), av::CommandHeader::open_shared_object_id);
   CHECK_EQ(u32_at(process.wire().last_payload(), 8u), SharedObjectKind::memory);
   CHECK_EQ(u64_at(process.wire().last_payload(), 24u), 2u * page);
-  CHECK_EQ(process.handles().live(), 1u);
+  CHECK_EQ(process.handles().live(), 0u);
   CHECK(process.opened().answered(SharedObjectKind::memory, made_memory));
   CHECK_EQ(process.opened().live(), 1u);
   CHECK(process.opened().invariants_hold()); }
+
+TEST(opened_objects, the_resource_a_handle_opens_as_lives_as_long_as_its_object_and_no_longer)
+{ Process             process;
+  const std::uint64_t named = process.handle();
+  const std::uint32_t before = process.kmt().open_objects();
+  std::uint64_t       made = 0u;
+  for (std::uint32_t round = 0u; round < 2u; round++) {
+      process.answer(SharedObjectAnswer::done, made_memory + round);
+      CHECK_STATUS(process.opened().open(process.wire(), process.device(), named, SharedObjectKind::memory, page,
+                                         into + round, made),
+                   Status::ok);
+  }
+  CHECK_EQ(process.kmt().calls(av::MockKmt::Call::open_shared_object), 2u);
+  CHECK_EQ(process.kmt().open_objects(), before + 2u);
+  CHECK(process.opened().give_back(process.wire(), SharedObjectKind::memory, made_memory));
+  CHECK_EQ(process.kmt().open_objects(), before + 1u);
+  process.opened().give_back_into(process.wire(), into + 1u);
+  CHECK_EQ(process.kmt().open_objects(), before);
+  process.answer(SharedObjectAnswer::done, made_memory);
+  CHECK_STATUS(process.opened().open(process.wire(), process.device(), named, SharedObjectKind::memory, page, into,
+                                     made),
+               Status::ok);
+  process.opened().release_all(process.wire());
+  CHECK_EQ(process.kmt().open_objects(), before);
+  CHECK_EQ(process.kmt().calls(av::MockKmt::Call::destroy_shared_allocation), 3u); }
 
 TEST(opened_objects, a_fence_opens_with_no_size)
 { Process             process;
@@ -234,11 +260,14 @@ TEST(opened_objects, a_device_that_refuses_leaves_no_row)
 { Process             process;
   const std::uint64_t named = process.handle();
   process.answer(SharedObjectAnswer::unknown_object, 0u);
+  const std::uint32_t before = process.kmt().open_objects();
   std::uint64_t made = 7u;
   CHECK_STATUS(process.opened().open(process.wire(), process.device(), named, SharedObjectKind::memory, page, into, made),
                Status::invalid_state);
   CHECK_EQ(made, 0u);
   CHECK_EQ(process.opened().live(), 0u);
+  CHECK_EQ(process.kmt().open_objects(), before);
+  CHECK_EQ(process.kmt().calls(av::MockKmt::Call::destroy_shared_allocation), 1u);
   CHECK_EQ(process.log().holding("avtest: the device would not open a shared object for this context, status 2"),
            1u);
   CHECK(process.opened().invariants_hold()); }
@@ -248,7 +277,7 @@ TEST(opened_objects, opens_past_any_fixed_table)
   for (std::uint32_t index = 0u; index < 100u; index++)
       static_cast<void>(OpenedObjectsProbe::add(process.opened(), SharedObjectKind::memory,
                                                 made_memory + 0x10000u + index,
-                                                av::icd::OpenedObjectRow{index + 1000u, into, page}));
+                                                av::icd::OpenedObjectRow{index + 1000u, into, page, 0u, 0u}));
   CHECK(process.opened().invariants_hold());
   const std::uint64_t named = process.handle();
   process.answer(SharedObjectAnswer::done, made_memory);
@@ -263,25 +292,16 @@ TEST(opened_objects, opens_past_any_fixed_table)
 TEST(opened_objects, no_memory_for_a_row_refuses_before_the_device_is_asked)
 { Process             process;
   const std::uint64_t named = process.handle();
-  std::uint64_t       adopted = 0u;
-  CHECK_STATUS(process.handles().adopt(process.device(), named, adopted), Status::ok);
   process.memory().fail_allocation_at(1u);
   std::uint64_t made = 7u;
   CHECK_STATUS(process.opened().open(process.wire(), process.device(), named, SharedObjectKind::memory, page, into, made),
                Status::no_memory);
   CHECK_EQ(made, 0u);
   CHECK_EQ(process.wire().sends(), 0u);
+  CHECK_EQ(process.kmt().calls(av::MockKmt::Call::open_shared_object), 0u);
   CHECK_EQ(process.opened().live(), 0u);
   CHECK_EQ(process.log().holding("avtest: no memory to keep an opened shared object"), 1u);
-  CHECK(process.opened().invariants_hold());
-  Process             fresh;
-  const std::uint64_t another = fresh.handle();
-  fresh.memory().fail_allocation_at(1u);
-  CHECK_STATUS(fresh.opened().open(fresh.wire(), fresh.device(), another, SharedObjectKind::memory, page, into, made),
-               Status::no_memory);
-  CHECK_EQ(fresh.wire().sends(), 0u);
-  CHECK_EQ(fresh.handles().live(), 0u);
-  CHECK_EQ(fresh.log().holding("avtest: no memory to keep a Win32 handle"), 1u); }
+  CHECK(process.opened().invariants_hold()); }
 
 TEST(opened_objects, each_object_is_given_back_by_its_kind_and_size)
 { Process             process;
@@ -343,9 +363,9 @@ TEST(opened_objects, report_names_each_object)
 TEST(opened_objects, invariants_reject_every_row_no_open_leaves)
 { Process process;
   av::icd::OpenedObjectRow &first = OpenedObjectsProbe::add(
-      process.opened(), SharedObjectKind::memory, made_memory, av::icd::OpenedObjectRow{7u, into, page});
+      process.opened(), SharedObjectKind::memory, made_memory, av::icd::OpenedObjectRow{7u, into, page, 0u, 0u});
   av::icd::OpenedObjectRow &second = OpenedObjectsProbe::add(
-      process.opened(), SharedObjectKind::monitored_fence, made_fence, av::icd::OpenedObjectRow{8u, into, 0u});
+      process.opened(), SharedObjectKind::monitored_fence, made_fence, av::icd::OpenedObjectRow{8u, into, 0u, 0u, 0u});
   CHECK(process.opened().invariants_hold());
   const av::icd::OpenedObjectRow whole = second;
   second.object_id_ = 0u;
@@ -422,9 +442,9 @@ TEST(opened_objects, a_kind_no_table_holds_is_never_answered_or_given_back)
 TEST(opened_objects, invariants_reject_a_row_with_no_name_and_a_table_that_lost_count)
 { Process process;
   static_cast<void>(OpenedObjectsProbe::add(process.opened(), SharedObjectKind::memory, made_memory,
-                                            av::icd::OpenedObjectRow{7u, into, page}));
+                                            av::icd::OpenedObjectRow{7u, into, page, 0u, 0u}));
   static_cast<void>(OpenedObjectsProbe::add(process.opened(), SharedObjectKind::native_fence, made_fence,
-                                            av::icd::OpenedObjectRow{8u, into, 0u}));
+                                            av::icd::OpenedObjectRow{8u, into, 0u, 0u, 0u}));
   CHECK(process.opened().invariants_hold());
   OpenedObjectsProbe::miscount(process.opened(), SharedObjectKind::native_fence, 5u);
   CHECK(!process.opened().invariants_hold());
@@ -434,5 +454,5 @@ TEST(opened_objects, invariants_reject_a_row_with_no_name_and_a_table_that_lost_
   CHECK(!process.opened().invariants_hold());
   OpenedObjectsProbe::miscount(process.opened(), SharedObjectKind::memory, 0u);
   static_cast<void>(OpenedObjectsProbe::add(process.opened(), SharedObjectKind::memory, 0u,
-                                            av::icd::OpenedObjectRow{9u, into, page}));
+                                            av::icd::OpenedObjectRow{9u, into, page, 0u, 0u}));
   CHECK(!process.opened().invariants_hold()); }

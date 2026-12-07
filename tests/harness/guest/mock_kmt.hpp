@@ -220,6 +220,7 @@ public:
     void          scribble_the_next_record();
     void          hand_back_a_short_record();
     void          carry_at_the_next_share(const std::uint8_t *bytes, std::uint32_t size);
+    void          share_next_as(std::uint64_t handle);
     void          set_blank_period(std::uint64_t ticks);
     void          blank_on_boundaries();
     void          advance(std::uint64_t ticks);

@@ -37,8 +37,8 @@ public:
 
     [[nodiscard]] bool remember(VkDevice device, VkDeviceMemory memory, VkSemaphore semaphore,
                                 uint64_t object_id, uint64_t size, uint64_t handle, uint32_t carrier);
-    uint64_t           handle_of_memory(VkDeviceMemory memory) const;
-    uint64_t           handle_of_semaphore(VkSemaphore semaphore) const;
+    [[nodiscard]] bool row_of_memory(VkDeviceMemory memory, ExternalObjectSlot &row) const;
+    [[nodiscard]] bool row_of_semaphore(VkSemaphore semaphore, ExternalObjectSlot &row) const;
     [[nodiscard]] bool holder_of(uint64_t object_id, ExternalObjectSlot &row) const;
     [[nodiscard]] bool take_memory(VkDeviceMemory memory, ExternalObjectSlot &row);
     [[nodiscard]] bool take_semaphore(VkSemaphore semaphore, ExternalObjectSlot &row);

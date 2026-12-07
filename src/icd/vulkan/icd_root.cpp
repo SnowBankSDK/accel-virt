@@ -859,13 +859,14 @@ VkResult IcdRoot::export_memory_handle(VkDevice device, const MemoryGetWin32Hand
     if (foreign_enum(request->type_) != static_cast<int32_t>(memory_get_win32_handle_info) ||
         request->handle_type_ != opaque_win32_memory)
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-    const uint64_t named = externals_.handle_of_memory(request->memory_);
-    if (named == 0u) {
+    const ThreadLockHold release(memory_lock_);
+    ExternalObjectSlot   row = {};
+    if (!externals_.row_of_memory(request->memory_, row)) {
         lines_.write("vkGetMemoryWin32HandleKHR names memory this process never declared exportable");
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     }
-    *handle = reinterpret_cast<void *>(static_cast<uintptr_t>(named));
-    return VK_SUCCESS;
+    return hand_out(*allocating_device(device), row, "vkGetMemoryWin32HandleKHR: no NT handle to hand out, NTSTATUS",
+                    handle);
 }
 
 VkResult IcdRoot::export_semaphore_handle(VkDevice device, const SemaphoreGetWin32HandleRecord *request,
@@ -878,17 +879,31 @@ VkResult IcdRoot::export_semaphore_handle(VkDevice device, const SemaphoreGetWin
         request->handle_type_ != opaque_win32_semaphore)
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     LoaderHandle *const made = allocating_device(device);
-    uint64_t named = externals_.handle_of_semaphore(request->semaphore_);
-    if (named == 0u) {
-        if (request->semaphore_ == VK_NULL_HANDLE) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    if (request->semaphore_ == VK_NULL_HANDLE) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    const ThreadLockHold release(memory_lock_);
+    ExternalObjectSlot   row = {};
+    if (!externals_.row_of_semaphore(request->semaphore_, row)) {
         if (made->connection()->refuses("vkGetSemaphoreWin32HandleKHR")) return VK_ERROR_DEVICE_LOST;
         const VkResult published =
-            publish(*made, device, SharedObjectKind::monitored_fence, 0u, VK_NULL_HANDLE,
-                    request->semaphore_);
+            publish(*made, device, SharedObjectKind::monitored_fence, 0u, VK_NULL_HANDLE, request->semaphore_);
         if (published != VK_SUCCESS) return published;
-        named = externals_.handle_of_semaphore(request->semaphore_);
+        if (!externals_.row_of_semaphore(request->semaphore_, row)) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     }
-    *handle = reinterpret_cast<void *>(static_cast<uintptr_t>(named));
+    return hand_out(*made, row, "vkGetSemaphoreWin32HandleKHR: no NT handle to hand out, NTSTATUS", handle);
+}
+
+// An NT handle an export answers belongs to the application, which closes it; so each export is a new handle to the
+// object's carrier, and the one the driver minted at publication stays the driver's own to close.
+VkResult IcdRoot::hand_out(LoaderHandle &made, const ExternalObjectSlot &row, const char *refusal, void **handle)
+{
+    AV_SCOPE("IcdRoot::hand_out");
+    uint64_t     fresh = 0u;
+    const Status shared = kmt_.share_object(made.connection()->device(), row.carrier_, fresh);
+    if (shared != Status::ok) {
+        refused(refusal);
+        return VK_ERROR_TOO_MANY_OBJECTS;
+    }
+    *handle = reinterpret_cast<void *>(static_cast<uintptr_t>(fresh));
     return VK_SUCCESS;
 }
 

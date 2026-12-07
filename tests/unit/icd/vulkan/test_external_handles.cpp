@@ -48,6 +48,7 @@ using HandleProperties = VkResult (*)(VkDevice, VkFlags, void *, void *);
 using Allocate = VkResult (*)(VkDevice, const VkMemoryAllocateInfo *, const VkAllocationCallbacks *,
                               VkDeviceMemory *);
 using DestroySemaphore = void (*)(VkDevice, VkSemaphore, const VkAllocationCallbacks *);
+using FreeMemory = void (*)(VkDevice, VkDeviceMemory, const VkAllocationCallbacks *);
 using BufferProperties = void (*)(VkPhysicalDevice, const VkPhysicalDeviceExternalBufferInfo *,
                                   VkExternalBufferProperties *);
 using SemaphorePropertiesEntry = void (*)(VkPhysicalDevice, const VkPhysicalDeviceExternalSemaphoreInfo *,
@@ -277,6 +278,44 @@ TEST(icd_external_handles, a_handle_exported_is_opened_by_the_device_on_import)
       rig.device(), imported, nullptr);
   CHECK_EQ(rig.last_command(), av::CommandHeader::release_shared_object_id); }
 
+namespace {
+
+std::uint64_t imported_object(SharingRig &rig, void *handle, std::uint64_t made)
+{ rig.rig().host().shared_object(0u, made);
+  ImportMemoryWin32HandleRecord importing = {};
+  importing.type_ = av::icd::import_memory_win32_handle_info;
+  importing.handle_type_ = av::icd::opaque_win32_memory;
+  importing.handle_ = handle;
+  VkMemoryAllocateInfo allocate = {};
+  allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  allocate.pNext = &importing;
+  allocate.allocationSize = 4096u;
+  VkDeviceMemory imported = VK_NULL_HANDLE;
+  CHECK_EQ(rig.entry<Allocate>("vkAllocateMemory")(rig.device(), &allocate, nullptr, &imported), VK_SUCCESS);
+  CHECK(imported == reinterpret_cast<VkDeviceMemory>(made));
+  CHECK_EQ(rig.last_command(), av::CommandHeader::open_shared_object_id);
+  return rig.last_body_whole().read_u64(); }
+
+}
+
+TEST(icd_external_handles, an_import_opens_what_its_handle_names_now_and_freeing_it_lets_its_resource_go)
+{ SharingRig          rig;
+  void *const         handle = rig.foreign_handle();
+  const std::uint32_t objects = rig.rig().kmt().open_objects();
+  const std::uint64_t first = imported_object(rig, handle, 0x7700u);
+  CHECK_EQ(rig.rig().kmt().open_objects(), objects + 1u);
+  rig.rig().host().shared_object(0u, 0u);
+  rig.entry<FreeMemory>("vkFreeMemory")(rig.device(), reinterpret_cast<VkDeviceMemory>(0x7700u), nullptr);
+  CHECK_EQ(rig.rig().kmt().open_objects(), objects);
+  const std::uint64_t value = reinterpret_cast<std::uintptr_t>(handle);
+  CHECK_STATUS(rig.rig().kmt().close_shared_object(value), av::Status::ok);
+  rig.rig().kmt().share_next_as(value);
+  void *const reused = rig.foreign_handle();
+  CHECK(reused == handle);
+  const std::uint64_t second = imported_object(rig, reused, 0x7710u);
+  CHECK(second != first);
+  CHECK(rig.rig().root().invariants_hold()); }
+
 TEST(icd_external_handles, freeing_an_exported_allocation_gives_the_carrier_back_as_a_resource)
 { SharingRig           rig;
   const std::uint32_t  objects = rig.rig().kmt().open_objects();
@@ -494,6 +533,10 @@ TEST(icd_external_handles, an_allocation_made_to_be_shared_is_exported_as_an_fd)
   VkMemoryDedicatedAllocateInfo dedicated = {};
   dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
   exporting.pNext = &dedicated;
+  VkMemoryPriorityAllocateInfoEXT priority = {};
+  priority.sType = VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT;
+  priority.priority = 0.5f;
+  dedicated.pNext = &priority;
   VkMemoryAllocateInfo allocate = {};
   allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
   allocate.pNext = &exporting;
@@ -517,9 +560,16 @@ TEST(icd_external_handles, an_allocation_made_to_be_shared_is_exported_as_an_fd)
            static_cast<std::uint32_t>(VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO));
   CHECK_EQ(reinterpret_cast<const VkExportMemoryAllocateInfo *>(node)->handleTypes,
            static_cast<VkFlags>(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT));
+  const VkBaseInStructure *prioritized = node;
+  while (prioritized != nullptr && prioritized->sType != VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT)
+      prioritized = prioritized->pNext;
+  CHECK(prioritized != nullptr);
+  CHECK(prioritized != nullptr &&
+        reinterpret_cast<const VkMemoryPriorityAllocateInfoEXT *>(prioritized)->priority == 0.5f);
 
   VkMemoryOpaqueCaptureAddressAllocateInfo captured = {};
   captured.sType = VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO;
+  captured.opaqueCaptureAddress = 0x10000u;
   dedicated.pNext = &captured;
   const std::uint32_t before = rig.rig().kmt().commands();
   VkDeviceMemory      refused = VK_NULL_HANDLE;
@@ -725,10 +775,11 @@ TEST(icd_external_handles, a_malformed_export_request_is_refused_on_each_of_its_
   CHECK_EQ(root.export_semaphore_handle(rig.device(), &semaphore, &handle), VK_ERROR_INVALID_EXTERNAL_HANDLE);
   CHECK_EQ(rig.rig().kmt().commands(), before); }
 
-TEST(icd_external_handles, a_semaphore_is_published_once_and_the_second_ask_sends_nothing)
+TEST(icd_external_handles, a_semaphore_is_published_once_and_each_ask_hands_out_a_handle_of_its_own)
 { SharingRig rig;
   void *const         first = rig.exported_semaphore();
   const std::uint32_t after = rig.rig().kmt().commands();
+  const std::uint32_t shares = rig.rig().kmt().calls(MockKmt::Call::share_object);
   SemaphoreGetWin32HandleRecord request = {};
   request.type_ = av::icd::semaphore_get_win32_handle_info;
   request.semaphore_ = reinterpret_cast<VkSemaphore>(host_semaphore);
@@ -736,8 +787,24 @@ TEST(icd_external_handles, a_semaphore_is_published_once_and_the_second_ask_send
   void *second = nullptr;
   CHECK_EQ(rig.entry<ExportSemaphore>("vkGetSemaphoreWin32HandleKHR")(rig.device(), &request, &second),
            VK_SUCCESS);
-  CHECK(second == first);
-  CHECK_EQ(rig.rig().kmt().commands(), after); }
+  CHECK(second != nullptr);
+  CHECK(second != first);
+  CHECK_EQ(rig.rig().kmt().commands(), after);
+  CHECK_EQ(rig.rig().kmt().calls(MockKmt::Call::share_object), shares + 1u); }
+
+TEST(icd_external_handles, the_application_owns_every_handle_it_was_handed_and_the_driver_closes_only_its_own)
+{ SharingRig          rig;
+  const VkDeviceMemory memory = rig.allocate_shared();
+  void *const         first = rig.handle_of(memory);
+  void *const         second = rig.handle_of(memory);
+  CHECK(first != second);
+  const std::uint64_t app_handles[] = {reinterpret_cast<std::uintptr_t>(first),
+                                       reinterpret_cast<std::uintptr_t>(second)};
+  CHECK_STATUS(rig.rig().kmt().close_shared_object(app_handles[0]), av::Status::ok);
+  const std::uint32_t closes = rig.rig().kmt().calls(MockKmt::Call::close_shared_object);
+  rig.entry<FreeMemory>("vkFreeMemory")(rig.device(), memory, nullptr);
+  CHECK_EQ(rig.rig().kmt().calls(MockKmt::Call::close_shared_object), closes + 1u);
+  CHECK_STATUS(rig.rig().kmt().close_shared_object(app_handles[1]), av::Status::ok); }
 
 TEST(icd_external_handles, a_malformed_semaphore_import_is_refused_on_each_of_its_parts)
 { SharingRig rig;
@@ -794,7 +861,8 @@ TEST(icd_external_handles, destroying_a_semaphore_of_a_foreign_device_sends_noth
   void *again = nullptr;
   CHECK_EQ(rig.entry<ExportSemaphore>("vkGetSemaphoreWin32HandleKHR")(rig.device(), &asking, &again),
            VK_SUCCESS);
-  CHECK(again == held); }
+  CHECK(again != nullptr);
+  CHECK(again != held); }
 
 TEST(icd_external_handles, each_way_a_publish_can_fail_gives_the_carrier_back)
 { VkExportMemoryAllocateInfo exporting = {};
@@ -963,7 +1031,7 @@ TEST(icd_external_handles, no_memory_to_keep_a_win32_handle_is_logged_and_sends_
   rig.rig().platform().fail_allocation_at(1u);
   CHECK_EQ(rig.rig().root().import_semaphore_handle(rig.device(), &fence), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK_EQ(rig.rig().kmt().commands(), sent);
-  CHECK_EQ(rig.rig().log().holding("avvk: no memory to keep a Win32 handle"), 2u); }
+  CHECK_EQ(rig.rig().log().holding("avvk: no memory to keep an opened shared object"), 2u); }
 
 TEST(icd_external_handles, a_host_that_cannot_be_asked_what_it_shares_by_keeps_the_opaque_fd)
 { const SharingRig::HostExtensions cases[] = {

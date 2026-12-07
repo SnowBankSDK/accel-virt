@@ -80,7 +80,7 @@ struct OpenedObjectsProbe {
     static void add_a_nameless_row(OpenedObjects &opened)
     {
         std::uint32_t slot = 0u;
-        CHECK_STATUS(opened.opens_[0].insert(0u, OpenedObjectRow{0u, 0u, 0u}, slot), Status::ok);
+        CHECK_STATUS(opened.opens_[0].insert(0u, OpenedObjectRow{0u, 0u, 0u, 0u, 0u}, slot), Status::ok);
     }
     static void clear(OpenedObjects &opened) { opened.opens_[0].clear(); }
 };

@@ -14,7 +14,7 @@ struct MemoryAllocateChainProbe;
 
 class MemoryAllocateChain {
 public:
-    static constexpr uint32_t carried_kinds = 4u;
+    static constexpr uint32_t carried_kinds = 6u;
 
     MemoryAllocateChain();
     MemoryAllocateChain(const MemoryAllocateChain &) = delete;
@@ -27,6 +27,8 @@ public:
     bool invariants_hold() const;
 
 private:
+    Status carry(const VkBaseInStructure *node, VkStructureType type, const Win32HandleKind &kind,
+                 VkFlags share_type);
     void   link(void *node);
     void   clear();
     Status refusal(Status why);
@@ -35,6 +37,7 @@ private:
     VkExportMemoryAllocateInfo    export_;
     VkMemoryDedicatedAllocateInfo dedicated_;
     VkMemoryAllocateFlagsInfo     flags_;
+    VkMemoryPriorityAllocateInfoEXT priority_;
     VkBaseOutStructure           *last_;
     bool                          exports_;
 
