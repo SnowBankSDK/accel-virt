@@ -320,6 +320,7 @@ private:
     bool                    refused_use_noted_;
     bool                    lost_;
     bool                    memory_refused_;
+    bool                    constants_unwritten_noted_;
 };
 
 }

@@ -2177,7 +2177,7 @@ TEST(d3d_backend_device, constants_the_ring_kept_that_get_no_memory_to_be_writte
         CHECK(av_d3d_Finish11(owner_wire, &removed));
         CHECK_EQ(removed, 0u);
         const std::uint32_t lines = rig.sink.holding(kept_unwritten);
-        std::uint32_t       answered = 0u;
+        std::uint32_t       answered = 0u, answered_again = 1u;
         bool                filled = false, refused = false;
         {
             av::SliceFiller large(*device, large_slice_bytes, most_large_slices);
@@ -2188,10 +2188,14 @@ TEST(d3d_backend_device, constants_the_ring_kept_that_get_no_memory_to_be_writte
             const std::uint64_t refusals = vram->refusals() + host->refusals();
             answered = KeptBuffer(owner_wire, store).use(kept_use);
             refused = vram->refusals() + host->refusals() > refusals;
+            CHECK(av_d3d_UpdateSubresource(owner_wire, kept_constants, 0u, 0u, Box{}, 0u, 0u, D3D11_COPY_DISCARD,
+                                           marked, sizeof(marked)));
+            answered_again = KeptBuffer(owner_wire, store).use(kept_use);
         }
         CHECK(filled);
         CHECK(refused);
         CHECK_EQ(answered, kept_use == KeptUse::read_back ? out_of_memory : 0u);
+        CHECK_EQ(answered_again, answered);
         CHECK_EQ(rig.sink.holding(kept_unwritten), lines + 1u);
         CHECK_EQ(owner_wire.refused(), 0u);
         CHECK(av_d3d_Finish11(owner_wire, &removed));

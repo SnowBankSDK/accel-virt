@@ -136,7 +136,7 @@ D3dBackend::D3dBackend(ExecutorLog &log)
       row_copies_(), rows_(&row_copies_.plain()),
       missed_key_(0u), batches_(), queue_drain_(), submitted_(0u), drained_(false), predication_refusal_noted_(false), mark_refused_(false),
       must_signal_(false), deferred_since_(0u), batch_ended_at_(0u), show_refused_(false), refused_use_noted_(false), lost_(false),
-      memory_refused_(false)
+      memory_refused_(false), constants_unwritten_noted_(false)
 {
     AV_SCOPE("D3dBackend::D3dBackend");
 }
@@ -159,6 +159,7 @@ bool D3dBackend::initialize(SessionShares &shares, ImportTable &imports, D3d11Ho
     d3d9_.initialize(device9, surfaces, device11, &shares, &imports);
     lost_ = false;
     memory_refused_ = false;
+    constants_unwritten_noted_ = false;
     return true;
 }
 
@@ -502,12 +503,15 @@ bool D3dBackend::write_back_constants(uint32_t id, ID3D11Resource *resource)
         constants_.release(device11_->context(), states_.selected_id(), id, static_cast<ID3D11Buffer *>(resource));
     if (SUCCEEDED(written)) return true;
     memory_refused_ = true;
+    if (constants_unwritten_noted_) return false;
+    constants_unwritten_noted_ = true;
     LogLine(lines_)
         .text("constant buffer ")
         .number(id)
         .text(" was not written back from the constant ring (")
         .hex(static_cast<uint32_t>(written), 8u)
-        .text("): the use is skipped and its session is faulted with E_OUTOFMEMORY")
+        .text("): the use is skipped and its session is faulted with E_OUTOFMEMORY; later ones in this session are not "
+              "logged")
         .write();
     return false;
 }
