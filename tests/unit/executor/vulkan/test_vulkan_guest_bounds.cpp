@@ -19,6 +19,7 @@ struct BoundsDriver {
     std::uint32_t pipelines_destroyed = 0u;
     std::uint32_t pipelines_made = 0u;
     std::uint32_t shaders_made = 0u;
+    std::uint32_t host_copies = 0u;
 };
 
 BoundsDriver bounds;
@@ -112,6 +113,33 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateComputePipelines(VkDevice, VkPipelineCach
     return VK_SUCCESS;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice, const VkImageCreateInfo *, const VkAllocationCallbacks *,
+                                             VkImage *image)
+{
+    *image = reinterpret_cast<VkImage>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice, VkImage, const VkAllocationCallbacks *) {}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_to_image(VkDevice, const VkCopyMemoryToImageInfo *)
+{
+    bounds.host_copies++;
+    return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_image_to_memory(VkDevice, const VkCopyImageToMemoryInfo *)
+{
+    bounds.host_copies++;
+    return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_image_to_image(VkDevice, const VkCopyImageToImageInfo *)
+{
+    bounds.host_copies++;
+    return VK_SUCCESS;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_create_shaders(VkDevice, uint32_t count, const VkShaderCreateInfoEXT *,
                                                           const VkAllocationCallbacks *, VkShaderEXT *shaders)
 {
@@ -145,6 +173,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
     if (std::strcmp(name, "vkCmdPushConstants2KHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_push_constants2);
     if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_ray_tracing);
+    if (std::strcmp(name, "vkCopyMemoryToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_memory_to_image);
+    if (std::strcmp(name, "vkCopyImageToMemoryEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_memory);
+    if (std::strcmp(name, "vkCopyImageToImageEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_image_to_image);
     if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_shaders);
     if (std::strcmp(name, "vkGetRayTracingShaderGroupHandlesKHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&fake_group_handles);
@@ -301,6 +332,72 @@ struct Rig : av::VulkanWireRig {
         create.pName = "main";
         create.pSpecializationInfo = &special;
         return backend().on_vkCreateShadersEXT(as_device(), 1u, &create, nullptr, &made);
+    }
+
+    VkImage host_image(VkFormat format = VK_FORMAT_R8G8B8A8_UNORM)
+    {
+        VkImageCreateInfo create = {};
+        create.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        create.imageType = VK_IMAGE_TYPE_2D;
+        create.format = format;
+        create.extent = {16u, 16u, 1u};
+        create.mipLevels = 2u;
+        create.arrayLayers = 2u;
+        create.samples = VK_SAMPLE_COUNT_1_BIT;
+        create.usage = VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT;
+        VkImage made = VK_NULL_HANDLE;
+        return backend().on_vkCreateImage(as_device(), &create, nullptr, &made) == VK_SUCCESS ? made : VK_NULL_HANDLE;
+    }
+
+    VkResult upload(VkImage image, VkOffset3D offset, VkExtent3D extent, std::uint32_t level = 0u,
+                    VkHostImageCopyFlags flags = 0u)
+    {
+        std::uint8_t texels[16u * 16u * 4u] = {};
+        VkMemoryToImageCopy region = {};
+        region.sType = VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY;
+        region.pHostPointer = texels;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0u, 1u};
+        region.imageOffset = offset;
+        region.imageExtent = extent;
+        VkCopyMemoryToImageInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO;
+        info.flags = flags;
+        info.dstImage = image;
+        info.dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        info.regionCount = 1u;
+        info.pRegions = &region;
+        return backend().on_vkCopyMemoryToImageEXT(as_device(), &info);
+    }
+
+    VkResult download(VkImage image, VkOffset3D offset, VkExtent3D extent)
+    {
+        std::uint8_t texels[16u * 16u * 4u] = {};
+        VkImageToMemoryCopy region = {};
+        region.sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY;
+        region.pHostPointer = texels;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+        region.imageOffset = offset;
+        region.imageExtent = extent;
+        VkCopyImageToMemoryInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_COPY_IMAGE_TO_MEMORY_INFO;
+        info.srcImage = image;
+        info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        info.regionCount = 1u;
+        info.pRegions = &region;
+        return backend().on_vkCopyImageToMemoryEXT(as_device(), &info);
+    }
+
+    VkResult between(VkImage source, VkImage target, const VkImageCopy2 &region)
+    {
+        VkCopyImageToImageInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_COPY_IMAGE_TO_IMAGE_INFO;
+        info.srcImage = source;
+        info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        info.dstImage = target;
+        info.dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        info.regionCount = 1u;
+        info.pRegions = &region;
+        return backend().on_vkCopyImageToImageEXT(as_device(), &info);
     }
 
     VkDevice as_device() const { return reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(device)); }
@@ -531,3 +628,83 @@ TEST(vulkan_guest_bounds, a_shader_object_whose_constant_reads_past_its_data_nev
   CHECK(rig.shader_object(special_of(map, 1u), shader) != VK_SUCCESS);
   CHECK(shader == VK_NULL_HANDLE);
   CHECK_EQ(bounds.shaders_made, 0u); }
+
+namespace {
+
+VkImageCopy2 copy_of(VkImageSubresourceLayers source, VkOffset3D from, VkImageSubresourceLayers target, VkOffset3D to,
+                     VkExtent3D extent)
+{ VkImageCopy2 region = {};
+  region.sType = VK_STRUCTURE_TYPE_IMAGE_COPY_2;
+  region.srcSubresource = source;
+  region.srcOffset = from;
+  region.dstSubresource = target;
+  region.dstOffset = to;
+  region.extent = extent;
+  return region; }
+
+constexpr VkImageSubresourceLayers first_layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+
+}
+
+TEST(vulkan_guest_bounds, host_image_copies_inside_their_images_reach_the_driver)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  const VkImage twin = rig.host_image();
+  CHECK(image != VK_NULL_HANDLE);
+  CHECK_EQ(rig.upload(image, VkOffset3D{8, 8, 0}, VkExtent3D{8u, 8u, 1u}), VK_SUCCESS);
+  CHECK_EQ(rig.upload(image, VkOffset3D{0, 0, 0}, VkExtent3D{8u, 8u, 1u}, 1u), VK_SUCCESS);
+  CHECK_EQ(rig.download(image, VkOffset3D{0, 0, 0}, VkExtent3D{16u, 16u, 1u}), VK_SUCCESS);
+  const VkImageSubresourceLayers both = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, VK_REMAINING_ARRAY_LAYERS};
+  CHECK_EQ(rig.between(image, twin, copy_of(both, VkOffset3D{0, 0, 0}, both, VkOffset3D{4, 4, 0}, VkExtent3D{12u, 12u, 1u})),
+           VK_SUCCESS);
+  CHECK_EQ(bounds.host_copies, 4u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_host_upload_past_its_image_or_mip_levels_never_reaches_the_driver)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  CHECK_EQ(rig.upload(image, VkOffset3D{12, 0, 0}, VkExtent3D{8u, 8u, 1u}), VK_ERROR_DEVICE_LOST);
+  CHECK(rig.backend().lost());
+  Rig again;
+  const VkImage other = again.host_image();
+  CHECK_EQ(again.upload(other, VkOffset3D{0, 0, 0}, VkExtent3D{16u, 16u, 1u}, 1u), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(bounds.host_copies, 0u);
+  CHECK(again.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_host_download_past_its_image_never_reaches_the_driver)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  CHECK_EQ(rig.download(image, VkOffset3D{0, 0, 0}, VkExtent3D{16u, 16u, 2u}), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(bounds.host_copies, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, a_whole_subresource_memcpy_is_refused_without_losing_the_device)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  CHECK_EQ(rig.upload(image, VkOffset3D{0, 0, 0}, VkExtent3D{16u, 16u, 1u}, 0u, VK_HOST_IMAGE_COPY_MEMCPY_EXT),
+           VK_ERROR_INITIALIZATION_FAILED);
+  CHECK_EQ(bounds.host_copies, 0u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_guest_bounds, an_image_to_image_copy_between_shapes_or_past_either_image_never_reaches_the_driver)
+{ Rig rig;
+  const VkImage image = rig.host_image();
+  const VkImage twin = rig.host_image();
+  const VkImage narrow = rig.host_image(VK_FORMAT_R8_UNORM);
+  const VkExtent3D all = {16u, 16u, 1u};
+  CHECK_EQ(rig.between(image, narrow, copy_of(first_layer, VkOffset3D{0, 0, 0}, first_layer, VkOffset3D{0, 0, 0}, all)),
+           VK_ERROR_DEVICE_LOST);
+  Rig past;
+  const VkImage one = past.host_image();
+  const VkImage two = past.host_image();
+  CHECK_EQ(past.between(one, two, copy_of(first_layer, VkOffset3D{0, 0, 0}, first_layer, VkOffset3D{1, 0, 0}, all)),
+           VK_ERROR_DEVICE_LOST);
+  Rig layers;
+  const VkImage left = layers.host_image();
+  const VkImage right = layers.host_image();
+  const VkImageSubresourceLayers rest = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, VK_REMAINING_ARRAY_LAYERS};
+  const VkImageSubresourceLayers last = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, VK_REMAINING_ARRAY_LAYERS};
+  CHECK_EQ(layers.between(left, right, copy_of(rest, VkOffset3D{0, 0, 0}, last, VkOffset3D{0, 0, 0}, all)),
+           VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(bounds.host_copies, 0u);
+  static_cast<void>(twin); }

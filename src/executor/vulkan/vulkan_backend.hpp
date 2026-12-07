@@ -300,6 +300,9 @@ public:
                                  uint32_t queryCount) override;
     VkResult on_vkGetRayTracingShaderGroupHandlesKHR(VkDevice device, VkPipeline pipeline, uint32_t firstGroup,
                                                      uint32_t groupCount, size_t dataSize, void *pData) override;
+    VkResult on_vkCopyMemoryToImageEXT(VkDevice device, const VkCopyMemoryToImageInfo *pCopyMemoryToImageInfo) override;
+    VkResult on_vkCopyImageToMemoryEXT(VkDevice device, const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo) override;
+    VkResult on_vkCopyImageToImageEXT(VkDevice device, const VkCopyImageToImageInfo *pCopyImageToImageInfo) override;
     VkResult on_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT *pCreateInfos,
                                    const VkAllocationCallbacks *pAllocator, VkShaderEXT *pShaders) override;
     VkResult on_vkGetShaderBinaryDataEXT(VkDevice device, VkShaderEXT shader, size_t *pDataSize, void *pData) override;
@@ -516,6 +519,7 @@ private:
     VkResult         keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,
                                  const VkRayTracingPipelineCreateInfoKHR *infos, VkPipeline *pipelines);
     VkResult         specialization_verdict(VkDevice device, const VkSpecializationInfo *info);
+    VkResult         host_copy_verdict(VkHostImageCopyFlags flags, bool regions_fit);
 
     static constexpr uint32_t lowest_api_version = 1u << 22;
 

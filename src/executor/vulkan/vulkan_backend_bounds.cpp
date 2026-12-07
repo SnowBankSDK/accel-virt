@@ -137,4 +137,63 @@ VkResult VulkanBackend::specialization_verdict(VkDevice device, const VkSpeciali
     return owner != nullptr ? owner->shader_refusal() : VK_ERROR_UNKNOWN;
 }
 
+VkResult VulkanBackend::host_copy_verdict(VkHostImageCopyFlags flags, bool regions_fit)
+{
+    AV_SCOPE("VulkanBackend::host_copy_verdict");
+    if (!regions_fit) {
+        refuse_addresses("a host image copy names texels outside its image, or images of different shapes");
+        return VK_ERROR_DEVICE_LOST;
+    }
+    if (flags == 0u) return VK_SUCCESS;
+    // A memcpy copy moves the whole subresource in the driver's own layout, of a size the guest's blob is not made for.
+    lines_.write("a host image copy asks for a whole subresource memcpy, which the executor does not carry; refused");
+    return VK_ERROR_INITIALIZATION_FAILED;
+}
+
+VkResult VulkanBackend::on_vkCopyMemoryToImageEXT(VkDevice device, const VkCopyMemoryToImageInfo *pCopyMemoryToImageInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCopyMemoryToImageEXT");
+    const VkCopyMemoryToImageInfo &info = *pCopyMemoryToImageInfo;
+    bool                           fit = true;
+    for (uint32_t at = 0u; at < info.regionCount && fit; at++) {
+        const VkMemoryToImageCopy &region = info.pRegions[at];
+        fit = copies_.region_fits(number(info.dstImage), region.imageSubresource, region.imageOffset, region.imageExtent);
+    }
+    const VkResult verdict = host_copy_verdict(info.flags, fit);
+    if (verdict != VK_SUCCESS) return verdict;
+    return RealVulkanDispatch::on_vkCopyMemoryToImageEXT(device, pCopyMemoryToImageInfo);
+}
+
+VkResult VulkanBackend::on_vkCopyImageToMemoryEXT(VkDevice device, const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCopyImageToMemoryEXT");
+    const VkCopyImageToMemoryInfo &info = *pCopyImageToMemoryInfo;
+    bool                           fit = true;
+    for (uint32_t at = 0u; at < info.regionCount && fit; at++) {
+        const VkImageToMemoryCopy &region = info.pRegions[at];
+        fit = copies_.region_fits(number(info.srcImage), region.imageSubresource, region.imageOffset, region.imageExtent);
+    }
+    const VkResult verdict = host_copy_verdict(info.flags, fit);
+    if (verdict != VK_SUCCESS) return verdict;
+    return RealVulkanDispatch::on_vkCopyImageToMemoryEXT(device, pCopyImageToMemoryInfo);
+}
+
+VkResult VulkanBackend::on_vkCopyImageToImageEXT(VkDevice device, const VkCopyImageToImageInfo *pCopyImageToImageInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCopyImageToImageEXT");
+    const VkCopyImageToImageInfo &info = *pCopyImageToImageInfo;
+    const uint64_t                source = number(info.srcImage);
+    const uint64_t                target = number(info.dstImage);
+    bool fit = info.regionCount == 0u || (info.pRegions != nullptr && copies_.same_shape(source, target));
+    for (uint32_t at = 0u; at < info.regionCount && fit; at++) {
+        const VkImageCopy2 &region = info.pRegions[at];
+        fit = copies_.same_layers(source, region.srcSubresource, target, region.dstSubresource) &&
+              copies_.region_fits(source, region.srcSubresource, region.srcOffset, region.extent) &&
+              copies_.region_fits(target, region.dstSubresource, region.dstOffset, region.extent);
+    }
+    const VkResult verdict = host_copy_verdict(info.flags, fit);
+    if (verdict != VK_SUCCESS) return verdict;
+    return RealVulkanDispatch::on_vkCopyImageToImageEXT(device, pCopyImageToImageInfo);
+}
+
 }
