@@ -8,6 +8,7 @@
 #include "proto/wire/foreign_enum.hpp"
 #include "icd/vulkan/icd_root.hpp"
 #include "icd/vulkan/surface_properties.hpp"
+#include "icd/vulkan/present_device.hpp"
 
 namespace av::icd {
 
@@ -63,13 +64,19 @@ void Presentation::destroy_surface(VkInstance instance, VkSurfaceKHR surface)
     surfaces_.destroy(instance, surface);
 }
 
-VkResult Presentation::surface_support(VkSurfaceKHR surface, VkBool32 *supported)
+VkResult Presentation::surface_support(uint32_t family, VkSurfaceKHR surface, VkBool32 *supported)
 {
     AV_SCOPE("Presentation::surface_support");
     *supported = VK_FALSE;
     if (window_of(surface) == nullptr) return VK_ERROR_SURFACE_LOST_KHR;
-    *supported = VK_TRUE;
+    *supported = family_presents(family);
     return VK_SUCCESS;
+}
+
+VkBool32 Presentation::family_presents(uint32_t family) const
+{
+    AV_SCOPE("Presentation::family_presents");
+    return family == PresentDevice::present_family ? VK_TRUE : VK_FALSE;
 }
 
 VkResult Presentation::capabilities(VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR *capabilities)

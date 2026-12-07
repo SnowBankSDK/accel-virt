@@ -185,11 +185,17 @@ TEST(icd_presentation, every_queue_supports_a_live_surface_and_none_supports_a_l
   VkSurfaceKHR surface = VK_NULL_HANDLE;
   CHECK_EQ(rig.wsi().create_surface(as_instance(1u), &info, &surface), VK_SUCCESS);
   VkBool32 supported = VK_FALSE;
-  CHECK_EQ(rig.wsi().surface_support(surface, &supported), VK_SUCCESS);
+  CHECK_EQ(rig.wsi().surface_support(0u, surface, &supported), VK_SUCCESS);
   CHECK_EQ(supported, VK_TRUE);
+  CHECK_EQ(rig.wsi().surface_support(1u, surface, &supported), VK_SUCCESS);
+  CHECK_EQ(supported, VK_FALSE);
+  CHECK_EQ(rig.wsi().surface_support(0xFFFFFFFFu, surface, &supported), VK_SUCCESS);
+  CHECK_EQ(supported, VK_FALSE);
+  CHECK_EQ(rig.wsi().family_presents(0u), VK_TRUE);
+  CHECK_EQ(rig.wsi().family_presents(1u), VK_FALSE);
   rig.wsi().destroy_surface(as_instance(1u), surface);
   supported = VK_TRUE;
-  CHECK_EQ(rig.wsi().surface_support(surface, &supported), VK_ERROR_SURFACE_LOST_KHR);
+  CHECK_EQ(rig.wsi().surface_support(0u, surface, &supported), VK_ERROR_SURFACE_LOST_KHR);
   CHECK_EQ(supported, VK_FALSE); }
 
 TEST(icd_presentation, an_instance_that_goes_takes_its_surfaces)
@@ -203,8 +209,8 @@ TEST(icd_presentation, an_instance_that_goes_takes_its_surfaces)
   rig.wsi().forget_instance(as_instance(2u));
   CHECK_EQ(rig.wsi().surfaces(), 1u);
   VkBool32 supported = VK_FALSE;
-  CHECK_EQ(rig.wsi().surface_support(mine, &supported), VK_SUCCESS);
-  CHECK_EQ(rig.wsi().surface_support(theirs, &supported), VK_ERROR_SURFACE_LOST_KHR);
+  CHECK_EQ(rig.wsi().surface_support(0u, mine, &supported), VK_SUCCESS);
+  CHECK_EQ(rig.wsi().surface_support(0u, theirs, &supported), VK_ERROR_SURFACE_LOST_KHR);
   CHECK(rig.wsi().invariants_hold()); }
 
 TEST(surface_table, its_invariants_refuse_a_surface_no_instance_owns)

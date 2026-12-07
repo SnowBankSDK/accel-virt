@@ -21,6 +21,8 @@ public:
     static constexpr uint32_t max_images = 8u;
     static constexpr uint32_t slots = 2u;
     static constexpr uint64_t copy_timeout_ns = 5000000000ull;
+    // A present's copy is recorded on this family and submitted to the present queue, so only it can present.
+    static constexpr uint32_t present_family = 0u;
 
     PresentDevice(EntryLookup &entries, VkDevice device, VkPhysicalDevice physical);
     ~PresentDevice();

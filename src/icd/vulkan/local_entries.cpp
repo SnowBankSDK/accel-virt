@@ -535,17 +535,18 @@ VKAPI_ATTR void VKAPI_CALL local_vkDestroySurfaceKHR(VkInstance instance, VkSurf
     icd_binding.root().presentation().destroy_surface(instance, surface);
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice, uint32_t,
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice, uint32_t queueFamilyIndex,
                                                                           VkSurfaceKHR surface, VkBool32 *pSupported)
 {
     AV_SCOPE("local_vkGetPhysicalDeviceSurfaceSupportKHR");
-    return icd_binding.root().presentation().surface_support(surface, pSupported);
+    return icd_binding.root().presentation().surface_support(queueFamilyIndex, surface, pSupported);
 }
 
-VKAPI_ATTR VkBool32 VKAPI_CALL local_vkGetPhysicalDeviceWin32PresentationSupportKHR(VkPhysicalDevice, uint32_t)
+VKAPI_ATTR VkBool32 VKAPI_CALL local_vkGetPhysicalDeviceWin32PresentationSupportKHR(VkPhysicalDevice,
+                                                                                    uint32_t queueFamilyIndex)
 {
     AV_SCOPE("local_vkGetPhysicalDeviceWin32PresentationSupportKHR");
-    return VK_TRUE;
+    return icd_binding.root().presentation().family_presents(queueFamilyIndex);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(

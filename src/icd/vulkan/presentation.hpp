@@ -45,7 +45,8 @@ public:
 
     VkResult create_surface(VkInstance instance, const Win32SurfaceCreateRecord *info, VkSurfaceKHR *surface);
     void     destroy_surface(VkInstance instance, VkSurfaceKHR surface);
-    VkResult surface_support(VkSurfaceKHR surface, VkBool32 *supported);
+    VkResult surface_support(uint32_t family, VkSurfaceKHR surface, VkBool32 *supported);
+    VkBool32 family_presents(uint32_t family) const;
     VkResult capabilities(VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR *capabilities);
     VkResult capabilities2(const VkPhysicalDeviceSurfaceInfo2KHR *info, VkSurfaceCapabilities2KHR *capabilities);
     VkResult formats(VkSurfaceKHR surface, uint32_t *count, VkSurfaceFormatKHR *formats);
