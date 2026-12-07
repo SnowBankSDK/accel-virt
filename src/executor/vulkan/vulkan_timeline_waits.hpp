@@ -23,6 +23,7 @@ public:
     [[nodiscard]] Status made(uint64_t device, uint64_t semaphore, const void *chain);
     void                 waited(const VkSubmitInfo *submits, uint32_t count);
     void                 waited(const VkSubmitInfo2 *submits, uint32_t count);
+    void                 waited(const VkBindSparseInfo *binds, uint32_t count);
     bool                 awaited(uint64_t device) const;
     uint32_t             release(VkDevice device);
     void                 forget(uint64_t semaphore);
@@ -39,6 +40,8 @@ private:
     };
 
     void raise(uint64_t semaphore, uint64_t value);
+    // VkSubmitInfo and VkBindSparseInfo carry their wait values the same way, in a chained VkTimelineSemaphoreSubmitInfo.
+    template <typename Info> void waited_on_chained_values(const Info *infos, uint32_t count);
 
     KeyedSlots<uint64_t, Line> lines_;
 };

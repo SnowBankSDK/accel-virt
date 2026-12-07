@@ -276,6 +276,7 @@ VkResult VulkanBackend::on_vkQueueBindSparse(VkQueue queue, uint32_t bindInfoCou
         return result;
     }
     guard_.sparse_bound(mark, number(queue), sent.value_);
+    timeline_waits_.waited(pBindInfo, bindInfoCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     return result;
 }

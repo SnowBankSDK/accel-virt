@@ -129,6 +129,16 @@ public:
       info.pWaitDstStageMask = &stage;
       return backend_.on_vkQueueSubmit(as_handle<VkQueue>(queue), 1u, &info, VK_NULL_HANDLE); }
 
+    VkResult sparse_wait_on(VkSemaphore semaphore, std::uint64_t value)
+    { const VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 1u, &value,
+                                                    0u, nullptr};
+      VkBindSparseInfo info = {};
+      info.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO;
+      info.pNext = &values;
+      info.waitSemaphoreCount = 1u;
+      info.pWaitSemaphores = &semaphore;
+      return backend_.on_vkQueueBindSparse(as_handle<VkQueue>(queue), 1u, &info, VK_NULL_HANDLE); }
+
     bool holding(const char *text) const { return sink_.holding(text); }
 
 private:
@@ -145,6 +155,16 @@ struct PooledGate {
 };
 
 }
+
+template <typename Info> void block_on_waits(uint32_t count, const Info *infos)
+{ for (uint32_t at = 0u; at < count; at++)
+      for (auto *link = static_cast<const VkBaseInStructure *>(infos[at].pNext); link != nullptr; link = link->pNext) {
+          if (link->sType != VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) continue;
+          const auto *values = reinterpret_cast<const VkTimelineSemaphoreSubmitInfo *>(link);
+          for (uint32_t index = 0u; index < values->waitSemaphoreValueCount; index++)
+              if (values->pWaitSemaphoreValues[index] > driver.blocked_on)
+                  driver.blocked_on = values->pWaitSemaphoreValues[index];
+      } }
 
 extern "C" {
 
@@ -204,14 +224,11 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice, VkFence, const VkAllocationC
 VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(VkDevice, uint32_t, const VkFence *) { return VK_SUCCESS; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue, uint32_t count, const VkSubmitInfo *submits, VkFence)
-{ for (uint32_t at = 0u; at < count; at++)
-      for (auto *link = static_cast<const VkBaseInStructure *>(submits[at].pNext); link != nullptr; link = link->pNext) {
-          if (link->sType != VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) continue;
-          const auto *values = reinterpret_cast<const VkTimelineSemaphoreSubmitInfo *>(link);
-          for (uint32_t index = 0u; index < values->waitSemaphoreValueCount; index++)
-              if (values->pWaitSemaphoreValues[index] > driver.blocked_on)
-                  driver.blocked_on = values->pWaitSemaphoreValues[index];
-      }
+{ block_on_waits(count, submits);
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueBindSparse(VkQueue, uint32_t count, const VkBindSparseInfo *binds, VkFence)
+{ block_on_waits(count, binds);
   return VK_SUCCESS; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo *, const VkAllocationCallbacks *,
@@ -398,6 +415,20 @@ TEST(vulkan_device_slots, a_device_whose_queue_waits_on_a_timeline_value_nobody_
   CHECK_EQ(driver.device_destroys, 1u);
   CHECK_EQ(pooled.gate.devices().held(), 0u);
   CHECK(rig.holding("waiting on timeline values nobody signalled")); }
+
+TEST(vulkan_device_slots, a_device_whose_sparse_binding_waits_on_a_timeline_value_nobody_signals_is_let_go_and_returns_its_room)
+{ PooledGate pooled;
+  Rig        rig(&pooled.gate);
+  VkDevice   made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.create(Shape(1u, 16u), made)), static_cast<int>(VK_SUCCESS));
+  const VkSemaphore timeline = rig.semaphore(made, VK_SEMAPHORE_TYPE_TIMELINE);
+  CHECK_EQ(static_cast<int>(rig.sparse_wait_on(timeline, 7u)), static_cast<int>(VK_SUCCESS));
+  CHECK(stalled());
+  rig.destroy(made);
+  CHECK_EQ(driver.signals, 1u);
+  CHECK_EQ(driver.signalled, 7u);
+  CHECK_EQ(driver.device_destroys, 1u);
+  CHECK_EQ(pooled.gate.devices().held(), 0u); }
 
 TEST(vulkan_device_slots, a_device_whose_timeline_wait_is_met_is_destroyed_without_the_host_signalling_anything)
 { PooledGate pooled;

@@ -138,6 +138,29 @@ TEST(vulkan_timeline_waits, a_wait_with_fewer_values_than_semaphores_raises_only
   CHECK_EQ(counters.signalled[0], 6u);
   CHECK_EQ(counters.signalled[1], 0u); }
 
+TEST(vulkan_timeline_waits, a_sparse_binding_raises_the_values_it_waits_on_and_one_without_values_raises_none)
+{ Rig rig;
+  CHECK(rig.waits.made(device, number(semaphore_at(0u)), &timeline_type) == av::Status::ok);
+  CHECK(rig.waits.made(device, number(semaphore_at(1u)), &timeline_type) == av::Status::ok);
+  CHECK(rig.waits.made(device, number(semaphore_at(2u)), &binary_type) == av::Status::ok);
+  const VkSemaphore   listed[3] = {semaphore_at(0u), semaphore_at(1u), semaphore_at(2u)};
+  const std::uint64_t values_waited[2] = {8u, 0u};
+  const VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 2u,
+                                                values_waited, 0u, nullptr};
+  VkBindSparseInfo bind = {};
+  bind.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO;
+  bind.waitSemaphoreCount = 3u;
+  bind.pWaitSemaphores = listed;
+  rig.waits.waited(&bind, 1u);
+  CHECK(!rig.waits.awaited(device));
+  bind.pNext = &values;
+  rig.waits.waited(&bind, 1u);
+  CHECK(rig.waits.awaited(device));
+  CHECK_EQ(rig.waits.release(device_of(device)), 1u);
+  CHECK_EQ(counters.signalled[0], 8u);
+  CHECK_EQ(counters.signalled[1], 0u);
+  CHECK_EQ(counters.signalled[2], 0u); }
+
 TEST(vulkan_timeline_waits, forgetting_a_semaphore_or_its_device_drops_it_and_clearing_drops_all)
 { Rig rig;
   CHECK(rig.waits.made(device, number(semaphore_at(0u)), &timeline_type) == av::Status::ok);

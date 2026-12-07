@@ -53,20 +53,32 @@ void VulkanTimelineWaits::raise(uint64_t semaphore, uint64_t value)
     if (line != nullptr && value > line->waited_) line->waited_ = value;
 }
 
+template <typename Info> void VulkanTimelineWaits::waited_on_chained_values(const Info *infos, uint32_t count)
+{
+    AV_SCOPE("VulkanTimelineWaits::waited_on_chained_values");
+    if (lines_.count() == 0u || infos == nullptr) return;
+    for (uint32_t at = 0u; at < count; at++) {
+        const VkTimelineSemaphoreSubmitInfo *const values = values_of(infos[at].pNext);
+        if (values == nullptr || values->pWaitSemaphoreValues == nullptr || infos[at].pWaitSemaphores == nullptr)
+            continue;
+        const uint32_t listed = values->waitSemaphoreValueCount < infos[at].waitSemaphoreCount
+                                    ? values->waitSemaphoreValueCount
+                                    : infos[at].waitSemaphoreCount;
+        for (uint32_t index = 0u; index < listed; index++)
+            raise(number(infos[at].pWaitSemaphores[index]), values->pWaitSemaphoreValues[index]);
+    }
+}
+
 void VulkanTimelineWaits::waited(const VkSubmitInfo *submits, uint32_t count)
 {
     AV_SCOPE("VulkanTimelineWaits::waited");
-    if (lines_.count() == 0u || submits == nullptr) return;
-    for (uint32_t at = 0u; at < count; at++) {
-        const VkTimelineSemaphoreSubmitInfo *const values = values_of(submits[at].pNext);
-        if (values == nullptr || values->pWaitSemaphoreValues == nullptr || submits[at].pWaitSemaphores == nullptr)
-            continue;
-        const uint32_t listed = values->waitSemaphoreValueCount < submits[at].waitSemaphoreCount
-                                    ? values->waitSemaphoreValueCount
-                                    : submits[at].waitSemaphoreCount;
-        for (uint32_t index = 0u; index < listed; index++)
-            raise(number(submits[at].pWaitSemaphores[index]), values->pWaitSemaphoreValues[index]);
-    }
+    waited_on_chained_values(submits, count);
+}
+
+void VulkanTimelineWaits::waited(const VkBindSparseInfo *binds, uint32_t count)
+{
+    AV_SCOPE("VulkanTimelineWaits::waited");
+    waited_on_chained_values(binds, count);
 }
 
 void VulkanTimelineWaits::waited(const VkSubmitInfo2 *submits, uint32_t count)
