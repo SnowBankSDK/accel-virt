@@ -127,7 +127,6 @@ public:
     VkResult           signal_acquire(VkDevice device, VkSemaphore semaphore, VkFence fence);
     VkResult           force_context_fault(VkDevice device);
 
-    Connection      *acquire_connection();
     void             release_connection(Connection *connection);
     void            *wrap(LoaderHandle::Kind kind, uint64_t host, Connection *connection);
     Presentation    &presentation();
@@ -169,6 +168,8 @@ public:
 
 private:
     [[nodiscard]] Status open_connection(Connection *&opened, uint64_t luid);
+    VkResult             make_instance(Connection &opened, const VkInstanceCreateInfo &forwarded,
+                                       const VkAllocationCallbacks *allocator, VkInstance &instance);
     void                 span_adapters(const VkInstanceCreateInfo &forwarded, const VkAllocationCallbacks *allocator,
                                        VkInstance own);
     InstanceSpan        *span_of(VkInstance instance);
@@ -211,7 +212,6 @@ private:
     HandleRegistry         handles_;
     SharedHandles           shared_handles_;
     ObjectPool<Connection> connections_;
-    Connection            *pending_;
     ObjectPool<InstanceSpan> spans_;
     IcdEntryLookup         entries_;
     Presentation           presentation_;

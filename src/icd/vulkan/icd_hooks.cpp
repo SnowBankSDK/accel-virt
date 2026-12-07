@@ -12,10 +12,12 @@ constinit IcdBinding icd_binding;
 
 using Kind = LoaderHandle::Kind;
 
+// Every instance is made by IcdRoot::create_instance on the connection it opened, so the generated vkCreateInstance,
+// which would ask here, is never reached and is given no connection.
 Connection *acquire_default_connection()
 {
     AV_SCOPE("acquire_default_connection");
-    return icd_binding.root().acquire_connection();
+    return nullptr;
 }
 
 void release_connection(Connection *connection)

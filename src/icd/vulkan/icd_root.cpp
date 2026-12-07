@@ -315,7 +315,7 @@ IcdRoot::IcdRoot(BlockSource &memory, Kmt &kmt, SharedThreadLock &lock, ThreadLo
       binding_(binding),
       api_version_(vulkan_1_3), before_instance_(local_rows, before_instance_rows),
       entry_points_(local_rows, local_row_count),
-      extensions_(reported_extensions, reported_extension_count), batches_(memory), memories_(memory), handles_(memory), shared_handles_(kmt, lock, memory), connections_(memory), pending_(nullptr), spans_(memory),
+      extensions_(reported_extensions, reported_extension_count), batches_(memory), memories_(memory), handles_(memory), shared_handles_(kmt, lock, memory), connections_(memory), spans_(memory),
       entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory),
       translation_(lock, handles_, templates_, host_copies_),
       externals_(lock, memory), kernel_refusal_(0u), idle_skipped_(0u), idle_waited_(0u),
@@ -365,8 +365,10 @@ PFN_vkVoidFunction IcdRoot::physical_device_proc_addr(const char *name) const
 PFN_vkVoidFunction IcdRoot::device_proc_addr(VkDevice device, const char *name)
 {
     AV_SCOPE("IcdRoot::device_proc_addr");
-    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) return nullptr;
-    return entry_points_.find_at_level(vkicd::generated::DispatchLevel::device, name);
+    LoaderHandle *const made = handle_of(device, LoaderHandle::Kind::device);
+    if (made == nullptr) return nullptr;
+    const PFN_vkVoidFunction found = entry_points_.find_at_level(vkicd::generated::DispatchLevel::device, name);
+    return found != nullptr && made->gate().admits(name) ? found : nullptr;
 }
 
 VkResult IcdRoot::enumerate_instance_extensions(const char *layer, uint32_t *count, VkExtensionProperties *properties)
@@ -424,20 +426,18 @@ VkResult IcdRoot::create_instance(const VkInstanceCreateInfo *create, const VkAl
         lines_.note("vkCreateInstance: no Vulkan connection to an avgpu adapter, status", static_cast<uint64_t>(status));
         return status == Status::no_memory ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_INCOMPATIBLE_DRIVER;
     }
-    pending_ = opened;
     HostExtensionList asked(memory_);
     const Status taken = asked.take(create->ppEnabledExtensionNames, create->enabledExtensionCount);
     if (taken != Status::ok) {
         lines_.note("vkCreateInstance: the extensions it names are not a list this driver can pass on, count",
              create->enabledExtensionCount);
         release_connection(opened);
-        pending_ = nullptr;
         return taken == Status::no_memory ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_EXTENSION_NOT_PRESENT;
     }
     VkInstanceCreateInfo forwarded = *create;
     forwarded.enabledExtensionCount = asked.count();
     forwarded.ppEnabledExtensionNames = asked.names();
-    const VkResult result = vkicd::generated::Wrap_vkCreateInstance(&forwarded, allocator, instance);
+    const VkResult result = make_instance(*opened, forwarded, allocator, *instance);
     if (result != VK_SUCCESS) {
         lines_.note("vkCreateInstance: the host refused, result", static_cast<uint32_t>(result));
         return result;
@@ -448,6 +448,22 @@ VkResult IcdRoot::create_instance(const VkInstanceCreateInfo *create, const VkAl
     }
     release_connection(opened);
     return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+// The connection is handed to the host call itself, never left where another thread's instance could take it.
+VkResult IcdRoot::make_instance(Connection &opened, const VkInstanceCreateInfo &forwarded,
+                                const VkAllocationCallbacks *allocator, VkInstance &instance)
+{
+    AV_SCOPE("IcdRoot::make_instance");
+    instance = VK_NULL_HANDLE;
+    uint64_t       host = 0u;
+    const VkResult made = vkproto::av_vkCreateInstance(opened.transport(), translation_, &forwarded, allocator, &host);
+    if (made != VK_SUCCESS) {
+        release_connection(&opened);
+        return made;
+    }
+    instance = static_cast<VkInstance>(wrap(LoaderHandle::Kind::instance, host, &opened));
+    return VK_SUCCESS;
 }
 
 void IcdRoot::span_adapters(const VkInstanceCreateInfo &forwarded, const VkAllocationCallbacks *allocator,
@@ -479,9 +495,8 @@ void IcdRoot::span_adapters(const VkInstanceCreateInfo &forwarded, const VkAlloc
                         static_cast<uint64_t>(status));
             continue;
         }
-        pending_ = opened;
         VkInstance     sibling = VK_NULL_HANDLE;
-        const VkResult made = vkicd::generated::Wrap_vkCreateInstance(&forwarded, allocator, &sibling);
+        const VkResult made = make_instance(*opened, forwarded, allocator, sibling);
         if (made != VK_SUCCESS) {
             lines_.note("vkCreateInstance: another adapter's host refused, result", static_cast<uint32_t>(made));
             continue;
@@ -708,9 +723,10 @@ VkResult IcdRoot::create_device(VkPhysicalDevice physical_device, const VkDevice
     if (result != VK_SUCCESS) return result;
     *device = static_cast<VkDevice>(wrap_child(LoaderHandle::Kind::device, host, *made));
     if (*device == VK_NULL_HANDLE) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    LoaderHandle *const created = handle_of(*device, LoaderHandle::Kind::device);
+    created->gate().enable(create->ppEnabledExtensionNames, create->enabledExtensionCount);
     if (asked.named(descriptor_buffer_extension)) {
-        LoaderHandle *const created = handle_of(*device, LoaderHandle::Kind::device);
-        DeviceMemory *const placing = created != nullptr ? memory_of(*created) : nullptr;
+        DeviceMemory *const placing = memory_of(*created);
         if (placing != nullptr) placing->enable_placement();
     }
     return VK_SUCCESS;
@@ -1424,14 +1440,6 @@ void IcdRoot::physical_device_properties2(VkPhysicalDevice physical_device, VkPh
     view.properties2(physical_device, properties);
 }
 
-Connection *IcdRoot::acquire_connection()
-{
-    AV_SCOPE("IcdRoot::acquire_connection");
-    Connection *const adopted = pending_;
-    pending_ = nullptr;
-    return adopted;
-}
-
 void IcdRoot::release_connection(Connection *connection)
 {
     AV_SCOPE("IcdRoot::release_connection");
@@ -1861,7 +1869,7 @@ void IcdRoot::report(StateWriter &writer)
 bool IcdRoot::invariants_hold() const
 {
     AV_SCOPE("IcdRoot::invariants_hold");
-    if (pending_ != nullptr || !handles_.invariants_hold() || handles_on_connections() != handles_.live()) return false;
+    if (!handles_.invariants_hold() || handles_on_connections() != handles_.live()) return false;
     if (!batches_.invariants_hold() || batches_.live() != handles_.batches()) return false;
     if (!batches_.all_of([](const CommandBatch &batch) { return batch.invariants_hold(); })) return false;
     if (!memories_.invariants_hold() || memories_.live() != handles_.memories()) return false;

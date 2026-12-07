@@ -10,7 +10,7 @@ namespace av::icd {
 LoaderHandle::LoaderHandle(Kind kind, uint64_t host, Connection *connection, LoaderHandle *parent)
     : loader_data_(reinterpret_cast<void *>(loader_magic)), host_(host), connection_(connection), kind_(kind),
       parent_(parent), batches_(nullptr), batch_(nullptr), memories_(nullptr), memory_(nullptr), idle_fence_(0u), idle_at_(~uint64_t{0}),
-      pool_(0u)
+      pool_(0u), gate_()
       {
           AV_SCOPE("LoaderHandle::LoaderHandle");
       }
@@ -84,6 +84,12 @@ uint64_t LoaderHandle::pool() const
     return pool_;
 }
 
+DeviceCommandGate &LoaderHandle::gate()
+{
+    AV_SCOPE("LoaderHandle::gate");
+    return gate_;
+}
+
 LoaderHandle::Kind LoaderHandle::kind() const
 {
     AV_SCOPE("LoaderHandle::kind");
@@ -120,6 +126,7 @@ bool LoaderHandle::invariants_hold() const
     if ((memory_ == nullptr) != (memories_ == nullptr)) return false;
     if (memory_ != nullptr && kind_ != Kind::device) return false;
     if (pool_ != 0u && kind_ != Kind::command_buffer) return false;
+    if (!gate_.invariants_hold()) return false;
     if (kind_ == Kind::instance) return parent_ == nullptr;
     return parent_ != nullptr && parent_->kind_ < kind_ && parent_->connection_ == connection_;
 }

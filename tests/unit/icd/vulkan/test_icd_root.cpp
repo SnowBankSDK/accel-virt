@@ -47,7 +47,6 @@ using namespace av::vkproto;
 namespace av::icd {
 
 struct IcdRootProbe {
-    static void leave_pending(IcdRoot &root, Connection *connection) { root.pending_ = connection; }
 };
 
 struct LoaderHandleProbe {
@@ -330,10 +329,18 @@ TEST(icd_root, a_device_it_made_answers_device_level_entry_points_and_no_other)
           CHECK(found == nullptr);
           continue;
       }
-      CHECK(found == rig.root().instance_proc_addr(instance, row.name));
-      device_level++;
+      CHECK(found == nullptr || found == rig.root().instance_proc_addr(instance, row.name));
+      if (found != nullptr) device_level++;
   }
   CHECK(device_level > 100u);
+  const char *const not_enabled[] = {"vkCreateSwapchainKHR", "vkQueuePresentKHR", "vkGetMemoryWin32HandleKHR",
+                                     "vkCmdBeginConditionalRenderingEXT", "vkCmdBeginTransformFeedbackEXT"};
+  for (const char *name : not_enabled) {
+      CHECK(device_proc_addr(device, name) == nullptr);
+      CHECK(rig.root().instance_proc_addr(instance, name) != nullptr);
+  }
+  CHECK(device_proc_addr(device, "vkAvLastKernelStatus") != nullptr);
+  CHECK(device_proc_addr(device, "vkAvForceContextFault") != nullptr);
   const char *const not_device_level[] = {"vkCreateDevice", "vkGetPhysicalDeviceProperties2", "vkDestroyInstance",
                                           "vkCreateInstance",
                                           "vk_icdEnumerateAdapterPhysicalDevices", "vkNotAnEntryPoint", "",
@@ -347,6 +354,31 @@ TEST(icd_root, a_device_it_made_answers_device_level_entry_points_and_no_other)
   CHECK(device_proc_addr(device, "vkDestroyDevice") == nullptr);
   rig.destroy_instance(instance);
   CHECK(rig.root().invariants_hold()); }
+
+TEST(icd_root, a_device_answers_the_commands_of_the_extensions_it_was_made_with)
+{ IcdRig rig;
+  const VkInstance instance = rig.create_instance();
+  const VkPhysicalDevice physical_device = rig.physical_device(instance);
+  const char *const extensions[] = {"VK_KHR_swapchain", "VK_EXT_conditional_rendering"};
+  VkDeviceCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+  info.enabledExtensionCount = 2u;
+  info.ppEnabledExtensionNames = extensions;
+  rig.host().vk_handle(0, ScriptedHost::vk_device);
+  VkDevice device = VK_NULL_HANDLE;
+  CHECK_EQ(rig.entry<CreateDeviceEntry>(instance, "vkCreateDevice")(physical_device, &info, nullptr, &device),
+           VK_SUCCESS);
+  const GetDeviceProcAddr device_proc_addr = rig.entry<GetDeviceProcAddr>(instance, "vkGetDeviceProcAddr");
+  const char *const enabled[] = {"vkCreateSwapchainKHR", "vkQueuePresentKHR", "vkAcquireNextImage2KHR",
+                                 "vkCmdBeginConditionalRenderingEXT"};
+  for (const char *name : enabled)
+      CHECK(device_proc_addr(device, name) != nullptr &&
+            device_proc_addr(device, name) == rig.root().instance_proc_addr(instance, name));
+  CHECK(device_proc_addr(device, "vkCmdBeginTransformFeedbackEXT") == nullptr);
+  CHECK(device_proc_addr(device, "vkGetMemoryWin32HandleKHR") == nullptr);
+  CHECK(rig.root().invariants_hold());
+  rig.entry<void (*)(VkDevice, const VkAllocationCallbacks *)>(instance, "vkDestroyDevice")(device, nullptr);
+  rig.destroy_instance(instance); }
 
 TEST(icd_root, reports_properties2_and_the_surface_extensions_as_its_instance_extensions)
 { IcdRig rig;
@@ -885,14 +917,10 @@ TEST(icd_root, the_hooks_answer_nothing_for_what_it_did_not_make)
   CHECK_EQ(rig.log().holding("did not make"), 1u);
   CHECK(rig.root().invariants_hold()); }
 
-TEST(icd_root, invariants_see_a_connection_left_pending_closed_or_unowned_and_a_broken_handle)
+TEST(icd_root, invariants_see_a_connection_closed_or_unowned_and_a_broken_handle)
 { IcdRig rig;
   const VkInstance instance = rig.create_instance();
   Connection *const connection = av::icd::connection_of(instance);
-  CHECK(rig.root().invariants_hold());
-  IcdRootProbe::leave_pending(rig.root(), connection);
-  CHECK(!rig.root().invariants_hold());
-  CHECK(rig.root().acquire_connection() == connection);
   CHECK(rig.root().invariants_hold());
   int stack = 0;
   void *const unowned = rig.root().wrap(Kind::instance, 0x1u, reinterpret_cast<Connection *>(&stack));
@@ -916,5 +944,19 @@ TEST(icd_root, invariants_see_a_connection_left_pending_closed_or_unowned_and_a_
   CHECK(!rig.root().invariants_hold());
   CHECK_STATUS(connection->open(0u), Status::ok);
   CHECK(rig.root().invariants_hold());
+  rig.destroy_instance(instance);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(icd_root, the_generated_create_instance_is_never_handed_a_connection)
+{ IcdRig rig;
+  CHECK(av::icd::acquire_default_connection() == nullptr);
+  const VkInstance instance = rig.create_instance();
+  CHECK(instance != VK_NULL_HANDLE);
+  CHECK(av::icd::acquire_default_connection() == nullptr);
+  VkInstanceCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  VkInstance direct = VK_NULL_HANDLE;
+  CHECK_EQ(av::vkicd::generated::Wrap_vkCreateInstance(&info, nullptr, &direct), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK(direct == VK_NULL_HANDLE);
   rig.destroy_instance(instance);
   CHECK(rig.root().invariants_hold()); }

@@ -104,7 +104,9 @@ list(REMOVE_ITEM AVVK_SOURCES ${AVTEST_GENERATED})
 list(APPEND AVVK_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp
   ${AVTEST_GENERATED_DIR}/vulkan/vk_icd_entries.cpp
-  ${AVTEST_GENERATED_DIR}/vulkan/vk_dispatch_client.cpp)
+  ${AVTEST_GENERATED_DIR}/vulkan/vk_dispatch_client.cpp
+  ${AVTEST_GENERATED_DIR}/vulkan/vk_command_names.cpp
+  ${AVTEST_GENERATED_DIR}/vulkan/vk_command_extensions.cpp)
 
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/stack_probe.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)
 add_library(avvk SHARED ${AVVK_SOURCES} ${AV_STACK_PROBE} ${AV_CRT_STUBS})
