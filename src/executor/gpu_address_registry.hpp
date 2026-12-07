@@ -25,14 +25,18 @@ public:
     bool                 invariants_hold() const;
 
 private:
+    // Rows are sorted by base and may overlap, since buffers bound to the same memory share addresses; reach_ is the
+    // furthest end of this row and every row before it, so a search walking down from an address stops as soon as no
+    // earlier row can still hold it.
     struct Row {
         uint64_t base_;
         uint64_t bytes_;
         uint64_t owner_;
         uint64_t device_;
+        uint64_t reach_;
     };
 
-    uint32_t row_holding(uint64_t address) const;
+    void reach_from(uint32_t at);
 
     GrowableArray<Row> rows_;
 };

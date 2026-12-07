@@ -656,6 +656,49 @@ TEST(vulkan_backend_objects, the_extension_spelling_of_the_address_query_admits_
   rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x200000u);
   CHECK_EQ(driver.traces, 1u); }
 
+TEST(vulkan_backend_objects, two_buffers_bound_at_one_address_both_admit_it_and_the_second_keeps_it_after_the_first_ends)
+{ Rig rig;
+  VkBufferCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  create.size = 4096u;
+  create.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  VkBuffer buffers[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+  for (VkBuffer &buffer : buffers)
+      CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBuffer(rig.host_device(), &create, nullptr, &buffer)),
+               static_cast<int>(VK_SUCCESS));
+  driver.buffer_address = 0x300000u;
+  VkBufferDeviceAddressInfo asked = {};
+  asked.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+  for (const VkBuffer buffer : buffers) {
+      asked.buffer = buffer;
+      CHECK_EQ(rig.backend().on_vkGetBufferDeviceAddress(rig.host_device(), &asked), VkDeviceAddress{0x300000u});
+  }
+  CHECK_EQ(rig.sink().holding("could not be recorded"), 0u);
+  rig.backend().ended(as_wire(buffers[0]));
+  rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x300000u);
+  CHECK_EQ(driver.traces, 1u);
+  rig.backend().ended(as_wire(buffers[1]));
+  rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x300000u);
+  CHECK_EQ(driver.traces, 1u); }
+
+TEST(vulkan_backend_objects, an_address_asked_for_a_buffer_made_without_address_use_is_logged_as_unrecorded)
+{ Rig rig;
+  VkBufferCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  create.size = 4096u;
+  create.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  VkBuffer buffer = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBuffer(rig.host_device(), &create, nullptr, &buffer)),
+           static_cast<int>(VK_SUCCESS));
+  driver.buffer_address = 0x400000u;
+  VkBufferDeviceAddressInfo asked = {};
+  asked.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+  asked.buffer = buffer;
+  CHECK_EQ(rig.backend().on_vkGetBufferDeviceAddress(rig.host_device(), &asked), VkDeviceAddress{0x400000u});
+  CHECK_EQ(rig.sink().holding("could not be recorded"), 1u);
+  rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x400000u);
+  CHECK_EQ(driver.traces, 0u); }
+
 TEST(vulkan_backend_objects, joining_a_deferred_operation_shares_the_gpu_lifecycle_gate_and_is_refused_while_another_holds_it)
 { Rig rig;
   const VkDeferredOperationKHR operation = as_handle<VkDeferredOperationKHR>(0xE01u);

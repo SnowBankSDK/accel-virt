@@ -75,24 +75,78 @@ TEST(gpu_address_registry, a_range_covers_what_is_inside_it_and_nothing_across_i
   CHECK_EQ(registry.room_after(1u, 0x1080u), std::uint64_t{0x80u});
   CHECK(registry.invariants_hold()); }
 
-TEST(gpu_address_registry, overlapping_ranges_are_refused_and_forgetting_an_owner_or_a_device_removes_its_ranges)
+TEST(gpu_address_registry, aliased_ranges_are_all_held_and_each_still_covers_its_own_bytes)
 { MockPlatform platform;
   GpuAddressRegistry registry(platform);
   CHECK_STATUS(registry.learn(1u, 10u, 0x1000u, 0x100u), av::Status::ok);
-  CHECK_STATUS(registry.learn(1u, 11u, 0x1080u, 0x100u), av::Status::invalid_state);
-  CHECK_STATUS(registry.learn(1u, 11u, 0xF80u, 0x100u), av::Status::invalid_state);
-  CHECK_STATUS(registry.learn(1u, 12u, 0x2000u, 0x100u), av::Status::ok);
-  CHECK_STATUS(registry.learn(2u, 13u, 0x3000u, 0x100u), av::Status::ok);
+  CHECK_STATUS(registry.learn(1u, 11u, 0x1000u, 0x100u), av::Status::ok);
+  CHECK_STATUS(registry.learn(1u, 12u, 0x1080u, 0x180u), av::Status::ok);
+  CHECK_STATUS(registry.learn(2u, 13u, 0x1000u, 0x100u), av::Status::ok);
+  CHECK_EQ(registry.count(), 4u);
+  CHECK(registry.invariants_hold());
+  CHECK(registry.covers(1u, 0x1000u, 0x100u));
+  CHECK(registry.covers(1u, 0x1080u, 0x180u));
+  CHECK(!registry.covers(1u, 0x1000u, 0x101u));
+  CHECK(!registry.covers(1u, 0x1000u, 0x200u));
+  CHECK(registry.covers(2u, 0x1080u, 0x80u));
+  CHECK(!registry.covers(2u, 0x1100u, 1u));
+  CHECK_EQ(registry.room_after(1u, 0x1090u), std::uint64_t{0x170u});
+  CHECK_EQ(registry.room_after(2u, 0x1090u), std::uint64_t{0x70u});
+  CHECK_EQ(registry.room_after(1u, 0x11FFu), std::uint64_t{1u});
+  CHECK_EQ(registry.room_after(1u, 0x1200u), std::uint64_t{0u});
+  registry.forget_owner(10u);
+  CHECK(registry.covers(1u, 0x1000u, 0x100u));
+  registry.forget_owner(11u);
+  CHECK(!registry.covers(1u, 0x1000u, 1u));
+  CHECK(registry.covers(1u, 0x1080u, 0x180u));
+  CHECK(registry.invariants_hold()); }
+
+TEST(gpu_address_registry, a_long_range_is_found_past_the_shorter_ones_that_start_after_it)
+{ MockPlatform platform;
+  GpuAddressRegistry registry(platform);
+  CHECK_STATUS(registry.learn(1u, 10u, 0x1000u, 0x10000u), av::Status::ok);
+  CHECK_STATUS(registry.learn(2u, 11u, 0x1100u, 0x10000u), av::Status::ok);
+  for (std::uint64_t at = 0u; at < 8u; at++)
+      CHECK_STATUS(registry.learn(1u, 20u + at, 0x2000u + at * 0x100u, 0x10u), av::Status::ok);
+  CHECK(registry.covers(1u, 0x3000u, 0x100u));
+  CHECK(registry.covers(1u, 0x2000u, 0xF000u));
+  CHECK(!registry.covers(1u, 0x2000u, 0xF001u));
+  CHECK(registry.covers(2u, 0x3000u, 0x100u));
+  CHECK(!registry.covers(2u, 0x1000u, 0x10u));
+  CHECK_EQ(registry.room_after(1u, 0x2000u), std::uint64_t{0xF000u});
+  registry.forget_owner(10u);
+  CHECK(!registry.covers(1u, 0x3000u, 0x100u));
+  CHECK(registry.covers(1u, 0x2700u, 0x10u));
+  CHECK(registry.invariants_hold()); }
+
+TEST(gpu_address_registry, an_owner_learnt_again_keeps_one_range_and_bad_ranges_are_refused)
+{ MockPlatform platform;
+  GpuAddressRegistry registry(platform);
+  CHECK_STATUS(registry.learn(1u, 10u, 0x1000u, 0x100u), av::Status::ok);
+  CHECK_STATUS(registry.learn(1u, 10u, 0x1000u, 0x80u), av::Status::ok);
+  CHECK_EQ(registry.count(), 1u);
+  CHECK(!registry.covers(1u, 0x1080u, 1u));
+  CHECK_STATUS(registry.learn(2u, 10u, 0x1000u, 0x100u), av::Status::invalid_state);
   CHECK_STATUS(registry.learn(1u, 14u, 0u, 0x100u), av::Status::invalid_parameter);
   CHECK_STATUS(registry.learn(1u, 14u, 0x5000u, 0u), av::Status::invalid_parameter);
   CHECK_STATUS(registry.learn(1u, 14u, ~std::uint64_t{0}, 0x100u), av::Status::invalid_parameter);
-  CHECK_EQ(registry.count(), 3u);
-  registry.forget_owner(10u);
-  CHECK(!registry.covers(1u, 0x1000u, 1u));
+  CHECK_STATUS(registry.learn(2u, 15u, 0x3000u, 0x100u), av::Status::ok);
   registry.forget_device(1u);
   CHECK_EQ(registry.count(), 1u);
   CHECK(registry.covers(2u, 0x3000u, 1u));
+  CHECK(!registry.covers(2u, 0x3000u, ~std::uint64_t{0}));
   CHECK(registry.invariants_hold()); }
+
+TEST(vulkan_addresses, a_buffer_aliasing_another_keeps_its_range_after_the_other_is_destroyed)
+{ Rig rig;
+  CHECK(rig.addresses().note_buffer(device, 5u, 8192u));
+  CHECK(rig.addresses().note_address(device, 5u, vertices_base));
+  rig.addresses().forget_buffer(1u);
+  const VkAccelerationStructureBuildRangeInfoKHR range = {2u, 0u, 0u, 0u};
+  CHECK(rig.addresses().geometry_admitted(device, triangles(vertices_base, indices_base), range, 2u));
+  CHECK(rig.addresses().covers(device, vertices_base, 8192u));
+  rig.addresses().forget_buffer(5u);
+  CHECK(!rig.addresses().covers(device, vertices_base, 1u)); }
 
 TEST(vulkan_addresses, a_build_whose_vertices_and_indices_lie_inside_the_device_s_buffers_is_admitted)
 { Rig rig;

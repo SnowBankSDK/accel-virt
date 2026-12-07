@@ -198,7 +198,8 @@ VkDeviceAddress VulkanBackend::on_vkGetBufferDeviceAddress(VkDevice device, cons
 {
     AV_SCOPE("VulkanBackend::on_vkGetBufferDeviceAddress");
     const VkDeviceAddress address = RealVulkanDispatch::on_vkGetBufferDeviceAddress(device, pInfo);
-    static_cast<void>(addresses_.note_address(number(device), number(pInfo->buffer), address));
+    if (address != 0u && !addresses_.note_address(number(device), number(pInfo->buffer), address))
+        lines_.write("a buffer's device address could not be recorded, so every command reading it will be refused");
     return address;
 }
 
