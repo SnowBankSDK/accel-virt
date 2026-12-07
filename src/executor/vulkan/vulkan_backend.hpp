@@ -462,6 +462,7 @@ private:
     void let_go(uint64_t raw, VulkanObjectKind kind);
     [[nodiscard]] bool kept_on(const GuestDevice &device, uint64_t made);
     GuestDevice       *forgot(uint64_t made);
+    bool               share_held(uint64_t memory) const;
     GuestDevice       *device_of(uint64_t device);
     GuestDevice       *owner_of(uint64_t made);
     [[nodiscard]] bool import_memory(GuestDevice &device, int fd, uint64_t size, uint64_t &wire_handle);

@@ -214,6 +214,7 @@ void VulkanBackend::made_through(uint64_t parent)
 void VulkanBackend::ended(uint64_t raw)
 {
     AV_SCOPE("VulkanBackend::ended");
+    if (share_held(raw)) return;
     copies_.forget(raw);
     addresses_.forget_buffer(raw);
     addresses_.forget_structure(raw);
@@ -994,6 +995,10 @@ void VulkanBackend::on_vkFreeMemory(VkDevice device, VkDeviceMemory memory, cons
 {
     AV_SCOPE("VulkanBackend::on_vkFreeMemory");
     const uint64_t            handle = reinterpret_cast<uint64_t>(memory);
+    if (share_held(handle)) {
+        lines_.write("memory an open share holds was freed with vkFreeMemory; refused, closing the share frees it");
+        return;
+    }
     bindable_.forget(handle);
     if (source_ != nullptr && imports_ != nullptr) source_->drop_placed(reinterpret_cast<uint64_t>(imports_), handle);
     const SourceMemory *const imported = imports_ != nullptr ? imports_->named(handle) : nullptr;
@@ -1357,6 +1362,13 @@ bool VulkanBackend::kept_on(const GuestDevice &device, uint64_t made)
     AV_SCOPE("VulkanBackend::kept_on");
     return handles_.remember(made, VulkanObjectKind::other, reinterpret_cast<uint64_t>(device.device()), 0u) ==
            Status::ok;
+}
+
+bool VulkanBackend::share_held(uint64_t memory) const
+{
+    AV_SCOPE("VulkanBackend::share_held");
+    // Only memory imported from a share keeps its payload; the share's holder is its one owner.
+    return dedicated_.payload(memory) >= 0;
 }
 
 GuestDevice *VulkanBackend::forgot(uint64_t made)
