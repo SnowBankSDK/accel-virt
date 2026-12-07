@@ -179,6 +179,7 @@ VkResult VulkanBackend::on_vkQueueSubmit(VkQueue queue, uint32_t submitCount, co
         return result;
     }
     guard_.submitted(mark, device, number(queue), pSubmits, submitCount, sent.value_);
+    timeline_waits_.waited(pSubmits, submitCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     pace_window(mark, device);
     return result;
@@ -209,6 +210,7 @@ VkResult VulkanBackend::on_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, c
         return result;
     }
     guard_.submitted(mark, device, number(queue), pSubmits, submitCount, sent.value_);
+    timeline_waits_.waited(pSubmits, submitCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     pace_window(mark, device);
     return result;
@@ -239,6 +241,7 @@ VkResult VulkanBackend::on_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount
         return result;
     }
     guard_.submitted(mark, device, number(queue), pSubmits, submitCount, sent.value_);
+    timeline_waits_.waited(pSubmits, submitCount);
     note_fence(fence, sent.semaphore_, sent.value_);
     pace_window(mark, device);
     return result;

@@ -91,7 +91,7 @@ VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
       memory_import_(false), handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
       frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
-      timeline_submit_(blocks), fence_targets_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
+      timeline_submit_(blocks), fence_targets_(blocks), timeline_waits_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
 {
     AV_SCOPE("VulkanBackend::VulkanBackend");
 }
@@ -962,7 +962,9 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     fence_targets_.clear();
     parked_.drop_device(reinterpret_cast<uint64_t>(device));
     forget_waits_of(reinterpret_cast<uint64_t>(device));
+    unstall(device);
     const bool idle = guard_.release_all(reinterpret_cast<uint64_t>(device));
+    timeline_waits_.forget_device(reinterpret_cast<uint64_t>(device));
     templates_.forget_device(reinterpret_cast<uint64_t>(device));
     copies_.forget_device(reinterpret_cast<uint64_t>(device));
     addresses_.forget_device(reinterpret_cast<uint64_t>(device));
@@ -1503,6 +1505,7 @@ void VulkanBackend::shut_down()
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });
     vram_.close();
     progress_.reset();
+    timeline_waits_.clear();
     templates_.clear();
     layouts_.clear();
     families_.clear();

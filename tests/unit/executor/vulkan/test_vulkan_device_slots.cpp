@@ -35,6 +35,11 @@ struct FakeDriver {
     std::uint32_t device_creates = 0u;
     std::uint32_t device_destroys = 0u;
     VkResult      create_result = VK_SUCCESS;
+    std::uint64_t counter = 0u;
+    std::uint64_t blocked_on = 0u;
+    std::uint32_t signals = 0u;
+    std::uint64_t signalled = 0u;
+    std::uint32_t fences = 0u;
 };
 
 FakeDriver driver;
@@ -48,6 +53,16 @@ H as_handle(std::uint64_t raw)
 constexpr std::uint64_t instance = 0x100u;
 constexpr std::uint64_t physical = 0x200u;
 constexpr std::uint64_t first_device = 0x3000u;
+constexpr std::uint64_t queue = 0x7000u;
+constexpr std::uint64_t first_semaphore = 0x8000u;
+
+template <typename H>
+std::uint64_t as_wire(H handle)
+{ std::uint64_t raw = 0u;
+  std::memcpy(&raw, &handle, sizeof handle);
+  return raw; }
+
+bool stalled() { return driver.counter < driver.blocked_on; }
 
 struct Shape {
     explicit Shape(std::uint32_t families_named, std::uint32_t first_family_queues = 1u) : queues{}, create{}
@@ -86,6 +101,35 @@ public:
       return backend_.on_vkCreateDevice(as_handle<VkPhysicalDevice>(physical), &shape.create, nullptr, &made); }
 
     void destroy(VkDevice device) { backend_.on_vkDestroyDevice(device, nullptr); }
+
+    // A queue and a semaphore of the device, named as the server names what the driver made.
+    VkSemaphore semaphore(VkDevice device, VkSemaphoreType type)
+    { backend_.made_through(physical);
+      backend_.made(HandleKind::device, as_wire(device));
+      backend_.made_through(as_wire(device));
+      backend_.made(HandleKind::queue, queue);
+      const VkSemaphoreTypeCreateInfo typed = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, nullptr, type, 0u};
+      const VkSemaphoreCreateInfo     create = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &typed, 0u};
+      VkSemaphore                     made = VK_NULL_HANDLE;
+      CHECK_EQ(static_cast<int>(backend_.on_vkCreateSemaphore(device, &create, nullptr, &made)),
+               static_cast<int>(VK_SUCCESS));
+      backend_.made(HandleKind::semaphore, as_wire(made));
+      backend_.made_through(0u);
+      return made; }
+
+    VkResult wait_on(VkSemaphore semaphore, std::uint64_t value)
+    { const VkPipelineStageFlags        stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+      const VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 1u, &value,
+                                                    0u, nullptr};
+      VkSubmitInfo info = {};
+      info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+      info.pNext = &values;
+      info.waitSemaphoreCount = 1u;
+      info.pWaitSemaphores = &semaphore;
+      info.pWaitDstStageMask = &stage;
+      return backend_.on_vkQueueSubmit(as_handle<VkQueue>(queue), 1u, &info, VK_NULL_HANDLE); }
+
+    bool holding(const char *text) const { return sink_.holding(text); }
 
 private:
     av::RecordingLog sink_;
@@ -144,7 +188,48 @@ VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice)
 { return VK_SUCCESS; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t)
-{ return VK_SUCCESS; }
+{ return stalled() ? VK_TIMEOUT : VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice, VkFence)
+{ return stalled() ? VK_NOT_READY : VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice, const VkFenceCreateInfo *, const VkAllocationCallbacks *,
+                                             VkFence *fence)
+{ driver.fences++;
+  *fence = as_handle<VkFence>(0x9000u + driver.fences);
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice, VkFence, const VkAllocationCallbacks *) {}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(VkDevice, uint32_t, const VkFence *) { return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue, uint32_t count, const VkSubmitInfo *submits, VkFence)
+{ for (uint32_t at = 0u; at < count; at++)
+      for (auto *link = static_cast<const VkBaseInStructure *>(submits[at].pNext); link != nullptr; link = link->pNext) {
+          if (link->sType != VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) continue;
+          const auto *values = reinterpret_cast<const VkTimelineSemaphoreSubmitInfo *>(link);
+          for (uint32_t index = 0u; index < values->waitSemaphoreValueCount; index++)
+              if (values->pWaitSemaphoreValues[index] > driver.blocked_on)
+                  driver.blocked_on = values->pWaitSemaphoreValues[index];
+      }
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo *, const VkAllocationCallbacks *,
+                                                 VkSemaphore *semaphore)
+{ *semaphore = as_handle<VkSemaphore>(first_semaphore);
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice, VkSemaphore, const VkAllocationCallbacks *) {}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice, VkSemaphore, uint64_t *value)
+{ *value = driver.counter;
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkSignalSemaphore(VkDevice, const VkSemaphoreSignalInfo *info)
+{ driver.signals++;
+  driver.signalled = info->value;
+  driver.counter = info->value;
+  return VK_SUCCESS; }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *properties)
 { *properties = VkPhysicalDeviceMemoryProperties{}; }
@@ -297,3 +382,42 @@ TEST(vulkan_device_slots, a_guest_device_gives_back_no_room_until_it_is_told_wha
   CHECK_EQ(device.slots(), every_family_device);
   device.hold_slots(plain_device);
   CHECK_EQ(device.slots(), plain_device); }
+
+TEST(vulkan_device_slots, a_device_whose_queue_waits_on_a_timeline_value_nobody_signals_is_let_go_and_returns_its_room)
+{ PooledGate pooled;
+  Rig        rig(&pooled.gate);
+  VkDevice   made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.create(Shape(1u, 16u), made)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(pooled.gate.devices().held(), 34u);
+  const VkSemaphore timeline = rig.semaphore(made, VK_SEMAPHORE_TYPE_TIMELINE);
+  CHECK_EQ(static_cast<int>(rig.wait_on(timeline, 7u)), static_cast<int>(VK_SUCCESS));
+  CHECK(stalled());
+  rig.destroy(made);
+  CHECK_EQ(driver.signals, 1u);
+  CHECK_EQ(driver.signalled, 7u);
+  CHECK_EQ(driver.device_destroys, 1u);
+  CHECK_EQ(pooled.gate.devices().held(), 0u);
+  CHECK(rig.holding("waiting on timeline values nobody signalled")); }
+
+TEST(vulkan_device_slots, a_device_whose_timeline_wait_is_met_is_destroyed_without_the_host_signalling_anything)
+{ PooledGate pooled;
+  Rig        rig(&pooled.gate);
+  VkDevice   made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.create(Shape(1u), made)), static_cast<int>(VK_SUCCESS));
+  const VkSemaphore timeline = rig.semaphore(made, VK_SEMAPHORE_TYPE_TIMELINE);
+  CHECK_EQ(static_cast<int>(rig.wait_on(timeline, 3u)), static_cast<int>(VK_SUCCESS));
+  driver.counter = 3u;
+  rig.destroy(made);
+  CHECK_EQ(driver.signals, 0u);
+  CHECK_EQ(driver.device_destroys, 1u);
+  CHECK_EQ(pooled.gate.devices().held(), 0u); }
+
+TEST(vulkan_device_slots, a_binary_semaphore_is_never_signalled_by_the_host)
+{ PooledGate pooled;
+  Rig        rig(&pooled.gate);
+  VkDevice   made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.create(Shape(1u), made)), static_cast<int>(VK_SUCCESS));
+  const VkSemaphore binary = rig.semaphore(made, VK_SEMAPHORE_TYPE_BINARY);
+  CHECK_EQ(static_cast<int>(rig.wait_on(binary, 5u)), static_cast<int>(VK_SUCCESS));
+  rig.destroy(made);
+  CHECK_EQ(driver.signals, 0u); }

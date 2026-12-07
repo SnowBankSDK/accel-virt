@@ -33,6 +33,7 @@
 #include "executor/vulkan/vulkan_set_layouts.hpp"
 #include "executor/vulkan/vulkan_templates.hpp"
 #include "executor/vulkan/vulkan_timeline_submit.hpp"
+#include "executor/vulkan/vulkan_timeline_waits.hpp"
 #include "executor/shim/physical_device_list.hpp"
 #include "proto/generated/vulkan/vk_real_dispatch.h"
 #include "proto/wire/wire_reader.hpp"
@@ -127,6 +128,8 @@ public:
     VkResult on_vkDeviceWaitIdle(VkDevice device) override;
     void     on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator) override;
     void     on_vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *pAllocator) override;
+    VkResult on_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo *pCreateInfo,
+                                  const VkAllocationCallbacks *pAllocator, VkSemaphore *pSemaphore) override;
     VkResult on_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences) override;
     void     on_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
                                  VkQueue *pQueue) override;
@@ -436,6 +439,7 @@ private:
     void forget_waits_of(uint64_t device);
     uint64_t bounded(uint64_t timeout) const;
     VkResult idle_within(uint64_t device);
+    void     unstall(VkDevice device);
 
     [[nodiscard]] Status enable_identity(VkInstanceCreateInfo &create);
     void adopt_host_version(VkInstanceCreateInfo &create);
@@ -558,6 +562,7 @@ private:
     VulkanSubmitProgress progress_;
     VulkanTimelineSubmit timeline_submit_;
     VulkanFenceTargets   fence_targets_;
+    VulkanTimelineWaits  timeline_waits_;
     mutable VulkanGuard guard_;
     VulkanRobustAccess robust_;
     uint64_t parent_;

@@ -1,5 +1,6 @@
 #include "executor/vulkan/vulkan_backend.hpp"
 
+#include "core/log/driver_log.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/teardown_budget.hpp"
 #include "proto/vulkan/fence_wake.hpp"
@@ -63,12 +64,41 @@ VkResult VulkanBackend::on_vkDeviceWaitIdle(VkDevice device)
     return idle_within(reinterpret_cast<uint64_t>(device));
 }
 
+void VulkanBackend::unstall(VkDevice device)
+{
+    AV_SCOPE("VulkanBackend::unstall");
+    // A queue stalled on a timeline value nobody signals never idles, and a device that never idles is leaked with
+    // the GPU's shared slots; once its work had its time, the host signals the values the guest's work waits on.
+    const uint64_t number = reinterpret_cast<uint64_t>(device);
+    if (!timeline_waits_.awaited(number)) return;
+    TeardownBudget budget(park_clock_, longest_wait_ns);
+    if (progress_.drain(number, budget)) return;
+    const uint32_t signalled = timeline_waits_.release(device);
+    if (signalled != 0u)
+        lines_.note("a device was destroyed with work waiting on timeline values nobody signalled; signalled", signalled);
+}
+
+VkResult VulkanBackend::on_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo *pCreateInfo,
+                                             const VkAllocationCallbacks *, VkSemaphore *pSemaphore)
+{
+    AV_SCOPE("VulkanBackend::on_vkCreateSemaphore");
+    const VkResult made = RealVulkanDispatch::on_vkCreateSemaphore(device, pCreateInfo, nullptr, pSemaphore);
+    if (made != VK_SUCCESS) return made;
+    const uint64_t semaphore = reinterpret_cast<uint64_t>(*pSemaphore);
+    if (timeline_waits_.made(reinterpret_cast<uint64_t>(device), semaphore, pCreateInfo->pNext) == Status::ok)
+        return made;
+    RealVulkanDispatch::on_vkDestroySemaphore(device, *pSemaphore, nullptr);
+    *pSemaphore = VK_NULL_HANDLE;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
 void VulkanBackend::on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *)
 {
     AV_SCOPE("VulkanBackend::on_vkDestroyFence");
     if (fence_watch_.armed() != 0u) fence_watch_.settle();
     fence_targets_.forget(fence);
-    guard_.destroy(VulkanDestroyKind::fence, reinterpret_cast<uint64_t>(device), 0u, reinterpret_cast<uint64_t>(fence));
+    guard_.destroy(VulkanDestroyKind::fence, reinterpret_cast<uint64_t>(device), 0u,
+                   reinterpret_cast<uint64_t>(fence));
 }
 
 void VulkanBackend::on_vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *)
