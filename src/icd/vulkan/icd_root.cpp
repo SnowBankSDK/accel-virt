@@ -856,8 +856,8 @@ void IcdRoot::image_subresource_layout2(PFN_vkGetImageSubresourceLayout2KHR forw
                                         const VkImageSubresource2 *subresource, VkSubresourceLayout2 *layout)
 {
     AV_SCOPE("IcdRoot::image_subresource_layout2");
-    forward(device, image, subresource, layout);
     if (subresource == nullptr || layout == nullptr) return;
+    forward(device, image, subresource, layout);
     const ThreadLockHold held(lock_);
     memcpy_sizes_.answer(HandleBits(image).value(), subresource->imageSubresource, *layout);
 }
@@ -866,8 +866,8 @@ void IcdRoot::device_image_subresource_layout(VkDevice device, const VkDeviceIma
                                               VkSubresourceLayout2 *layout)
 {
     AV_SCOPE("IcdRoot::device_image_subresource_layout");
-    vkicd::generated::Wrap_vkGetDeviceImageSubresourceLayoutKHR(device, info, layout);
     if (info == nullptr || info->pCreateInfo == nullptr || info->pSubresource == nullptr || layout == nullptr) return;
+    vkicd::generated::Wrap_vkGetDeviceImageSubresourceLayoutKHR(device, info, layout);
     const ThreadLockHold held(lock_);
     memcpy_sizes_.answer_for(*info->pCreateInfo, info->pSubresource->imageSubresource, *layout);
 }

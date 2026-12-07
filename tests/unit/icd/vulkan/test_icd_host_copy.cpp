@@ -127,7 +127,8 @@ private:
 
 }
 
-TEST(icd_host_copy, a_memcpy_copy_reaches_the_host_as_the_plain_copy_it_equals)
+// IcdRoot::copy_memory_to_image
+TEST(icd_host_copy, copy_memory_to_image_sends_a_memcpy_copy_as_the_plain_copy_it_equals)
 { CopyRig rig;
   VkImage image = VK_NULL_HANDLE;
   CHECK_EQ(rig.make_image(VK_IMAGE_USAGE_HOST_TRANSFER_BIT, image_host, image), VK_SUCCESS);
@@ -147,7 +148,14 @@ TEST(icd_host_copy, a_memcpy_copy_reaches_the_host_as_the_plain_copy_it_equals)
   static_cast<void>(rig.entry<ToImage>("vkCopyMemoryToImageEXT")(rig.device(), &to_image));
   CHECK_EQ(rig.last_command(), static_cast<std::uint32_t>(kCmd_vkCopyMemoryToImageEXT));
   CHECK_EQ(rig.last_flags(), 0u);
-  CHECK_EQ(to_image.flags, static_cast<VkHostImageCopyFlags>(VK_HOST_IMAGE_COPY_MEMCPY_EXT));
+  CHECK_EQ(to_image.flags, static_cast<VkHostImageCopyFlags>(VK_HOST_IMAGE_COPY_MEMCPY_EXT)); }
+
+// IcdRoot::copy_image_to_memory
+TEST(icd_host_copy, copy_image_to_memory_sends_a_memcpy_copy_as_the_plain_copy_it_equals)
+{ CopyRig rig;
+  VkImage image = VK_NULL_HANDLE;
+  CHECK_EQ(rig.make_image(VK_IMAGE_USAGE_HOST_TRANSFER_BIT, image_host, image), VK_SUCCESS);
+  std::uint8_t texels[16u * 8u * 4u] = {};
   VkImageToMemoryCopy download = {};
   download.sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY;
   download.pHostPointer = texels;
@@ -162,7 +170,13 @@ TEST(icd_host_copy, a_memcpy_copy_reaches_the_host_as_the_plain_copy_it_equals)
   to_memory.pRegions = &download;
   static_cast<void>(rig.entry<ToMemory>("vkCopyImageToMemoryEXT")(rig.device(), &to_memory));
   CHECK_EQ(rig.last_command(), static_cast<std::uint32_t>(kCmd_vkCopyImageToMemoryEXT));
-  CHECK_EQ(rig.last_flags(), 0u);
+  CHECK_EQ(rig.last_flags(), 0u); }
+
+// IcdRoot::copy_image_to_image
+TEST(icd_host_copy, copy_image_to_image_sends_a_memcpy_copy_as_the_plain_copy_it_equals)
+{ CopyRig rig;
+  VkImage image = VK_NULL_HANDLE;
+  CHECK_EQ(rig.make_image(VK_IMAGE_USAGE_HOST_TRANSFER_BIT, image_host, image), VK_SUCCESS);
   VkImageCopy2 whole = {};
   whole.sType = VK_STRUCTURE_TYPE_IMAGE_COPY_2;
   whole.srcSubresource = color_layer;
@@ -202,13 +216,17 @@ TEST(icd_host_copy, a_memcpy_size_is_the_guest_s_tightly_packed_one)
   const std::uint32_t ids[] = {kCmd_vkGetImageSubresourceLayout2EXT, kCmd_vkGetImageSubresourceLayout2KHR};
   for (std::uint32_t at = 0u; at < 2u; at++) {
       Asked question;
+      rig.rig().host().vk_result(VK_SUCCESS);
       rig.entry<Layout2>(names[at])(rig.device(), image, &level, question.layout());
       CHECK_EQ(rig.last_command(), ids[at]);
       CHECK_EQ(question.size(), 8u * 4u * 4u);
       Asked untouched;
+      rig.rig().host().vk_result(VK_SUCCESS);
       rig.entry<Layout2>(names[at])(rig.device(), sampled, &level, untouched.layout());
       CHECK_EQ(untouched.size(), unset);
+      const std::uint32_t sent = rig.rig().kmt().commands();
       rig.entry<Layout2>(names[at])(rig.device(), image, nullptr, untouched.layout());
+      CHECK_EQ(rig.rig().kmt().commands(), sent);
       CHECK_EQ(untouched.size(), unset);
   }
   const VkImageCreateInfo create = host_image(VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
@@ -217,15 +235,19 @@ TEST(icd_host_copy, a_memcpy_size_is_the_guest_s_tightly_packed_one)
   info.pCreateInfo = &create;
   info.pSubresource = &level;
   Asked by_create;
+  rig.rig().host().vk_result(VK_SUCCESS);
   rig.entry<DeviceLayout>("vkGetDeviceImageSubresourceLayoutKHR")(rig.device(), &info, by_create.layout());
   CHECK_EQ(rig.last_command(), static_cast<std::uint32_t>(kCmd_vkGetDeviceImageSubresourceLayoutKHR));
   CHECK_EQ(by_create.size(), 8u * 4u * 4u);
   info.pSubresource = nullptr;
   Asked no_level;
+  const std::uint32_t before_no_level = rig.rig().kmt().commands();
   rig.entry<DeviceLayout>("vkGetDeviceImageSubresourceLayoutKHR")(rig.device(), &info, no_level.layout());
+  CHECK_EQ(rig.rig().kmt().commands(), before_no_level);
   CHECK_EQ(no_level.size(), unset);
   rig.entry<DestroyImage>("vkDestroyImage")(rig.device(), image, nullptr);
   Asked forgotten;
+  rig.rig().host().vk_result(VK_SUCCESS);
   rig.entry<Layout2>("vkGetImageSubresourceLayout2EXT")(rig.device(), image, &level, forgotten.layout());
   CHECK_EQ(forgotten.size(), unset);
   CHECK_EQ(IcdRootProbe::memcpy_images(rig.rig().root()), 0u); }
