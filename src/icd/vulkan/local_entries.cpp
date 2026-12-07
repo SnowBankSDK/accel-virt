@@ -538,4 +538,32 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkQueuePresentKHR(VkQueue queue, const VkPr
     return icd_binding.root().presentation().present(queue, pPresentInfo);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *pAcquireInfo,
+                                                            uint32_t *pImageIndex)
+{
+    AV_SCOPE("local_vkAcquireNextImage2KHR");
+    return icd_binding.root().presentation().acquire2(device, pAcquireInfo, pImageIndex);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupPresentCapabilitiesKHR(
+    VkDevice, VkDeviceGroupPresentCapabilitiesKHR *pDeviceGroupPresentCapabilities)
+{
+    AV_SCOPE("local_vkGetDeviceGroupPresentCapabilitiesKHR");
+    return icd_binding.root().presentation().group_capabilities(pDeviceGroupPresentCapabilities);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupSurfacePresentModesKHR(VkDevice, VkSurfaceKHR surface,
+                                                                            VkDeviceGroupPresentModeFlagsKHR *pModes)
+{
+    AV_SCOPE("local_vkGetDeviceGroupSurfacePresentModesKHR");
+    return icd_binding.root().presentation().group_modes(surface, pModes);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDevicePresentRectanglesKHR(VkPhysicalDevice, VkSurfaceKHR surface,
+                                                                             uint32_t *pRectCount, VkRect2D *pRects)
+{
+    AV_SCOPE("local_vkGetPhysicalDevicePresentRectanglesKHR");
+    return icd_binding.root().presentation().present_rectangles(surface, pRectCount, pRects);
+}
+
 }

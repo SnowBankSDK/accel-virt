@@ -175,6 +175,15 @@ VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImageKHR(VkDevice device, VkSw
                                                            VkSemaphore semaphore, VkFence fence,
                                                            uint32_t *pImageIndex);
 VKAPI_ATTR VkResult VKAPI_CALL local_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *pAcquireInfo,
+                                                            uint32_t *pImageIndex);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupPresentCapabilitiesKHR(
+    VkDevice device, VkDeviceGroupPresentCapabilitiesKHR *pDeviceGroupPresentCapabilities);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetDeviceGroupSurfacePresentModesKHR(VkDevice device, VkSurfaceKHR surface,
+                                                                            VkDeviceGroupPresentModeFlagsKHR *pModes);
+VKAPI_ATTR VkResult VKAPI_CALL local_vkGetPhysicalDevicePresentRectanglesKHR(VkPhysicalDevice physicalDevice,
+                                                                             VkSurfaceKHR surface, uint32_t *pRectCount,
+                                                                             VkRect2D *pRects);
 
 }
 

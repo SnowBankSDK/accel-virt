@@ -213,7 +213,9 @@ TEST(icd_root, an_instance_it_made_answers_every_entry_point_with_its_own_rows_f
       "vkGetPhysicalDeviceImageFormatProperties2KHR", "vkGetPhysicalDeviceExternalBufferProperties",
       "vkGetPhysicalDeviceExternalBufferPropertiesKHR", "vkGetPhysicalDeviceExternalSemaphoreProperties",
       "vkGetPhysicalDeviceExternalSemaphorePropertiesKHR",
-      "vkEnumeratePhysicalDevices", "vkEnumeratePhysicalDeviceGroups", "vkEnumeratePhysicalDeviceGroupsKHR"};
+      "vkEnumeratePhysicalDevices", "vkEnumeratePhysicalDeviceGroups", "vkEnumeratePhysicalDeviceGroupsKHR",
+      "vkAcquireNextImage2KHR", "vkGetDeviceGroupPresentCapabilitiesKHR", "vkGetDeviceGroupSurfacePresentModesKHR",
+      "vkGetPhysicalDevicePresentRectanglesKHR"};
   std::uint32_t wrappers = 0u;
   for (const av::vkicd::generated::Entry &row : av::vkicd::generated::wrapper_entries()) {
       const PFN_vkVoidFunction found = root.instance_proc_addr(instance, row.name);
@@ -230,6 +232,14 @@ TEST(icd_root, an_instance_it_made_answers_every_entry_point_with_its_own_rows_f
         entry_of(&av::icd::local_vkGetPhysicalDeviceProperties2));
   CHECK(root.instance_proc_addr(instance, "vk_icdEnumerateAdapterPhysicalDevices") ==
         entry_of(&av::icd::local_vk_icdEnumerateAdapterPhysicalDevices));
+  CHECK(root.instance_proc_addr(instance, "vkAcquireNextImage2KHR") ==
+        entry_of(&av::icd::local_vkAcquireNextImage2KHR));
+  CHECK(root.instance_proc_addr(instance, "vkGetDeviceGroupPresentCapabilitiesKHR") ==
+        entry_of(&av::icd::local_vkGetDeviceGroupPresentCapabilitiesKHR));
+  CHECK(root.instance_proc_addr(instance, "vkGetDeviceGroupSurfacePresentModesKHR") ==
+        entry_of(&av::icd::local_vkGetDeviceGroupSurfacePresentModesKHR));
+  CHECK(root.physical_device_proc_addr("vkGetPhysicalDevicePresentRectanglesKHR") ==
+        entry_of(&av::icd::local_vkGetPhysicalDevicePresentRectanglesKHR));
   CHECK(root.instance_proc_addr(instance, "vkNotAnEntryPoint") == nullptr);
   rig.destroy_instance(instance);
   CHECK(rig.root().invariants_hold()); }

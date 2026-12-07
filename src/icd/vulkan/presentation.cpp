@@ -11,6 +11,19 @@
 
 namespace av::icd {
 
+namespace {
+
+constexpr uint32_t waits_per_submit = 8u;
+constexpr VkPipelineStageFlags wait_stages[waits_per_submit] = {
+    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT};
+constexpr uint32_t only_device_mask = 1u;
+
+using Submit = VkResult(VKAPI_PTR *)(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
+
+}
+
 Presentation::Presentation(BlockSource &memory, Kmt &kmt, WindowSurface &windows, WindowChains &chains,
                            DriverLog &log, IcdRoot &root, EntryLookup &entries, ServiceThread &present_thread,
                            ThreadWake &handed, ThreadWake &shown, ThreadLock &present_lock, ThreadLock &tables_lock)
@@ -99,6 +112,31 @@ VkResult Presentation::present_modes(VkSurfaceKHR surface, uint32_t *count, VkPr
     return properties.present_modes(*count, modes);
 }
 
+VkResult Presentation::present_rectangles(VkSurfaceKHR surface, uint32_t *count, VkRect2D *rectangles)
+{
+    AV_SCOPE("Presentation::present_rectangles");
+    SurfaceProperties properties(windows_, window_of(surface));
+    return properties.rectangles(*count, rectangles);
+}
+
+VkResult Presentation::group_capabilities(VkDeviceGroupPresentCapabilitiesKHR *capabilities) const
+{
+    AV_SCOPE("Presentation::group_capabilities");
+    for (uint32_t &mask : capabilities->presentMask) mask = 0u;
+    capabilities->presentMask[0] = only_device_mask;
+    capabilities->modes = VK_DEVICE_GROUP_PRESENT_MODE_LOCAL_BIT_KHR;
+    return VK_SUCCESS;
+}
+
+VkResult Presentation::group_modes(VkSurfaceKHR surface, VkDeviceGroupPresentModeFlagsKHR *modes) const
+{
+    AV_SCOPE("Presentation::group_modes");
+    *modes = 0u;
+    if (window_of(surface) == nullptr) return VK_ERROR_SURFACE_LOST_KHR;
+    *modes = VK_DEVICE_GROUP_PRESENT_MODE_LOCAL_BIT_KHR;
+    return VK_SUCCESS;
+}
+
 VkResult Presentation::create_swapchain(VkDevice device, const VkSwapchainCreateInfoKHR *info,
                                         VkSwapchainKHR *swapchain)
 {
@@ -165,20 +203,45 @@ VkResult Presentation::acquire(VkDevice device, VkSwapchainKHR swapchain, uint64
     return root_.signal_acquire(device, semaphore, fence);
 }
 
+VkResult Presentation::acquire2(VkDevice device, const VkAcquireNextImageInfoKHR *info, uint32_t *index)
+{
+    AV_SCOPE("Presentation::acquire2");
+    return acquire(device, info->swapchain, info->timeout, info->semaphore, info->fence, index);
+}
+
 VkResult Presentation::present(VkQueue queue, const VkPresentInfoKHR *info)
 {
     AV_SCOPE("Presentation::present");
-    VkResult answer = VK_SUCCESS;
+    const VkResult waited = consume_waits(queue, info->waitSemaphoreCount, info->pWaitSemaphores);
+    VkResult       answer = waited;
     for (uint32_t index = 0u; index < info->swapchainCount; index++) {
-        Swapchain *const chain = find(VK_NULL_HANDLE, info->pSwapchains[index]);
-        const uint32_t   waits = index == 0u ? info->waitSemaphoreCount : 0u;
-        const VkResult   result = chain != nullptr
-                                      ? chain->present(queue, info->pImageIndices[index], waits, info->pWaitSemaphores)
-                                      : VK_ERROR_OUT_OF_DATE_KHR;
+        Swapchain *const chain = waited == VK_SUCCESS ? find(VK_NULL_HANDLE, info->pSwapchains[index]) : nullptr;
+        VkResult         result = waited != VK_SUCCESS ? waited : VK_ERROR_OUT_OF_DATE_KHR;
+        if (chain != nullptr) result = chain->present(queue, info->pImageIndices[index]);
         if (info->pResults != nullptr) info->pResults[index] = result;
         answer = worse(answer, result);
     }
     return answer;
+}
+
+// The waits get a submission of their own ahead of every copy: a semaphore wait also orders every later command
+// of its queue, so each swapchain's copy waits for them, and a present that fails has consumed them all the same.
+VkResult Presentation::consume_waits(VkQueue queue, uint32_t count, const VkSemaphore *waits)
+{
+    AV_SCOPE("Presentation::consume_waits");
+    const auto submit = reinterpret_cast<Submit>(entries_.entry("vkQueueSubmit"));
+    for (uint32_t done = 0u; done < count;) {
+        const uint32_t left = count - done;
+        VkSubmitInfo   batch = {};
+        batch.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        batch.waitSemaphoreCount = left < waits_per_submit ? left : waits_per_submit;
+        batch.pWaitSemaphores = waits + done;
+        batch.pWaitDstStageMask = wait_stages;
+        const VkResult submitted = submit(queue, 1u, &batch, VK_NULL_HANDLE);
+        if (submitted != VK_SUCCESS) return submitted;
+        done += batch.waitSemaphoreCount;
+    }
+    return VK_SUCCESS;
 }
 
 void Presentation::refuse_presents()

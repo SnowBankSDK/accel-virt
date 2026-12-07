@@ -202,15 +202,15 @@ TEST(swapchain, images_are_acquired_in_turn_and_a_present_frees_the_one_it_was_h
   CHECK_EQ(chain.acquire(0u, none), VK_NOT_READY);
   CHECK_EQ(chain.acquire(1000u, none), VK_TIMEOUT);
   CHECK_EQ(none, 9u);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   CHECK_EQ(chain.presented(), 1u);
   CHECK(chain.invariants_hold());
   std::uint32_t again = 9u;
   CHECK_EQ(chain.acquire(0u, again), VK_SUCCESS);
   CHECK_EQ(again, 0u);
-  CHECK_EQ(chain.present(rig.host().queue(), first + images, 0u, nullptr), VK_ERROR_UNKNOWN);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_ERROR_UNKNOWN);
+  CHECK_EQ(chain.present(rig.host().queue(), first + images), VK_ERROR_UNKNOWN);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_ERROR_UNKNOWN);
   CHECK_EQ(chain.presented(), 2u);
   CHECK(chain.invariants_hold()); }
 
@@ -224,7 +224,7 @@ TEST(swapchain, a_queued_present_returns_at_once_and_the_present_thread_shows_th
   std::uint32_t count = images;
   CHECK_EQ(chain.images(count, made), VK_SUCCESS);
   rig.host().paint(made[first], 0x51u, 0x52u, 0x53u, 0x54u);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   CHECK_EQ(chain.presented(), 1u);
   CHECK_EQ(rig.thread().starts(), 1u);
   CHECK_EQ(rig.windows().blits(), 0u);
@@ -235,7 +235,7 @@ TEST(swapchain, a_queued_present_returns_at_once_and_the_present_thread_shows_th
   CHECK(second != first);
   std::uint32_t none = 9u;
   CHECK_EQ(chain.acquire(0u, none), VK_NOT_READY);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_ERROR_UNKNOWN);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_ERROR_UNKNOWN);
   rig.pump();
   CHECK_EQ(rig.windows().blits(), 1u);
   CHECK_EQ(rig.windows().last_blit_bytes()[0], 0x51u);
@@ -254,7 +254,7 @@ TEST(swapchain, a_swapchain_that_goes_while_its_frame_is_queued_takes_the_frame_
   CHECK_EQ(rig.initialize(chain, create_info()), VK_SUCCESS);
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   CHECK_EQ(rig.presents().queued(), 1u);
   rig.reset_first();
   CHECK_EQ(rig.presents().queued(), 0u);
@@ -278,7 +278,7 @@ TEST(swapchain, a_present_puts_the_frame_on_the_window_top_down_in_the_window_s_
       CHECK_EQ(chain.images(count, made), VK_SUCCESS);
       rig.host().paint(made[index], 0x10u, 0x20u, 0x30u, 0x40u);
       rig.host().paint_row(made[index], 0u, width * 4u, 0x11u, 0x22u, 0x33u, 0x44u);
-      CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+      CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
       CHECK_EQ(rig.windows().blits(), 1u);
       CHECK(rig.windows().last_blit_top_down());
       CHECK_EQ(rig.windows().last_blit_width(), width);
@@ -304,11 +304,11 @@ TEST(swapchain, a_fifo_present_returns_without_waiting_for_a_blank_once_the_fram
   std::uint32_t first = 0u, second = 0u;
   CHECK_EQ(chain.acquire(0u, first), VK_SUCCESS);
   CHECK_EQ(chain.acquire(0u, second), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   CHECK_EQ(rig.shown_waits(), 0u);
   CHECK_EQ(rig.presents().queued(), 1u);
   rig.show_while_waiting();
-  CHECK_EQ(chain.present(rig.host().queue(), second, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), second), VK_SUCCESS);
   CHECK_EQ(rig.shown_waits(), 1u);
   CHECK_EQ(rig.presents().shown_frames(), 1u);
   CHECK_EQ(rig.kmt().calls(MockKmt::Call::wait_for_vertical_blank), 0u);
@@ -328,7 +328,7 @@ TEST(swapchain, an_immediate_present_is_never_paced_on_the_vertical_blank)
   CHECK_EQ(chain.pacing().blanks(), 0u);
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   rig.pump();
   CHECK_EQ(rig.presents().shown_frames(), 1u);
   CHECK_EQ(rig.kmt().calls(MockKmt::Call::wait_for_vertical_blank), 0u); }
@@ -349,8 +349,10 @@ TEST(swapchain, a_create_structure_this_driver_cannot_present_is_refused)
       {"a format it does not present", VK_ERROR_INITIALIZATION_FAILED},
       {"another colour space", VK_ERROR_INITIALIZATION_FAILED},
       {"a present mode it does not offer", VK_ERROR_INITIALIZATION_FAILED},
-      {"an extent whose width is not the window's", VK_ERROR_OUT_OF_DATE_KHR},
-      {"an extent whose height is not the window's", VK_ERROR_OUT_OF_DATE_KHR},
+      {"no width", VK_ERROR_INITIALIZATION_FAILED},
+      {"no height", VK_ERROR_INITIALIZATION_FAILED},
+      {"a width past the most an image has", VK_ERROR_INITIALIZATION_FAILED},
+      {"a height past the most an image has", VK_ERROR_INITIALIZATION_FAILED},
   };
   for (std::uint32_t index = 0u; index < sizeof cases / sizeof cases[0]; index++) {
       SwapchainRig rig;
@@ -367,8 +369,10 @@ TEST(swapchain, a_create_structure_this_driver_cannot_present_is_refused)
       case 7u: info.imageFormat = VK_FORMAT_R5G6B5_UNORM_PACK16; break;
       case 8u: info.imageColorSpace = VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT; break;
       case 9u: info.presentMode = VK_PRESENT_MODE_MAILBOX_KHR; break;
-      case 10u: info.imageExtent = {width + 1u, height}; break;
-      default: info.imageExtent = {width, height + 1u}; break;
+      case 10u: info.imageExtent = {0u, height}; break;
+      case 11u: info.imageExtent = {width, 0u}; break;
+      case 12u: info.imageExtent = {SurfaceProperties::max_extent + 1u, height}; break;
+      default: info.imageExtent = {width, SurfaceProperties::max_extent + 1u}; break;
       }
       CHECK_EQ(rig.initialize(chain, info), cases[index].answer);
       CHECK_EQ(rig.host().images(), 0u);
@@ -376,6 +380,17 @@ TEST(swapchain, a_create_structure_this_driver_cannot_present_is_refused)
       CHECK_EQ(rig.memory().live_allocations(), 0u);
       CHECK(chain.invariants_hold());
   } }
+
+TEST(swapchain, an_extent_the_window_left_since_it_was_asked_makes_a_swapchain_that_is_out_of_date)
+{ SwapchainRig rig;
+  Swapchain &chain = rig.chain();
+  VkSwapchainCreateInfoKHR info = create_info();
+  info.imageExtent = {width + 1u, height};
+  CHECK_EQ(rig.initialize(chain, info), VK_SUCCESS);
+  CHECK(chain.invariants_hold());
+  std::uint32_t index = 9u;
+  CHECK_EQ(chain.acquire(0u, index), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(index, 9u); }
 
 TEST(swapchain, a_minimized_window_refuses_creation_and_a_gone_one_loses_the_surface)
 { SwapchainRig rig;
@@ -471,7 +486,7 @@ TEST(swapchain, a_resized_window_puts_a_swapchain_out_of_date)
   std::uint32_t after = 9u;
   CHECK_EQ(chain.acquire(0u, after), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(after, 9u);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(rig.windows().blits(), 0u);
   CHECK_EQ(chain.presented(), 0u);
   Swapchain &next = rig.other();
@@ -480,7 +495,7 @@ TEST(swapchain, a_resized_window_puts_a_swapchain_out_of_date)
   CHECK_EQ(rig.initialize(next, info), VK_SUCCESS);
   std::uint32_t fresh = 0u;
   CHECK_EQ(next.acquire(0u, fresh), VK_SUCCESS);
-  CHECK_EQ(next.present(rig.host().queue(), fresh, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(next.present(rig.host().queue(), fresh), VK_SUCCESS);
   CHECK_EQ(rig.windows().last_blit_width(), width * 2u);
   CHECK(next.invariants_hold()); }
 
@@ -491,7 +506,7 @@ TEST(swapchain, a_window_that_goes_loses_the_surface_and_a_retired_swapchain_han
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.windows().close_window(rig.window());
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_SURFACE_LOST_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_SURFACE_LOST_KHR);
   std::uint32_t after = 9u;
   CHECK_EQ(chain.acquire(0u, after), VK_ERROR_SURFACE_LOST_KHR);
   CHECK_EQ(chain.presented(), 0u);
@@ -510,19 +525,19 @@ TEST(swapchain, a_window_that_refuses_the_frame_is_not_a_present)
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.windows().refuse_next_blit();
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(chain.presented(), 0u);
   CHECK_EQ(rig.log().holding("a presented frame was refused by its window"), 1u);
   std::uint32_t again = 0u;
   CHECK_EQ(chain.acquire(0u, again), VK_SUCCESS);
   rig.windows().refuse_next_blit();
-  CHECK_EQ(chain.present(rig.host().queue(), again, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), again), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(chain.presented(), 0u);
   CHECK_EQ(rig.log().holding("a presented frame was refused by its window"), 1u);
   std::uint32_t next = 0u;
   CHECK_EQ(chain.acquire(0u, next), VK_SUCCESS);
   rig.host().refuse("vkQueueSubmit", 1u, VK_ERROR_DEVICE_LOST);
-  CHECK_EQ(chain.present(rig.host().queue(), next, 0u, nullptr), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(chain.present(rig.host().queue(), next), VK_ERROR_DEVICE_LOST);
   CHECK_EQ(chain.presented(), 0u);
   CHECK(chain.invariants_hold()); }
 
@@ -552,7 +567,7 @@ TEST(swapchain, a_window_with_a_chain_is_shown_the_frame_copied_into_its_slot_no
       std::uint32_t count = images;
       CHECK_EQ(chain.images(count, made), VK_SUCCESS);
       rig.host().paint(made[index], 0x10u, 0x20u, 0x30u, 0x40u);
-      CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+      CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
       CHECK_EQ(rig.chains().presents(), 1u);
       CHECK_EQ(rig.windows().blits(), 0u);
       CHECK_EQ(chain.presented(), 1u);
@@ -575,16 +590,16 @@ TEST(swapchain, a_frame_the_chain_refuses_is_said_and_a_failed_copy_is_the_devic
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.chains().refuse_presents(true);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(rig.log().holding("a presented frame was refused by its window"), 1u);
   CHECK_EQ(chain.presented(), 0u);
   CHECK_EQ(rig.windows().blits(), 0u);
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(rig.log().holding("a presented frame was refused by its window"), 1u);
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.host().refuse("vkQueueSubmit", 1u, VK_ERROR_DEVICE_LOST);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_DEVICE_LOST);
   CHECK(chain.invariants_hold()); }
 
 TEST(swapchain, a_retired_swapchain_gives_its_slot_back_and_leaves_the_chain_to_its_successor)
@@ -602,11 +617,9 @@ TEST(swapchain, a_retired_swapchain_gives_its_slot_back_and_leaves_the_chain_to_
   chain.retire();
   CHECK_EQ(rig.host().images(), before - 2u);
   CHECK(chain.invariants_hold());
-  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x900u)};
   const std::uint32_t submits = rig.host().submits();
-  CHECK_EQ(chain.present(rig.host().queue(), index, 1u, waits), VK_ERROR_OUT_OF_DATE_KHR);
-  CHECK_EQ(rig.host().submits(), submits + 1u);
-  CHECK(rig.host().last_wait() == waits[0]);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(rig.host().submits(), submits);
   CHECK_EQ(rig.host().image_copies(), 0u);
   CHECK_EQ(rig.chains().presents(), 0u);
   rig.device().shared_object(0u, 0x7701u);
@@ -616,7 +629,7 @@ TEST(swapchain, a_retired_swapchain_gives_its_slot_back_and_leaves_the_chain_to_
   CHECK(SwapchainProbe::slot(rig.other()) != VK_NULL_HANDLE);
   CHECK_EQ(chain.acquire(0u, index), VK_ERROR_OUT_OF_DATE_KHR);
   rig.host().refuse("vkQueueSubmit", 1u, VK_ERROR_DEVICE_LOST);
-  CHECK_EQ(chain.present(rig.host().queue(), 1u - index, 1u, waits), VK_ERROR_UNKNOWN);
+  CHECK_EQ(chain.present(rig.host().queue(), 1u - index), VK_ERROR_UNKNOWN);
   CHECK_EQ(rig.chains().closes(), 0u);
   rig.reset_first();
   CHECK_EQ(rig.chains().closes(), 0u);
@@ -645,7 +658,7 @@ TEST(swapchain, a_chain_whose_slot_cannot_be_opened_falls_back_to_the_blit)
   CHECK_EQ(rig.host().mappings(), 1u);
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   CHECK_EQ(rig.windows().blits(), 1u);
   CHECK_EQ(rig.chains().presents(), 0u);
   CHECK(chain.invariants_hold()); }
@@ -658,7 +671,7 @@ TEST(swapchain, an_acquire_that_waits_for_a_queued_present_gives_up_when_its_tim
   std::uint32_t second = 9u;
   CHECK_EQ(chain.acquire(0u, first), VK_SUCCESS);
   CHECK_EQ(chain.acquire(0u, second), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   std::uint32_t none = 9u;
   const std::uint32_t waits = rig.shown_waits();
   CHECK_EQ(chain.acquire(1000u, none), VK_TIMEOUT);
@@ -679,19 +692,19 @@ TEST(swapchain, a_present_the_pacer_does_not_admit_is_skipped_and_frees_its_imag
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.kmt().reads_clock(nullptr, 2u * (MockKmt::ticks_per_second / 60u) + 100000u);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   CHECK_EQ(chain.presented(), 1u);
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.kmt().reads_clock(nullptr, 300u);
   const std::uint32_t submits = rig.host().submits();
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   CHECK_EQ(chain.presented(), 1u);
   CHECK_EQ(rig.host().submits(), submits);
   std::uint32_t again = 9u;
   CHECK_EQ(chain.acquire(0u, again), VK_SUCCESS);
   CHECK(chain.invariants_hold()); }
 
-TEST(swapchain, a_present_for_a_chain_that_lost_its_slot_is_out_of_date_or_the_error_of_the_skip)
+TEST(swapchain, a_present_for_a_chain_that_lost_its_slot_is_out_of_date_and_gives_its_image_back)
 { SwapchainRig rig;
   rig.chains().refuse_opens(false);
   rig.device().shared_object(0u, 0x7700u);
@@ -701,12 +714,13 @@ TEST(swapchain, a_present_for_a_chain_that_lost_its_slot_is_out_of_date_or_the_e
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   SwapchainProbe::lose_slot(chain);
-  VkSemaphore many[av::icd::PresentDevice::max_waits + 1u] = {};
-  CHECK_EQ(chain.present(rig.host().queue(), index, av::icd::PresentDevice::max_waits + 1u, many),
-           VK_ERROR_OUT_OF_HOST_MEMORY);
+  const std::uint32_t submits = rig.host().submits();
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(chain.presented(), 0u);
-  CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR); }
+  CHECK_EQ(rig.host().submits(), submits);
+  std::uint32_t again = 9u;
+  CHECK_EQ(chain.acquire(0u, again), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), again), VK_ERROR_OUT_OF_DATE_KHR); }
 
 TEST(swapchain, a_queued_present_takes_the_second_chain_slot_while_the_first_is_still_being_copied)
 { SwapchainRig rig(true);
@@ -720,10 +734,10 @@ TEST(swapchain, a_queued_present_takes_the_second_chain_slot_while_the_first_is_
   std::uint32_t third = 9u;
   CHECK_EQ(chain.acquire(0u, first), VK_SUCCESS);
   CHECK_EQ(chain.acquire(0u, second), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   rig.chains().hold_copies(true);
   rig.show_while_waiting();
-  CHECK_EQ(chain.present(rig.host().queue(), second, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), second), VK_SUCCESS);
   CHECK_EQ(rig.chains().last_slot(), 0u);
   CHECK_EQ(rig.presents().queued(), 2u);
   CHECK_EQ(chain.acquire(0u, third), VK_SUCCESS);
@@ -740,7 +754,7 @@ TEST(swapchain, a_queued_present_whose_copy_fails_frees_its_image_and_answers_th
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.host().refuse("vkQueueSubmit", 1u, VK_ERROR_DEVICE_LOST);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_DEVICE_LOST);
   CHECK_EQ(chain.presented(), 0u);
   CHECK_EQ(rig.presents().queued(), 0u);
   std::uint32_t next = 9u;
@@ -756,7 +770,7 @@ TEST(swapchain, a_queued_present_the_queue_has_no_room_for_is_finished_on_the_sp
   std::uint32_t index = 0u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.memory().fail_allocation_at(1u);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   rig.memory().fail_allocation_at(0u);
   CHECK_EQ(rig.presents().queued(), 0u);
   CHECK_EQ(rig.windows().blits(), 0u);
@@ -776,7 +790,7 @@ TEST(swapchain, a_frame_the_window_refuses_as_it_is_resized_answers_the_resize)
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   rig.windows().refuse_next_blit();
   rig.windows().resize_when_a_blit_is_refused(rig.window(), width + 1u, height);
-  CHECK_EQ(chain.present(rig.host().queue(), index, 0u, nullptr), VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_ERROR_OUT_OF_DATE_KHR);
   CHECK_EQ(chain.presented(), 0u);
   CHECK_EQ(chain.acquire(0u, index), VK_ERROR_OUT_OF_DATE_KHR); }
 
@@ -820,15 +834,14 @@ VkSwapchainCreateInfoKHR immediate_info()
   info.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
   return info; }
 
-std::uint32_t present_painted(SwapchainRig &rig, Swapchain &chain, std::uint8_t red, std::uint32_t waits = 0u,
-                              const VkSemaphore *semaphores = nullptr)
+std::uint32_t present_painted(SwapchainRig &rig, Swapchain &chain, std::uint8_t red)
 { std::uint32_t index = 9u;
   CHECK_EQ(chain.acquire(0u, index), VK_SUCCESS);
   VkImage made[8] = {};
   std::uint32_t count = 8u;
   CHECK_EQ(chain.images(count, made), VK_SUCCESS);
   rig.host().paint(made[index], red, 0u, 0u, 0xFFu);
-  CHECK_EQ(chain.present(rig.host().queue(), index, waits, semaphores), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), index), VK_SUCCESS);
   return index; }
 
 }
@@ -878,17 +891,15 @@ TEST(swapchain, a_newer_refused_present_replaces_the_held_one_and_gives_its_imag
   CHECK_EQ(rig.windows().last_blit_bytes()[0], 0x33u);
   CHECK(chain.invariants_hold()); }
 
-TEST(swapchain, a_refused_present_still_consumes_its_semaphores_on_the_queue)
+TEST(swapchain, a_present_the_pacing_holds_submits_nothing_until_it_is_shown)
 { SwapchainRig rig(true);
   Swapchain &chain = rig.chain();
   CHECK_EQ(rig.initialize(chain, immediate_info()), VK_SUCCESS);
   rig.kmt().reads_clock(nullptr, 1000u);
   present_painted(rig, chain, 0x11u);
   const std::uint32_t before = rig.host().submits();
-  const VkSemaphore waits[2] = {reinterpret_cast<VkSemaphore>(0x71u), reinterpret_cast<VkSemaphore>(0x72u)};
-  present_painted(rig, chain, 0x22u, 2u, waits);
-  CHECK_EQ(rig.host().submits(), before + 1u);
-  CHECK_EQ(rig.host().last_wait_count(), 2u);
+  present_painted(rig, chain, 0x22u);
+  CHECK_EQ(rig.host().submits(), before);
   CHECK(chain.invariants_hold()); }
 
 TEST(swapchain, a_present_the_pacing_admits_supersedes_the_held_one)
@@ -957,7 +968,7 @@ TEST(swapchain, an_acquire_waits_once_on_the_shown_event_for_the_whole_time_up_t
   std::uint32_t second = 9u;
   CHECK_EQ(chain.acquire(0u, first), VK_SUCCESS);
   CHECK_EQ(chain.acquire(0u, second), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   std::uint32_t none = 9u;
   const std::uint32_t waits = rig.shown_waits();
   CHECK_EQ(chain.acquire(30u * 1000000u, none), VK_TIMEOUT);
@@ -988,7 +999,7 @@ TEST(swapchain, a_fifo_present_waiting_for_a_slot_of_a_lost_transport_answers_de
   CHECK_EQ(rig.initialize(chain, info), VK_SUCCESS);
   std::uint32_t first = 9u, third = 9u;
   CHECK_EQ(chain.acquire(0u, first), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), first, 0u, nullptr), VK_SUCCESS);
+  CHECK_EQ(chain.present(rig.host().queue(), first), VK_SUCCESS);
   CHECK_EQ(rig.presents().queued(), 1u);
   CHECK(!chain.lost());
   rig.kmt().fail_first(MockKmt::Call::submit, 64u, 0xC0000001u);
@@ -999,6 +1010,6 @@ TEST(swapchain, a_fifo_present_waiting_for_a_slot_of_a_lost_transport_answers_de
   wire.end_call();
   CHECK(chain.lost());
   CHECK_EQ(chain.acquire(0u, third), VK_SUCCESS);
-  CHECK_EQ(chain.present(rig.host().queue(), third, 0u, nullptr), VK_ERROR_DEVICE_LOST);
+  CHECK_EQ(chain.present(rig.host().queue(), third), VK_ERROR_DEVICE_LOST);
   CHECK_EQ(chain.presented(), 1u);
   CHECK(chain.invariants_hold()); }

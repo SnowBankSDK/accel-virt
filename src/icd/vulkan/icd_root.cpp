@@ -172,6 +172,14 @@ const Entry        local_rows[] = {
     {"vkGetSwapchainImagesKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetSwapchainImagesKHR), Level::device},
     {"vkAcquireNextImageKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAcquireNextImageKHR), Level::device},
     {"vkQueuePresentKHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkQueuePresentKHR), Level::device},
+    {"vkAcquireNextImage2KHR", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAcquireNextImage2KHR), Level::device},
+    {"vkGetDeviceGroupPresentCapabilitiesKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceGroupPresentCapabilitiesKHR), Level::device},
+    {"vkGetDeviceGroupSurfacePresentModesKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetDeviceGroupSurfacePresentModesKHR), Level::device},
+    {"vkGetPhysicalDevicePresentRectanglesKHR",
+            reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetPhysicalDevicePresentRectanglesKHR),
+            Level::physical_device},
 };
 constexpr uint32_t local_row_count = sizeof local_rows / sizeof local_rows[0];
 constexpr uint32_t vulkan_1_3 = (1u << 22u) | (3u << 12u);

@@ -51,12 +51,16 @@ public:
     VkResult formats(VkSurfaceKHR surface, uint32_t *count, VkSurfaceFormatKHR *formats);
     VkResult formats2(const VkPhysicalDeviceSurfaceInfo2KHR *info, uint32_t *count, VkSurfaceFormat2KHR *formats);
     VkResult present_modes(VkSurfaceKHR surface, uint32_t *count, VkPresentModeKHR *modes);
+    VkResult present_rectangles(VkSurfaceKHR surface, uint32_t *count, VkRect2D *rectangles);
+    VkResult group_capabilities(VkDeviceGroupPresentCapabilitiesKHR *capabilities) const;
+    VkResult group_modes(VkSurfaceKHR surface, VkDeviceGroupPresentModeFlagsKHR *modes) const;
 
     VkResult create_swapchain(VkDevice device, const VkSwapchainCreateInfoKHR *info, VkSwapchainKHR *swapchain);
     void     destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain);
     VkResult swapchain_images(VkDevice device, VkSwapchainKHR swapchain, uint32_t *count, VkImage *images);
     VkResult acquire(VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout, VkSemaphore semaphore,
                      VkFence fence, uint32_t *index);
+    VkResult acquire2(VkDevice device, const VkAcquireNextImageInfoKHR *info, uint32_t *index);
     VkResult present(VkQueue queue, const VkPresentInfoKHR *info);
 
     void refuse_presents();
@@ -75,6 +79,7 @@ private:
     void      *window_of(VkSurfaceKHR surface) const;
     void       destroy(Swapchain *chain);
     VkResult   worse(VkResult kept, VkResult result) const;
+    VkResult   consume_waits(VkQueue queue, uint32_t count, const VkSemaphore *waits);
 
     BlockSource   &memory_;
     Kmt           &kmt_;

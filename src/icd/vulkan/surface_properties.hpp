@@ -15,6 +15,7 @@ public:
     static constexpr uint32_t max_images = 8u;
     static constexpr uint32_t format_count = 4u;
     static constexpr uint32_t mode_count = 2u;
+    static constexpr uint32_t max_extent = 16384u;
     static constexpr VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                                VK_IMAGE_USAGE_STORAGE_BIT;
@@ -27,6 +28,7 @@ public:
     VkResult formats(uint32_t &count, VkSurfaceFormatKHR *formats);
     VkResult formats2(uint32_t &count, VkSurfaceFormat2KHR *formats);
     VkResult present_modes(uint32_t &count, VkPresentModeKHR *modes);
+    VkResult rectangles(uint32_t &count, VkRect2D *rectangles);
     bool     offers_format(int32_t format, int32_t space) const;
     bool     offers_mode(int32_t mode) const;
 

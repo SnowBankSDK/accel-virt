@@ -6,11 +6,6 @@
 namespace av::icd {
 
 namespace {
-constexpr VkPipelineStageFlags present_stages[PresentDevice::max_waits] = {
-    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT};
-
 using CreateImage = VkResult(VKAPI_PTR *)(VkDevice, const VkImageCreateInfo *, const VkAllocationCallbacks *, VkImage *);
 using DestroyImage = void(VKAPI_PTR *)(VkDevice, VkImage, const VkAllocationCallbacks *);
 using ImageRequirements = void(VKAPI_PTR *)(VkDevice, VkImage, VkMemoryRequirements *);
@@ -224,26 +219,24 @@ const uint8_t *PresentDevice::readback(uint32_t slot) const
     return mapped_ != nullptr && slot < slots ? mapped_ + slot * slot_bytes_ : nullptr;
 }
 
-VkResult PresentDevice::copy(VkQueue queue, VkImage image, VkExtent2D extent, uint32_t wait_count,
-                             const VkSemaphore *waits, uint32_t slot)
+VkResult PresentDevice::copy(VkQueue queue, VkImage image, VkExtent2D extent, uint32_t slot)
 {
     AV_SCOPE("PresentDevice::copy");
     const VkResult claimed = claim(slot);
     if (claimed != VK_SUCCESS) return claimed;
     const VkResult recorded = record_copy(image, extent, slot);
     if (recorded != VK_SUCCESS) return recorded;
-    return run(queue, wait_count, waits, slot);
+    return run(queue, slot);
 }
 
-VkResult PresentDevice::copy_into(VkQueue queue, VkImage image, VkImage target, VkExtent2D extent,
-                                  uint32_t wait_count, const VkSemaphore *waits, uint32_t slot)
+VkResult PresentDevice::copy_into(VkQueue queue, VkImage image, VkImage target, VkExtent2D extent, uint32_t slot)
 {
     AV_SCOPE("PresentDevice::copy_into");
     const VkResult claimed = claim(slot);
     if (claimed != VK_SUCCESS) return claimed;
     const VkResult recorded = record_copy_into(image, target, extent, slot);
     if (recorded != VK_SUCCESS) return recorded;
-    return run(queue, wait_count, waits, slot);
+    return run(queue, slot);
 }
 
 VkResult PresentDevice::claim(uint32_t slot)
@@ -276,31 +269,14 @@ void PresentDevice::doubt(uint32_t slot)
     if (slot < slots) doubted_[slot] = true;
 }
 
-VkResult PresentDevice::run(VkQueue queue, uint32_t wait_count, const VkSemaphore *waits, uint32_t slot)
+VkResult PresentDevice::run(VkQueue queue, uint32_t slot)
 {
     AV_SCOPE("PresentDevice::run");
-    if (wait_count > max_waits) return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkSubmitInfo submit = {};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.commandBufferCount = 1u;
     submit.pCommandBuffers = &commands_[slot];
-    submit.waitSemaphoreCount = wait_count;
-    submit.pWaitSemaphores = waits;
-    submit.pWaitDstStageMask = present_stages;
     return call<Submit>("vkQueueSubmit")(queue, 1u, &submit, fences_[slot]);
-}
-
-VkResult PresentDevice::skip(VkQueue queue, uint32_t wait_count, const VkSemaphore *waits)
-{
-    AV_SCOPE("PresentDevice::skip");
-    if (wait_count == 0u) return VK_SUCCESS;
-    if (wait_count > max_waits) return VK_ERROR_OUT_OF_HOST_MEMORY;
-    VkSubmitInfo submit = {};
-    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.waitSemaphoreCount = wait_count;
-    submit.pWaitSemaphores = waits;
-    submit.pWaitDstStageMask = present_stages;
-    return call<Submit>("vkQueueSubmit")(queue, 1u, &submit, VK_NULL_HANDLE);
 }
 
 VkResult PresentDevice::record_copy(VkImage image, VkExtent2D extent, uint32_t slot)

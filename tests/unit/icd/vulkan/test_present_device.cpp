@@ -170,7 +170,7 @@ TEST(present_device, a_copy_moves_the_image_s_bytes_into_the_read_back_buffer)
   CHECK_EQ(device.make_readback(frame_bytes), VK_SUCCESS);
   const VkImage image = image_of(device, host);
   host.paint(image, 0x11u, 0x22u, 0x33u, 0xFFu);
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 0u), VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
   CHECK_EQ(host.submits(), 1u);
   CHECK_EQ(host.copies(), 1u);
   CHECK_EQ(host.last_wait_count(), 0u);
@@ -186,32 +186,27 @@ TEST(present_device, a_copy_moves_the_image_s_bytes_into_the_read_back_buffer)
   CHECK_EQ(host.barrier(1u).to, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
   CHECK(device.invariants_hold()); }
 
-TEST(present_device, a_copy_waits_on_the_present_s_own_semaphores)
+TEST(present_device, a_copy_waits_on_no_semaphore_of_its_own)
 { ScriptedVulkanDevice host;
   PresentDevice device(host, host.device(), host.physical());
   CHECK_EQ(device.make_readback(frame_bytes), VK_SUCCESS);
   const VkImage image = image_of(device, host);
-  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x900u), reinterpret_cast<VkSemaphore>(0x901u)};
-  CHECK_EQ(device.copy(host.queue(), image, extent, 2u, waits, 0u), VK_SUCCESS);
-  CHECK_EQ(host.last_wait_count(), 2u);
-  CHECK(host.last_wait() == waits[0]);
-  VkSemaphore many[PresentDevice::max_waits + 1u] = {};
-  CHECK_EQ(device.copy(host.queue(), image, extent, PresentDevice::max_waits + 1u, many, 0u),
-           VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
+  CHECK_EQ(host.last_wait_count(), 0u);
   CHECK_EQ(host.submits(), 1u); }
 
 TEST(present_device, a_copy_that_cannot_run_answers_the_device_s_error)
 { ScriptedVulkanDevice host;
   PresentDevice device(host, host.device(), host.physical());
   const VkImage before = reinterpret_cast<VkImage>(0x1u);
-  CHECK_EQ(device.copy(host.queue(), before, extent, 0u, nullptr, 0u), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK_EQ(device.copy(host.queue(), before, extent, 0u), VK_ERROR_INITIALIZATION_FAILED);
   CHECK_EQ(device.make_readback(frame_bytes), VK_SUCCESS);
   const VkImage image = image_of(device, host);
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, PresentDevice::slots), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK_EQ(device.copy(host.queue(), image, extent, PresentDevice::slots), VK_ERROR_INITIALIZATION_FAILED);
   const char *const steps[] = {"vkBeginCommandBuffer", "vkEndCommandBuffer", "vkQueueSubmit"};
   for (const char *const step : steps) {
       host.refuse(step, 1u, VK_ERROR_DEVICE_LOST);
-      CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 0u), VK_ERROR_DEVICE_LOST);
+      CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_ERROR_DEVICE_LOST);
       CHECK(device.invariants_hold());
   }
   CHECK(device.invariants_hold()); }
@@ -226,7 +221,7 @@ TEST(present_device, a_slot_s_copy_is_waited_for_by_finish_and_a_stalled_one_is_
   CHECK(device.fence(1u) != VK_NULL_HANDLE);
   CHECK(device.fence(PresentDevice::slots) == VK_NULL_HANDLE);
   const VkImage image = image_of(device, host);
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 1u), VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 1u), VK_SUCCESS);
   CHECK_EQ(device.finish(1u), VK_SUCCESS);
   host.refuse("vkWaitForFences", 1u, VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK_EQ(device.finish(1u), VK_ERROR_OUT_OF_HOST_MEMORY);
@@ -240,16 +235,16 @@ TEST(present_device, a_doubted_slot_is_finished_before_it_is_copied_into_again)
   PresentDevice device(host, host.device(), host.physical());
   CHECK_EQ(device.make_readback(frame_bytes), VK_SUCCESS);
   const VkImage image = image_of(device, host);
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 0u), VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
   device.doubt(0u);
   device.doubt(PresentDevice::slots);
   CHECK(device.invariants_hold());
   host.refuse("vkWaitForFences", 1u, VK_ERROR_OUT_OF_HOST_MEMORY);
   const std::uint32_t submits = host.submits();
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 0u), VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK_EQ(host.submits(), submits);
   host.refuse(nullptr, 0u, VK_SUCCESS);
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 0u), VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_SUCCESS);
   CHECK_EQ(host.submits(), submits + 1u);
   CHECK(device.invariants_hold()); }
 
@@ -263,8 +258,8 @@ TEST(present_device, the_two_slots_read_back_into_their_own_halves_of_the_buffer
   const VkImage second = image_of(device, host);
   host.paint(first, 0x11u, 0x12u, 0x13u, 0x14u);
   host.paint(second, 0x21u, 0x22u, 0x23u, 0x24u);
-  CHECK_EQ(device.copy(host.queue(), first, extent, 0u, nullptr, 0u), VK_SUCCESS);
-  CHECK_EQ(device.copy(host.queue(), second, extent, 0u, nullptr, 1u), VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), first, extent, 0u), VK_SUCCESS);
+  CHECK_EQ(device.copy(host.queue(), second, extent, 1u), VK_SUCCESS);
   CHECK_EQ(device.finish(0u), VK_SUCCESS);
   CHECK_EQ(device.finish(1u), VK_SUCCESS);
   CHECK_EQ(device.readback(0u)[0], 0x11u);
@@ -272,21 +267,6 @@ TEST(present_device, the_two_slots_read_back_into_their_own_halves_of_the_buffer
   CHECK_EQ(device.readback(1u)[0], 0x21u);
   CHECK_EQ(device.readback(1u)[frame_bytes - 1u], 0x24u);
   CHECK(device.invariants_hold()); }
-
-TEST(present_device, a_skip_only_waits_the_presents_semaphores_and_copies_nothing)
-{ ScriptedVulkanDevice host;
-  PresentDevice device(host, host.device(), host.physical());
-  CHECK_EQ(device.skip(host.queue(), 0u, nullptr), VK_SUCCESS);
-  CHECK_EQ(host.submits(), 0u);
-  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x900u), reinterpret_cast<VkSemaphore>(0x901u)};
-  CHECK_EQ(device.skip(host.queue(), 2u, waits), VK_SUCCESS);
-  CHECK_EQ(host.submits(), 1u);
-  CHECK_EQ(host.last_wait_count(), 2u);
-  CHECK(host.last_wait() == waits[0]);
-  CHECK_EQ(host.copies(), 0u);
-  VkSemaphore many[PresentDevice::max_waits + 1u] = {};
-  CHECK_EQ(device.skip(host.queue(), PresentDevice::max_waits + 1u, many), VK_ERROR_OUT_OF_HOST_MEMORY);
-  CHECK_EQ(host.submits(), 1u); }
 
 TEST(present_device, the_commands_a_copy_runs_on_are_made_once_without_a_read_back_buffer)
 { ScriptedVulkanDevice host;
@@ -314,11 +294,9 @@ TEST(present_device, a_copy_into_a_slot_moves_the_image_s_bytes_and_releases_the
   const VkImage slot = image_of(device, host);
   host.paint(image, 0x11u, 0x22u, 0x33u, 0x44u);
   host.paint(slot, 0u, 0u, 0u, 0u);
-  const VkSemaphore waits[] = {reinterpret_cast<VkSemaphore>(0x900u)};
-  CHECK_EQ(device.copy_into(host.queue(), image, slot, extent, 1u, waits, 0u), VK_SUCCESS);
+  CHECK_EQ(device.copy_into(host.queue(), image, slot, extent, 0u), VK_SUCCESS);
   CHECK_EQ(host.submits(), 1u);
-  CHECK_EQ(host.last_wait_count(), 1u);
-  CHECK(host.last_wait() == waits[0]);
+  CHECK_EQ(host.last_wait_count(), 0u);
   CHECK_EQ(host.image_copies(), 1u);
   CHECK_EQ(host.copies(), 0u);
   const std::uint8_t *const copied = host.bytes(slot);
@@ -345,19 +323,16 @@ TEST(present_device, a_copy_into_a_slot_that_cannot_run_answers_the_device_s_err
 { ScriptedVulkanDevice host;
   PresentDevice device(host, host.device(), host.physical());
   const VkImage before = reinterpret_cast<VkImage>(0x1u);
-  CHECK_EQ(device.copy_into(host.queue(), before, before, extent, 0u, nullptr, 0u), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK_EQ(device.copy_into(host.queue(), before, before, extent, 0u), VK_ERROR_INITIALIZATION_FAILED);
   CHECK_EQ(device.make_commands(), VK_SUCCESS);
   const VkImage image = image_of(device, host);
   const VkImage slot = image_of(device, host);
   const char *const steps[] = {"vkBeginCommandBuffer", "vkEndCommandBuffer", "vkQueueSubmit"};
   for (const char *const step : steps) {
       host.refuse(step, 1u, VK_ERROR_DEVICE_LOST);
-      CHECK_EQ(device.copy_into(host.queue(), image, slot, extent, 0u, nullptr, 0u), VK_ERROR_DEVICE_LOST);
+      CHECK_EQ(device.copy_into(host.queue(), image, slot, extent, 0u), VK_ERROR_DEVICE_LOST);
   }
   host.refuse(nullptr, 0u, VK_SUCCESS);
-  VkSemaphore many[PresentDevice::max_waits + 1u] = {};
-  CHECK_EQ(device.copy_into(host.queue(), image, slot, extent, PresentDevice::max_waits + 1u, many, 0u),
-           VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK(device.invariants_hold()); }
 
 TEST(present_device, its_invariants_refuse_an_image_without_memory_a_miscount_and_a_stray_mapping)
@@ -393,7 +368,7 @@ TEST(present_device, a_copy_to_the_readback_needs_the_readback_buffer_and_a_doub
   PresentDevice device(host, host.device(), host.physical());
   CHECK_EQ(device.make_commands(), VK_SUCCESS);
   const VkImage image = image_of(device, host);
-  CHECK_EQ(device.copy(host.queue(), image, extent, 0u, nullptr, 0u), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK_EQ(device.copy(host.queue(), image, extent, 0u), VK_ERROR_INITIALIZATION_FAILED);
   CHECK_EQ(host.submits(), 0u);
   CHECK(device.invariants_hold());
 
