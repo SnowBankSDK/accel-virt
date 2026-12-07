@@ -195,6 +195,27 @@ VKAPI_ATTR void VKAPI_CALL local_vkFreeCommandBuffers(VkDevice device, VkCommand
     icd_binding.root().free_command_buffers(device, commandPool, commandBufferCount, pCommandBuffers);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL local_vkSetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
+                                                      VkPrivateDataSlot privateDataSlot, uint64_t data)
+{
+    AV_SCOPE("local_vkSetPrivateData");
+    return icd_binding.root().set_private_data(device, objectType, objectHandle, privateDataSlot, data);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkGetPrivateData(VkDevice device, VkObjectType objectType, uint64_t objectHandle,
+                                                  VkPrivateDataSlot privateDataSlot, uint64_t *pData)
+{
+    AV_SCOPE("local_vkGetPrivateData");
+    icd_binding.root().get_private_data(device, objectType, objectHandle, privateDataSlot, pData);
+}
+
+VKAPI_ATTR void VKAPI_CALL local_vkDestroyPrivateDataSlot(VkDevice device, VkPrivateDataSlot privateDataSlot,
+                                                          const VkAllocationCallbacks *pAllocator)
+{
+    AV_SCOPE("local_vkDestroyPrivateDataSlot");
+    icd_binding.root().destroy_private_data_slot(device, privateDataSlot, pAllocator);
+}
+
 VKAPI_ATTR void VKAPI_CALL local_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool,
                                                       const VkAllocationCallbacks *pAllocator)
 {
@@ -529,7 +550,7 @@ VKAPI_ATTR void VKAPI_CALL local_vkDestroySwapchainKHR(VkDevice device, VkSwapch
                                                        const VkAllocationCallbacks *)
 {
     AV_SCOPE("local_vkDestroySwapchainKHR");
-    icd_binding.root().presentation().destroy_swapchain(device, swapchain);
+    icd_binding.root().destroy_swapchain(device, swapchain);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL local_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR swapchain,

@@ -201,7 +201,7 @@ TEST(icd_root, an_instance_it_made_answers_every_entry_point_with_its_own_rows_f
   const char *const overridden[] = {
       "vkCreateInstance", "vkDestroyDevice", "vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceProperties2",
       "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkAllocateCommandBuffers", "vkFreeCommandBuffers",
-      "vkDestroyCommandPool", "vkResetCommandPool",
+      "vkDestroyCommandPool", "vkResetCommandPool", "vkSetPrivateData", "vkGetPrivateData", "vkDestroyPrivateDataSlot",
       "vkBeginCommandBuffer", "vkEndCommandBuffer", "vkResetCommandBuffer", "vkWaitForFences", "vkWaitSemaphores",
       "vkWaitSemaphoresKHR", "vkQueueWaitIdle", "vkDeviceWaitIdle", "vkEnumerateDeviceExtensionProperties",
       "vkCreateDevice", "vkDestroyInstance", "vkGetPhysicalDeviceMemoryProperties",

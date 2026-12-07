@@ -17,6 +17,7 @@
 #include "icd/vulkan/descriptor_template_table.hpp"
 #include "proto/vulkan/host_copy_images.hpp"
 #include "icd/vulkan/guest_handle_translation.hpp"
+#include "icd/vulkan/guest_private_data.hpp"
 #include "icd/common/shared_handles.hpp"
 #include "icd/vulkan/external_objects.hpp"
 #include "icd/vulkan/icd_binding.hpp"
@@ -125,6 +126,13 @@ public:
                                           size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags);
     VkResult           device_wait_idle(VkDevice device);
     VkResult           signal_acquire(VkDevice device, VkSemaphore semaphore, VkFence fence);
+    VkResult           set_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                                        uint64_t data);
+    void               get_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                                        uint64_t *data);
+    void               destroy_private_data_slot(VkDevice device, VkPrivateDataSlot slot,
+                                                 const VkAllocationCallbacks *allocator);
+    void               destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain);
     VkResult           force_context_fault(VkDevice device);
 
     void             release_connection(Connection *connection);
@@ -193,6 +201,7 @@ private:
     void                 release_device_memory(LoaderHandle &device);
     void                 release_idle_fences(LoaderHandle &device);
     void                 watches_cancelled(Connection &connection);
+    bool                 kept_in_guest(VkObjectType type, uint64_t object);
     VkResult             hand_out(LoaderHandle &made, const ExternalObjectSlot &row, const char *refusal,
                                   void **handle);
 
@@ -218,6 +227,7 @@ private:
     FenceWakes             wakes_;
     DescriptorTemplateTable templates_;
     HostCopyImages          host_copies_;
+    GuestPrivateData        private_data_;
     GuestHandleTranslation  translation_;
     ExternalObjects         externals_;
     uint32_t                kernel_refusal_;

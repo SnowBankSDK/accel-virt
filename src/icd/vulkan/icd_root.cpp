@@ -75,6 +75,10 @@ const Entry        local_rows[] = {
     {"vkAllocateCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkAllocateCommandBuffers), Level::device},
     {"vkFreeCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&local_vkFreeCommandBuffers), Level::device},
     {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyCommandPool), Level::device},
+    {"vkSetPrivateData", reinterpret_cast<PFN_vkVoidFunction>(&local_vkSetPrivateData), Level::device},
+    {"vkGetPrivateData", reinterpret_cast<PFN_vkVoidFunction>(&local_vkGetPrivateData), Level::device},
+    {"vkDestroyPrivateDataSlot", reinterpret_cast<PFN_vkVoidFunction>(&local_vkDestroyPrivateDataSlot),
+            Level::device},
     {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&local_vkResetCommandPool), Level::device},
     {"vkBeginCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkBeginCommandBuffer), Level::device},
     {"vkEndCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(&local_vkEndCommandBuffer), Level::device},
@@ -316,7 +320,7 @@ IcdRoot::IcdRoot(BlockSource &memory, Kmt &kmt, SharedThreadLock &lock, ThreadLo
       api_version_(vulkan_1_3), before_instance_(local_rows, before_instance_rows),
       entry_points_(local_rows, local_row_count),
       extensions_(reported_extensions, reported_extension_count), batches_(memory), memories_(memory), handles_(memory), shared_handles_(kmt, lock, memory), connections_(memory), spans_(memory),
-      entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory),
+      entries_(*this), presentation_(memory, kmt, windows, chains, log, *this, entries_, present_thread, handed, shown, present_lock, tables_lock), wakes_(wake_thread), templates_(memory, lock), host_copies_(memory), private_data_(memory),
       translation_(lock, handles_, templates_, host_copies_),
       externals_(lock, memory), kernel_refusal_(0u), idle_skipped_(0u), idle_waited_(0u),
       memory_handles_(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT,
@@ -1196,6 +1200,10 @@ void IcdRoot::destroy_device(VkDevice device, const VkAllocationCallbacks *alloc
         made->connection()->opened_objects().give_back_into(made->connection()->transport(), made->host());
     }
     presentation_.forget_device(device);
+    {
+        const ThreadLockHold held(lock_);
+        private_data_.forget_device(HandleBits(device).value());
+    }
     release_device_memory(*made);
     release_idle_fences(*made);
     lines_.note("queue idle waits answered without the host", __atomic_load_n(&idle_skipped_, __ATOMIC_RELAXED));
@@ -1668,6 +1676,83 @@ VkResult IcdRoot::reset_command_buffer(VkCommandBuffer command_buffer, VkCommand
     return vkicd::generated::Wrap_vkResetCommandBuffer(command_buffer, flags);
 }
 
+// The host can name only what it made, so a swapchain's or a surface's private data, or that of a handle no
+// translation knows, stays with the guest; a frame naming such an object would end the session.
+bool IcdRoot::kept_in_guest(VkObjectType type, uint64_t object)
+{
+    AV_SCOPE("IcdRoot::kept_in_guest");
+    switch (type) {
+    case VK_OBJECT_TYPE_SWAPCHAIN_KHR:
+    case VK_OBJECT_TYPE_SURFACE_KHR: return true;
+    case VK_OBJECT_TYPE_INSTANCE: return translation_.wire_for(vkproto::HandleKind::instance, object) == 0u;
+    case VK_OBJECT_TYPE_PHYSICAL_DEVICE:
+        return translation_.wire_for(vkproto::HandleKind::physical_device, object) == 0u;
+    case VK_OBJECT_TYPE_DEVICE: return translation_.wire_for(vkproto::HandleKind::device, object) == 0u;
+    case VK_OBJECT_TYPE_QUEUE: return translation_.wire_for(vkproto::HandleKind::queue, object) == 0u;
+    case VK_OBJECT_TYPE_COMMAND_BUFFER:
+        return translation_.wire_for(vkproto::HandleKind::command_buffer, object) == 0u;
+    default: return false;
+    }
+}
+
+VkResult IcdRoot::set_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                                   uint64_t data)
+{
+    AV_SCOPE("IcdRoot::set_private_data");
+    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) {
+        lines_.write("vkSetPrivateData on a device this driver did not make");
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (!kept_in_guest(type, object)) return vkicd::generated::Wrap_vkSetPrivateData(device, type, object, slot, data);
+    const ThreadLockHold held(lock_);
+    const Status kept = private_data_.set(HandleBits(device).value(), HandleBits(slot).value(), object, data);
+    if (kept == Status::ok) return VK_SUCCESS;
+    lines_.note("vkSetPrivateData: the guest could not keep a value, status", static_cast<uint64_t>(kept));
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+void IcdRoot::get_private_data(VkDevice device, VkObjectType type, uint64_t object, VkPrivateDataSlot slot,
+                               uint64_t *data)
+{
+    AV_SCOPE("IcdRoot::get_private_data");
+    *data = 0u;
+    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) {
+        lines_.write("vkGetPrivateData on a device this driver did not make");
+        return;
+    }
+    if (!kept_in_guest(type, object)) {
+        vkicd::generated::Wrap_vkGetPrivateData(device, type, object, slot, data);
+        return;
+    }
+    const ThreadLockHold held(lock_);
+    *data = private_data_.get(HandleBits(device).value(), HandleBits(slot).value(), object);
+}
+
+void IcdRoot::destroy_private_data_slot(VkDevice device, VkPrivateDataSlot slot, const VkAllocationCallbacks *allocator)
+{
+    AV_SCOPE("IcdRoot::destroy_private_data_slot");
+    if (connection_of(device, LoaderHandle::Kind::device) == nullptr) {
+        lines_.write("vkDestroyPrivateDataSlot on a device this driver did not make");
+        return;
+    }
+    {
+        const ThreadLockHold held(lock_);
+        private_data_.forget_slot(HandleBits(device).value(), HandleBits(slot).value());
+    }
+    vkicd::generated::Wrap_vkDestroyPrivateDataSlot(device, slot, allocator);
+}
+
+// A later swapchain given the same handle starts with no private data.
+void IcdRoot::destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain)
+{
+    AV_SCOPE("IcdRoot::destroy_swapchain");
+    {
+        const ThreadLockHold held(lock_);
+        private_data_.forget_object(HandleBits(device).value(), HandleBits(swapchain).value());
+    }
+    presentation_.destroy_swapchain(device, swapchain);
+}
+
 VkResult IcdRoot::wait_for_fences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 wait_all,
                                   uint64_t timeout)
 {
@@ -1876,6 +1961,7 @@ bool IcdRoot::invariants_hold() const
     if (!memories_.all_of([](const DeviceMemory &memory) { return memory.invariants_hold(); })) return false;
     if (!spans_.invariants_hold() || !spans_.all_of([](const InstanceSpan &span) { return span.invariants_hold(); }))
         return false;
+    if (!private_data_.invariants_hold()) return false;
     return connections_.all_of([](const Connection &connection) {
         return connection.opened() && connection.invariants_hold();
     });
