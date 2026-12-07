@@ -51,7 +51,7 @@ VkResult Swapchain::initialize(const VkSwapchainCreateInfoKHR &info, void *windo
     VkResult   made = make_destination(window, format, info.imageExtent);
     for (uint32_t index = 0u; made == VK_SUCCESS && index < info.minImageCount; index++) {
         VkImage image = VK_NULL_HANDLE;
-        made = device_.make_image(format, info.imageExtent, info.imageUsage, image);
+        made = device_.make_image(format, info, image);
     }
     if (made != VK_SUCCESS) {
         lines_.write("a swapchain's host objects could not be made");
@@ -110,7 +110,11 @@ VkResult Swapchain::judge(const VkSwapchainCreateInfoKHR &info, SurfacePropertie
          "format, in colour space", static_cast<uint32_t>(foreign_enum(info.imageFormat)),
          static_cast<uint32_t>(foreign_enum(info.imageColorSpace))},
         {surface.offers_mode(foreign_enum(info.presentMode)), "present mode",
-         static_cast<uint32_t>(foreign_enum(info.presentMode)), 0u}};
+         static_cast<uint32_t>(foreign_enum(info.presentMode)), 0u},
+        {foreign_enum(info.imageSharingMode) == static_cast<int32_t>(VK_SHARING_MODE_EXCLUSIVE) ||
+             (foreign_enum(info.imageSharingMode) == static_cast<int32_t>(VK_SHARING_MODE_CONCURRENT) &&
+              info.queueFamilyIndexCount > 1u && info.pQueueFamilyIndices != nullptr),
+         "queue families for its sharing mode, at least", info.queueFamilyIndexCount, 2u}};
     bool fits = true;
     for (const Check &check : checks) {
         if (check.holds) continue;

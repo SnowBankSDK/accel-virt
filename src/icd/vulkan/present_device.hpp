@@ -29,7 +29,7 @@ public:
     PresentDevice(const PresentDevice &) = delete;
     PresentDevice &operator=(const PresentDevice &) = delete;
 
-    VkResult make_image(VkFormat format, VkExtent2D extent, VkImageUsageFlags usage, VkImage &image);
+    VkResult make_image(VkFormat format, const VkSwapchainCreateInfoKHR &swapchain, VkImage &image);
     VkResult make_readback(VkDeviceSize bytes);
     VkResult make_commands();
     const uint8_t *readback(uint32_t slot) const;

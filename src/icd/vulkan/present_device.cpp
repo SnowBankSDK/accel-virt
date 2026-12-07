@@ -64,7 +64,7 @@ Function PresentDevice::call(const char *name)
     return reinterpret_cast<Function>(entries_.entry(name));
 }
 
-VkResult PresentDevice::make_image(VkFormat format, VkExtent2D extent, VkImageUsageFlags usage, VkImage &image)
+VkResult PresentDevice::make_image(VkFormat format, const VkSwapchainCreateInfoKHR &swapchain, VkImage &image)
 {
     AV_SCOPE("PresentDevice::make_image");
     image = VK_NULL_HANDLE;
@@ -73,13 +73,17 @@ VkResult PresentDevice::make_image(VkFormat format, VkExtent2D extent, VkImageUs
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = format;
-    info.extent = {extent.width, extent.height, 1u};
+    info.extent = {swapchain.imageExtent.width, swapchain.imageExtent.height, 1u};
     info.mipLevels = 1u;
     info.arrayLayers = 1u;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = usage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.usage = swapchain.imageUsage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    info.sharingMode = swapchain.imageSharingMode;
+    if (info.sharingMode == VK_SHARING_MODE_CONCURRENT) {
+        info.queueFamilyIndexCount = swapchain.queueFamilyIndexCount;
+        info.pQueueFamilyIndices = swapchain.pQueueFamilyIndices;
+    }
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     const VkResult made = call<CreateImage>("vkCreateImage")(device_, &info, nullptr, &image);
     if (made != VK_SUCCESS) {

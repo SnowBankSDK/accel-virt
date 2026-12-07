@@ -1013,3 +1013,23 @@ TEST(swapchain, a_fifo_present_waiting_for_a_slot_of_a_lost_transport_answers_de
   CHECK_EQ(chain.present(rig.host().queue(), third), VK_ERROR_DEVICE_LOST);
   CHECK_EQ(chain.presented(), 1u);
   CHECK(chain.invariants_hold()); }
+
+TEST(swapchain, a_concurrent_swapchain_without_two_queue_families_to_share_between_is_refused)
+{ const std::uint32_t families[2] = {0u, 1u};
+  for (std::uint32_t index = 0u; index < 3u; index++) {
+      SwapchainRig rig;
+      Swapchain &chain = rig.chain();
+      VkSwapchainCreateInfoKHR info = create_info();
+      info.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+      info.queueFamilyIndexCount = index == 0u ? 1u : 2u;
+      info.pQueueFamilyIndices = index == 1u ? nullptr : families;
+      if (index == 2u) info.imageSharingMode = static_cast<VkSharingMode>(7);
+      CHECK_EQ(rig.initialize(chain, info), VK_ERROR_INITIALIZATION_FAILED);
+  }
+  SwapchainRig rig;
+  Swapchain &chain = rig.chain();
+  VkSwapchainCreateInfoKHR info = create_info();
+  info.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+  info.queueFamilyIndexCount = 2u;
+  info.pQueueFamilyIndices = families;
+  CHECK_EQ(rig.initialize(chain, info), VK_SUCCESS); }

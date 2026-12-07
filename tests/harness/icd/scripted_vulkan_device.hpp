@@ -38,6 +38,8 @@ public:
         std::uint64_t                    modifier;
         VkDeviceSize                     row_pitch;
         VkDeviceMemory                   bound;
+        VkSharingMode                    sharing;
+        std::uint32_t                    families;
     };
 
     ScriptedVulkanDevice();

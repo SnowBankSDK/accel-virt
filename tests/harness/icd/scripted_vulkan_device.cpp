@@ -199,7 +199,8 @@ VkResult ScriptedVulkanDevice::make_image(const VkImageCreateInfo *info, VkImage
         slot.made = true;
         slot.width = info->extent.width;
         slot.height = info->extent.height;
-        slot.described = Described{info->format, info->flags, info->tiling, info->usage, 0u, 0u, ~0ull, 0u, VK_NULL_HANDLE};
+        slot.described = Described{info->format, info->flags, info->tiling, info->usage, 0u,       0u,
+                                   ~0ull,        0u,          VK_NULL_HANDLE, info->sharingMode, info->queueFamilyIndexCount};
         for (auto *node = static_cast<const VkBaseInStructure *>(info->pNext); node != nullptr; node = node->pNext) {
             if (node->sType == VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO)
                 slot.described.external = reinterpret_cast<const VkExternalMemoryImageCreateInfo *>(node)->handleTypes;

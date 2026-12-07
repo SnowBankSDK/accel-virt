@@ -27,9 +27,17 @@ namespace {
 constexpr VkExtent2D extent = {4u, 2u};
 constexpr VkDeviceSize frame_bytes = 4u * 2u * 4u;
 
+VkSwapchainCreateInfoKHR shaped(VkImageUsageFlags usage)
+{ VkSwapchainCreateInfoKHR info = {};
+  info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+  info.imageExtent = extent;
+  info.imageUsage = usage;
+  info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  return info; }
+
 VkImage image_of(PresentDevice &device, ScriptedVulkanDevice &host)
 { VkImage image = VK_NULL_HANDLE;
-  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, image), VK_SUCCESS);
+  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, shaped(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), image), VK_SUCCESS);
   CHECK(image != VK_NULL_HANDLE);
   CHECK_EQ(host.images(), device.images());
   return image; }
@@ -86,7 +94,7 @@ TEST(present_device, more_images_than_a_swapchain_may_have_are_refused)
   PresentDevice device(host, host.device(), host.physical());
   for (std::uint32_t index = 0u; index < PresentDevice::max_images; index++) static_cast<void>(image_of(device, host));
   VkImage past = reinterpret_cast<VkImage>(0x1u);
-  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, extent, 0u, past), VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, shaped(0u), past), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK(past == VK_NULL_HANDLE);
   CHECK_EQ(device.images(), PresentDevice::max_images);
   CHECK(device.invariants_hold()); }
@@ -108,7 +116,7 @@ TEST(present_device, an_image_that_cannot_be_made_leaves_nothing_made)
       host.refuse(refusal.name, 1u, refusal.code);
       PresentDevice device(host, host.device(), host.physical());
       VkImage image = reinterpret_cast<VkImage>(0x1u);
-      CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, extent, 0u, image), refusal.answer);
+      CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, shaped(0u), image), refusal.answer);
       CHECK(image == VK_NULL_HANDLE);
       CHECK_EQ(device.images(), 0u);
       CHECK_EQ(host.images(), 0u);
@@ -119,7 +127,7 @@ TEST(present_device, an_image_that_cannot_be_made_leaves_nothing_made)
   host.allow_no_memory_type();
   PresentDevice device(host, host.device(), host.physical());
   VkImage image = reinterpret_cast<VkImage>(0x1u);
-  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, extent, 0u, image), VK_ERROR_OUT_OF_DEVICE_MEMORY);
+  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, shaped(0u), image), VK_ERROR_OUT_OF_DEVICE_MEMORY);
   CHECK(image == VK_NULL_HANDLE);
   CHECK_EQ(host.images(), 0u);
   CHECK(device.invariants_hold()); }
@@ -410,3 +418,21 @@ TEST(present_device, a_copy_to_the_readback_needs_the_readback_buffer_and_a_doub
   PresentDeviceProbe::doubt_without_a_fence(unfenced, 1u);
   CHECK(!unfenced.invariants_hold());
   unfenced.release(); }
+
+TEST(present_device, an_image_is_made_with_the_sharing_mode_and_queue_families_its_swapchain_asked_for)
+{ ScriptedVulkanDevice host;
+  PresentDevice device(host, host.device(), host.physical());
+  const VkImage exclusive = image_of(device, host);
+  CHECK_EQ(static_cast<int>(host.described(exclusive).sharing), static_cast<int>(VK_SHARING_MODE_EXCLUSIVE));
+  CHECK_EQ(host.described(exclusive).families, 0u);
+  const std::uint32_t families[2] = {0u, 1u};
+  VkSwapchainCreateInfoKHR info = shaped(VK_IMAGE_USAGE_STORAGE_BIT);
+  info.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+  info.queueFamilyIndexCount = 2u;
+  info.pQueueFamilyIndices = families;
+  VkImage concurrent = VK_NULL_HANDLE;
+  CHECK_EQ(device.make_image(VK_FORMAT_B8G8R8A8_UNORM, info, concurrent), VK_SUCCESS);
+  CHECK_EQ(static_cast<int>(host.described(concurrent).sharing), static_cast<int>(VK_SHARING_MODE_CONCURRENT));
+  CHECK_EQ(host.described(concurrent).families, 2u);
+  CHECK_EQ(host.described(concurrent).usage, VkImageUsageFlags{VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+  device.release(); }
