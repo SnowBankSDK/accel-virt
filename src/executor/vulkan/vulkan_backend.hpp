@@ -346,6 +346,17 @@ public:
                                                     const VkRenderingAttachmentLocationInfo *pLocationInfo) override;
     void on_vkCmdSetRenderingInputAttachmentIndicesKHR(
         VkCommandBuffer commandBuffer, const VkRenderingInputAttachmentIndexInfo *pInputAttachmentIndexInfo) override;
+    VkResult on_vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *pCreateInfo,
+                                   const VkAllocationCallbacks *pAllocator, VkRenderPass *pRenderPass) override;
+    VkResult on_vkCreateRenderPass2(VkDevice device, const VkRenderPassCreateInfo2 *pCreateInfo,
+                                    const VkAllocationCallbacks *pAllocator, VkRenderPass *pRenderPass) override;
+    VkResult on_vkCreateRenderPass2KHR(VkDevice device, const VkRenderPassCreateInfo2 *pCreateInfo,
+                                       const VkAllocationCallbacks *pAllocator, VkRenderPass *pRenderPass) override;
+    void on_vkCmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRenderingInfo) override;
+    void on_vkCmdBeginRenderingKHR(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRenderingInfo) override;
+    void on_vkCmdClearAttachments(VkCommandBuffer commandBuffer, uint32_t attachmentCount,
+                                  const VkClearAttachment *pAttachments, uint32_t rectCount,
+                                  const VkClearRect *pRects) override;
     VkResult on_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
                                   const VkAllocationCallbacks *pAllocator, VkQueryPool *pQueryPool) override;
     VkResult on_vkGetQueryPoolResults(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount,
@@ -597,6 +608,7 @@ private:
                                      const VkAccelerationStructureBuildRangeInfoKHR *const *ranges);
     void             learn_limits(uint64_t device);
     const PipelineStateBounds &state_of(VkCommandBuffer commandBuffer);
+    VkResult         pass_verdict(bool fits, VkRenderPass *pRenderPass);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
     VkResult         keep_groups(VkDevice device, bool deferred, VkResult made, uint32_t count,

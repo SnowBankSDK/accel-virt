@@ -20,6 +20,69 @@ uint32_t capped(uint32_t learnt, uint32_t most)
     return learnt < most ? learnt : most;
 }
 
+bool names_attachment(uint32_t attachment, uint32_t attachments)
+{
+    AV_SCOPE("names_attachment");
+    return attachment == VK_ATTACHMENT_UNUSED || attachment < attachments;
+}
+
+bool names_subpass(uint32_t subpass, uint32_t subpasses)
+{
+    AV_SCOPE("names_subpass");
+    return subpass == VK_SUBPASS_EXTERNAL || subpass < subpasses;
+}
+
+const VkBaseInStructure *chained(const void *next, VkStructureType wanted)
+{
+    AV_SCOPE("chained");
+    for (const auto *link = static_cast<const VkBaseInStructure *>(next); link != nullptr; link = link->pNext)
+        if (link->sType == wanted) return link;
+    return nullptr;
+}
+
+template <typename Reference>
+bool references(const Reference *named, uint32_t count, uint32_t attachments)
+{
+    AV_SCOPE("references");
+    if (count != 0u && named == nullptr) return false;
+    for (uint32_t at = 0u; at < count; at++)
+        if (!names_attachment(named[at].attachment, attachments)) return false;
+    return true;
+}
+
+template <typename Subpass>
+bool subpass_references(const Subpass &described, uint32_t attachments)
+{
+    AV_SCOPE("subpass_references");
+    if (!references(described.pInputAttachments, described.inputAttachmentCount, attachments) ||
+        !references(described.pColorAttachments, described.colorAttachmentCount, attachments))
+        return false;
+    if (described.pResolveAttachments != nullptr &&
+        !references(described.pResolveAttachments, described.colorAttachmentCount, attachments))
+        return false;
+    if (described.pDepthStencilAttachment != nullptr &&
+        !names_attachment(described.pDepthStencilAttachment->attachment, attachments))
+        return false;
+    if (described.preserveAttachmentCount != 0u && described.pPreserveAttachments == nullptr) return false;
+    for (uint32_t at = 0u; at < described.preserveAttachmentCount; at++)
+        if (described.pPreserveAttachments[at] >= attachments) return false;
+    return true;
+}
+
+template <typename Create>
+bool dependencies(const Create &create)
+{
+    AV_SCOPE("dependencies");
+    if (create.dependencyCount != 0u && create.pDependencies == nullptr) return false;
+    for (uint32_t at = 0u; at < create.dependencyCount; at++) {
+        const auto &dependency = create.pDependencies[at];
+        if (!names_subpass(dependency.srcSubpass, create.subpassCount) ||
+            !names_subpass(dependency.dstSubpass, create.subpassCount))
+            return false;
+    }
+    return true;
+}
+
 }
 
 PipelineStateBounds::PipelineStateBounds()
@@ -99,6 +162,85 @@ bool PipelineStateBounds::input_indices(const VkRenderingInputAttachmentIndexInf
 {
     AV_SCOPE("PipelineStateBounds::input_indices");
     return indices.colorAttachmentCount <= color_attachments_;
+}
+
+bool PipelineStateBounds::rendering(const VkRenderingInfo &rendering) const
+{
+    AV_SCOPE("PipelineStateBounds::rendering");
+    return rendering.colorAttachmentCount <= color_attachments_ &&
+           (rendering.colorAttachmentCount == 0u || rendering.pColorAttachments != nullptr);
+}
+
+bool PipelineStateBounds::clears(const VkClearAttachment *clears, uint32_t count) const
+{
+    AV_SCOPE("PipelineStateBounds::clears");
+    if (count != 0u && clears == nullptr) return false;
+    for (uint32_t at = 0u; at < count; at++) {
+        const VkClearAttachment &clear = clears[at];
+        if ((clear.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) == 0u) continue;
+        if (clear.colorAttachment != VK_ATTACHMENT_UNUSED && clear.colorAttachment >= color_attachments_) return false;
+    }
+    return true;
+}
+
+bool PipelineStateBounds::subpass(const VkSubpassDescription &described, uint32_t attachments) const
+{
+    AV_SCOPE("PipelineStateBounds::subpass");
+    return described.colorAttachmentCount <= color_attachments_ && subpass_references(described, attachments);
+}
+
+bool PipelineStateBounds::subpass(const VkSubpassDescription2 &described, uint32_t attachments) const
+{
+    AV_SCOPE("PipelineStateBounds::subpass");
+    if (described.colorAttachmentCount > color_attachments_ || !subpass_references(described, attachments)) return false;
+    const auto *const resolve = reinterpret_cast<const VkSubpassDescriptionDepthStencilResolve *>(
+        chained(described.pNext, VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE));
+    if (resolve != nullptr && resolve->pDepthStencilResolveAttachment != nullptr &&
+        !names_attachment(resolve->pDepthStencilResolveAttachment->attachment, attachments))
+        return false;
+    const auto *const rate = reinterpret_cast<const VkFragmentShadingRateAttachmentInfoKHR *>(
+        chained(described.pNext, VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR));
+    return rate == nullptr || rate->pFragmentShadingRateAttachment == nullptr ||
+           names_attachment(rate->pFragmentShadingRateAttachment->attachment, attachments);
+}
+
+bool PipelineStateBounds::pass_chain(const VkRenderPassCreateInfo &create) const
+{
+    AV_SCOPE("PipelineStateBounds::pass_chain");
+    const auto *const views = reinterpret_cast<const VkRenderPassMultiviewCreateInfo *>(
+        chained(create.pNext, VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO));
+    if (views != nullptr && ((views->subpassCount != 0u && views->subpassCount != create.subpassCount) ||
+                             (views->dependencyCount != 0u && views->dependencyCount != create.dependencyCount)))
+        return false;
+    const auto *const aspects = reinterpret_cast<const VkRenderPassInputAttachmentAspectCreateInfo *>(
+        chained(create.pNext, VK_STRUCTURE_TYPE_RENDER_PASS_INPUT_ATTACHMENT_ASPECT_CREATE_INFO));
+    if (aspects == nullptr) return true;
+    if (aspects->aspectReferenceCount != 0u && aspects->pAspectReferences == nullptr) return false;
+    for (uint32_t at = 0u; at < aspects->aspectReferenceCount; at++) {
+        const VkInputAttachmentAspectReference &named = aspects->pAspectReferences[at];
+        if (named.subpass >= create.subpassCount ||
+            named.inputAttachmentIndex >= create.pSubpasses[named.subpass].inputAttachmentCount)
+            return false;
+    }
+    return true;
+}
+
+bool PipelineStateBounds::render_pass(const VkRenderPassCreateInfo &create) const
+{
+    AV_SCOPE("PipelineStateBounds::render_pass");
+    if (create.subpassCount != 0u && create.pSubpasses == nullptr) return false;
+    for (uint32_t at = 0u; at < create.subpassCount; at++)
+        if (!subpass(create.pSubpasses[at], create.attachmentCount)) return false;
+    return dependencies(create) && pass_chain(create);
+}
+
+bool PipelineStateBounds::render_pass(const VkRenderPassCreateInfo2 &create) const
+{
+    AV_SCOPE("PipelineStateBounds::render_pass");
+    if (create.subpassCount != 0u && create.pSubpasses == nullptr) return false;
+    for (uint32_t at = 0u; at < create.subpassCount; at++)
+        if (!subpass(create.pSubpasses[at], create.attachmentCount)) return false;
+    return dependencies(create);
 }
 
 bool PipelineStateBounds::invariants_hold() const

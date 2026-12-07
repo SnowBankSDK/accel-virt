@@ -166,3 +166,121 @@ TEST(pipeline_state_bounds, input_attachment_indices_cover_no_more_colour_attach
   CHECK(bounds.input_indices(info));
   info.colorAttachmentCount = 5u;
   CHECK(!bounds.input_indices(info)); }
+
+TEST(pipeline_state_bounds, a_rendering_names_no_more_colour_attachments_than_the_device_has)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  VkRenderingAttachmentInfo colors[9] = {};
+  VkRenderingInfo rendering = {};
+  rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+  rendering.colorAttachmentCount = 8u;
+  rendering.pColorAttachments = colors;
+  CHECK(bounds.rendering(rendering));
+  rendering.colorAttachmentCount = 9u;
+  CHECK(!bounds.rendering(rendering));
+  rendering.colorAttachmentCount = 64u;
+  CHECK(!bounds.rendering(rendering));
+  rendering.colorAttachmentCount = 1u;
+  rendering.pColorAttachments = nullptr;
+  CHECK(!bounds.rendering(rendering));
+  rendering.colorAttachmentCount = 0u;
+  CHECK(bounds.rendering(rendering)); }
+
+TEST(pipeline_state_bounds, a_colour_clear_names_an_attachment_inside_the_device_colour_attachments)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  VkClearAttachment clears[2] = {};
+  clears[0].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  clears[0].colorAttachment = 7u;
+  clears[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+  clears[1].colorAttachment = 0x40000000u;
+  CHECK(bounds.clears(clears, 2u));
+  clears[0].colorAttachment = VK_ATTACHMENT_UNUSED;
+  CHECK(bounds.clears(clears, 2u));
+  clears[0].colorAttachment = 8u;
+  CHECK(!bounds.clears(clears, 2u));
+  clears[0].colorAttachment = 0x40000000u;
+  CHECK(!bounds.clears(clears, 1u));
+  CHECK(!bounds.clears(nullptr, 1u));
+  CHECK(bounds.clears(nullptr, 0u)); }
+
+TEST(pipeline_state_bounds, a_render_pass_names_only_its_own_attachments_and_subpasses)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  VkAttachmentReference refs[9] = {};
+  for (std::uint32_t at = 0u; at < 9u; at++) refs[at].attachment = at % 2u;
+  VkSubpassDescription subpass = {};
+  subpass.colorAttachmentCount = 8u;
+  subpass.pColorAttachments = refs;
+  VkSubpassDependency dependency = {};
+  dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+  dependency.dstSubpass = 0u;
+  VkRenderPassCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+  create.attachmentCount = 2u;
+  create.subpassCount = 1u;
+  create.pSubpasses = &subpass;
+  create.dependencyCount = 1u;
+  create.pDependencies = &dependency;
+  CHECK(bounds.render_pass(create));
+  subpass.colorAttachmentCount = 9u;
+  CHECK(!bounds.render_pass(create));
+  subpass.colorAttachmentCount = 8u;
+  refs[3].attachment = 2u;
+  CHECK(!bounds.render_pass(create));
+  refs[3].attachment = VK_ATTACHMENT_UNUSED;
+  CHECK(bounds.render_pass(create));
+  dependency.dstSubpass = 1u;
+  CHECK(!bounds.render_pass(create));
+  dependency.dstSubpass = 0u;
+  const std::uint32_t preserved[1] = {2u};
+  subpass.preserveAttachmentCount = 1u;
+  subpass.pPreserveAttachments = preserved;
+  CHECK(!bounds.render_pass(create));
+  subpass.preserveAttachmentCount = 0u;
+  VkInputAttachmentAspectReference aspect = {1u, 0u, VK_IMAGE_ASPECT_COLOR_BIT};
+  VkRenderPassInputAttachmentAspectCreateInfo aspects = {};
+  aspects.sType = VK_STRUCTURE_TYPE_RENDER_PASS_INPUT_ATTACHMENT_ASPECT_CREATE_INFO;
+  aspects.aspectReferenceCount = 1u;
+  aspects.pAspectReferences = &aspect;
+  create.pNext = &aspects;
+  CHECK(!bounds.render_pass(create));
+  aspect.subpass = 0u;
+  CHECK(!bounds.render_pass(create));
+  subpass.inputAttachmentCount = 1u;
+  subpass.pInputAttachments = refs;
+  CHECK(bounds.render_pass(create));
+  create.pSubpasses = nullptr;
+  CHECK(!bounds.render_pass(create)); }
+
+TEST(pipeline_state_bounds, a_render_pass2_bounds_its_colour_and_depth_resolve_attachments)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 4u).properties);
+  VkAttachmentReference2 refs[5] = {};
+  for (VkAttachmentReference2 &named : refs) named.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2;
+  VkAttachmentReference2 depth = {};
+  depth.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2;
+  depth.attachment = 1u;
+  VkSubpassDescriptionDepthStencilResolve resolve = {};
+  resolve.sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE;
+  resolve.pDepthStencilResolveAttachment = &depth;
+  VkSubpassDescription2 subpass = {};
+  subpass.sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2;
+  subpass.pNext = &resolve;
+  subpass.colorAttachmentCount = 4u;
+  subpass.pColorAttachments = refs;
+  VkRenderPassCreateInfo2 create = {};
+  create.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2;
+  create.attachmentCount = 2u;
+  create.subpassCount = 1u;
+  create.pSubpasses = &subpass;
+  CHECK(bounds.render_pass(create));
+  subpass.colorAttachmentCount = 5u;
+  CHECK(!bounds.render_pass(create));
+  subpass.colorAttachmentCount = 4u;
+  depth.attachment = 2u;
+  CHECK(!bounds.render_pass(create));
+  depth.attachment = VK_ATTACHMENT_UNUSED;
+  CHECK(bounds.render_pass(create));
+  subpass.pColorAttachments = nullptr;
+  CHECK(!bounds.render_pass(create)); }

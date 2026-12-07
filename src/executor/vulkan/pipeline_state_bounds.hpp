@@ -28,10 +28,18 @@ public:
     bool sample_locations(const VkSampleLocationsInfoEXT &locations) const;
     bool attachment_locations(const VkRenderingAttachmentLocationInfo &locations) const;
     bool input_indices(const VkRenderingInputAttachmentIndexInfo &indices) const;
+    bool rendering(const VkRenderingInfo &rendering) const;
+    bool clears(const VkClearAttachment *clears, uint32_t count) const;
+    bool render_pass(const VkRenderPassCreateInfo &create) const;
+    bool render_pass(const VkRenderPassCreateInfo2 &create) const;
 
     bool invariants_hold() const;
 
 private:
+    bool subpass(const VkSubpassDescription &described, uint32_t attachments) const;
+    bool subpass(const VkSubpassDescription2 &described, uint32_t attachments) const;
+    bool pass_chain(const VkRenderPassCreateInfo &create) const;
+
     uint32_t           viewports_;
     uint32_t           vertex_bindings_;
     uint32_t           vertex_attributes_;
