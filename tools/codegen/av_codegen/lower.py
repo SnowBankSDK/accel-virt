@@ -23,6 +23,7 @@ def lower(root: ET.Element, profile: Profile,
             name=name,
             dispatchable=bool(info["dispatchable"]),
             parent=info["parent"],
+            object_type=info["object_type"],
         )
 
     implemented_extensions: dict[str, str] = {}
@@ -73,7 +74,8 @@ def lower(root: ET.Element, profile: Profile,
     raw_structs = parse.find_structs(root)
     needed: set[str] = set()
     queue: list[str] = []
-    omit = {"VkAllocationCallbacks"}
+    unsendable = _function_pointer_holders(raw_structs, api_consts)
+    omit = {"VkAllocationCallbacks"} | unsendable
 
     def maybe_enqueue(type_name: str) -> None:
         if type_name in raw_structs and type_name not in needed:
@@ -99,7 +101,7 @@ def lower(root: ET.Element, profile: Profile,
 
     drain_queue()
 
-    chain_allowed = _chain_struct_allowlist(root, profile)
+    chain_allowed = _chain_struct_allowlist(root, profile, set(extension_commands))
     if reg.declared_names:
         chain_allowed &= reg.declared_names
     while True:
@@ -148,6 +150,7 @@ def lower(root: ET.Element, profile: Profile,
                     required=required,
                     handle_required=handle_required,
                     conditional=conditional,
+                    object_type=m_el.get("objecttype"),
                 )
             )
         extends_attr = s_el.get("structextends") or ""
@@ -157,12 +160,19 @@ def lower(root: ET.Element, profile: Profile,
             returned_only=s_el.get("returnedonly") == "true",
             extends=tuple(t.strip() for t in extends_attr.split(",") if t.strip()),
             is_union=(s_el.get("category") == "union"),
+            allow_duplicate=s_el.get("allowduplicate") == "true",
         )
 
     for name, target in profile.chain_extras.items():
         st = reg.structs.get(name)
         if st is not None and target not in st.extends:
             st.extends = tuple(st.extends) + (target,)
+
+    for held in profile.limited_chains:
+        owner, _, member = held.partition(".")
+        st = reg.structs.get(owner)
+        if st is not None and any(m.name == member for m in st.members):
+            reg.limited_chains.add(held)
 
     reg.struct_order = _topo_sort(reg.structs)
 
@@ -171,7 +181,8 @@ def lower(root: ET.Element, profile: Profile,
     classify_failed: list[tuple[str, str]] = []
     for cmd_name in list(reg.commands):
         cmd = reg.commands[cmd_name]
-        reason = _validation_reason(reg, cmd, classify, is_count_array_pair)
+        reason = _validation_reason(reg, cmd, classify, is_count_array_pair,
+                                    unsendable - {"VkAllocationCallbacks"})
         if reason is not None:
             classify_failed.append((cmd_name, reason))
             del reg.commands[cmd_name]
@@ -258,8 +269,14 @@ def _pointer_union(reg, type_name: str, seen: set[str] | None = None) -> str | N
     return None
 
 
-def _validation_reason(reg, cmd, classify, is_count_array_pair) -> str | None:
+def _validation_reason(reg, cmd, classify, is_count_array_pair, unsendable) -> str | None:
     for p in cmd.params:
+        if p.type.base in unsendable:
+            return (
+                f"parameter {p.name!r} is a {p.type.base}, which holds a function "
+                "pointer: a guest's code address means nothing to the host, and "
+                "the host must never call one"
+            )
         union = _pointer_union(reg, p.type.base)
         if union is not None:
             return (
@@ -315,7 +332,32 @@ def _validation_reason(reg, cmd, classify, is_count_array_pair) -> str | None:
     return None
 
 
-def _chain_struct_allowlist(root: ET.Element, profile: Profile) -> set[str]:
+def _function_pointer_holders(raw_structs: dict[str, ET.Element],
+                               api_consts: dict[str, int]) -> set[str]:
+    members: dict[str, list[str]] = {}
+    holders: set[str] = set()
+    for name, el in raw_structs.items():
+        bases = [
+            parse.parse_param(m_el, api_consts)[0].base
+            for m_el in el.findall("member")
+            if m_el.get("api") != "vulkansc"
+            and (m_el.findtext("name") or "").strip() != "pNext"
+        ]
+        members[name] = bases
+        if any(base.startswith("PFN_") for base in bases):
+            holders.add(name)
+    grew = True
+    while grew:
+        grew = False
+        for name, bases in members.items():
+            if name not in holders and holders.intersection(bases):
+                holders.add(name)
+                grew = True
+    return holders
+
+
+def _chain_struct_allowlist(root: ET.Element, profile: Profile,
+                            selected: set[str]) -> set[str]:
     allowed: set[str] = set()
 
     for feat_name, types in parse.parse_feature_types(root).items():
@@ -324,9 +366,12 @@ def _chain_struct_allowlist(root: ET.Element, profile: Profile) -> set[str]:
             allowed.update(types)
 
     extensions = parse.parse_extensions(root)
+    carried = selected | set(profile.chain_only)
+    for ext_name in sorted(set(profile.chain_only) - set(extensions)):
+        print(f"warning: chain-only extension {ext_name!r} not found in vk.xml", file=sys.stderr)
     for ext_name, types in parse.parse_extension_types(root).items():
         info = extensions.get(ext_name)
-        if info is None:
+        if info is None or ext_name not in carried:
             continue
         supported = info["supported"]
         if supported == "disabled" or "vulkan" not in supported.split(","):
@@ -435,6 +480,7 @@ def _lower_command(cmd_el: ET.Element, cmd_name: str,
                 direction=direction,
                 inner_len=profile.inner_lens.get(f"{cmd_name}.{pname}"),
                 stride=p_el.get("stride"),
+                object_type=p_el.get("objecttype"),
             )
         )
 

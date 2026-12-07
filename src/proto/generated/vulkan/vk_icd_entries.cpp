@@ -1030,13 +1030,17 @@ VKAPI_ATTR VkResult VKAPI_CALL Wrap_vkEnumeratePhysicalDeviceGroups(VkInstance i
     if (pPhysicalDeviceGroupProperties == nullptr) {
         return ::av::vkproto::av_vkEnumeratePhysicalDeviceGroups(conn->transport(), ::av::icd::wire_handles(), instance, pPhysicalDeviceGroupCount, nullptr);
     }
-    const VkResult av_rc = ::av::vkproto::av_vkEnumeratePhysicalDeviceGroups(conn->transport(), ::av::icd::wire_handles(), instance, pPhysicalDeviceGroupCount, pPhysicalDeviceGroupProperties);
+    static_assert(kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE > 0, "the staging holds one structure's handles");
+    uint64_t server_physicalDevices[kMaxStagedHandles] = {};
+    uint32_t av_asked = *pPhysicalDeviceGroupCount < kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE ? *pPhysicalDeviceGroupCount : static_cast<uint32_t>(kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE);
+    const VkResult av_rc = ::av::vkproto::av_vkEnumeratePhysicalDeviceGroups(conn->transport(), ::av::icd::wire_handles(), instance, &av_asked, pPhysicalDeviceGroupProperties, server_physicalDevices);
     if (av_rc != VK_SUCCESS && av_rc != VK_INCOMPLETE) {
         return av_rc;
     }
-    for (uint32_t k = 0; k < *pPhysicalDeviceGroupCount; ++k) {
+    *pPhysicalDeviceGroupCount = av_asked;
+    for (uint32_t k = 0; k < av_asked; ++k) {
         for (uint32_t j = 0; j < pPhysicalDeviceGroupProperties[k].physicalDeviceCount; ++j) {
-            pPhysicalDeviceGroupProperties[k].physicalDevices[j] = ::av::icd::wrap_server_handle<VkPhysicalDevice>(reinterpret_cast<uint64_t>(pPhysicalDeviceGroupProperties[k].physicalDevices[j]), conn);
+            pPhysicalDeviceGroupProperties[k].physicalDevices[j] = ::av::icd::wrap_server_handle<VkPhysicalDevice>(server_physicalDevices[static_cast<size_t>(k) * VK_MAX_DEVICE_GROUP_SIZE + j], conn);
             if (pPhysicalDeviceGroupProperties[k].physicalDevices[j] == VK_NULL_HANDLE) {
                 return VK_ERROR_OUT_OF_HOST_MEMORY;
             }
@@ -1488,13 +1492,17 @@ VKAPI_ATTR VkResult VKAPI_CALL Wrap_vkEnumeratePhysicalDeviceGroupsKHR(VkInstanc
     if (pPhysicalDeviceGroupProperties == nullptr) {
         return ::av::vkproto::av_vkEnumeratePhysicalDeviceGroupsKHR(conn->transport(), ::av::icd::wire_handles(), instance, pPhysicalDeviceGroupCount, nullptr);
     }
-    const VkResult av_rc = ::av::vkproto::av_vkEnumeratePhysicalDeviceGroupsKHR(conn->transport(), ::av::icd::wire_handles(), instance, pPhysicalDeviceGroupCount, pPhysicalDeviceGroupProperties);
+    static_assert(kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE > 0, "the staging holds one structure's handles");
+    uint64_t server_physicalDevices[kMaxStagedHandles] = {};
+    uint32_t av_asked = *pPhysicalDeviceGroupCount < kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE ? *pPhysicalDeviceGroupCount : static_cast<uint32_t>(kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE);
+    const VkResult av_rc = ::av::vkproto::av_vkEnumeratePhysicalDeviceGroupsKHR(conn->transport(), ::av::icd::wire_handles(), instance, &av_asked, pPhysicalDeviceGroupProperties, server_physicalDevices);
     if (av_rc != VK_SUCCESS && av_rc != VK_INCOMPLETE) {
         return av_rc;
     }
-    for (uint32_t k = 0; k < *pPhysicalDeviceGroupCount; ++k) {
+    *pPhysicalDeviceGroupCount = av_asked;
+    for (uint32_t k = 0; k < av_asked; ++k) {
         for (uint32_t j = 0; j < pPhysicalDeviceGroupProperties[k].physicalDeviceCount; ++j) {
-            pPhysicalDeviceGroupProperties[k].physicalDevices[j] = ::av::icd::wrap_server_handle<VkPhysicalDevice>(reinterpret_cast<uint64_t>(pPhysicalDeviceGroupProperties[k].physicalDevices[j]), conn);
+            pPhysicalDeviceGroupProperties[k].physicalDevices[j] = ::av::icd::wrap_server_handle<VkPhysicalDevice>(server_physicalDevices[static_cast<size_t>(k) * VK_MAX_DEVICE_GROUP_SIZE + j], conn);
             if (pPhysicalDeviceGroupProperties[k].physicalDevices[j] == VK_NULL_HANDLE) {
                 return VK_ERROR_OUT_OF_HOST_MEMORY;
             }

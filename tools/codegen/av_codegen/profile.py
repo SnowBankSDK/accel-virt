@@ -15,6 +15,8 @@ class Profile:
     sync_overrides: dict[str, str] = field(default_factory=dict)
     inner_lens: dict[str, str] = field(default_factory=dict)
     chain_extras: dict[str, str] = field(default_factory=dict)
+    chain_only: list[str] = field(default_factory=list)
+    limited_chains: list[str] = field(default_factory=list)
     command_ids: dict[str, int] = field(default_factory=dict)
     ids_path: Path | None = None
 
@@ -33,6 +35,8 @@ def load(profile_path: Path, ids_path: Path) -> Profile:
     p.sync_overrides = dict(prof.get("sync_overrides", {}))
     p.inner_lens = dict(prof.get("inner_lens", {}))
     p.chain_extras = dict(prof.get("chain_extras", {}))
+    p.chain_only = list(prof.get("chain_only", {}).get("include", []))
+    p.limited_chains = list(prof.get("limited_chains", {}).get("members", []))
     p.command_ids = {k: int(v) for k, v in ids.get("commands", {}).items()}
     p.ids_path = ids_path
     return p

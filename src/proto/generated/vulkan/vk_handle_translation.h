@@ -11,7 +11,6 @@ namespace av::vkproto {
 // profile carries.
 enum class HandleKind : uint8_t {
     acceleration_structure_khr,
-    acceleration_structure_nv,
     buffer,
     buffer_view,
     command_buffer,
@@ -31,7 +30,6 @@ enum class HandleKind : uint8_t {
     indirect_commands_layout_ext,
     indirect_execution_set_ext,
     instance,
-    micromap_ext,
     physical_device,
     pipeline,
     pipeline_binary_khr,
@@ -48,7 +46,6 @@ enum class HandleKind : uint8_t {
     shader_module,
     surface_khr,
     swapchain_khr,
-    validation_cache_ext,
 };
 
 // What a handle is on the other side of the wire, and the one length a

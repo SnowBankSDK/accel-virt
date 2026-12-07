@@ -131,6 +131,8 @@ def classify(reg: Registry, p: Param, params: list[Param] | None = None) -> str:
         return "in_handle"
     if p.direction == "in" and p.type.fixed_dim is not None and p.type.pointer_depth == 0:
         return "in_fixed_array"
+    if p.direction == "in" and p.type.pointer_depth == 0 and p.object_type is not None:
+        return "in_object_handle"
     if p.direction == "in" and p.type.pointer_depth == 0:
         return "in_pod"
     if p.direction == "in" and p.type.base == "char" and p.type.pointer_depth == 1:

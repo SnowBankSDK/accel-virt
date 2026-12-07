@@ -94,7 +94,7 @@ void av_vkGetPhysicalDeviceProperties2(::av::ClientTransport& t, HandleTranslati
     ::av::WireWriter payload = t.request_writer();
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(pProperties->sType);
-    serialize_pnext_chain(payload, handles, pProperties->pNext);
+    serialize_pnext_chain(payload, handles, pProperties->pNext, ChainRoot::VkPhysicalDeviceProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceProperties2, payload, r) != ::av::TransportResult::ok) {
@@ -409,7 +409,7 @@ void av_vkGetPhysicalDeviceFeatures2(::av::ClientTransport& t, HandleTranslation
     ::av::WireWriter payload = t.request_writer();
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(pFeatures->sType);
-    serialize_pnext_chain(payload, handles, pFeatures->pNext);
+    serialize_pnext_chain(payload, handles, pFeatures->pNext, ChainRoot::VkPhysicalDeviceFeatures2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceFeatures2, payload, r) != ::av::TransportResult::ok) {
@@ -430,7 +430,7 @@ void av_vkGetPhysicalDeviceFormatProperties2(::av::ClientTransport& t, HandleTra
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(format);
     payload.write_pod(pFormatProperties->sType);
-    serialize_pnext_chain(payload, handles, pFormatProperties->pNext);
+    serialize_pnext_chain(payload, handles, pFormatProperties->pNext, ChainRoot::VkFormatProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceFormatProperties2, payload, r) != ::av::TransportResult::ok) {
@@ -451,7 +451,7 @@ VkResult av_vkGetPhysicalDeviceImageFormatProperties2(::av::ClientTransport& t, 
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceImageFormatInfo2(payload, handles, *pImageFormatInfo);
     payload.write_pod(pImageFormatProperties->sType);
-    serialize_pnext_chain(payload, handles, pImageFormatProperties->pNext);
+    serialize_pnext_chain(payload, handles, pImageFormatProperties->pNext, ChainRoot::VkImageFormatProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceImageFormatProperties2, payload, r) != ::av::TransportResult::ok) {
@@ -472,7 +472,7 @@ void av_vkGetPhysicalDeviceMemoryProperties2(::av::ClientTransport& t, HandleTra
     ::av::WireWriter payload = t.request_writer();
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(pMemoryProperties->sType);
-    serialize_pnext_chain(payload, handles, pMemoryProperties->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryProperties->pNext, ChainRoot::VkPhysicalDeviceMemoryProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceMemoryProperties2, payload, r) != ::av::TransportResult::ok) {
@@ -2783,6 +2783,11 @@ void av_vkDestroySamplerYcbcrConversion(::av::ClientTransport& t, HandleTranslat
 
 VkResult av_vkEnumeratePhysicalDeviceGroups(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties) {
     AV_SCOPE("av_vkEnumeratePhysicalDeviceGroups");
+    return av_vkEnumeratePhysicalDeviceGroups(t, handles, instance, pPhysicalDeviceGroupCount, pPhysicalDeviceGroupProperties, nullptr);
+}
+
+VkResult av_vkEnumeratePhysicalDeviceGroups(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties, uint64_t* pPhysicalDeviceGroupProperties_physicalDevices) {
+    AV_SCOPE("av_vkEnumeratePhysicalDeviceGroups");
     ::av::WireWriter payload = t.request_writer();
     serialize_VkInstance(payload, handles, instance);
     const uint8_t array_present = pPhysicalDeviceGroupProperties != nullptr ? 1 : 0;
@@ -2808,7 +2813,7 @@ VkResult av_vkEnumeratePhysicalDeviceGroups(::av::ClientTransport& t, HandleTran
             return VK_ERROR_DEVICE_LOST;
         }
         for (uint32_t k = 0; k < pPhysicalDeviceGroupCount_answered; ++k) {
-            if (!deserialize_VkPhysicalDeviceGroupProperties(r, handles, &pPhysicalDeviceGroupProperties[k], t.decode_arena())) {
+            if (!deserialize_VkPhysicalDeviceGroupProperties(r, handles, &pPhysicalDeviceGroupProperties[k], t.decode_arena(), pPhysicalDeviceGroupProperties_physicalDevices != nullptr ? pPhysicalDeviceGroupProperties_physicalDevices + static_cast<size_t>(k) * VK_MAX_DEVICE_GROUP_SIZE : nullptr)) {
             return VK_ERROR_DEVICE_LOST;
             }
         }
@@ -2860,7 +2865,7 @@ void av_vkGetBufferMemoryRequirements2(::av::ClientTransport& t, HandleTranslati
     serialize_VkDevice(payload, handles, device);
     serialize_VkBufferMemoryRequirementsInfo2(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetBufferMemoryRequirements2, payload, r) != ::av::TransportResult::ok) {
@@ -2898,7 +2903,7 @@ void av_vkGetDescriptorSetLayoutSupport(::av::ClientTransport& t, HandleTranslat
     serialize_VkDevice(payload, handles, device);
     serialize_VkDescriptorSetLayoutCreateInfo(payload, handles, *pCreateInfo);
     payload.write_pod(pSupport->sType);
-    serialize_pnext_chain(payload, handles, pSupport->pNext);
+    serialize_pnext_chain(payload, handles, pSupport->pNext, ChainRoot::VkDescriptorSetLayoutSupport);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDescriptorSetLayoutSupport, payload, r) != ::av::TransportResult::ok) {
@@ -2919,7 +2924,7 @@ void av_vkGetDeviceBufferMemoryRequirements(::av::ClientTransport& t, HandleTran
     serialize_VkDevice(payload, handles, device);
     serialize_VkDeviceBufferMemoryRequirements(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDeviceBufferMemoryRequirements, payload, r) != ::av::TransportResult::ok) {
@@ -2960,7 +2965,7 @@ VkResult av_vkGetDeviceGroupPresentCapabilitiesKHR(::av::ClientTransport& t, Han
     ::av::WireWriter payload = t.request_writer();
     serialize_VkDevice(payload, handles, device);
     payload.write_pod(pDeviceGroupPresentCapabilities->sType);
-    serialize_pnext_chain(payload, handles, pDeviceGroupPresentCapabilities->pNext);
+    serialize_pnext_chain(payload, handles, pDeviceGroupPresentCapabilities->pNext, ChainRoot::VkDeviceGroupPresentCapabilitiesKHR);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDeviceGroupPresentCapabilitiesKHR, payload, r) != ::av::TransportResult::ok) {
@@ -3002,7 +3007,7 @@ void av_vkGetDeviceImageMemoryRequirements(::av::ClientTransport& t, HandleTrans
     serialize_VkDevice(payload, handles, device);
     serialize_VkDeviceImageMemoryRequirements(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDeviceImageMemoryRequirements, payload, r) != ::av::TransportResult::ok) {
@@ -3114,7 +3119,7 @@ void av_vkGetImageMemoryRequirements2(::av::ClientTransport& t, HandleTranslatio
     serialize_VkDevice(payload, handles, device);
     serialize_VkImageMemoryRequirementsInfo2(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetImageMemoryRequirements2, payload, r) != ::av::TransportResult::ok) {
@@ -3227,7 +3232,7 @@ void av_vkGetPhysicalDeviceExternalBufferProperties(::av::ClientTransport& t, Ha
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceExternalBufferInfo(payload, handles, *pExternalBufferInfo);
     payload.write_pod(pExternalBufferProperties->sType);
-    serialize_pnext_chain(payload, handles, pExternalBufferProperties->pNext);
+    serialize_pnext_chain(payload, handles, pExternalBufferProperties->pNext, ChainRoot::VkExternalBufferProperties);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceExternalBufferProperties, payload, r) != ::av::TransportResult::ok) {
@@ -3248,7 +3253,7 @@ void av_vkGetPhysicalDeviceExternalFenceProperties(::av::ClientTransport& t, Han
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceExternalFenceInfo(payload, handles, *pExternalFenceInfo);
     payload.write_pod(pExternalFenceProperties->sType);
-    serialize_pnext_chain(payload, handles, pExternalFenceProperties->pNext);
+    serialize_pnext_chain(payload, handles, pExternalFenceProperties->pNext, ChainRoot::VkExternalFenceProperties);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceExternalFenceProperties, payload, r) != ::av::TransportResult::ok) {
@@ -3269,7 +3274,7 @@ void av_vkGetPhysicalDeviceExternalSemaphoreProperties(::av::ClientTransport& t,
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceExternalSemaphoreInfo(payload, handles, *pExternalSemaphoreInfo);
     payload.write_pod(pExternalSemaphoreProperties->sType);
-    serialize_pnext_chain(payload, handles, pExternalSemaphoreProperties->pNext);
+    serialize_pnext_chain(payload, handles, pExternalSemaphoreProperties->pNext, ChainRoot::VkExternalSemaphoreProperties);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceExternalSemaphoreProperties, payload, r) != ::av::TransportResult::ok) {
@@ -3396,7 +3401,7 @@ void av_vkGetPrivateData(::av::ClientTransport& t, HandleTranslation& handles, V
     ::av::WireWriter payload = t.request_writer();
     serialize_VkDevice(payload, handles, device);
     payload.write_pod(objectType);
-    payload.write_pod(objectHandle);
+    serialize_object_handle(payload, handles, objectType, objectHandle);
     serialize_VkPrivateDataSlot(payload, handles, privateDataSlot);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
@@ -3572,7 +3577,7 @@ VkResult av_vkSetPrivateData(::av::ClientTransport& t, HandleTranslation& handle
     ::av::WireWriter payload = t.request_writer();
     serialize_VkDevice(payload, handles, device);
     payload.write_pod(objectType);
-    payload.write_pod(objectHandle);
+    serialize_object_handle(payload, handles, objectType, objectHandle);
     serialize_VkPrivateDataSlot(payload, handles, privateDataSlot);
     payload.write_pod(data);
     const ::av::SyncCallScope av_call{t};
@@ -3652,7 +3657,7 @@ void av_vkGetPhysicalDeviceFeatures2KHR(::av::ClientTransport& t, HandleTranslat
     ::av::WireWriter payload = t.request_writer();
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(pFeatures->sType);
-    serialize_pnext_chain(payload, handles, pFeatures->pNext);
+    serialize_pnext_chain(payload, handles, pFeatures->pNext, ChainRoot::VkPhysicalDeviceFeatures2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceFeatures2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -3673,7 +3678,7 @@ void av_vkGetPhysicalDeviceFormatProperties2KHR(::av::ClientTransport& t, Handle
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(format);
     payload.write_pod(pFormatProperties->sType);
-    serialize_pnext_chain(payload, handles, pFormatProperties->pNext);
+    serialize_pnext_chain(payload, handles, pFormatProperties->pNext, ChainRoot::VkFormatProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceFormatProperties2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -3694,7 +3699,7 @@ VkResult av_vkGetPhysicalDeviceImageFormatProperties2KHR(::av::ClientTransport& 
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceImageFormatInfo2(payload, handles, *pImageFormatInfo);
     payload.write_pod(pImageFormatProperties->sType);
-    serialize_pnext_chain(payload, handles, pImageFormatProperties->pNext);
+    serialize_pnext_chain(payload, handles, pImageFormatProperties->pNext, ChainRoot::VkImageFormatProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceImageFormatProperties2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -3715,7 +3720,7 @@ void av_vkGetPhysicalDeviceMemoryProperties2KHR(::av::ClientTransport& t, Handle
     ::av::WireWriter payload = t.request_writer();
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(pMemoryProperties->sType);
-    serialize_pnext_chain(payload, handles, pMemoryProperties->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryProperties->pNext, ChainRoot::VkPhysicalDeviceMemoryProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceMemoryProperties2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -3735,7 +3740,7 @@ void av_vkGetPhysicalDeviceProperties2KHR(::av::ClientTransport& t, HandleTransl
     ::av::WireWriter payload = t.request_writer();
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(pProperties->sType);
-    serialize_pnext_chain(payload, handles, pProperties->pNext);
+    serialize_pnext_chain(payload, handles, pProperties->pNext, ChainRoot::VkPhysicalDeviceProperties2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceProperties2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -3867,7 +3872,7 @@ void av_vkGetBufferMemoryRequirements2KHR(::av::ClientTransport& t, HandleTransl
     serialize_VkDevice(payload, handles, device);
     serialize_VkBufferMemoryRequirementsInfo2(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetBufferMemoryRequirements2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -3888,7 +3893,7 @@ void av_vkGetImageMemoryRequirements2KHR(::av::ClientTransport& t, HandleTransla
     serialize_VkDevice(payload, handles, device);
     serialize_VkImageMemoryRequirementsInfo2(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetImageMemoryRequirements2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -4267,6 +4272,11 @@ void av_vkDestroySamplerYcbcrConversionKHR(::av::ClientTransport& t, HandleTrans
 
 VkResult av_vkEnumeratePhysicalDeviceGroupsKHR(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties) {
     AV_SCOPE("av_vkEnumeratePhysicalDeviceGroupsKHR");
+    return av_vkEnumeratePhysicalDeviceGroupsKHR(t, handles, instance, pPhysicalDeviceGroupCount, pPhysicalDeviceGroupProperties, nullptr);
+}
+
+VkResult av_vkEnumeratePhysicalDeviceGroupsKHR(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties, uint64_t* pPhysicalDeviceGroupProperties_physicalDevices) {
+    AV_SCOPE("av_vkEnumeratePhysicalDeviceGroupsKHR");
     ::av::WireWriter payload = t.request_writer();
     serialize_VkInstance(payload, handles, instance);
     const uint8_t array_present = pPhysicalDeviceGroupProperties != nullptr ? 1 : 0;
@@ -4292,7 +4302,7 @@ VkResult av_vkEnumeratePhysicalDeviceGroupsKHR(::av::ClientTransport& t, HandleT
             return VK_ERROR_DEVICE_LOST;
         }
         for (uint32_t k = 0; k < pPhysicalDeviceGroupCount_answered; ++k) {
-            if (!deserialize_VkPhysicalDeviceGroupProperties(r, handles, &pPhysicalDeviceGroupProperties[k], t.decode_arena())) {
+            if (!deserialize_VkPhysicalDeviceGroupProperties(r, handles, &pPhysicalDeviceGroupProperties[k], t.decode_arena(), pPhysicalDeviceGroupProperties_physicalDevices != nullptr ? pPhysicalDeviceGroupProperties_physicalDevices + static_cast<size_t>(k) * VK_MAX_DEVICE_GROUP_SIZE : nullptr)) {
             return VK_ERROR_DEVICE_LOST;
             }
         }
@@ -4341,7 +4351,7 @@ void av_vkGetDescriptorSetLayoutSupportKHR(::av::ClientTransport& t, HandleTrans
     serialize_VkDevice(payload, handles, device);
     serialize_VkDescriptorSetLayoutCreateInfo(payload, handles, *pCreateInfo);
     payload.write_pod(pSupport->sType);
-    serialize_pnext_chain(payload, handles, pSupport->pNext);
+    serialize_pnext_chain(payload, handles, pSupport->pNext, ChainRoot::VkDescriptorSetLayoutSupport);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDescriptorSetLayoutSupportKHR, payload, r) != ::av::TransportResult::ok) {
@@ -4362,7 +4372,7 @@ void av_vkGetDeviceBufferMemoryRequirementsKHR(::av::ClientTransport& t, HandleT
     serialize_VkDevice(payload, handles, device);
     serialize_VkDeviceBufferMemoryRequirements(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDeviceBufferMemoryRequirementsKHR, payload, r) != ::av::TransportResult::ok) {
@@ -4404,7 +4414,7 @@ void av_vkGetDeviceImageMemoryRequirementsKHR(::av::ClientTransport& t, HandleTr
     serialize_VkDevice(payload, handles, device);
     serialize_VkDeviceImageMemoryRequirements(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDeviceImageMemoryRequirementsKHR, payload, r) != ::av::TransportResult::ok) {
@@ -4478,7 +4488,7 @@ void av_vkGetPhysicalDeviceExternalBufferPropertiesKHR(::av::ClientTransport& t,
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceExternalBufferInfo(payload, handles, *pExternalBufferInfo);
     payload.write_pod(pExternalBufferProperties->sType);
-    serialize_pnext_chain(payload, handles, pExternalBufferProperties->pNext);
+    serialize_pnext_chain(payload, handles, pExternalBufferProperties->pNext, ChainRoot::VkExternalBufferProperties);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceExternalBufferPropertiesKHR, payload, r) != ::av::TransportResult::ok) {
@@ -4499,7 +4509,7 @@ void av_vkGetPhysicalDeviceExternalFencePropertiesKHR(::av::ClientTransport& t, 
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceExternalFenceInfo(payload, handles, *pExternalFenceInfo);
     payload.write_pod(pExternalFenceProperties->sType);
-    serialize_pnext_chain(payload, handles, pExternalFenceProperties->pNext);
+    serialize_pnext_chain(payload, handles, pExternalFenceProperties->pNext, ChainRoot::VkExternalFenceProperties);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceExternalFencePropertiesKHR, payload, r) != ::av::TransportResult::ok) {
@@ -4520,7 +4530,7 @@ void av_vkGetPhysicalDeviceExternalSemaphorePropertiesKHR(::av::ClientTransport&
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     serialize_VkPhysicalDeviceExternalSemaphoreInfo(payload, handles, *pExternalSemaphoreInfo);
     payload.write_pod(pExternalSemaphoreProperties->sType);
-    serialize_pnext_chain(payload, handles, pExternalSemaphoreProperties->pNext);
+    serialize_pnext_chain(payload, handles, pExternalSemaphoreProperties->pNext, ChainRoot::VkExternalSemaphoreProperties);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceExternalSemaphorePropertiesKHR, payload, r) != ::av::TransportResult::ok) {
@@ -5827,7 +5837,7 @@ void av_vkGetAccelerationStructureBuildSizesKHR(::av::ClientTransport& t, Handle
         }
     }
     payload.write_pod(pSizeInfo->sType);
-    serialize_pnext_chain(payload, handles, pSizeInfo->pNext);
+    serialize_pnext_chain(payload, handles, pSizeInfo->pNext, ChainRoot::VkAccelerationStructureBuildSizesInfoKHR);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetAccelerationStructureBuildSizesKHR, payload, r) != ::av::TransportResult::ok) {
@@ -5980,7 +5990,7 @@ void av_vkGetImageSubresourceLayout2EXT(::av::ClientTransport& t, HandleTranslat
     serialize_VkImage(payload, handles, image);
     serialize_VkImageSubresource2(payload, handles, *pSubresource);
     payload.write_pod(pLayout->sType);
-    serialize_pnext_chain(payload, handles, pLayout->pNext);
+    serialize_pnext_chain(payload, handles, pLayout->pNext, ChainRoot::VkSubresourceLayout2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetImageSubresourceLayout2EXT, payload, r) != ::av::TransportResult::ok) {
@@ -6286,7 +6296,7 @@ VkResult av_vkCreatePipelineBinariesKHR(::av::ClientTransport& t, HandleTranslat
     serialize_VkPipelineBinaryCreateInfoKHR(payload, handles, *pCreateInfo);
     (void)pAllocator;  // VkAllocationCallbacks not crossed over the wire
     payload.write_pod(pBinaries->sType);
-    serialize_pnext_chain(payload, handles, pBinaries->pNext);
+    serialize_pnext_chain(payload, handles, pBinaries->pNext, ChainRoot::VkPipelineBinaryHandlesInfoKHR);
     payload.write_pod(pBinaries->pipelineBinaryCount);
     payload.write_pod<uint8_t>(pBinaries->pPipelineBinaries != nullptr ? 1 : 0);
     const ::av::SyncCallScope av_call{t};
@@ -6321,7 +6331,7 @@ void av_vkGetDeviceImageSubresourceLayoutKHR(::av::ClientTransport& t, HandleTra
     serialize_VkDevice(payload, handles, device);
     serialize_VkDeviceImageSubresourceInfo(payload, handles, *pInfo);
     payload.write_pod(pLayout->sType);
-    serialize_pnext_chain(payload, handles, pLayout->pNext);
+    serialize_pnext_chain(payload, handles, pLayout->pNext, ChainRoot::VkSubresourceLayout2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetDeviceImageSubresourceLayoutKHR, payload, r) != ::av::TransportResult::ok) {
@@ -6343,7 +6353,7 @@ void av_vkGetImageSubresourceLayout2KHR(::av::ClientTransport& t, HandleTranslat
     serialize_VkImage(payload, handles, image);
     serialize_VkImageSubresource2(payload, handles, *pSubresource);
     payload.write_pod(pLayout->sType);
-    serialize_pnext_chain(payload, handles, pLayout->pNext);
+    serialize_pnext_chain(payload, handles, pLayout->pNext, ChainRoot::VkSubresourceLayout2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetImageSubresourceLayout2KHR, payload, r) != ::av::TransportResult::ok) {
@@ -6364,7 +6374,7 @@ VkResult av_vkGetPipelineBinaryDataKHR(::av::ClientTransport& t, HandleTranslati
     serialize_VkDevice(payload, handles, device);
     serialize_VkPipelineBinaryDataInfoKHR(payload, handles, *pInfo);
     payload.write_pod(pPipelineBinaryKey->sType);
-    serialize_pnext_chain(payload, handles, pPipelineBinaryKey->pNext);
+    serialize_pnext_chain(payload, handles, pPipelineBinaryKey->pNext, ChainRoot::VkPipelineBinaryKeyKHR);
     const uint8_t array_present = pPipelineBinaryData != nullptr ? 1 : 0;
     payload.write_pod(array_present);
     if (array_present) {
@@ -6403,7 +6413,7 @@ VkResult av_vkGetPipelineKeyKHR(::av::ClientTransport& t, HandleTranslation& han
     serialize_VkDevice(payload, handles, device);
     serialize_VkPipelineCreateInfoKHR(payload, handles, *pPipelineCreateInfo);
     payload.write_pod(pPipelineKey->sType);
-    serialize_pnext_chain(payload, handles, pPipelineKey->pNext);
+    serialize_pnext_chain(payload, handles, pPipelineKey->pNext, ChainRoot::VkPipelineBinaryKeyKHR);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPipelineKeyKHR, payload, r) != ::av::TransportResult::ok) {
@@ -6620,7 +6630,7 @@ VkResult av_vkGetMemoryFdPropertiesKHR(::av::ClientTransport& t, HandleTranslati
     payload.write_pod(handleType);
     payload.write_pod(fd);
     payload.write_pod(pMemoryFdProperties->sType);
-    serialize_pnext_chain(payload, handles, pMemoryFdProperties->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryFdProperties->pNext, ChainRoot::VkMemoryFdPropertiesKHR);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetMemoryFdPropertiesKHR, payload, r) != ::av::TransportResult::ok) {
@@ -6956,7 +6966,7 @@ void av_vkGetPhysicalDeviceMultisamplePropertiesEXT(::av::ClientTransport& t, Ha
     serialize_VkPhysicalDevice(payload, handles, physicalDevice);
     payload.write_pod(samples);
     payload.write_pod(pMultisampleProperties->sType);
-    serialize_pnext_chain(payload, handles, pMultisampleProperties->pNext);
+    serialize_pnext_chain(payload, handles, pMultisampleProperties->pNext, ChainRoot::VkMultisamplePropertiesEXT);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetPhysicalDeviceMultisamplePropertiesEXT, payload, r) != ::av::TransportResult::ok) {
@@ -6977,7 +6987,7 @@ void av_vkGetShaderModuleCreateInfoIdentifierEXT(::av::ClientTransport& t, Handl
     serialize_VkDevice(payload, handles, device);
     serialize_VkShaderModuleCreateInfo(payload, handles, *pCreateInfo);
     payload.write_pod(pIdentifier->sType);
-    serialize_pnext_chain(payload, handles, pIdentifier->pNext);
+    serialize_pnext_chain(payload, handles, pIdentifier->pNext, ChainRoot::VkShaderModuleIdentifierEXT);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetShaderModuleCreateInfoIdentifierEXT, payload, r) != ::av::TransportResult::ok) {
@@ -6998,7 +7008,7 @@ void av_vkGetShaderModuleIdentifierEXT(::av::ClientTransport& t, HandleTranslati
     serialize_VkDevice(payload, handles, device);
     serialize_VkShaderModule(payload, handles, shaderModule);
     payload.write_pod(pIdentifier->sType);
-    serialize_pnext_chain(payload, handles, pIdentifier->pNext);
+    serialize_pnext_chain(payload, handles, pIdentifier->pNext, ChainRoot::VkShaderModuleIdentifierEXT);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetShaderModuleIdentifierEXT, payload, r) != ::av::TransportResult::ok) {
@@ -7105,7 +7115,7 @@ void av_vkGetGeneratedCommandsMemoryRequirementsEXT(::av::ClientTransport& t, Ha
     serialize_VkDevice(payload, handles, device);
     serialize_VkGeneratedCommandsMemoryRequirementsInfoEXT(payload, handles, *pInfo);
     payload.write_pod(pMemoryRequirements->sType);
-    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext);
+    serialize_pnext_chain(payload, handles, pMemoryRequirements->pNext, ChainRoot::VkMemoryRequirements2);
     const ::av::SyncCallScope av_call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(::av::vkproto::kCmd_vkGetGeneratedCommandsMemoryRequirementsEXT, payload, r) != ::av::TransportResult::ok) {

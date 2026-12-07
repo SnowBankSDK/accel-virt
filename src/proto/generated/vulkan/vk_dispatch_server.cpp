@@ -88,7 +88,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkPhysicalDeviceProperties2 pProperties_out{};
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(pProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pProperties_out), arena)) return false;
+        pProperties_out.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pProperties_out), arena, ChainRoot::VkPhysicalDeviceProperties2)) return false;
         s.on_vkGetPhysicalDeviceProperties2(physicalDevice, &pProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkPhysicalDeviceProperties2(reply, s, pProperties_out);
@@ -345,7 +346,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkPhysicalDeviceFeatures2 pFeatures_out{};
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(pFeatures_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFeatures_out), arena)) return false;
+        pFeatures_out.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFeatures_out), arena, ChainRoot::VkPhysicalDeviceFeatures2)) return false;
         s.on_vkGetPhysicalDeviceFeatures2(physicalDevice, &pFeatures_out);
         reply.write_pod<int32_t>(0);
         serialize_VkPhysicalDeviceFeatures2(reply, s, pFeatures_out);
@@ -359,7 +361,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(format)) return false;
         if (!r.read_pod(pFormatProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFormatProperties_out), arena)) return false;
+        pFormatProperties_out.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFormatProperties_out), arena, ChainRoot::VkFormatProperties2)) return false;
         s.on_vkGetPhysicalDeviceFormatProperties2(physicalDevice, format, &pFormatProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkFormatProperties2(reply, s, pFormatProperties_out);
@@ -373,7 +376,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceImageFormatInfo2(r, s, &pImageFormatInfo_local, arena)) return false;
         if (!r.read_pod(pImageFormatProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pImageFormatProperties_out), arena)) return false;
+        pImageFormatProperties_out.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pImageFormatProperties_out), arena, ChainRoot::VkImageFormatProperties2)) return false;
         VkResult result = s.on_vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, &pImageFormatInfo_local, &pImageFormatProperties_out);
         reply.write_pod<int32_t>(static_cast<int32_t>(result));
         if (static_cast<int32_t>(result) < 0) {
@@ -390,7 +394,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkPhysicalDeviceMemoryProperties2 pMemoryProperties_out{};
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(pMemoryProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryProperties_out), arena)) return false;
+        pMemoryProperties_out.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryProperties_out), arena, ChainRoot::VkPhysicalDeviceMemoryProperties2)) return false;
         s.on_vkGetPhysicalDeviceMemoryProperties2(physicalDevice, &pMemoryProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkPhysicalDeviceMemoryProperties2(reply, s, pMemoryProperties_out);
@@ -3028,7 +3033,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkBufferMemoryRequirementsInfo2(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetBufferMemoryRequirements2(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -3052,7 +3058,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDescriptorSetLayoutCreateInfo(r, s, &pCreateInfo_local, arena)) return false;
         if (!r.read_pod(pSupport_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pSupport_out), arena)) return false;
+        pSupport_out.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pSupport_out), arena, ChainRoot::VkDescriptorSetLayoutSupport)) return false;
         s.on_vkGetDescriptorSetLayoutSupport(device, &pCreateInfo_local, &pSupport_out);
         reply.write_pod<int32_t>(0);
         serialize_VkDescriptorSetLayoutSupport(reply, s, pSupport_out);
@@ -3066,7 +3073,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDeviceBufferMemoryRequirements(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetDeviceBufferMemoryRequirements(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -3094,7 +3102,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkDeviceGroupPresentCapabilitiesKHR pDeviceGroupPresentCapabilities_out{};
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!r.read_pod(pDeviceGroupPresentCapabilities_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pDeviceGroupPresentCapabilities_out), arena)) return false;
+        pDeviceGroupPresentCapabilities_out.sType = VK_STRUCTURE_TYPE_DEVICE_GROUP_PRESENT_CAPABILITIES_KHR;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pDeviceGroupPresentCapabilities_out), arena, ChainRoot::VkDeviceGroupPresentCapabilitiesKHR)) return false;
         VkResult result = s.on_vkGetDeviceGroupPresentCapabilitiesKHR(device, &pDeviceGroupPresentCapabilities_out);
         reply.write_pod<int32_t>(static_cast<int32_t>(result));
         if (static_cast<int32_t>(result) < 0) {
@@ -3129,7 +3138,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDeviceImageMemoryRequirements(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetDeviceImageMemoryRequirements(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -3214,7 +3224,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkImageMemoryRequirementsInfo2(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetImageMemoryRequirements2(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -3313,7 +3324,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceExternalBufferInfo(r, s, &pExternalBufferInfo_local, arena)) return false;
         if (!r.read_pod(pExternalBufferProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalBufferProperties_out), arena)) return false;
+        pExternalBufferProperties_out.sType = VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalBufferProperties_out), arena, ChainRoot::VkExternalBufferProperties)) return false;
         s.on_vkGetPhysicalDeviceExternalBufferProperties(physicalDevice, &pExternalBufferInfo_local, &pExternalBufferProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkExternalBufferProperties(reply, s, pExternalBufferProperties_out);
@@ -3327,7 +3339,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceExternalFenceInfo(r, s, &pExternalFenceInfo_local, arena)) return false;
         if (!r.read_pod(pExternalFenceProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalFenceProperties_out), arena)) return false;
+        pExternalFenceProperties_out.sType = VK_STRUCTURE_TYPE_EXTERNAL_FENCE_PROPERTIES;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalFenceProperties_out), arena, ChainRoot::VkExternalFenceProperties)) return false;
         s.on_vkGetPhysicalDeviceExternalFenceProperties(physicalDevice, &pExternalFenceInfo_local, &pExternalFenceProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkExternalFenceProperties(reply, s, pExternalFenceProperties_out);
@@ -3341,7 +3354,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceExternalSemaphoreInfo(r, s, &pExternalSemaphoreInfo_local, arena)) return false;
         if (!r.read_pod(pExternalSemaphoreProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalSemaphoreProperties_out), arena)) return false;
+        pExternalSemaphoreProperties_out.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalSemaphoreProperties_out), arena, ChainRoot::VkExternalSemaphoreProperties)) return false;
         s.on_vkGetPhysicalDeviceExternalSemaphoreProperties(physicalDevice, &pExternalSemaphoreInfo_local, &pExternalSemaphoreProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkExternalSemaphoreProperties(reply, s, pExternalSemaphoreProperties_out);
@@ -3458,7 +3472,7 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         uint64_t pData_out{};
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!r.read_pod(objectType)) return false;
-        if (!r.read_pod(objectHandle)) return false;
+        if (!deserialize_object_handle(r, s, objectType, objectHandle)) return false;
         if (!deserialize_VkPrivateDataSlot(r, s, privateDataSlot)) return false;
         if (privateDataSlot == VK_NULL_HANDLE) return false;
         s.on_vkGetPrivateData(device, objectType, objectHandle, privateDataSlot, &pData_out);
@@ -3652,7 +3666,7 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         uint64_t data{};
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!r.read_pod(objectType)) return false;
-        if (!r.read_pod(objectHandle)) return false;
+        if (!deserialize_object_handle(r, s, objectType, objectHandle)) return false;
         if (!deserialize_VkPrivateDataSlot(r, s, privateDataSlot)) return false;
         if (privateDataSlot == VK_NULL_HANDLE) return false;
         if (!r.read_pod(data)) return false;
@@ -3725,7 +3739,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkPhysicalDeviceFeatures2 pFeatures_out{};
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(pFeatures_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFeatures_out), arena)) return false;
+        pFeatures_out.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFeatures_out), arena, ChainRoot::VkPhysicalDeviceFeatures2)) return false;
         s.on_vkGetPhysicalDeviceFeatures2KHR(physicalDevice, &pFeatures_out);
         reply.write_pod<int32_t>(0);
         serialize_VkPhysicalDeviceFeatures2(reply, s, pFeatures_out);
@@ -3739,7 +3754,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(format)) return false;
         if (!r.read_pod(pFormatProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFormatProperties_out), arena)) return false;
+        pFormatProperties_out.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pFormatProperties_out), arena, ChainRoot::VkFormatProperties2)) return false;
         s.on_vkGetPhysicalDeviceFormatProperties2KHR(physicalDevice, format, &pFormatProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkFormatProperties2(reply, s, pFormatProperties_out);
@@ -3753,7 +3769,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceImageFormatInfo2(r, s, &pImageFormatInfo_local, arena)) return false;
         if (!r.read_pod(pImageFormatProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pImageFormatProperties_out), arena)) return false;
+        pImageFormatProperties_out.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pImageFormatProperties_out), arena, ChainRoot::VkImageFormatProperties2)) return false;
         VkResult result = s.on_vkGetPhysicalDeviceImageFormatProperties2KHR(physicalDevice, &pImageFormatInfo_local, &pImageFormatProperties_out);
         reply.write_pod<int32_t>(static_cast<int32_t>(result));
         if (static_cast<int32_t>(result) < 0) {
@@ -3770,7 +3787,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkPhysicalDeviceMemoryProperties2 pMemoryProperties_out{};
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(pMemoryProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryProperties_out), arena)) return false;
+        pMemoryProperties_out.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryProperties_out), arena, ChainRoot::VkPhysicalDeviceMemoryProperties2)) return false;
         s.on_vkGetPhysicalDeviceMemoryProperties2KHR(physicalDevice, &pMemoryProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkPhysicalDeviceMemoryProperties2(reply, s, pMemoryProperties_out);
@@ -3782,7 +3800,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         VkPhysicalDeviceProperties2 pProperties_out{};
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(pProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pProperties_out), arena)) return false;
+        pProperties_out.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pProperties_out), arena, ChainRoot::VkPhysicalDeviceProperties2)) return false;
         s.on_vkGetPhysicalDeviceProperties2KHR(physicalDevice, &pProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkPhysicalDeviceProperties2(reply, s, pProperties_out);
@@ -3908,7 +3927,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkBufferMemoryRequirementsInfo2(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetBufferMemoryRequirements2KHR(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -3922,7 +3942,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkImageMemoryRequirementsInfo2(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetImageMemoryRequirements2KHR(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -4371,7 +4392,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDescriptorSetLayoutCreateInfo(r, s, &pCreateInfo_local, arena)) return false;
         if (!r.read_pod(pSupport_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pSupport_out), arena)) return false;
+        pSupport_out.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pSupport_out), arena, ChainRoot::VkDescriptorSetLayoutSupport)) return false;
         s.on_vkGetDescriptorSetLayoutSupportKHR(device, &pCreateInfo_local, &pSupport_out);
         reply.write_pod<int32_t>(0);
         serialize_VkDescriptorSetLayoutSupport(reply, s, pSupport_out);
@@ -4385,7 +4407,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDeviceBufferMemoryRequirements(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetDeviceBufferMemoryRequirementsKHR(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -4415,7 +4438,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDeviceImageMemoryRequirements(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetDeviceImageMemoryRequirementsKHR(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
@@ -4474,7 +4498,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceExternalBufferInfo(r, s, &pExternalBufferInfo_local, arena)) return false;
         if (!r.read_pod(pExternalBufferProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalBufferProperties_out), arena)) return false;
+        pExternalBufferProperties_out.sType = VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalBufferProperties_out), arena, ChainRoot::VkExternalBufferProperties)) return false;
         s.on_vkGetPhysicalDeviceExternalBufferPropertiesKHR(physicalDevice, &pExternalBufferInfo_local, &pExternalBufferProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkExternalBufferProperties(reply, s, pExternalBufferProperties_out);
@@ -4488,7 +4513,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceExternalFenceInfo(r, s, &pExternalFenceInfo_local, arena)) return false;
         if (!r.read_pod(pExternalFenceProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalFenceProperties_out), arena)) return false;
+        pExternalFenceProperties_out.sType = VK_STRUCTURE_TYPE_EXTERNAL_FENCE_PROPERTIES;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalFenceProperties_out), arena, ChainRoot::VkExternalFenceProperties)) return false;
         s.on_vkGetPhysicalDeviceExternalFencePropertiesKHR(physicalDevice, &pExternalFenceInfo_local, &pExternalFenceProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkExternalFenceProperties(reply, s, pExternalFenceProperties_out);
@@ -4502,7 +4528,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!deserialize_VkPhysicalDeviceExternalSemaphoreInfo(r, s, &pExternalSemaphoreInfo_local, arena)) return false;
         if (!r.read_pod(pExternalSemaphoreProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalSemaphoreProperties_out), arena)) return false;
+        pExternalSemaphoreProperties_out.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pExternalSemaphoreProperties_out), arena, ChainRoot::VkExternalSemaphoreProperties)) return false;
         s.on_vkGetPhysicalDeviceExternalSemaphorePropertiesKHR(physicalDevice, &pExternalSemaphoreInfo_local, &pExternalSemaphoreProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkExternalSemaphoreProperties(reply, s, pExternalSemaphoreProperties_out);
@@ -6022,7 +6049,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
             }
         }
         if (!r.read_pod(pSizeInfo_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pSizeInfo_out), arena)) return false;
+        pSizeInfo_out.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pSizeInfo_out), arena, ChainRoot::VkAccelerationStructureBuildSizesInfoKHR)) return false;
         s.on_vkGetAccelerationStructureBuildSizesKHR(device, buildType, &pBuildInfo_local, pMaxPrimitiveCounts_present ? pMaxPrimitiveCounts_storage : nullptr, &pSizeInfo_out);
         reply.write_pod<int32_t>(0);
         serialize_VkAccelerationStructureBuildSizesInfoKHR(reply, s, pSizeInfo_out);
@@ -6138,7 +6166,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (image == VK_NULL_HANDLE) return false;
         if (!deserialize_VkImageSubresource2(r, s, &pSubresource_local, arena)) return false;
         if (!r.read_pod(pLayout_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pLayout_out), arena)) return false;
+        pLayout_out.sType = VK_STRUCTURE_TYPE_SUBRESOURCE_LAYOUT_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pLayout_out), arena, ChainRoot::VkSubresourceLayout2)) return false;
         s.on_vkGetImageSubresourceLayout2EXT(device, image, &pSubresource_local, &pLayout_out);
         reply.write_pod<int32_t>(0);
         serialize_VkSubresourceLayout2(reply, s, pLayout_out);
@@ -6480,7 +6509,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkPipelineBinaryCreateInfoKHR(r, s, &pCreateInfo_local, arena)) return false;
         if (!r.read_pod(pBinaries_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pBinaries_out), arena)) return false;
+        pBinaries_out.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pBinaries_out), arena, ChainRoot::VkPipelineBinaryHandlesInfoKHR)) return false;
         if (!r.read_pod(pBinaries_out.pipelineBinaryCount)) return false;
         uint8_t pBinaries_pPipelineBinaries_present = 0;
         if (!r.read_pod(pBinaries_pPipelineBinaries_present)) return false;
@@ -6518,7 +6548,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkDeviceImageSubresourceInfo(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pLayout_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pLayout_out), arena)) return false;
+        pLayout_out.sType = VK_STRUCTURE_TYPE_SUBRESOURCE_LAYOUT_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pLayout_out), arena, ChainRoot::VkSubresourceLayout2)) return false;
         s.on_vkGetDeviceImageSubresourceLayoutKHR(device, &pInfo_local, &pLayout_out);
         reply.write_pod<int32_t>(0);
         serialize_VkSubresourceLayout2(reply, s, pLayout_out);
@@ -6535,7 +6566,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (image == VK_NULL_HANDLE) return false;
         if (!deserialize_VkImageSubresource2(r, s, &pSubresource_local, arena)) return false;
         if (!r.read_pod(pLayout_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pLayout_out), arena)) return false;
+        pLayout_out.sType = VK_STRUCTURE_TYPE_SUBRESOURCE_LAYOUT_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pLayout_out), arena, ChainRoot::VkSubresourceLayout2)) return false;
         s.on_vkGetImageSubresourceLayout2KHR(device, image, &pSubresource_local, &pLayout_out);
         reply.write_pod<int32_t>(0);
         serialize_VkSubresourceLayout2(reply, s, pLayout_out);
@@ -6553,7 +6585,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkPipelineBinaryDataInfoKHR(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pPipelineBinaryKey_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pPipelineBinaryKey_out), arena)) return false;
+        pPipelineBinaryKey_out.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pPipelineBinaryKey_out), arena, ChainRoot::VkPipelineBinaryKeyKHR)) return false;
         if (!r.read_pod(array_present)) return false;
         if (array_present) {
             uint64_t av_wide = 0;
@@ -6591,7 +6624,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkPipelineCreateInfoKHR(r, s, &pPipelineCreateInfo_local, arena)) return false;
         if (!r.read_pod(pPipelineKey_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pPipelineKey_out), arena)) return false;
+        pPipelineKey_out.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pPipelineKey_out), arena, ChainRoot::VkPipelineBinaryKeyKHR)) return false;
         VkResult result = s.on_vkGetPipelineKeyKHR(device, &pPipelineCreateInfo_local, &pPipelineKey_out);
         reply.write_pod<int32_t>(static_cast<int32_t>(result));
         if (static_cast<int32_t>(result) < 0) {
@@ -6855,7 +6889,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!r.read_pod(handleType)) return false;
         if (!r.read_pod(fd)) return false;
         if (!r.read_pod(pMemoryFdProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryFdProperties_out), arena)) return false;
+        pMemoryFdProperties_out.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryFdProperties_out), arena, ChainRoot::VkMemoryFdPropertiesKHR)) return false;
         VkResult result = s.on_vkGetMemoryFdPropertiesKHR(device, handleType, fd, &pMemoryFdProperties_out);
         reply.write_pod<int32_t>(static_cast<int32_t>(result));
         if (static_cast<int32_t>(result) < 0) {
@@ -7192,7 +7227,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkPhysicalDevice(r, s, physicalDevice)) return false;
         if (!r.read_pod(samples)) return false;
         if (!r.read_pod(pMultisampleProperties_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMultisampleProperties_out), arena)) return false;
+        pMultisampleProperties_out.sType = VK_STRUCTURE_TYPE_MULTISAMPLE_PROPERTIES_EXT;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMultisampleProperties_out), arena, ChainRoot::VkMultisamplePropertiesEXT)) return false;
         s.on_vkGetPhysicalDeviceMultisamplePropertiesEXT(physicalDevice, samples, &pMultisampleProperties_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMultisamplePropertiesEXT(reply, s, pMultisampleProperties_out);
@@ -7206,7 +7242,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkShaderModuleCreateInfo(r, s, &pCreateInfo_local, arena)) return false;
         if (!r.read_pod(pIdentifier_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pIdentifier_out), arena)) return false;
+        pIdentifier_out.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pIdentifier_out), arena, ChainRoot::VkShaderModuleIdentifierEXT)) return false;
         s.on_vkGetShaderModuleCreateInfoIdentifierEXT(device, &pCreateInfo_local, &pIdentifier_out);
         reply.write_pod<int32_t>(0);
         serialize_VkShaderModuleIdentifierEXT(reply, s, pIdentifier_out);
@@ -7221,7 +7258,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkShaderModule(r, s, shaderModule)) return false;
         if (shaderModule == VK_NULL_HANDLE) return false;
         if (!r.read_pod(pIdentifier_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pIdentifier_out), arena)) return false;
+        pIdentifier_out.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pIdentifier_out), arena, ChainRoot::VkShaderModuleIdentifierEXT)) return false;
         s.on_vkGetShaderModuleIdentifierEXT(device, shaderModule, &pIdentifier_out);
         reply.write_pod<int32_t>(0);
         serialize_VkShaderModuleIdentifierEXT(reply, s, pIdentifier_out);
@@ -7309,7 +7347,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r, :
         if (!deserialize_VkDevice(r, s, device)) return false;
         if (!deserialize_VkGeneratedCommandsMemoryRequirementsInfoEXT(r, s, &pInfo_local, arena)) return false;
         if (!r.read_pod(pMemoryRequirements_out.sType)) return false;
-        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena)) return false;
+        pMemoryRequirements_out.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        if (!deserialize_pnext_chain(r, s, reinterpret_cast<VkBaseOutStructure*>(&pMemoryRequirements_out), arena, ChainRoot::VkMemoryRequirements2)) return false;
         s.on_vkGetGeneratedCommandsMemoryRequirementsEXT(device, &pInfo_local, &pMemoryRequirements_out);
         reply.write_pod<int32_t>(0);
         serialize_VkMemoryRequirements2(reply, s, pMemoryRequirements_out);
