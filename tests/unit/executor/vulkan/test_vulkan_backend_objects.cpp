@@ -592,6 +592,13 @@ TEST(vulkan_backend_objects, a_framebuffer_keeps_each_attachment_and_an_imageles
 
 TEST(vulkan_backend_objects, a_descriptor_update_reaches_the_driver_and_the_set_keeps_what_it_now_names)
 { Rig rig;
+  const VkDescriptorSetLayoutBinding bindings[1] = {{2u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2u, VK_SHADER_STAGE_ALL, nullptr}};
+  VkDescriptorSetLayoutCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  create.bindingCount = 1u;
+  create.pBindings = bindings;
+  CHECK_STATUS(rig.probe().add_layout(0xE00u, device, create), av::Status::ok);
+  CHECK_STATUS(rig.probe().add_set(set, 0xE00u), av::Status::ok);
   VkDescriptorImageInfo image = {};
   image.imageView = as_handle<VkImageView>(0xD01u);
   VkWriteDescriptorSet write = {};

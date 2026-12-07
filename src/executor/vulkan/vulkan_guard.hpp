@@ -16,6 +16,7 @@ namespace av {
 
 class BlockSource;
 class VulkanDestroyer;
+class VulkanSetLayouts;
 class TeardownBudget;
 class VulkanProgress;
 
@@ -41,10 +42,12 @@ public:
     void               orphan_children(uint64_t pool, uint64_t device);
     void               destroy(VulkanDestroyKind kind, uint64_t device, uint64_t parent, uint64_t handle);
     [[nodiscard]] bool depends(uint64_t owner, uint64_t handle, uint64_t device);
-    [[nodiscard]] bool written(const VkWriteDescriptorSet *writes, uint32_t count, uint64_t device);
+    [[nodiscard]] bool written(const VkWriteDescriptorSet *writes, uint32_t count, uint64_t device,
+                               const VulkanSetLayouts &layouts);
     [[nodiscard]] bool bound(uint64_t set, uint32_t binding, uint32_t element, uint64_t first, uint64_t second,
                              uint64_t device);
-    [[nodiscard]] bool copied(const VkCopyDescriptorSet *copies, uint32_t count, uint64_t device);
+    [[nodiscard]] bool copied(const VkCopyDescriptorSet *copies, uint32_t count, uint64_t device,
+                              const VulkanSetLayouts &layouts);
     [[nodiscard]] uint64_t reserve(uint64_t device);
     void                   cancel(uint64_t mark);
     void                   submitted(uint64_t mark, uint64_t device, uint64_t queue, const VkSubmitInfo *submits,

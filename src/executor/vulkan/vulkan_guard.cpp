@@ -3,6 +3,7 @@
 #include "core/trace/function_scope.hpp"
 #include "executor/vulkan/vulkan_destroyer.hpp"
 #include "executor/vulkan/vulkan_progress.hpp"
+#include "executor/vulkan/vulkan_set_layouts.hpp"
 
 namespace av {
 
@@ -37,6 +38,51 @@ uint64_t number(const void *handle)
 {
     AV_SCOPE("number");
     return reinterpret_cast<uint64_t>(handle);
+}
+
+bool names_handles(VkDescriptorType type)
+{
+    AV_SCOPE("names_handles");
+    return (type >= VK_DESCRIPTOR_TYPE_SAMPLER && type <= VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) ||
+           type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+}
+
+void named_in(const VkWriteDescriptorSet &write, uint32_t index, uint64_t &first, uint64_t &second)
+{
+    AV_SCOPE("named_in");
+    first = 0u;
+    second = 0u;
+    switch (write.descriptorType) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+        if (write.pImageInfo != nullptr) first = number(write.pImageInfo[index].sampler);
+        return;
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+        if (write.pImageInfo == nullptr) return;
+        first = number(write.pImageInfo[index].imageView);
+        second = number(write.pImageInfo[index].sampler);
+        return;
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+        if (write.pImageInfo != nullptr) first = number(write.pImageInfo[index].imageView);
+        return;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+        if (write.pTexelBufferView != nullptr) first = number(write.pTexelBufferView[index]);
+        return;
+    case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
+        const auto *next = static_cast<const VkBaseInStructure *>(write.pNext);
+        while (next != nullptr && next->sType != VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR)
+            next = next->pNext;
+        const auto *const structures = reinterpret_cast<const VkWriteDescriptorSetAccelerationStructureKHR *>(next);
+        if (structures != nullptr && index < structures->accelerationStructureCount)
+            first = number(structures->pAccelerationStructures[index]);
+        return;
+    }
+    default:
+        if (write.pBufferInfo != nullptr) first = number(write.pBufferInfo[index].buffer);
+        return;
+    }
 }
 
 }
@@ -204,7 +250,8 @@ bool VulkanGuard::bind(uint64_t set, uint32_t binding, uint32_t element, uint64_
     return lifetimes.write(set, VulkanLifetimes::Descriptor{binding, element}, first, second, device, reached) == Status::ok;
 }
 
-bool VulkanGuard::written(const VkWriteDescriptorSet *writes, uint32_t count, uint64_t device)
+bool VulkanGuard::written(const VkWriteDescriptorSet *writes, uint32_t count, uint64_t device,
+                          const VulkanSetLayouts &layouts)
 {
     AV_SCOPE("VulkanGuard::written");
     VulkanLifetimes *lifetimes = nullptr;
@@ -212,59 +259,29 @@ bool VulkanGuard::written(const VkWriteDescriptorSet *writes, uint32_t count, ui
     for (uint32_t at = 0u; at < count; at++) {
         const VkWriteDescriptorSet &write = writes[at];
         const uint64_t              set = number(write.dstSet);
-        if (set == 0u) continue;
+        if (set == 0u || !names_handles(write.descriptorType)) continue;
+        uint32_t                     variable = 0u;
+        const VulkanSetLayout *const layout = layouts.of_set(set, variable);
+        if (layout == nullptr) return false;
+        if (lifetimes == nullptr) {
+            lifetimes = lifetimes_for(device);
+            if (lifetimes == nullptr) return false;
+            reached = progress_.reached(device);
+        }
+        VulkanSetLayout::Place place{write.dstBinding, write.dstArrayElement};
         for (uint32_t index = 0u; index < write.descriptorCount; index++) {
+            if (!(index == 0u ? layout->settle(place, variable) : layout->next(place, variable))) return false;
             uint64_t first = 0u;
             uint64_t second = 0u;
-            switch (write.descriptorType) {
-            case VK_DESCRIPTOR_TYPE_SAMPLER:
-                if (write.pImageInfo != nullptr) first = number(write.pImageInfo[index].sampler);
-                break;
-            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
-                if (write.pImageInfo != nullptr) {
-                    first = number(write.pImageInfo[index].imageView);
-                    second = number(write.pImageInfo[index].sampler);
-                }
-                break;
-            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
-            case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
-                if (write.pImageInfo != nullptr) first = number(write.pImageInfo[index].imageView);
-                break;
-            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
-            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
-                if (write.pTexelBufferView != nullptr) first = number(write.pTexelBufferView[index]);
-                break;
-            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
-            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
-            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
-                if (write.pBufferInfo != nullptr) first = number(write.pBufferInfo[index].buffer);
-                break;
-            case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
-                const auto *next = static_cast<const VkBaseInStructure *>(write.pNext);
-                while (next != nullptr && next->sType != VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR)
-                    next = next->pNext;
-                const auto *const structures = reinterpret_cast<const VkWriteDescriptorSetAccelerationStructureKHR *>(next);
-                if (structures != nullptr && index < structures->accelerationStructureCount)
-                    first = number(structures->pAccelerationStructures[index]);
-                break;
-            }
-            default: continue;
-            }
-            if (lifetimes == nullptr) {
-                lifetimes = lifetimes_for(device);
-                if (lifetimes == nullptr) return false;
-                reached = progress_.reached(device);
-            }
-            if (!bind(set, write.dstBinding, write.dstArrayElement + index, first, second, *lifetimes, device, reached))
-                return false;
+            named_in(write, index, first, second);
+            if (!bind(set, place.binding_, place.element_, first, second, *lifetimes, device, reached)) return false;
         }
     }
     return true;
 }
 
-bool VulkanGuard::copied(const VkCopyDescriptorSet *copies, uint32_t count, uint64_t device)
+bool VulkanGuard::copied(const VkCopyDescriptorSet *copies, uint32_t count, uint64_t device,
+                         const VulkanSetLayouts &layouts)
 {
     AV_SCOPE("VulkanGuard::copied");
     VulkanLifetimes *const lifetimes = lifetimes_for(device);
@@ -272,10 +289,24 @@ bool VulkanGuard::copied(const VkCopyDescriptorSet *copies, uint32_t count, uint
     const uint64_t reached = count != 0u ? progress_.reached(device) : 0u;
     for (uint32_t at = 0u; at < count; at++) {
         const VkCopyDescriptorSet &copy = copies[at];
-        const Status               done = lifetimes->copy(
-            number(copy.dstSet), VulkanLifetimes::Descriptor{copy.dstBinding, copy.dstArrayElement}, number(copy.srcSet),
-            VulkanLifetimes::Descriptor{copy.srcBinding, copy.srcArrayElement}, copy.descriptorCount, reached);
-        if (done != Status::ok) return false;
+        uint32_t                   from_variable = 0u;
+        uint32_t                   to_variable = 0u;
+        const VulkanSetLayout *const from = layouts.of_set(number(copy.srcSet), from_variable);
+        const VulkanSetLayout *const to = layouts.of_set(number(copy.dstSet), to_variable);
+        if (from == nullptr || to == nullptr) return false;
+        if (!from->holds_handles(copy.srcBinding)) continue;
+        VulkanSetLayout::Place source{copy.srcBinding, copy.srcArrayElement};
+        VulkanSetLayout::Place target{copy.dstBinding, copy.dstArrayElement};
+        for (uint32_t step = 0u; step < copy.descriptorCount; step++) {
+            const bool placed = step == 0u ? from->settle(source, from_variable) && to->settle(target, to_variable)
+                                           : from->next(source, from_variable) && to->next(target, to_variable);
+            if (!placed) return false;
+            const Status done =
+                lifetimes->copy(number(copy.dstSet), VulkanLifetimes::Descriptor{target.binding_, target.element_},
+                                number(copy.srcSet), VulkanLifetimes::Descriptor{source.binding_, source.element_}, 1u,
+                                reached);
+            if (done != Status::ok) return false;
+        }
     }
     return true;
 }

@@ -2,6 +2,7 @@
 #include "executor/vulkan/vulkan_destroyer.hpp"
 #include "executor/vulkan/vulkan_guard.hpp"
 #include "executor/vulkan/vulkan_progress.hpp"
+#include "executor/vulkan/vulkan_set_layouts.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
 
@@ -31,6 +32,9 @@ constexpr std::uint64_t other_set = 208u;
 constexpr std::uint64_t command_pool = 209u;
 constexpr std::uint64_t other_view = 210u;
 constexpr std::uint64_t structure = 211u;
+constexpr std::uint64_t wide_layout = 212u;
+constexpr std::uint64_t narrow_layout = 213u;
+constexpr std::uint64_t narrow_set = 214u;
 constexpr std::uint64_t slots = 16u;
 
 class ScriptedProgress final : public av::VulkanProgress {
@@ -158,10 +162,53 @@ struct Named {
 };
 
 struct Rig {
-    av::MockPlatform   platform;
-    ScriptedProgress   progress;
-    RecordingDestroyer destroyer;
-    VulkanGuard        guard{platform, destroyer, progress};
+    Rig()
+    {
+        VkDescriptorSetLayoutBinding wide[8] = {};
+        for (std::uint32_t index = 0u; index < 8u; index++)
+            wide[index] = VkDescriptorSetLayoutBinding{index, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16u, VK_SHADER_STAGE_ALL, nullptr};
+        const VkDescriptorSetLayoutBinding narrow[3] = {
+            {0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2u, VK_SHADER_STAGE_ALL, nullptr},
+            {1u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, VK_SHADER_STAGE_ALL, nullptr},
+            {2u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3u, VK_SHADER_STAGE_ALL, nullptr}};
+        give_layout(wide_layout, wide, 8u);
+        give_layout(narrow_layout, narrow, 3u);
+        give_set(set, wide_layout);
+        give_set(other_set, wide_layout);
+        give_set(narrow_set, narrow_layout);
+    }
+
+    void give_layout(std::uint64_t made, const VkDescriptorSetLayoutBinding *bindings, std::uint32_t count)
+    {
+        VkDescriptorSetLayoutCreateInfo create = {};
+        create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        create.bindingCount = count;
+        create.pBindings = bindings;
+        av::VulkanSetLayout *layout = nullptr;
+        if (layouts.prepare(device, create, layout) == av::Status::ok)
+            static_cast<void>(layouts.take_layout(made, layout));
+    }
+
+    void give_set(std::uint64_t made, std::uint64_t layout)
+    {
+        if (layouts.layout(layout) != nullptr) static_cast<void>(layouts.take_set(made, *layouts.layout(layout), 0u));
+    }
+
+    bool written(const VkWriteDescriptorSet *writes, std::uint32_t count, std::uint64_t on = device)
+    {
+        return guard.written(writes, count, on, layouts);
+    }
+
+    bool copied(const VkCopyDescriptorSet *copies, std::uint32_t count, std::uint64_t on = device)
+    {
+        return guard.copied(copies, count, on, layouts);
+    }
+
+    av::MockPlatform     platform;
+    ScriptedProgress     progress;
+    RecordingDestroyer   destroyer;
+    VulkanGuard          guard{platform, destroyer, progress};
+    av::VulkanSetLayouts layouts{platform};
 
     bool record(std::uint64_t buffer_cb, Named first, Named second = Named{HandleKind::device, 0u},
                 std::uint64_t on = device, std::uint64_t buffer_pool = 0u)
@@ -438,7 +485,7 @@ TEST(vulkan_guard, a_descriptor_set_written_keeps_every_resource_it_names_until_
   writes[0].pImageInfo = images;
   writes[1].pBufferInfo = buffers;
   writes[2].pTexelBufferView = texel;
-  CHECK(rig.guard.written(writes, 3u, device));
+  CHECK(rig.written(writes, 3u));
   CHECK(rig.guard.holding(set, view));
   CHECK(rig.guard.holding(set, sampler));
   CHECK(rig.guard.holding(set, buffer));
@@ -474,7 +521,7 @@ TEST(vulkan_guard, a_descriptor_set_written_with_an_acceleration_structure_keeps
   chain.pAccelerationStructures = structures;
   VkWriteDescriptorSet write = write_of(set, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 0u, 0u, 1u);
   write.pNext = &chain;
-  CHECK(rig.guard.written(&write, 1u, device));
+  CHECK(rig.written(&write, 1u));
   CHECK(rig.guard.holding(set, structure));
   rig.guard.destroy(VulkanDestroyKind::acceleration_structure, device, 0u, structure);
   CHECK(!rig.destroyer.destroyed(structure));
@@ -496,8 +543,8 @@ TEST(vulkan_guard, only_the_handles_a_descriptor_type_reads_are_kept)
   sampled.pImageInfo = images;
   VkWriteDescriptorSet sampler_only = write_of(other_set, VK_DESCRIPTOR_TYPE_SAMPLER, 0u, 0u, 1u);
   sampler_only.pImageInfo = images;
-  CHECK(rig.guard.written(&sampled, 1u, device));
-  CHECK(rig.guard.written(&sampler_only, 1u, device));
+  CHECK(rig.written(&sampled, 1u));
+  CHECK(rig.written(&sampler_only, 1u));
   CHECK(rig.guard.holding(set, view));
   CHECK(!rig.guard.holding(set, sampler));
   CHECK(rig.guard.holding(other_set, sampler));
@@ -513,10 +560,10 @@ TEST(vulkan_guard, writing_a_slot_again_gives_the_old_resource_up_and_keeps_one_
   first.pImageInfo = old_image;
   VkWriteDescriptorSet second = write_of(set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4u, 7u, 1u);
   second.pImageInfo = new_image;
-  CHECK(rig.guard.written(&first, 1u, device));
+  CHECK(rig.written(&first, 1u));
   rig.guard.destroy(VulkanDestroyKind::image_view, device, 0u, view);
   CHECK(!rig.destroyer.destroyed(view));
-  for (std::uint32_t repeat = 0u; repeat < 3u; repeat++) CHECK(rig.guard.written(&second, 1u, device));
+  for (std::uint32_t repeat = 0u; repeat < 3u; repeat++) CHECK(rig.written(&second, 1u));
   CHECK(rig.destroyer.destroyed(view));
   CHECK(!rig.guard.holding(set, view));
   CHECK(rig.guard.holding(set, other_view));
@@ -534,11 +581,11 @@ TEST(vulkan_guard, a_slot_overwritten_after_the_set_was_submitted_gives_its_old_
   first.pImageInfo = old_image;
   VkWriteDescriptorSet second = write_of(set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u, 1u);
   second.pImageInfo = new_image;
-  CHECK(rig.guard.written(&first, 1u, device));
+  CHECK(rig.written(&first, 1u));
   CHECK(rig.record(cb, Named{HandleKind::descriptor_set, set, pool}));
   CHECK_EQ(rig.submit(cb), 1u);
   rig.guard.destroy(VulkanDestroyKind::image_view, device, 0u, view);
-  CHECK(rig.guard.written(&second, 1u, device));
+  CHECK(rig.written(&second, 1u));
   CHECK(!rig.destroyer.destroyed(view));
   rig.progress.reach(device, 1u);
   rig.guard.reap();
@@ -552,7 +599,7 @@ TEST(vulkan_guard, a_write_to_a_null_set_or_of_nothing_keeps_nothing)
                                      write_of(set, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 1u, 0u, 4u)};
   writes[0].pImageInfo = images;
   writes[1].pImageInfo = images;
-  CHECK(rig.guard.written(writes, 3u, device));
+  CHECK(rig.written(writes, 3u));
   CHECK(!rig.guard.tracked(set));
   CHECK(!rig.guard.described(set, 0u, 0u, 0u));
   CHECK(rig.guard.invariants_hold()); }
@@ -564,12 +611,12 @@ TEST(vulkan_guard, a_copied_descriptor_keeps_what_the_slot_it_copied_from_kept_a
   buffers[1].buffer = handle_of<VkBuffer>(image);
   VkWriteDescriptorSet write = write_of(set, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, 0u, 2u);
   write.pBufferInfo = buffers;
-  CHECK(rig.guard.written(&write, 1u, device));
+  CHECK(rig.written(&write, 1u));
   VkDescriptorBufferInfo stale[1] = {};
   stale[0].buffer = handle_of<VkBuffer>(memory);
   VkWriteDescriptorSet stale_write = write_of(other_set, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 5u, 2u, 1u);
   stale_write.pBufferInfo = stale;
-  CHECK(rig.guard.written(&stale_write, 1u, device));
+  CHECK(rig.written(&stale_write, 1u));
   VkCopyDescriptorSet copy = {};
   copy.srcSet = handle_of<VkDescriptorSet>(set);
   copy.srcBinding = 1u;
@@ -577,7 +624,7 @@ TEST(vulkan_guard, a_copied_descriptor_keeps_what_the_slot_it_copied_from_kept_a
   copy.dstBinding = 5u;
   copy.dstArrayElement = 1u;
   copy.descriptorCount = 2u;
-  CHECK(rig.guard.copied(&copy, 1u, device));
+  CHECK(rig.copied(&copy, 1u));
   CHECK(rig.guard.described(other_set, 5u, 1u, buffer));
   CHECK(rig.guard.described(other_set, 5u, 2u, image));
   CHECK(!rig.guard.described(other_set, 5u, 0u, buffer));
@@ -595,7 +642,7 @@ TEST(vulkan_guard, a_slot_the_guard_cannot_keep_is_refused_and_keeps_no_referenc
   write.pBufferInfo = buffers;
   CHECK(rig.guard.bound(set, 0u, 0u, 0u, 0u, device));
   rig.platform.fail_allocation_at(1u);
-  CHECK(!rig.guard.written(&write, 1u, device));
+  CHECK(!rig.written(&write, 1u));
   CHECK(rig.guard.invariants_hold()); }
 
 TEST(vulkan_guard, a_view_a_framebuffer_and_a_binding_keep_what_they_were_made_from)
@@ -678,7 +725,7 @@ TEST(vulkan_guard, a_pool_reset_with_a_set_still_in_a_primary_leaves_the_primary
   buffers[0].buffer = handle_of<VkBuffer>(buffer);
   VkWriteDescriptorSet write = write_of(set, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0u, 0u, 1u);
   write.pBufferInfo = buffers;
-  CHECK(rig.guard.written(&write, 1u, device));
+  CHECK(rig.written(&write, 1u));
   rig.guard.destroy(VulkanDestroyKind::buffer, device, 0u, buffer);
   CHECK(rig.reset_descriptor_pool(pool, set, 0u));
   CHECK(rig.destroyer.destroyed(buffer));
@@ -815,7 +862,7 @@ TEST(vulkan_guard, a_slot_overwrite_that_cannot_be_deferred_is_refused_without_f
   old_image[0].imageView = handle_of<VkImageView>(view);
   VkWriteDescriptorSet first = write_of(set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u, 1u);
   first.pImageInfo = old_image;
-  CHECK(rig.guard.written(&first, 1u, device));
+  CHECK(rig.written(&first, 1u));
   CHECK(rig.record(cb, Named{HandleKind::descriptor_set, set, pool}));
   CHECK_EQ(rig.submit(cb), 1u);
   VkDescriptorImageInfo new_image[1] = {};
@@ -823,7 +870,7 @@ TEST(vulkan_guard, a_slot_overwrite_that_cannot_be_deferred_is_refused_without_f
   VkWriteDescriptorSet second = write_of(set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u, 1u);
   second.pImageInfo = new_image;
   rig.platform.fail_allocation_at(1u);
-  CHECK(!rig.guard.written(&second, 1u, device));
+  CHECK(!rig.written(&second, 1u));
   CHECK(rig.guard.invariants_hold()); }
 
 TEST(vulkan_guard, imported_memory_freed_while_a_buffer_bound_to_it_is_still_in_use_is_released_only_after_the_buffer)
@@ -921,7 +968,7 @@ TEST(vulkan_guard, an_image_used_through_a_set_after_a_submission_is_freed_only_
   images[0].imageView = handle_of<VkImageView>(view);
   VkWriteDescriptorSet write = write_of(set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u, 1u);
   write.pImageInfo = images;
-  CHECK(rig.guard.written(&write, 1u, device));
+  CHECK(rig.written(&write, 1u));
   CHECK(rig.record(cb, Named{HandleKind::descriptor_set, set, pool}));
   CHECK_EQ(rig.submit(cb), 1u);
   rig.guard.destroy(VulkanDestroyKind::image_view, device, 0u, view);
@@ -945,7 +992,7 @@ TEST(vulkan_guard, a_submission_marks_the_sets_it_names_and_the_secondaries_they
   images[0].imageView = handle_of<VkImageView>(view);
   VkWriteDescriptorSet write = write_of(set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u, 1u);
   write.pImageInfo = images;
-  CHECK(rig.guard.written(&write, 1u, device));
+  CHECK(rig.written(&write, 1u));
   rig.guard.begin_frame(true);
   CHECK(rig.guard.reference(HandleKind::command_buffer, cb, command_pool, device));
   CHECK(rig.guard.reference(HandleKind::command_buffer, secondary, command_pool, 0u));
@@ -1079,4 +1126,61 @@ TEST(vulkan_guard, a_pool_reset_is_pending_only_for_its_own_pool_and_device_unti
   rig.progress.reach(device, 1u);
   rig.guard.reap();
   CHECK(!rig.guard.reset_pending(pool, device));
+  CHECK(rig.guard.invariants_hold()); }
+
+TEST(vulkan_guard, a_write_that_rolls_over_keeps_each_descriptor_in_the_slot_the_driver_writes)
+{ Rig rig;
+  VkDescriptorImageInfo images[3] = {};
+  images[0].imageView = handle_of<VkImageView>(view);
+  images[1].imageView = handle_of<VkImageView>(other_view);
+  images[2].imageView = handle_of<VkImageView>(image);
+  VkWriteDescriptorSet write = write_of(narrow_set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 1u, 3u);
+  write.pImageInfo = images;
+  CHECK(rig.written(&write, 1u));
+  CHECK(rig.guard.described(narrow_set, 0u, 1u, view));
+  CHECK(rig.guard.described(narrow_set, 2u, 0u, other_view));
+  CHECK(rig.guard.described(narrow_set, 2u, 1u, image));
+  CHECK(!rig.guard.described(narrow_set, 0u, 2u, other_view));
+  CHECK(rig.guard.invariants_hold()); }
+
+TEST(vulkan_guard, a_copy_that_rolls_over_moves_each_descriptor_between_the_slots_the_driver_uses)
+{ Rig rig;
+  VkDescriptorImageInfo images[2] = {};
+  images[0].imageView = handle_of<VkImageView>(view);
+  images[1].imageView = handle_of<VkImageView>(other_view);
+  VkWriteDescriptorSet write = write_of(narrow_set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 1u, 2u);
+  write.pImageInfo = images;
+  CHECK(rig.written(&write, 1u));
+  VkCopyDescriptorSet copy = {};
+  copy.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET;
+  copy.srcSet = handle_of<VkDescriptorSet>(narrow_set);
+  copy.srcArrayElement = 1u;
+  copy.dstSet = handle_of<VkDescriptorSet>(set);
+  copy.dstBinding = 3u;
+  copy.dstArrayElement = 15u;
+  copy.descriptorCount = 2u;
+  CHECK(rig.copied(&copy, 1u));
+  CHECK(rig.guard.described(set, 3u, 15u, view));
+  CHECK(rig.guard.described(set, 4u, 0u, other_view));
+  CHECK(rig.guard.invariants_hold()); }
+
+TEST(vulkan_guard, a_write_or_copy_on_a_set_with_no_known_layout_or_past_its_end_is_refused)
+{ Rig rig;
+  VkDescriptorImageInfo images[4] = {};
+  images[0].imageView = handle_of<VkImageView>(view);
+  VkWriteDescriptorSet unknown = write_of(pool, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 0u, 0u, 1u);
+  unknown.pImageInfo = images;
+  CHECK(!rig.written(&unknown, 1u));
+  VkWriteDescriptorSet beyond = write_of(narrow_set, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2u, 2u, 2u);
+  beyond.pImageInfo = images;
+  CHECK(!rig.written(&beyond, 1u));
+  VkCopyDescriptorSet copy = {};
+  copy.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET;
+  copy.srcSet = handle_of<VkDescriptorSet>(narrow_set);
+  copy.dstSet = handle_of<VkDescriptorSet>(set);
+  copy.descriptorCount = 0xFFFFFFFFu;
+  CHECK(!rig.copied(&copy, 1u));
+  copy.srcSet = handle_of<VkDescriptorSet>(pool);
+  copy.descriptorCount = 1u;
+  CHECK(!rig.copied(&copy, 1u));
   CHECK(rig.guard.invariants_hold()); }

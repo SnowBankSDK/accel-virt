@@ -35,32 +35,21 @@ VulkanTemplates::VulkanTemplates(BlockSource &blocks) : blocks_(blocks), pool_(b
 }
 
 VulkanTemplates::Entries::Entries(BlockSource &blocks, uint64_t device)
-    : entries_(blocks, Pool::paged), immutable_(blocks, Pool::paged), device_(device)
+    : entries_(blocks, Pool::paged), device_(device)
 {
     AV_SCOPE("VulkanTemplates::Entries::Entries");
 }
 
-bool VulkanTemplates::Entries::fixes(uint32_t binding) const
-{
-    AV_SCOPE("VulkanTemplates::Entries::fixes");
-    for (uint32_t index = 0u; index < immutable_.size(); index++)
-        if (immutable_.at(index) == binding) return true;
-    return false;
-}
-
 Status VulkanTemplates::take(uint64_t made, uint64_t device, const VkDescriptorUpdateTemplateEntry *entries,
-                             uint32_t count, const uint32_t *immutable, uint32_t immutable_count)
+                             uint32_t count)
 {
     AV_SCOPE("VulkanTemplates::take");
-    if (made == 0u || (entries == nullptr && count != 0u) || (immutable == nullptr && immutable_count != 0u))
-        return Status::invalid_parameter;
+    if (made == 0u || (entries == nullptr && count != 0u)) return Status::invalid_parameter;
     forget(made);
     Entries *listed = nullptr;
     if (pool_.create(listed, blocks_, device) != Status::ok) return Status::no_memory;
     Status kept = listed->entries_.reserve(count);
     for (uint32_t index = 0u; index < count && kept == Status::ok; index++) kept = listed->entries_.append(entries[index]);
-    for (uint32_t index = 0u; index < immutable_count && kept == Status::ok; index++)
-        kept = listed->immutable_.append(immutable[index]);
     uint32_t slot = 0u;
     if (kept == Status::ok) kept = templates_.insert(made, listed, slot);
     if (kept != Status::ok) static_cast<void>(pool_.destroy(listed));
@@ -91,11 +80,22 @@ void VulkanTemplates::clear()
     pool_.destroy_all();
 }
 
-Status VulkanTemplates::describe(const VkDescriptorUpdateTemplateEntry &entry, uint32_t index, const void *data,
-                                 uint64_t bytes, bool immutable_sampler, Descriptor &described) const
+bool VulkanTemplates::fits(uint64_t made, const VulkanSetLayout &layout, uint32_t variable) const
+{
+    AV_SCOPE("VulkanTemplates::fits");
+    Entries *const *const found = templates_.find(made);
+    if (found == nullptr) return false;
+    for (uint32_t entry = 0u; entry < (*found)->entries_.size(); entry++)
+        if (!layout.admits((*found)->entries_.at(entry), variable)) return false;
+    return true;
+}
+
+Status VulkanTemplates::describe(const VkDescriptorUpdateTemplateEntry &entry, uint32_t index,
+                                 const VulkanSetLayout::Place &place, const void *data, uint64_t bytes,
+                                 bool immutable_sampler, Descriptor &described) const
 {
     AV_SCOPE("VulkanTemplates::describe");
-    described = Descriptor{entry.dstBinding, entry.dstArrayElement + index, none(), none()};
+    described = Descriptor{place.binding_, place.element_, none(), none()};
     const int32_t type = foreign_enum(entry.descriptorType);
     uint64_t      size = 0u;
     switch (type) {
@@ -176,7 +176,7 @@ bool VulkanTemplates::invariants_hold() const
     if (!pool_.invariants_hold() || !templates_.invariants_hold() || pool_.live() != templates_.count()) return false;
     bool sound = true;
     templates_.for_each([&sound](uint64_t, Entries *const &listed) {
-        sound = sound && listed != nullptr && listed->entries_.invariants_hold() && listed->immutable_.invariants_hold();
+        sound = sound && listed != nullptr && listed->entries_.invariants_hold();
     });
     return sound;
 }

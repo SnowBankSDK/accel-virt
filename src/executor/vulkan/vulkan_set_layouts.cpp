@@ -4,77 +4,132 @@
 
 namespace av {
 
-VulkanSetLayouts::VulkanSetLayouts(BlockSource &blocks) : blocks_(blocks), pool_(blocks), layouts_(blocks, Pool::paged)
+VulkanSetLayouts::VulkanSetLayouts(BlockSource &blocks)
+    : blocks_(blocks), pool_(blocks), pipeline_pool_(blocks), uses_(blocks, Pool::paged),
+      pipelines_(blocks, Pool::paged)
 {
     AV_SCOPE("VulkanSetLayouts::VulkanSetLayouts");
 }
 
-VulkanSetLayouts::Layout::Layout(BlockSource &blocks, uint64_t device)
-    : bindings_(blocks, Pool::paged), sets_(blocks, Pool::paged), device_(device)
+VulkanSetLayouts::Pipeline::Pipeline(BlockSource &blocks, uint64_t device) : sets_(blocks, Pool::paged), device_(device)
 {
-    AV_SCOPE("VulkanSetLayouts::Layout::Layout");
+    AV_SCOPE("VulkanSetLayouts::Pipeline::Pipeline");
 }
 
-Status VulkanSetLayouts::keep(uint64_t made, Layout *&layout, uint64_t device)
+Status VulkanSetLayouts::prepare(uint64_t device, const VkDescriptorSetLayoutCreateInfo &create,
+                                 VulkanSetLayout *&layout)
 {
-    AV_SCOPE("VulkanSetLayouts::keep");
-    if (made == 0u) return Status::invalid_parameter;
-    forget(made);
+    AV_SCOPE("VulkanSetLayouts::prepare");
     layout = nullptr;
     if (pool_.create(layout, blocks_, device) != Status::ok) return Status::no_memory;
-    uint32_t slot = 0u;
-    const Status inserted = layouts_.insert(made, layout, slot);
-    if (inserted != Status::ok) static_cast<void>(pool_.destroy(layout));
+    const Status taken = layout->take(create);
+    if (taken == Status::ok) return taken;
+    discard(layout);
+    layout = nullptr;
+    return taken;
+}
+
+void VulkanSetLayouts::discard(VulkanSetLayout *layout)
+{
+    AV_SCOPE("VulkanSetLayouts::discard");
+    if (layout != nullptr && layout->users() == 0u) static_cast<void>(pool_.destroy(layout));
+}
+
+Status VulkanSetLayouts::use(uint64_t made, const VulkanSetLayout &layout, uint32_t variable, Role role)
+{
+    AV_SCOPE("VulkanSetLayouts::use");
+    // Every record a caller can name came out of pool_, so it is this table's to count.
+    auto *const named = const_cast<VulkanSetLayout *>(&layout);
+    named->retain();
+    if (made != 0u) forget(made);
+    uint32_t     slot = 0u;
+    const Status inserted =
+        made != 0u ? uses_.insert(made, Use{named, variable, role}, slot) : Status::invalid_parameter;
+    if (inserted != Status::ok) let_go(named);
     return inserted;
 }
 
-Status VulkanSetLayouts::take_layout(uint64_t made, uint64_t device, const VkDescriptorSetLayoutBinding *bindings,
-                                     uint32_t count)
+Status VulkanSetLayouts::take_layout(uint64_t made, VulkanSetLayout *layout)
 {
     AV_SCOPE("VulkanSetLayouts::take_layout");
-    if (bindings == nullptr && count != 0u) return Status::invalid_parameter;
-    Layout *layout = nullptr;
-    const Status made_room = keep(made, layout, device);
-    if (made_room != Status::ok) return made_room;
-    Status kept = Status::ok;
-    for (uint32_t index = 0u; index < count && kept == Status::ok; index++) {
-        const VkDescriptorSetLayoutBinding &named = bindings[index];
-        const bool sampled = named.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER ||
-                             named.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        if (sampled && named.pImmutableSamplers != nullptr) kept = layout->bindings_.append(named.binding);
-    }
-    if (kept != Status::ok) forget(made);
-    return kept;
+    if (layout == nullptr) return Status::invalid_parameter;
+    return use(made, *layout, layout->most_variable(), Role::layout);
 }
 
 Status VulkanSetLayouts::take_pipeline(uint64_t made, uint64_t device, const VkDescriptorSetLayout *layouts,
                                        uint32_t count)
 {
     AV_SCOPE("VulkanSetLayouts::take_pipeline");
-    if (layouts == nullptr && count != 0u) return Status::invalid_parameter;
-    Layout *layout = nullptr;
-    const Status made_room = keep(made, layout, device);
-    if (made_room != Status::ok) return made_room;
-    Status kept = Status::ok;
-    for (uint32_t index = 0u; index < count && kept == Status::ok; index++)
-        kept = layout->sets_.append(reinterpret_cast<uint64_t>(layouts[index]));
-    if (kept != Status::ok) forget(made);
+    if (made == 0u || (layouts == nullptr && count != 0u)) return Status::invalid_parameter;
+    forget(made);
+    Pipeline *pipeline = nullptr;
+    if (pipeline_pool_.create(pipeline, blocks_, device) != Status::ok) return Status::no_memory;
+    Status kept = pipeline->sets_.reserve(count);
+    for (uint32_t index = 0u; index < count && kept == Status::ok; index++) {
+        uint32_t               variable = 0u;
+        const VulkanSetLayout *named = used(reinterpret_cast<uint64_t>(layouts[index]), Role::layout, variable);
+        auto *const            held = const_cast<VulkanSetLayout *>(named);
+        kept = pipeline->sets_.append(held);
+        if (kept == Status::ok && held != nullptr) held->retain();
+    }
+    uint32_t slot = 0u;
+    if (kept == Status::ok) kept = pipelines_.insert(made, pipeline, slot);
+    if (kept != Status::ok) let_go(pipeline);
     return kept;
+}
+
+Status VulkanSetLayouts::make_room(uint32_t uses)
+{
+    AV_SCOPE("VulkanSetLayouts::make_room");
+    if (uses > KeyedSlots<uint64_t, Use>::most_entries - uses_.count()) return Status::no_memory;
+    return uses_.reserve(uses_.count() + uses);
+}
+
+Status VulkanSetLayouts::take_set(uint64_t set, const VulkanSetLayout &layout, uint32_t variable)
+{
+    AV_SCOPE("VulkanSetLayouts::take_set");
+    return use(set, layout, variable, Role::set);
+}
+
+Status VulkanSetLayouts::take_template(uint64_t made, const VulkanSetLayout &layout)
+{
+    AV_SCOPE("VulkanSetLayouts::take_template");
+    return use(made, layout, layout.most_variable(), Role::update_template);
+}
+
+void VulkanSetLayouts::let_go(VulkanSetLayout *layout)
+{
+    AV_SCOPE("VulkanSetLayouts::let_go");
+    if (layout != nullptr && layout->release()) static_cast<void>(pool_.destroy(layout));
+}
+
+void VulkanSetLayouts::let_go(Pipeline *pipeline)
+{
+    AV_SCOPE("VulkanSetLayouts::let_go");
+    for (uint32_t index = 0u; index < pipeline->sets_.size(); index++) let_go(pipeline->sets_.at(index));
+    static_cast<void>(pipeline_pool_.destroy(pipeline));
 }
 
 void VulkanSetLayouts::forget(uint64_t made)
 {
     AV_SCOPE("VulkanSetLayouts::forget");
-    Layout *layout = nullptr;
-    if (layouts_.take(made, layout)) static_cast<void>(pool_.destroy(layout));
+    Use held = {};
+    if (uses_.take(made, held)) let_go(held.layout_);
+    Pipeline *pipeline = nullptr;
+    if (pipelines_.take(made, pipeline)) let_go(pipeline);
 }
 
 void VulkanSetLayouts::forget_device(uint64_t device)
 {
     AV_SCOPE("VulkanSetLayouts::forget_device");
-    layouts_.erase_if([&](uint64_t, Layout *&layout) {
-        if (layout->device_ != device) return false;
-        static_cast<void>(pool_.destroy(layout));
+    uses_.erase_if([&](uint64_t, Use &held) {
+        if (held.layout_->device() != device) return false;
+        let_go(held.layout_);
+        return true;
+    });
+    pipelines_.erase_if([&](uint64_t, Pipeline *&pipeline) {
+        if (pipeline->device_ != device) return false;
+        let_go(pipeline);
         return true;
     });
 }
@@ -82,41 +137,76 @@ void VulkanSetLayouts::forget_device(uint64_t device)
 void VulkanSetLayouts::clear()
 {
     AV_SCOPE("VulkanSetLayouts::clear");
-    layouts_.clear();
+    uses_.clear();
+    pipelines_.clear();
+    pipeline_pool_.destroy_all();
     pool_.destroy_all();
 }
 
-const uint32_t *VulkanSetLayouts::immutable(uint64_t layout, uint32_t &count) const
+const VulkanSetLayout *VulkanSetLayouts::used(uint64_t made, Role role, uint32_t &variable) const
 {
-    AV_SCOPE("VulkanSetLayouts::immutable");
-    count = 0u;
-    Layout *const *const found = layouts_.find(layout);
-    if (found == nullptr || (*found)->bindings_.size() == 0u) return nullptr;
-    count = (*found)->bindings_.size();
-    return (*found)->bindings_.begin();
+    AV_SCOPE("VulkanSetLayouts::used");
+    variable = 0u;
+    const Use *const found = made != 0u ? uses_.find(made) : nullptr;
+    if (found == nullptr || found->role_ != role) return nullptr;
+    variable = found->variable_;
+    return found->layout_;
 }
 
-uint64_t VulkanSetLayouts::layout_of(uint64_t pipeline, uint32_t set) const
+const VulkanSetLayout *VulkanSetLayouts::layout(uint64_t made) const
 {
-    AV_SCOPE("VulkanSetLayouts::layout_of");
-    Layout *const *const found = layouts_.find(pipeline);
-    if (found == nullptr || set >= (*found)->sets_.size()) return 0u;
+    AV_SCOPE("VulkanSetLayouts::layout");
+    uint32_t variable = 0u;
+    return used(made, Role::layout, variable);
+}
+
+const VulkanSetLayout *VulkanSetLayouts::of_set(uint64_t set, uint32_t &variable) const
+{
+    AV_SCOPE("VulkanSetLayouts::of_set");
+    return used(set, Role::set, variable);
+}
+
+const VulkanSetLayout *VulkanSetLayouts::of_template(uint64_t made) const
+{
+    AV_SCOPE("VulkanSetLayouts::of_template");
+    uint32_t variable = 0u;
+    return used(made, Role::update_template, variable);
+}
+
+const VulkanSetLayout *VulkanSetLayouts::of_pipeline(uint64_t pipeline, uint32_t set) const
+{
+    AV_SCOPE("VulkanSetLayouts::of_pipeline");
+    Pipeline *const *const found = pipelines_.find(pipeline);
+    if (found == nullptr || set >= (*found)->sets_.size()) return nullptr;
     return (*found)->sets_.at(set);
 }
 
 uint32_t VulkanSetLayouts::count() const
 {
     AV_SCOPE("VulkanSetLayouts::count");
-    return layouts_.count();
+    return uses_.count() + pipelines_.count();
+}
+
+uint32_t VulkanSetLayouts::layouts() const
+{
+    AV_SCOPE("VulkanSetLayouts::layouts");
+    return pool_.live();
 }
 
 bool VulkanSetLayouts::invariants_hold() const
 {
     AV_SCOPE("VulkanSetLayouts::invariants_hold");
-    if (!pool_.invariants_hold() || !layouts_.invariants_hold() || pool_.live() != layouts_.count()) return false;
+    if (!pool_.invariants_hold() || !pipeline_pool_.invariants_hold() || !uses_.invariants_hold() ||
+        !pipelines_.invariants_hold() || pipeline_pool_.live() != pipelines_.count())
+        return false;
     bool sound = true;
-    layouts_.for_each([&sound](uint64_t, Layout *const &layout) {
-        sound = sound && layout != nullptr && layout->bindings_.invariants_hold() && layout->sets_.invariants_hold();
+    uses_.for_each([&sound](uint64_t, const Use &held) {
+        sound = sound && held.layout_ != nullptr && held.layout_->users() != 0u && held.layout_->invariants_hold();
+    });
+    pipelines_.for_each([&sound](uint64_t, Pipeline *const &pipeline) {
+        sound = sound && pipeline != nullptr && pipeline->sets_.invariants_hold();
+        for (uint32_t index = 0u; sound && index < pipeline->sets_.size(); index++)
+            sound = pipeline->sets_.at(index) == nullptr || pipeline->sets_.at(index)->users() != 0u;
     });
     return sound;
 }

@@ -6,6 +6,7 @@
 #include "core/support/object_pool.hpp"
 #include "core/support/status.hpp"
 #include "core/trace/function_scope.hpp"
+#include "executor/vulkan/vulkan_set_layout.hpp"
 #include "proto/generated/vulkan/vk_handle_translation.h"
 
 #include <vulkan/vulkan.h>
@@ -36,14 +37,16 @@ public:
     VulkanTemplates &operator=(const VulkanTemplates &) = delete;
 
     [[nodiscard]] Status take(uint64_t made, uint64_t device, const VkDescriptorUpdateTemplateEntry *entries,
-                              uint32_t count, const uint32_t *immutable = nullptr,
-                              uint32_t immutable_count = 0u);
+                              uint32_t count);
     void                 forget(uint64_t made);
     void                 forget_device(uint64_t device);
     void                 clear();
 
+    [[nodiscard]] bool fits(uint64_t made, const VulkanSetLayout &layout, uint32_t variable) const;
+
     template <typename Visitor>
-    [[nodiscard]] bool each(uint64_t made, const void *data, uint64_t bytes, Visitor visit) const
+    [[nodiscard]] bool each(uint64_t made, const VulkanSetLayout &layout, uint32_t variable, const void *data,
+                            uint64_t bytes, Visitor visit) const
     {
         AV_SCOPE("VulkanTemplates::each");
         Entries *const *const found = templates_.find(made);
@@ -51,10 +54,13 @@ public:
         const Entries &listed = **found;
         for (uint32_t entry = 0u; entry < listed.entries_.size(); entry++) {
             const VkDescriptorUpdateTemplateEntry &named = listed.entries_.at(entry);
-            const uint32_t                         repeats = named.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK ? 0u : named.descriptorCount;
+            const uint32_t repeats =
+                named.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK ? 0u : named.descriptorCount;
+            VulkanSetLayout::Place at{named.dstBinding, named.dstArrayElement};
             for (uint32_t index = 0u; index < repeats; index++) {
+                if (!(index == 0u ? layout.settle(at, variable) : layout.next(at, variable))) return false;
                 Descriptor described = {};
-                if (describe(named, index, data, bytes, listed.fixes(named.dstBinding), described) != Status::ok)
+                if (describe(named, index, at, data, bytes, layout.fixes(at.binding_), described) != Status::ok)
                     return false;
                 if ((described.first_.named_ || described.second_.named_) && !visit(described)) return false;
             }
@@ -71,15 +77,12 @@ private:
     struct Entries {
         Entries(BlockSource &blocks, uint64_t device);
 
-        bool fixes(uint32_t binding) const;
-
         GrowableArray<VkDescriptorUpdateTemplateEntry> entries_;
-        GrowableArray<uint32_t>                        immutable_;
         uint64_t                                       device_;
     };
 
-    Status describe(const VkDescriptorUpdateTemplateEntry &entry, uint32_t index, const void *data, uint64_t bytes,
-                    bool immutable_sampler, Descriptor &described) const;
+    Status describe(const VkDescriptorUpdateTemplateEntry &entry, uint32_t index, const VulkanSetLayout::Place &at,
+                    const void *data, uint64_t bytes, bool immutable_sampler, Descriptor &described) const;
 
     BlockSource                      &blocks_;
     ObjectPool<Entries>               pool_;
