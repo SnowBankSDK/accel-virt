@@ -100,6 +100,7 @@ constexpr std::uint64_t other_descriptor_pool = 0x701u;
 constexpr std::uint64_t set = 0x800u;
 constexpr std::uint64_t other_set = 0x801u;
 constexpr std::uint64_t imported = 0x900u;
+constexpr std::uint64_t set_layout_handle = 0x980u;
 
 class Rig {
 public:
@@ -136,6 +137,15 @@ public:
 
     VulkanBackend &backend() { return backend_; }
     VulkanBackendProbe &probe() { return probe_; }
+
+    VkDescriptorSetLayout set_layout()
+    { const VkDescriptorSetLayoutBinding binding = {0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, VK_SHADER_STAGE_ALL, nullptr};
+      VkDescriptorSetLayoutCreateInfo create = {};
+      create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+      create.bindingCount = 1u;
+      create.pBindings = &binding;
+      CHECK_STATUS(probe_.add_layout(set_layout_handle, device, create), av::Status::ok);
+      return as_handle<VkDescriptorSetLayout>(set_layout_handle); }
 
     void record(std::uint64_t buffer, std::uint64_t named_set)
     { probe_.begin_frame(true);
@@ -458,7 +468,7 @@ TEST(vulkan_backend_pools, allocations_from_a_pool_with_a_reset_still_pending_ar
 { Rig rig;
   rig.record(cb, set);
   rig.submit(cb);
-  VkDescriptorSetLayout layouts[1] = {};
+  VkDescriptorSetLayout layouts[1] = {rig.set_layout()};
   VkDescriptorSetAllocateInfo info = {};
   info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
   info.descriptorPool = as_handle<VkDescriptorPool>(descriptor_pool);
@@ -512,7 +522,7 @@ TEST(vulkan_backend_pools, a_reset_after_the_gpu_passed_the_pending_one_runs_it_
   CHECK_EQ(static_cast<int>(rig.backend().on_vkResetDescriptorPool(rig.host_device(), pool, 0u)),
            static_cast<int>(VK_SUCCESS));
   CHECK(driver.pool_resets >= 1u);
-  VkDescriptorSetLayout layouts[1] = {};
+  VkDescriptorSetLayout layouts[1] = {rig.set_layout()};
   VkDescriptorSetAllocateInfo info = {};
   info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
   info.descriptorPool = pool;
@@ -607,10 +617,12 @@ TEST(vulkan_backend_pools, a_command_buffer_forgotten_and_made_again_under_anoth
   rig.record(cb, set);
   CHECK_EQ(rig.probe().guard().devices(), 1u);
   rig.backend().ended(cb);
+  constexpr std::uint64_t other_device_set = 0x802u;
   rig.backend().made_through(other_device);
   rig.backend().made(HandleKind::command_buffer, cb);
+  rig.backend().made(HandleKind::descriptor_set, other_device_set);
   rig.backend().made_through(0u);
-  rig.record(cb, set);
+  rig.record(cb, other_device_set);
   CHECK_EQ(rig.probe().guard().devices(), 2u); }
 
 TEST(vulkan_backend_pools, destroying_the_device_a_wake_waits_on_ends_the_wake_first)

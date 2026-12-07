@@ -38,6 +38,8 @@ struct FakeDriver {
     std::uint32_t traces = 0u;
     std::uint32_t joins = 0u;
     std::uint32_t updates = 0u;
+    std::uint32_t sparse_binds = 0u;
+    VkDeviceSize  alignment = 256u;
 };
 
 FakeDriver driver;
@@ -291,10 +293,33 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyShaderEXT(VkDevice, VkShaderEXT shader, cons
 { called("vkDestroyShaderEXT", as_wire(shader)); }
 
 VKAPI_ATTR void VKAPI_CALL vkGetBufferMemoryRequirements(VkDevice, VkBuffer, VkMemoryRequirements *needs)
-{ *needs = VkMemoryRequirements{driver.needed, 256u, 1u}; }
+{ *needs = VkMemoryRequirements{driver.needed, driver.alignment, 1u}; }
 
 VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice, VkImage, VkMemoryRequirements *needs)
-{ *needs = VkMemoryRequirements{driver.needed, 256u, 1u}; }
+{ *needs = VkMemoryRequirements{driver.needed, driver.alignment, 1u}; }
+
+VKAPI_ATTR void VKAPI_CALL vkGetImageSparseMemoryRequirements(VkDevice, VkImage, uint32_t *count,
+                                                              VkSparseImageMemoryRequirements *needs)
+{ if (needs != nullptr && *count != 0u) {
+      needs[0] = VkSparseImageMemoryRequirements{};
+      needs[0].formatProperties.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      needs[0].formatProperties.imageGranularity = {128u, 128u, 1u};
+      needs[0].imageMipTailFirstLod = 1u;
+  }
+  *count = 1u; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueBindSparse(VkQueue, uint32_t, const VkBindSparseInfo *, VkFence)
+{ driver.sparse_binds++;
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice, const VkImageCreateInfo *, const VkAllocationCallbacks *,
+                                             VkImage *image)
+{ return invent(image, "vkCreateImage"); }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice,
+                                                                         const VkPhysicalDeviceImageFormatInfo2 *,
+                                                                         VkImageFormatProperties2 *)
+{ return VK_ERROR_FORMAT_NOT_SUPPORTED; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice, VkBuffer buffer, VkDeviceMemory, VkDeviceSize)
 { called("vkBindBufferMemory", as_wire(buffer));
@@ -592,6 +617,13 @@ TEST(vulkan_backend_objects, a_framebuffer_keeps_each_attachment_and_an_imageles
 
 TEST(vulkan_backend_objects, a_descriptor_update_reaches_the_driver_and_the_set_keeps_what_it_now_names)
 { Rig rig;
+  const VkDescriptorSetLayoutBinding bindings[1] = {{2u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2u, VK_SHADER_STAGE_ALL, nullptr}};
+  VkDescriptorSetLayoutCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  create.bindingCount = 1u;
+  create.pBindings = bindings;
+  CHECK_STATUS(rig.probe().add_layout(0xE00u, device, create), av::Status::ok);
+  CHECK_STATUS(rig.probe().add_set(set, 0xE00u), av::Status::ok);
   VkDescriptorImageInfo image = {};
   image.imageView = as_handle<VkImageView>(0xD01u);
   VkWriteDescriptorSet write = {};
@@ -648,6 +680,164 @@ TEST(vulkan_backend_objects, the_extension_spelling_of_the_address_query_admits_
   CHECK_EQ(rig.backend().on_vkGetBufferDeviceAddressKHR(rig.host_device(), &asked), VkDeviceAddress{0x200000u});
   rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x200000u);
   CHECK_EQ(driver.traces, 1u); }
+
+TEST(vulkan_backend_objects, two_buffers_bound_at_one_address_both_admit_it_and_the_second_keeps_it_after_the_first_ends)
+{ Rig rig;
+  VkBufferCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  create.size = 4096u;
+  create.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  VkBuffer buffers[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+  for (VkBuffer &buffer : buffers)
+      CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBuffer(rig.host_device(), &create, nullptr, &buffer)),
+               static_cast<int>(VK_SUCCESS));
+  driver.buffer_address = 0x300000u;
+  VkBufferDeviceAddressInfo asked = {};
+  asked.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+  for (const VkBuffer buffer : buffers) {
+      asked.buffer = buffer;
+      CHECK_EQ(rig.backend().on_vkGetBufferDeviceAddress(rig.host_device(), &asked), VkDeviceAddress{0x300000u});
+  }
+  CHECK_EQ(rig.sink().holding("could not be recorded"), 0u);
+  rig.backend().ended(as_wire(buffers[0]));
+  rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x300000u);
+  CHECK_EQ(driver.traces, 1u);
+  rig.backend().ended(as_wire(buffers[1]));
+  rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x300000u);
+  CHECK_EQ(driver.traces, 1u); }
+
+TEST(vulkan_backend_objects, an_address_asked_for_a_buffer_made_without_address_use_is_logged_as_unrecorded)
+{ Rig rig;
+  VkBufferCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  create.size = 4096u;
+  create.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  VkBuffer buffer = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBuffer(rig.host_device(), &create, nullptr, &buffer)),
+           static_cast<int>(VK_SUCCESS));
+  driver.buffer_address = 0x400000u;
+  VkBufferDeviceAddressInfo asked = {};
+  asked.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+  asked.buffer = buffer;
+  CHECK_EQ(rig.backend().on_vkGetBufferDeviceAddress(rig.host_device(), &asked), VkDeviceAddress{0x400000u});
+  CHECK_EQ(rig.sink().holding("could not be recorded"), 1u);
+  rig.backend().on_vkCmdTraceRaysIndirect2KHR(as_handle<VkCommandBuffer>(cb), 0x400000u);
+  CHECK_EQ(driver.traces, 0u); }
+
+namespace {
+
+VkBuffer sparse_buffer(Rig &rig, VkBufferCreateFlags flags)
+{ VkBufferCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  create.flags = flags;
+  create.size = 4096u;
+  create.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  VkBuffer made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBuffer(rig.host_device(), &create, nullptr, &made)),
+           static_cast<int>(VK_SUCCESS));
+  return made; }
+
+VkImage sparse_image(Rig &rig)
+{ VkImageCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  create.flags = VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT;
+  create.imageType = VK_IMAGE_TYPE_2D;
+  create.format = VK_FORMAT_R8G8B8A8_UNORM;
+  create.extent = {512u, 512u, 1u};
+  create.mipLevels = 2u;
+  create.arrayLayers = 1u;
+  create.samples = VK_SAMPLE_COUNT_1_BIT;
+  VkImage made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateImage(rig.host_device(), &create, nullptr, &made)),
+           static_cast<int>(VK_SUCCESS));
+  return made; }
+
+VkResult bind_buffer(Rig &rig, VkBuffer buffer, const VkSparseMemoryBind &bind)
+{ const VkSparseBufferMemoryBindInfo range = {buffer, 1u, &bind};
+  VkBindSparseInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO;
+  info.bufferBindCount = 1u;
+  info.pBufferBinds = &range;
+  return rig.backend().on_vkQueueBindSparse(as_handle<VkQueue>(queue), 1u, &info, VK_NULL_HANDLE); }
+
+VkResult bind_image(Rig &rig, VkImage image, const VkSparseImageMemoryBind *blocks, const VkSparseMemoryBind *opaque)
+{ const VkSparseImageMemoryBindInfo        resident = {image, 1u, blocks};
+  const VkSparseImageOpaqueMemoryBindInfo whole = {image, 1u, opaque};
+  VkBindSparseInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO;
+  info.imageBindCount = blocks != nullptr ? 1u : 0u;
+  info.pImageBinds = &resident;
+  info.imageOpaqueBindCount = opaque != nullptr ? 1u : 0u;
+  info.pImageOpaqueBinds = &whole;
+  return rig.backend().on_vkQueueBindSparse(as_handle<VkQueue>(queue), 1u, &info, VK_NULL_HANDLE); }
+
+}
+
+TEST(vulkan_backend_objects, a_sparse_buffer_bind_inside_its_buffer_and_memory_keeps_the_memory)
+{ Rig rig;
+  const VkDeviceMemory memory = rig.allocate(4096u);
+  const VkBuffer       buffer = sparse_buffer(rig, VK_BUFFER_CREATE_SPARSE_BINDING_BIT);
+  driver.needed = 4096u;
+  CHECK_EQ(static_cast<int>(bind_buffer(rig, buffer, VkSparseMemoryBind{1024u, 3072u, memory, 1024u, 0u})),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.sparse_binds, 1u);
+  CHECK(rig.probe().guard().holding(as_wire(buffer), as_wire(memory)));
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_backend_objects, a_sparse_buffer_bind_outside_its_buffer_or_memory_or_into_a_buffer_not_made_sparse_never_reaches_the_driver)
+{ const VkSparseMemoryBind refused[] = {
+      {1024u, 3072u, VK_NULL_HANDLE, 2048u, 0u},
+      {8192u - 256u, 512u, VK_NULL_HANDLE, 0u, 0u},
+      {128u, 256u, VK_NULL_HANDLE, 0u, 0u},
+      {0u, 256u, VK_NULL_HANDLE, 128u, 0u},
+  };
+  for (const VkSparseMemoryBind &shape : refused) {
+      Rig rig;
+      const VkDeviceMemory memory = rig.allocate(4096u);
+      const VkBuffer       buffer = sparse_buffer(rig, VK_BUFFER_CREATE_SPARSE_BINDING_BIT);
+      driver.needed = 4096u + 4096u;
+      VkSparseMemoryBind bind = shape;
+      bind.memory = memory;
+      CHECK_EQ(static_cast<int>(bind_buffer(rig, buffer, bind)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+      CHECK_EQ(driver.sparse_binds, 0u);
+      CHECK(!rig.probe().guard().holding(as_wire(buffer), as_wire(memory)));
+      CHECK(rig.backend().lost());
+  }
+  Rig rig;
+  const VkDeviceMemory memory = rig.allocate(4096u);
+  const VkBuffer       plain = sparse_buffer(rig, 0u);
+  CHECK_EQ(static_cast<int>(bind_buffer(rig, plain, VkSparseMemoryBind{0u, 256u, memory, 0u, 0u})),
+           static_cast<int>(VK_ERROR_DEVICE_LOST));
+  CHECK_EQ(driver.sparse_binds, 0u);
+  CHECK_EQ(rig.sink().holding("not made for sparse binding"), 1u); }
+
+TEST(vulkan_backend_objects, sparse_image_blocks_and_opaque_ranges_bind_only_inside_the_image_and_its_memory)
+{ Rig rig;
+  const VkDeviceMemory memory = rig.allocate(4096u);
+  const VkImage        image = sparse_image(rig);
+  driver.needed = 8192u;
+  VkSparseImageMemoryBind blocks = {};
+  blocks.subresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u};
+  blocks.extent = {128u, 128u, 1u};
+  blocks.memory = memory;
+  blocks.memoryOffset = 3840u;
+  CHECK_EQ(static_cast<int>(bind_image(rig, image, &blocks, nullptr)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.sparse_binds, 1u);
+  CHECK(rig.probe().guard().holding(as_wire(image), as_wire(memory)));
+  const VkSparseMemoryBind tail = {4096u, 256u, memory, 0u, 0u};
+  CHECK_EQ(static_cast<int>(bind_image(rig, image, nullptr, &tail)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.sparse_binds, 2u);
+  blocks.extent = {256u, 128u, 1u};
+  CHECK_EQ(static_cast<int>(bind_image(rig, image, &blocks, nullptr)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+  blocks.extent = {128u, 128u, 1u};
+  blocks.subresource.mipLevel = 1u;
+  blocks.memoryOffset = 0u;
+  CHECK_EQ(static_cast<int>(bind_image(rig, image, &blocks, nullptr)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+  const VkSparseMemoryBind past = {8192u - 256u, 512u, memory, 0u, 0u};
+  CHECK_EQ(static_cast<int>(bind_image(rig, image, nullptr, &past)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+  const VkSparseMemoryBind metadata = {0u, 256u, memory, 0u, VK_SPARSE_MEMORY_BIND_METADATA_BIT};
+  CHECK_EQ(static_cast<int>(bind_image(rig, image, nullptr, &metadata)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+  CHECK_EQ(driver.sparse_binds, 2u); }
 
 TEST(vulkan_backend_objects, joining_a_deferred_operation_shares_the_gpu_lifecycle_gate_and_is_refused_while_another_holds_it)
 { Rig rig;

@@ -1,6 +1,7 @@
 #include "executor/vulkan/vulkan_addresses.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "proto/generated/vulkan/vk_format_layout.h"
 
 namespace av {
 
@@ -27,6 +28,28 @@ bool added(uint64_t first, uint64_t second, uint64_t &out)
 {
     AV_SCOPE("added");
     return !__builtin_add_overflow(first, second, &out);
+}
+
+uint64_t vertex_bytes(VkFormat format)
+{
+    AV_SCOPE("vertex_bytes");
+    vkproto::FormatLayout layout = {};
+    if (!vkproto::format_layout(format, VK_IMAGE_ASPECT_COLOR_BIT, layout) || layout.block_width != 1u ||
+        layout.block_height != 1u)
+        return 0u;
+    return layout.block_bytes;
+}
+
+// The bytes count elements of each bytes take when they start stride apart: the last one starts (count - 1) strides
+// in and is read whole, so a stride shorter than the element still reads every byte of the last element.
+bool strided(uint64_t count, uint64_t stride, uint64_t each, uint64_t &out)
+{
+    AV_SCOPE("strided");
+    if (count == 0u) {
+        out = 0u;
+        return true;
+    }
+    return multiplied(count - 1u, stride, out) && added(out, each, out);
 }
 
 }
@@ -149,6 +172,11 @@ bool VulkanAddresses::trace_admitted(uint64_t device, const VkStridedDeviceAddre
            invocations <= limits_.dispatch_;
 }
 
+// The ranges are the ones VkAccelerationStructureBuildRangeInfoKHR names: a geometry with no primitives reads nothing;
+// triangles without indices read primitives x 3 vertices from vertexData + primitiveOffset + firstVertex x vertexStride;
+// indexed triangles read primitives x 3 indices from indexData + primitiveOffset and vertices up to maxVertex from
+// vertexData + firstVertex x vertexStride; AABBs and instances are read from data + primitiveOffset. The values of the
+// indices, and the instances an array of pointers points to, are GPU data the host never sees.
 bool VulkanAddresses::geometry_admitted(uint64_t device, const VkAccelerationStructureGeometryKHR &geometry,
                                         const VkAccelerationStructureBuildRangeInfoKHR &range,
                                         uint32_t primitives) const
@@ -158,35 +186,42 @@ bool VulkanAddresses::geometry_admitted(uint64_t device, const VkAccelerationStr
     uint64_t start = 0u;
     switch (geometry.geometryType) {
     case VK_GEOMETRY_TYPE_TRIANGLES_KHR: {
+        if (primitives == 0u) return true;
         const VkAccelerationStructureGeometryTrianglesDataKHR &data = geometry.geometry.triangles;
-        uint64_t vertices = 0u;
-        if (!added(data.maxVertex, uint64_t{range.firstVertex} + 1u, vertices) ||
-            !multiplied(vertices, data.vertexStride, bytes) || data.vertexData.deviceAddress == 0u ||
-            !covers(device, data.vertexData.deviceAddress, bytes))
+        const uint64_t vertex = vertex_bytes(data.vertexFormat);
+        uint64_t       corners = 0u;
+        uint64_t       skipped = 0u;
+        if (vertex == 0u || data.vertexData.deviceAddress == 0u || !multiplied(primitives, 3u, corners) ||
+            !multiplied(range.firstVertex, data.vertexStride, skipped) ||
+            !added(data.vertexData.deviceAddress, skipped, start))
             return false;
-        if (data.indexType != VK_INDEX_TYPE_NONE_KHR) {
-            const uint64_t size = index_bytes(data.indexType);
-            uint64_t       count = 0u;
-            if (size == 0u || !multiplied(uint64_t{primitives}, 3u, count) || !multiplied(count, size, bytes) ||
-                !added(data.indexData.deviceAddress, range.primitiveOffset, start) || data.indexData.deviceAddress == 0u ||
+        if (data.indexType == VK_INDEX_TYPE_NONE_KHR) {
+            if (!added(start, range.primitiveOffset, start) || !strided(corners, data.vertexStride, vertex, bytes) ||
                 !covers(device, start, bytes))
                 return false;
-        }
-        if (data.transformData.deviceAddress != 0u) {
-            if (!added(data.transformData.deviceAddress, range.transformOffset, start) ||
-                !covers(device, start, sizeof(VkTransformMatrixKHR)))
+        } else {
+            const uint64_t size = index_bytes(data.indexType);
+            uint64_t       indices = 0u;
+            if (size == 0u || data.indexData.deviceAddress == 0u ||
+                !strided(uint64_t{data.maxVertex} + 1u, data.vertexStride, vertex, bytes) ||
+                !covers(device, start, bytes) || !multiplied(corners, size, bytes) ||
+                !added(data.indexData.deviceAddress, range.primitiveOffset, indices) || !covers(device, indices, bytes))
                 return false;
         }
-        return true;
+        if (data.transformData.deviceAddress == 0u) return true;
+        return added(data.transformData.deviceAddress, range.transformOffset, start) &&
+               covers(device, start, sizeof(VkTransformMatrixKHR));
     }
     case VK_GEOMETRY_TYPE_AABBS_KHR: {
+        if (primitives == 0u) return true;
         const VkAccelerationStructureGeometryAabbsDataKHR &data = geometry.geometry.aabbs;
-        if (!multiplied(uint64_t{primitives}, data.stride != 0u ? data.stride : sizeof(VkAabbPositionsKHR), bytes) ||
-            data.data.deviceAddress == 0u || !added(data.data.deviceAddress, range.primitiveOffset, start))
+        if (data.data.deviceAddress == 0u || !strided(primitives, data.stride, sizeof(VkAabbPositionsKHR), bytes) ||
+            !added(data.data.deviceAddress, range.primitiveOffset, start))
             return false;
         return covers(device, start, bytes);
     }
     case VK_GEOMETRY_TYPE_INSTANCES_KHR: {
+        if (primitives == 0u) return true;
         const VkAccelerationStructureGeometryInstancesDataKHR &data = geometry.geometry.instances;
         const uint64_t each = data.arrayOfPointers != VK_FALSE ? sizeof(VkDeviceAddress)
                                                              : sizeof(VkAccelerationStructureInstanceKHR);

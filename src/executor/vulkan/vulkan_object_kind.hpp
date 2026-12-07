@@ -5,15 +5,17 @@
 
 namespace av {
 
+// Each dispatchable kind has its own value, as do images kept for binding and update templates; every other
+// handle kind k is held as plain + k, so a handle is only ever found as the kind it was made as.
 enum class VulkanObjectKind : uint8_t {
-    other,
     instance,
     physical_device,
     device,
     queue,
     command_buffer,
     external_image,
-    descriptor_template
+    descriptor_template,
+    plain
 };
 
 }

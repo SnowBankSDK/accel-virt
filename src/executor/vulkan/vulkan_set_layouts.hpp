@@ -5,6 +5,7 @@
 #include "core/support/keyed_slots.hpp"
 #include "core/support/object_pool.hpp"
 #include "core/support/status.hpp"
+#include "executor/vulkan/vulkan_set_layout.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -20,34 +21,54 @@ public:
     VulkanSetLayouts(const VulkanSetLayouts &) = delete;
     VulkanSetLayouts &operator=(const VulkanSetLayouts &) = delete;
 
-    [[nodiscard]] Status take_layout(uint64_t made, uint64_t device, const VkDescriptorSetLayoutBinding *bindings,
-                                     uint32_t count);
+    [[nodiscard]] Status prepare(uint64_t device, const VkDescriptorSetLayoutCreateInfo &create,
+                                 VulkanSetLayout *&layout);
+    void                 discard(VulkanSetLayout *layout);
+    [[nodiscard]] Status take_layout(uint64_t made, VulkanSetLayout *layout);
     [[nodiscard]] Status take_pipeline(uint64_t made, uint64_t device, const VkDescriptorSetLayout *layouts,
                                        uint32_t count);
+    [[nodiscard]] Status make_room(uint32_t uses);
+    [[nodiscard]] Status take_set(uint64_t set, const VulkanSetLayout &layout, uint32_t variable);
+    [[nodiscard]] Status take_template(uint64_t made, const VulkanSetLayout &layout);
     void                 forget(uint64_t made);
     void                 forget_device(uint64_t device);
     void                 clear();
 
-    const uint32_t *immutable(uint64_t layout, uint32_t &count) const;
-    uint64_t        layout_of(uint64_t pipeline, uint32_t set) const;
-    uint32_t        count() const;
+    const VulkanSetLayout *layout(uint64_t made) const;
+    const VulkanSetLayout *of_set(uint64_t set, uint32_t &variable) const;
+    const VulkanSetLayout *of_template(uint64_t made) const;
+    const VulkanSetLayout *of_pipeline(uint64_t pipeline, uint32_t set) const;
+    uint32_t               count() const;
+    uint32_t               layouts() const;
 
     bool invariants_hold() const;
 
 private:
-    struct Layout {
-        Layout(BlockSource &blocks, uint64_t device);
+    enum class Role : uint8_t { layout, set, update_template };
 
-        GrowableArray<uint32_t> bindings_;
-        GrowableArray<uint64_t> sets_;
-        uint64_t                device_;
+    struct Use {
+        VulkanSetLayout *layout_;
+        uint32_t         variable_;
+        Role             role_;
     };
 
-    Status keep(uint64_t made, Layout *&layout, uint64_t device);
+    struct Pipeline {
+        Pipeline(BlockSource &blocks, uint64_t device);
 
-    BlockSource                    &blocks_;
-    ObjectPool<Layout>              pool_;
-    KeyedSlots<uint64_t, Layout *>  layouts_;
+        GrowableArray<VulkanSetLayout *> sets_;
+        uint64_t                         device_;
+    };
+
+    [[nodiscard]] Status    use(uint64_t made, const VulkanSetLayout &layout, uint32_t variable, Role role);
+    const VulkanSetLayout  *used(uint64_t made, Role role, uint32_t &variable) const;
+    void                    let_go(VulkanSetLayout *layout);
+    void                    let_go(Pipeline *pipeline);
+
+    BlockSource                     &blocks_;
+    ObjectPool<VulkanSetLayout>      pool_;
+    ObjectPool<Pipeline>             pipeline_pool_;
+    KeyedSlots<uint64_t, Use>        uses_;
+    KeyedSlots<uint64_t, Pipeline *> pipelines_;
 };
 
 }

@@ -314,13 +314,48 @@ VkResult VulkanBackend::on_vkFreeDescriptorSets(VkDevice device, VkDescriptorPoo
     return VK_SUCCESS;
 }
 
+bool VulkanBackend::variable_count(const VkDescriptorSetAllocateInfo &allocate, uint32_t index,
+                                   uint32_t &variable) const
+{
+    AV_SCOPE("VulkanBackend::variable_count");
+    variable = 0u;
+    const VulkanSetLayout *const layout = layouts_.layout(number(allocate.pSetLayouts[index]));
+    if (layout == nullptr || layout->pushed()) return false;
+    const auto *link = static_cast<const VkBaseInStructure *>(allocate.pNext);
+    for (; link != nullptr; link = link->pNext) {
+        if (link->sType != VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO) continue;
+        const auto *const counts = reinterpret_cast<const VkDescriptorSetVariableDescriptorCountAllocateInfo *>(link);
+        if (counts->descriptorSetCount == 0u) return true;
+        if (counts->descriptorSetCount != allocate.descriptorSetCount || counts->pDescriptorCounts == nullptr)
+            return false;
+        variable = layout->varies() ? counts->pDescriptorCounts[index] : 0u;
+        return variable <= layout->most_variable();
+    }
+    return true;
+}
+
 VkResult VulkanBackend::on_vkAllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *pAllocateInfo,
                                                     VkDescriptorSet *pDescriptorSets)
 {
     AV_SCOPE("VulkanBackend::on_vkAllocateDescriptorSets");
-    if (pAllocateInfo != nullptr && guard_.reset_pending(number(pAllocateInfo->descriptorPool), number(device)))
+    if (guard_.reset_pending(number(pAllocateInfo->descriptorPool), number(device))) return VK_ERROR_OUT_OF_POOL_MEMORY;
+    uint32_t variable = 0u;
+    for (uint32_t index = 0u; index < pAllocateInfo->descriptorSetCount; index++) {
+        if (variable_count(*pAllocateInfo, index, variable)) continue;
+        lines_.note("descriptor sets refused, a layout is unknown, pushed or given too many variable descriptors, set",
+                    index);
         return VK_ERROR_OUT_OF_POOL_MEMORY;
-    return RealVulkanDispatch::on_vkAllocateDescriptorSets(device, pAllocateInfo, pDescriptorSets);
+    }
+    if (layouts_.make_room(pAllocateInfo->descriptorSetCount) != Status::ok) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    const VkResult made = RealVulkanDispatch::on_vkAllocateDescriptorSets(device, pAllocateInfo, pDescriptorSets);
+    for (uint32_t index = 0u; made == VK_SUCCESS && index < pAllocateInfo->descriptorSetCount; index++) {
+        static_cast<void>(variable_count(*pAllocateInfo, index, variable));
+        if (layouts_.take_set(number(pDescriptorSets[index]),
+                              *layouts_.layout(number(pAllocateInfo->pSetLayouts[index])), variable) != Status::ok)
+            lines_.note("a descriptor set's layout was not kept; its updates will be refused, set",
+                        number(pDescriptorSets[index]));
+    }
+    return made;
 }
 
 VkResult VulkanBackend::on_vkResetDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool,
@@ -586,16 +621,121 @@ VkResult VulkanBackend::on_vkCreateFramebuffer(VkDevice device, const VkFramebuf
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 
+bool VulkanBackend::writes_admitted(const VkWriteDescriptorSet *writes, uint32_t count, const VulkanSetLayout *pushed)
+{
+    AV_SCOPE("VulkanBackend::writes_admitted");
+    for (uint32_t index = 0u; index < count; index++) {
+        uint32_t                     variable = pushed != nullptr ? pushed->most_variable() : 0u;
+        const VulkanSetLayout *const layout =
+            pushed != nullptr ? pushed : layouts_.of_set(number(writes[index].dstSet), variable);
+        if (layout != nullptr && layout->admits(writes[index], variable)) continue;
+        LogLine(lines_)
+            .text("a descriptor write to binding ")
+            .number(writes[index].dstBinding)
+            .text(" element ")
+            .number(writes[index].dstArrayElement)
+            .text(" count ")
+            .number(writes[index].descriptorCount)
+            .text(" does not fit its set's layout; refused")
+            .write();
+        return false;
+    }
+    return true;
+}
+
+bool VulkanBackend::copies_admitted(const VkCopyDescriptorSet *copies, uint32_t count)
+{
+    AV_SCOPE("VulkanBackend::copies_admitted");
+    for (uint32_t index = 0u; index < count; index++) {
+        const VkCopyDescriptorSet   &copy = copies[index];
+        uint32_t                     from_variable = 0u;
+        uint32_t                     to_variable = 0u;
+        const VulkanSetLayout *const from = layouts_.of_set(number(copy.srcSet), from_variable);
+        const VulkanSetLayout *const to = layouts_.of_set(number(copy.dstSet), to_variable);
+        if (from != nullptr && to != nullptr && to->admits(copy, to_variable, *from, from_variable)) continue;
+        LogLine(lines_)
+            .text("a descriptor copy of ")
+            .number(copy.descriptorCount)
+            .text(" from binding ")
+            .number(copy.srcBinding)
+            .text(" to binding ")
+            .number(copy.dstBinding)
+            .text(" does not fit its sets' layouts; refused")
+            .write();
+        return false;
+    }
+    return true;
+}
+
 void VulkanBackend::on_vkUpdateDescriptorSets(VkDevice device, uint32_t descriptorWriteCount,
                                               const VkWriteDescriptorSet *pDescriptorWrites,
                                               uint32_t descriptorCopyCount, const VkCopyDescriptorSet *pDescriptorCopies)
 {
     AV_SCOPE("VulkanBackend::on_vkUpdateDescriptorSets");
-    const bool held = guard_.written(pDescriptorWrites, descriptorWriteCount, number(device)) &&
-                      guard_.copied(pDescriptorCopies, descriptorCopyCount, number(device));
+    if (!writes_admitted(pDescriptorWrites, descriptorWriteCount, nullptr) ||
+        !copies_admitted(pDescriptorCopies, descriptorCopyCount))
+        return;
+    const bool held = guard_.written(pDescriptorWrites, descriptorWriteCount, number(device), layouts_) &&
+                      guard_.copied(pDescriptorCopies, descriptorCopyCount, number(device), layouts_);
     if (!held && !guard_.quiesce(number(device))) return;
     RealVulkanDispatch::on_vkUpdateDescriptorSets(device, descriptorWriteCount, pDescriptorWrites,
                                                   descriptorCopyCount, pDescriptorCopies);
+}
+
+const VulkanSetLayout *VulkanBackend::push_layout(VkPipelineLayout layout, uint32_t set, const void *next) const
+{
+    AV_SCOPE("VulkanBackend::push_layout");
+    const VulkanSetLayout *found = layouts_.of_pipeline(number(layout), set);
+    for (const auto *link = static_cast<const VkBaseInStructure *>(next); layout == VK_NULL_HANDLE && link != nullptr;
+         link = link->pNext) {
+        if (link->sType != VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO) continue;
+        const auto *const chained = reinterpret_cast<const VkPipelineLayoutCreateInfo *>(link);
+        if (set < chained->setLayoutCount && chained->pSetLayouts != nullptr)
+            found = layouts_.layout(number(chained->pSetLayouts[set]));
+    }
+    return found != nullptr && found->pushed() ? found : nullptr;
+}
+
+void VulkanBackend::on_vkCmdPushDescriptorSetKHR(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
+                                                 VkPipelineLayout layout, uint32_t set, uint32_t descriptorWriteCount,
+                                                 const VkWriteDescriptorSet *pDescriptorWrites)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdPushDescriptorSetKHR");
+    const VulkanSetLayout *const pushed = push_layout(layout, set, nullptr);
+    if (pushed == nullptr) {
+        lines_.note("a push of descriptors refused, its set is not a push descriptor set of its layout, set", set);
+        return;
+    }
+    if (!writes_admitted(pDescriptorWrites, descriptorWriteCount, pushed)) return;
+    RealVulkanDispatch::on_vkCmdPushDescriptorSetKHR(commandBuffer, pipelineBindPoint, layout, set,
+                                                     descriptorWriteCount, pDescriptorWrites);
+}
+
+void VulkanBackend::on_vkCmdPushDescriptorSet2KHR(VkCommandBuffer commandBuffer,
+                                                  const VkPushDescriptorSetInfo *pPushDescriptorSetInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdPushDescriptorSet2KHR");
+    const VkPushDescriptorSetInfo &info = *pPushDescriptorSetInfo;
+    const VulkanSetLayout *const   pushed = push_layout(info.layout, info.set, info.pNext);
+    if (pushed == nullptr) {
+        lines_.note("a push of descriptors refused, its set is not a push descriptor set of its layout, set", info.set);
+        return;
+    }
+    if (!writes_admitted(info.pDescriptorWrites, info.descriptorWriteCount, pushed)) return;
+    RealVulkanDispatch::on_vkCmdPushDescriptorSet2KHR(commandBuffer, pPushDescriptorSetInfo);
+}
+
+void VulkanBackend::on_vkGetDescriptorSetLayoutBindingOffsetEXT(VkDevice device, VkDescriptorSetLayout layout,
+                                                                uint32_t binding, VkDeviceSize *pOffset)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetDescriptorSetLayoutBindingOffsetEXT");
+    const VulkanSetLayout *const named = layouts_.layout(number(layout));
+    if (named == nullptr || !named->holds(binding)) {
+        *pOffset = 0u;
+        lines_.note("a binding offset refused, the layout does not hold the binding, binding", binding);
+        return;
+    }
+    RealVulkanDispatch::on_vkGetDescriptorSetLayoutBindingOffsetEXT(device, layout, binding, pOffset);
 }
 
 bool VulkanBackend::resolved(const VulkanTemplates::Reference &reference, uint64_t &handle) const
@@ -605,7 +745,21 @@ bool VulkanBackend::resolved(const VulkanTemplates::Reference &reference, uint64
     return !reference.named_ || handle_for(reference.kind_, reference.handle_, handle);
 }
 
-bool VulkanBackend::template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set, uint64_t device)
+const VulkanSetLayout *VulkanBackend::template_target(uint64_t made, uint64_t set, const VulkanSetLayout *pushed,
+                                                      uint32_t &variable) const
+{
+    AV_SCOPE("VulkanBackend::template_target");
+    variable = 0u;
+    const VulkanSetLayout *const made_for = layouts_.of_template(made);
+    if (made_for == nullptr) return nullptr;
+    const VulkanSetLayout *const target = set != 0u ? layouts_.of_set(set, variable) : pushed;
+    if (set == 0u && pushed != nullptr) variable = pushed->most_variable();
+    if (target == nullptr || !target->matches(*made_for)) return nullptr;
+    return !target->varies() || templates_.fits(made, *target, variable) ? target : nullptr;
+}
+
+bool VulkanBackend::template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set, uint64_t device,
+                                   const VulkanSetLayout *pushed)
 {
     AV_SCOPE("VulkanBackend::template_named");
     const uint64_t number_of = number(made);
@@ -613,8 +767,16 @@ bool VulkanBackend::template_named(VkDescriptorUpdateTemplate made, const void *
         lines_.note("a descriptor update refused, the template is not known, template", number_of);
         return false;
     }
+    uint32_t                     variable = 0u;
+    const VulkanSetLayout *const target = template_target(number_of, set, pushed, variable);
+    if (target == nullptr) {
+        lines_.note("a descriptor update refused, the set's layout is not the template's or too small, template",
+                    number_of);
+        return false;
+    }
     bool held = true;
-    const bool named = templates_.each(number_of, data, template_bytes(made), [&](const VulkanTemplates::Descriptor &at) {
+    const bool named = templates_.each(number_of, *target, variable, data, template_bytes(made),
+                                       [&](const VulkanTemplates::Descriptor &at) {
         uint64_t first = 0u;
         uint64_t second = 0u;
         if (!resolved(at.first_, first) || !resolved(at.second_, second)) return false;
@@ -630,7 +792,9 @@ void VulkanBackend::on_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDesc
                                                          const void *pData)
 {
     AV_SCOPE("VulkanBackend::on_vkUpdateDescriptorSetWithTemplate");
-    if (!template_named(descriptorUpdateTemplate, pData, number(descriptorSet), number(device))) return;
+    if (descriptorSet == VK_NULL_HANDLE ||
+        !template_named(descriptorUpdateTemplate, pData, number(descriptorSet), number(device), nullptr))
+        return;
     RealVulkanDispatch::on_vkUpdateDescriptorSetWithTemplate(device, descriptorSet, descriptorUpdateTemplate, pData);
 }
 
@@ -639,8 +803,7 @@ void VulkanBackend::on_vkUpdateDescriptorSetWithTemplateKHR(VkDevice device, VkD
                                                             const void *pData)
 {
     AV_SCOPE("VulkanBackend::on_vkUpdateDescriptorSetWithTemplateKHR");
-    if (!template_named(descriptorUpdateTemplate, pData, number(descriptorSet), number(device))) return;
-    RealVulkanDispatch::on_vkUpdateDescriptorSetWithTemplateKHR(device, descriptorSet, descriptorUpdateTemplate, pData);
+    on_vkUpdateDescriptorSetWithTemplate(device, descriptorSet, descriptorUpdateTemplate, pData);
 }
 
 void VulkanBackend::on_vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer commandBuffer,
@@ -648,7 +811,8 @@ void VulkanBackend::on_vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer com
                                                              VkPipelineLayout layout, uint32_t set, const void *pData)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdPushDescriptorSetWithTemplateKHR");
-    if (!template_named(descriptorUpdateTemplate, pData, 0u, 0u)) return;
+    const VulkanSetLayout *const pushed = push_layout(layout, set, nullptr);
+    if (pushed == nullptr || !template_named(descriptorUpdateTemplate, pData, 0u, 0u, pushed)) return;
     RealVulkanDispatch::on_vkCmdPushDescriptorSetWithTemplateKHR(commandBuffer, descriptorUpdateTemplate, layout, set, pData);
 }
 
@@ -656,9 +820,9 @@ void VulkanBackend::on_vkCmdPushDescriptorSetWithTemplate2KHR(
     VkCommandBuffer commandBuffer, const VkPushDescriptorSetWithTemplateInfo *pPushDescriptorSetWithTemplateInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdPushDescriptorSetWithTemplate2KHR");
-    if (!template_named(pPushDescriptorSetWithTemplateInfo->descriptorUpdateTemplate,
-                        pPushDescriptorSetWithTemplateInfo->pData, 0u, 0u))
-        return;
+    const VkPushDescriptorSetWithTemplateInfo &info = *pPushDescriptorSetWithTemplateInfo;
+    const VulkanSetLayout *const               pushed = push_layout(info.layout, info.set, info.pNext);
+    if (pushed == nullptr || !template_named(info.descriptorUpdateTemplate, info.pData, 0u, 0u, pushed)) return;
     RealVulkanDispatch::on_vkCmdPushDescriptorSetWithTemplate2KHR(commandBuffer, pPushDescriptorSetWithTemplateInfo);
 }
 

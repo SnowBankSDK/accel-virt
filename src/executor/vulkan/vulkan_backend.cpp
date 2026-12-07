@@ -38,8 +38,23 @@ constexpr VulkanObjectKind object_kind(vkproto::HandleKind kind)
     case vkproto::HandleKind::device: return VulkanObjectKind::device;
     case vkproto::HandleKind::queue: return VulkanObjectKind::queue;
     case vkproto::HandleKind::command_buffer: return VulkanObjectKind::command_buffer;
-    default: return VulkanObjectKind::other;
+    default:
+        return static_cast<VulkanObjectKind>(static_cast<uint8_t>(VulkanObjectKind::plain) +
+                                             static_cast<uint8_t>(kind));
     }
+}
+
+constexpr bool dispatchable(vkproto::HandleKind kind)
+{
+    return object_kind(kind) < VulkanObjectKind::external_image;
+}
+
+bool held_as(VulkanObjectKind held, vkproto::HandleKind kind)
+{
+    AV_SCOPE("held_as");
+    if (held == object_kind(kind)) return true;
+    if (kind == vkproto::HandleKind::image) return held == VulkanObjectKind::external_image;
+    return kind == vkproto::HandleKind::descriptor_update_template && held == VulkanObjectKind::descriptor_template;
 }
 
 template <typename Slot>
@@ -182,9 +197,7 @@ void VulkanBackend::made(vkproto::HandleKind kind, uint64_t handle)
 bool VulkanBackend::handle_for(vkproto::HandleKind kind, uint64_t wire, uint64_t &handle) const
 {
     AV_SCOPE("VulkanBackend::handle_for");
-    const VulkanObjectKind judged = object_kind(kind);
-    const bool named = judged == VulkanObjectKind::other ? knows_handle(wire) : knows_handle(wire, judged);
-    if (!named) return false;
+    if (!names(kind, wire)) return false;
     const VulkanGuard::Needs needs = guard_.needs(kind, wire);
     if (needs.reference_) {
         const uint64_t device = needs.device_ ? device_of_buffer(wire) : 0u;
@@ -193,6 +206,24 @@ bool VulkanBackend::handle_for(vkproto::HandleKind kind, uint64_t wire, uint64_t
     }
     handle = wire;
     return true;
+}
+
+bool VulkanBackend::names(vkproto::HandleKind kind, uint64_t wire) const
+{
+    AV_SCOPE("VulkanBackend::names");
+    if (wire == 0u) return !dispatchable(kind);
+    VulkanObjectKind held = VulkanObjectKind::plain;
+    if (handles_.find_any(wire, held) == nullptr || !held_as(held, kind)) return false;
+    const uint64_t device = owning_device(wire);
+    if (device == 0u) return true;
+    if (frame_device_ == 0u) frame_device_ = device;
+    return device == frame_device_;
+}
+
+void VulkanBackend::begin_command()
+{
+    AV_SCOPE("VulkanBackend::begin_command");
+    frame_device_ = 0u;
 }
 
 void VulkanBackend::keep(uint64_t raw, VulkanObjectKind kind, uint64_t bytes)
@@ -211,11 +242,19 @@ void VulkanBackend::made_through(uint64_t parent)
     parent_ = parent;
 }
 
+void VulkanBackend::forget_sets(uint64_t pool)
+{
+    AV_SCOPE("VulkanBackend::forget_sets");
+    handles_.for_each_child(pool, [this](uint64_t child) { layouts_.forget(child); });
+}
+
 void VulkanBackend::ended(uint64_t raw)
 {
     AV_SCOPE("VulkanBackend::ended");
     if (share_held(raw)) return;
+    forget_sets(raw);
     copies_.forget(raw);
+    sparse_.forget(raw);
     addresses_.forget_buffer(raw);
     addresses_.forget_structure(raw);
     templates_.forget(raw);
@@ -231,6 +270,7 @@ void VulkanBackend::ended(uint64_t raw)
 void VulkanBackend::children_ended(uint64_t raw)
 {
     AV_SCOPE("VulkanBackend::children_ended");
+    forget_sets(raw);
     handles_.forget_children(raw);
     buffer_device_ = BufferDevice{};
 }
@@ -313,20 +353,26 @@ VkResult VulkanBackend::on_vkCreateDescriptorUpdateTemplate(VkDevice device,
 {
     AV_SCOPE("VulkanBackend::on_vkCreateDescriptorUpdateTemplate");
     DescriptorTemplateLayout layout;
-    if (layout.take(pCreateInfo->pDescriptorUpdateEntries, pCreateInfo->descriptorUpdateEntryCount) != Status::ok)
+    const bool pushes = pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR;
+    const VulkanSetLayout *const made_for =
+        pushes ? push_layout(pCreateInfo->pipelineLayout, pCreateInfo->set, nullptr)
+               : layouts_.layout(reinterpret_cast<uint64_t>(pCreateInfo->descriptorSetLayout));
+    bool fits = made_for != nullptr;
+    for (uint32_t index = 0u; fits && index < pCreateInfo->descriptorUpdateEntryCount; index++)
+        fits = made_for->admits(pCreateInfo->pDescriptorUpdateEntries[index], made_for->most_variable());
+    if (!fits ||
+        layout.take(pCreateInfo->pDescriptorUpdateEntries, pCreateInfo->descriptorUpdateEntryCount) != Status::ok) {
+        lines_.write("a descriptor update template names entries its set layout does not hold; refused");
         return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult result = RealVulkanDispatch::on_vkCreateDescriptorUpdateTemplate(device, pCreateInfo, pAllocator,
                                                                                     pDescriptorUpdateTemplate);
+    if (result != VK_SUCCESS) return result;
     const uint64_t made = reinterpret_cast<uint64_t>(*pDescriptorUpdateTemplate);
-    uint32_t       fixed = 0u;
-    const uint32_t *const immutable = layouts_.immutable(
-        pCreateInfo->templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET
-            ? reinterpret_cast<uint64_t>(pCreateInfo->descriptorSetLayout)
-            : layouts_.layout_of(reinterpret_cast<uint64_t>(pCreateInfo->pipelineLayout), pCreateInfo->set),
-        fixed);
-    if (result == VK_SUCCESS &&
-        templates_.take(made, reinterpret_cast<uint64_t>(device), pCreateInfo->pDescriptorUpdateEntries,
-                        pCreateInfo->descriptorUpdateEntryCount, immutable, fixed) != Status::ok) {
+    if (templates_.take(made, reinterpret_cast<uint64_t>(device), pCreateInfo->pDescriptorUpdateEntries,
+                        pCreateInfo->descriptorUpdateEntryCount) != Status::ok ||
+        layouts_.take_template(made, *made_for) != Status::ok) {
+        templates_.forget(made);
         RealVulkanDispatch::on_vkDestroyDescriptorUpdateTemplate(device, *pDescriptorUpdateTemplate, nullptr);
         *pDescriptorUpdateTemplate = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -346,14 +392,32 @@ VkResult VulkanBackend::on_vkCreateDescriptorUpdateTemplateKHR(VkDevice device,
     return on_vkCreateDescriptorUpdateTemplate(device, pCreateInfo, pAllocator, pDescriptorUpdateTemplate);
 }
 
+bool VulkanBackend::layout_supported(VkDevice device, const VkDescriptorSetLayoutCreateInfo &create)
+{
+    AV_SCOPE("VulkanBackend::layout_supported");
+    VkDescriptorSetLayoutSupport support = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT, nullptr, VK_FALSE};
+    RealVulkanDispatch::on_vkGetDescriptorSetLayoutSupport(device, &create, &support);
+    return support.supported != VK_FALSE;
+}
+
 VkResult VulkanBackend::on_vkCreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *pCreateInfo,
                                                        const VkAllocationCallbacks *, VkDescriptorSetLayout *pSetLayout)
 {
     AV_SCOPE("VulkanBackend::on_vkCreateDescriptorSetLayout");
+    VulkanSetLayout *layout = nullptr;
+    const Status     prepared = layouts_.prepare(reinterpret_cast<uint64_t>(device), *pCreateInfo, layout);
+    if (prepared == Status::no_memory) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (prepared != Status::ok || !layout_supported(device, *pCreateInfo)) {
+        layouts_.discard(layout);
+        lines_.write("a descriptor set layout the host driver does not support or the spec forbids; refused");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult made = RealVulkanDispatch::on_vkCreateDescriptorSetLayout(device, pCreateInfo, nullptr, pSetLayout);
-    if (made != VK_SUCCESS || layouts_.take_layout(reinterpret_cast<uint64_t>(*pSetLayout), reinterpret_cast<uint64_t>(device),
-                                                   pCreateInfo->pBindings, pCreateInfo->bindingCount) == Status::ok)
+    if (made != VK_SUCCESS) {
+        layouts_.discard(layout);
         return made;
+    }
+    if (layouts_.take_layout(reinterpret_cast<uint64_t>(*pSetLayout), layout) == Status::ok) return made;
     RealVulkanDispatch::on_vkDestroyDescriptorSetLayout(device, *pSetLayout, nullptr);
     *pSetLayout = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -424,6 +488,7 @@ bool VulkanBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
     frame_ = payload;
     frame_command_ = command_id;
     framed_ = true;
+    begin_command();
     const bool decoded = vkproto::dispatch_command(*this, command_id, payload, reply, arena);
     framed_ = false;
     parent_ = 0u;
@@ -459,6 +524,7 @@ bool VulkanBackend::command_refused(uint32_t command_id) const
     case vkproto::kCmd_vkGetDeviceMemoryOpaqueCaptureAddressKHR:
     case vkproto::kCmd_vkCmdCopyAccelerationStructureToMemoryKHR:
     case vkproto::kCmd_vkCmdCopyMemoryToAccelerationStructureKHR:
+    case vkproto::kCmd_vkCmdBuildAccelerationStructuresIndirectKHR:
     case vkproto::kCmd_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR: return true;
     default: return false;
     }
@@ -773,6 +839,12 @@ VkResult VulkanBackend::on_vkCreateBuffer(VkDevice device, const VkBufferCreateI
     VkExternalMemoryBufferCreateInfo external;
     for_source(device, create, external);
     const VkResult made = RealVulkanDispatch::on_vkCreateBuffer(device, &create, nullptr, pBuffer);
+    if (made == VK_SUCCESS && sparse_.note_buffer(reinterpret_cast<uint64_t>(*pBuffer), reinterpret_cast<uint64_t>(device),
+                                                  create) != Status::ok) {
+        RealVulkanDispatch::on_vkDestroyBuffer(device, *pBuffer, nullptr);
+        *pBuffer = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     if (made != VK_SUCCESS || (create.usage & (VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR)) == 0u) return made;
     if (addresses_.note_buffer(reinterpret_cast<uint64_t>(device), reinterpret_cast<uint64_t>(*pBuffer), create.size))
         return made;
@@ -802,6 +874,13 @@ VkResult VulkanBackend::on_vkCreateImage(VkDevice device, const VkImageCreateInf
     if (result == VK_SUCCESS &&
         (!copies_.record(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) ||
          subresources_.take(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) != Status::ok)) {
+        copies_.forget(reinterpret_cast<uint64_t>(*pImage));
+        RealVulkanDispatch::on_vkDestroyImage(device, *pImage, nullptr);
+        *pImage = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (result == VK_SUCCESS &&
+        sparse_.note_image(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) != Status::ok) {
         copies_.forget(reinterpret_cast<uint64_t>(*pImage));
         RealVulkanDispatch::on_vkDestroyImage(device, *pImage, nullptr);
         *pImage = VK_NULL_HANDLE;
@@ -977,6 +1056,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     timeline_waits_.forget_device(reinterpret_cast<uint64_t>(device));
     templates_.forget_device(reinterpret_cast<uint64_t>(device));
     copies_.forget_device(reinterpret_cast<uint64_t>(device));
+    sparse_.forget_device(reinterpret_cast<uint64_t>(device));
     addresses_.forget_device(reinterpret_cast<uint64_t>(device));
     layouts_.forget_device(reinterpret_cast<uint64_t>(device));
     push_constants_.forget_device(reinterpret_cast<uint64_t>(device));
@@ -1376,8 +1456,8 @@ GuestDevice *VulkanBackend::owner_of(uint64_t made)
 bool VulkanBackend::kept_on(const GuestDevice &device, uint64_t made)
 {
     AV_SCOPE("VulkanBackend::kept_on");
-    return handles_.remember(made, VulkanObjectKind::other, reinterpret_cast<uint64_t>(device.device()), 0u) ==
-           Status::ok;
+    return handles_.remember(made, object_kind(vkproto::HandleKind::device_memory),
+                             reinterpret_cast<uint64_t>(device.device()), 0u) == Status::ok;
 }
 
 bool VulkanBackend::share_held(uint64_t memory) const
@@ -1521,6 +1601,7 @@ void VulkanBackend::shut_down()
     progress_.reset();
     timeline_waits_.clear();
     templates_.clear();
+    sparse_.clear();
     layouts_.clear();
     families_.clear();
     lost_ = false;

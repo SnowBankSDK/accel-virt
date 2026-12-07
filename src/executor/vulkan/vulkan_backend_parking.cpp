@@ -38,6 +38,7 @@ bool VulkanBackend::replay(uint32_t command, const uint8_t *frame, size_t bytes)
     // Only a submission that reached the driver writes its answer here; one that stopped before it stays a failure.
     last_submit_ = VK_ERROR_UNKNOWN;
     guard_.begin_frame(false);
+    begin_command();
     const bool decoded = vkproto::dispatch_command(*this, command, reader, reply, arena);
     replaying_ = false;
     parent_ = kept;
@@ -252,6 +253,9 @@ VkResult VulkanBackend::on_vkQueueBindSparse(VkQueue queue, uint32_t bindInfoCou
 {
     AV_SCOPE("VulkanBackend::on_vkQueueBindSparse");
     const uint64_t device = handles_.parent_of(number(queue));
+    const VkDevice owner = reinterpret_cast<VkDevice>(device);
+    if (!sparse_admitted(owner, pBindInfo, bindInfoCount)) return VK_ERROR_DEVICE_LOST;
+    if (!sparse_held(owner, pBindInfo, bindInfoCount)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     const uint64_t mark = guard_.reserve(device);
     if (mark == 0u) return VK_ERROR_OUT_OF_HOST_MEMORY;
     const Hold hold = hold_back(queue, device, mark, pBindInfo, bindInfoCount);

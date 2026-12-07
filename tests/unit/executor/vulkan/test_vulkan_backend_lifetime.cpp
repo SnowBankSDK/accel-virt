@@ -291,43 +291,48 @@ TEST(vulkan_backend_lifetime, a_destroyed_buffer_is_refused_before_the_driver_se
   CHECK_EQ(guest.driver().destroyed_buffers(), 1u); }
 
 TEST(vulkan_backend_lifetime, every_destroy_and_free_of_a_device_s_object_ends_it)
-{ constexpr std::uint32_t commands[] = {
-      vkproto::kCmd_vkFreeMemory,
-      vkproto::kCmd_vkDestroyBuffer,
-      vkproto::kCmd_vkDestroyImage,
-      vkproto::kCmd_vkDestroyImageView,
-      vkproto::kCmd_vkDestroySampler,
-      vkproto::kCmd_vkDestroySemaphore,
-      vkproto::kCmd_vkDestroyFence,
-      vkproto::kCmd_vkDestroyCommandPool,
-      vkproto::kCmd_vkDestroyShaderModule,
-      vkproto::kCmd_vkDestroyPipelineLayout,
-      vkproto::kCmd_vkDestroyPipeline,
-      vkproto::kCmd_vkDestroyPipelineCache,
-      vkproto::kCmd_vkDestroyRenderPass,
-      vkproto::kCmd_vkDestroyFramebuffer,
-      vkproto::kCmd_vkDestroyDescriptorSetLayout,
-      vkproto::kCmd_vkDestroyDescriptorPool,
-      vkproto::kCmd_vkDestroyEvent,
-      vkproto::kCmd_vkDestroyBufferView,
-      vkproto::kCmd_vkDestroyDescriptorUpdateTemplate,
-      vkproto::kCmd_vkDestroyPrivateDataSlot,
-      vkproto::kCmd_vkDestroyQueryPool,
-      vkproto::kCmd_vkDestroySamplerYcbcrConversion,
-      vkproto::kCmd_vkDestroyDescriptorUpdateTemplateKHR,
-      vkproto::kCmd_vkDestroySamplerYcbcrConversionKHR,
-      vkproto::kCmd_vkDestroyAccelerationStructureKHR,
-      vkproto::kCmd_vkDestroyDeferredOperationKHR,
-      vkproto::kCmd_vkDestroyShaderEXT,
-      vkproto::kCmd_vkDestroyPipelineBinaryKHR,
+{ struct Ending {
+      std::uint32_t      command;
+      vkproto::HandleKind kind;
+  };
+  constexpr Ending commands[] = {
+      {vkproto::kCmd_vkFreeMemory, vkproto::HandleKind::device_memory},
+      {vkproto::kCmd_vkDestroyBuffer, vkproto::HandleKind::buffer},
+      {vkproto::kCmd_vkDestroyImage, vkproto::HandleKind::image},
+      {vkproto::kCmd_vkDestroyImageView, vkproto::HandleKind::image_view},
+      {vkproto::kCmd_vkDestroySampler, vkproto::HandleKind::sampler},
+      {vkproto::kCmd_vkDestroySemaphore, vkproto::HandleKind::semaphore},
+      {vkproto::kCmd_vkDestroyFence, vkproto::HandleKind::fence},
+      {vkproto::kCmd_vkDestroyCommandPool, vkproto::HandleKind::command_pool},
+      {vkproto::kCmd_vkDestroyShaderModule, vkproto::HandleKind::shader_module},
+      {vkproto::kCmd_vkDestroyPipelineLayout, vkproto::HandleKind::pipeline_layout},
+      {vkproto::kCmd_vkDestroyPipeline, vkproto::HandleKind::pipeline},
+      {vkproto::kCmd_vkDestroyPipelineCache, vkproto::HandleKind::pipeline_cache},
+      {vkproto::kCmd_vkDestroyRenderPass, vkproto::HandleKind::render_pass},
+      {vkproto::kCmd_vkDestroyFramebuffer, vkproto::HandleKind::framebuffer},
+      {vkproto::kCmd_vkDestroyDescriptorSetLayout, vkproto::HandleKind::descriptor_set_layout},
+      {vkproto::kCmd_vkDestroyDescriptorPool, vkproto::HandleKind::descriptor_pool},
+      {vkproto::kCmd_vkDestroyEvent, vkproto::HandleKind::event},
+      {vkproto::kCmd_vkDestroyBufferView, vkproto::HandleKind::buffer_view},
+      {vkproto::kCmd_vkDestroyDescriptorUpdateTemplate, vkproto::HandleKind::descriptor_update_template},
+      {vkproto::kCmd_vkDestroyPrivateDataSlot, vkproto::HandleKind::private_data_slot},
+      {vkproto::kCmd_vkDestroyQueryPool, vkproto::HandleKind::query_pool},
+      {vkproto::kCmd_vkDestroySamplerYcbcrConversion, vkproto::HandleKind::sampler_ycbcr_conversion},
+      {vkproto::kCmd_vkDestroyDescriptorUpdateTemplateKHR, vkproto::HandleKind::descriptor_update_template},
+      {vkproto::kCmd_vkDestroySamplerYcbcrConversionKHR, vkproto::HandleKind::sampler_ycbcr_conversion},
+      {vkproto::kCmd_vkDestroyAccelerationStructureKHR, vkproto::HandleKind::acceleration_structure_khr},
+      {vkproto::kCmd_vkDestroyDeferredOperationKHR, vkproto::HandleKind::deferred_operation_khr},
+      {vkproto::kCmd_vkDestroyShaderEXT, vkproto::HandleKind::shader_ext},
+      {vkproto::kCmd_vkDestroyPipelineBinaryKHR, vkproto::HandleKind::pipeline_binary_khr},
   };
   constexpr std::uint64_t device = 0x1000u, object = 0x2000u, neighbour = 0x3000u;
-  for (const std::uint32_t command : commands) {
+  for (const Ending &ending : commands) {
+      const std::uint32_t command = ending.command;
       GuestContext guest;
       guest.backend().made(vkproto::HandleKind::device, device);
       guest.backend().made_through(device);
-      guest.backend().made(vkproto::HandleKind::buffer, object);
-      guest.backend().made(vkproto::HandleKind::buffer, neighbour);
+      guest.backend().made(ending.kind, object);
+      guest.backend().made(ending.kind, neighbour);
       guest.backend().made_through(0u);
       CHECK(guest.end(command, device, object));
       CHECK(!guest.knows(object));

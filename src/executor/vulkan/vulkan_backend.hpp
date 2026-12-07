@@ -31,6 +31,7 @@
 #include "executor/budgeted_heap.hpp"
 #include "executor/vulkan/vulkan_submit_timing.hpp"
 #include "executor/vulkan/vulkan_set_layouts.hpp"
+#include "executor/vulkan/vulkan_sparse_resources.hpp"
 #include "executor/vulkan/vulkan_templates.hpp"
 #include "executor/vulkan/vulkan_timeline_submit.hpp"
 #include "executor/vulkan/push_constant_layouts.hpp"
@@ -120,6 +121,13 @@ public:
                                                   VkPipelineLayout layout, uint32_t set, const void *pData) override;
     void on_vkCmdPushDescriptorSetWithTemplate2KHR(
         VkCommandBuffer commandBuffer, const VkPushDescriptorSetWithTemplateInfo *pPushDescriptorSetWithTemplateInfo) override;
+    void on_vkCmdPushDescriptorSetKHR(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
+                                      VkPipelineLayout layout, uint32_t set, uint32_t descriptorWriteCount,
+                                      const VkWriteDescriptorSet *pDescriptorWrites) override;
+    void on_vkCmdPushDescriptorSet2KHR(VkCommandBuffer commandBuffer,
+                                       const VkPushDescriptorSetInfo *pPushDescriptorSetInfo) override;
+    void on_vkGetDescriptorSetLayoutBindingOffsetEXT(VkDevice device, VkDescriptorSetLayout layout, uint32_t binding,
+                                                     VkDeviceSize *pOffset) override;
 
     VkResult on_vkCreateDevice(VkPhysicalDevice physicalDevice,
                                const VkDeviceCreateInfo *pCreateInfo,
@@ -487,7 +495,18 @@ private:
     bool     extension_admits(uint32_t command_id, const WireReader &payload) const;
     bool     command_refused(uint32_t command_id) const;
     bool     family_flags(VkDevice device, uint32_t family, uint32_t &flags);
-    bool     template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set, uint64_t device);
+    bool     names(vkproto::HandleKind kind, uint64_t wire) const;
+    void     begin_command();
+    bool     template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set, uint64_t device,
+                            const VulkanSetLayout *pushed);
+    const VulkanSetLayout *template_target(uint64_t made, uint64_t set, const VulkanSetLayout *pushed,
+                                           uint32_t &variable) const;
+    const VulkanSetLayout *push_layout(VkPipelineLayout layout, uint32_t set, const void *next) const;
+    bool     writes_admitted(const VkWriteDescriptorSet *writes, uint32_t count, const VulkanSetLayout *pushed);
+    bool     copies_admitted(const VkCopyDescriptorSet *copies, uint32_t count);
+    bool     variable_count(const VkDescriptorSetAllocateInfo &allocate, uint32_t index, uint32_t &variable) const;
+    bool     layout_supported(VkDevice device, const VkDescriptorSetLayoutCreateInfo &create);
+    void     forget_sets(uint64_t pool);
     bool     resolved(const VulkanTemplates::Reference &reference, uint64_t &handle) const;
     void let_go(uint64_t raw, VulkanObjectKind kind);
     [[nodiscard]] bool kept_on(const GuestDevice &device, uint64_t made);
@@ -499,6 +518,12 @@ private:
     bool               image_fits(VkDevice device, const VkBindImageMemoryInfo &bind);
     bool               buffer_fits(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset);
     bool               bind_fits(const char *what, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize bytes);
+    bool               refuse_sparse(const char *what);
+    bool               sparse_admitted(VkDevice device, const VkBindSparseInfo *binds, uint32_t count);
+    bool               opaque_admitted(const VkSparseMemoryBind *binds, uint32_t count, const VkMemoryRequirements &needs,
+                                       bool buffer);
+    bool               image_blocks_admitted(VkDevice device, const VkSparseImageMemoryBindInfo &info);
+    [[nodiscard]] bool sparse_held(VkDevice device, const VkBindSparseInfo *binds, uint32_t count);
     bool               dedicates(const VkBindImageMemoryInfo &bind) const;
     bool               dedicate_bind(VkDevice device, const VkBindImageMemoryInfo &bind, uint64_t &used);
     [[nodiscard]] bool import_payload(int fd, uint64_t into, uint64_t &wire_handle, uint64_t &detail);
@@ -534,8 +559,7 @@ private:
     void             learn_ray_limits(VkPhysicalDevice physical);
     bool             refuse_addresses(const char *what);
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,
-                                     const VkAccelerationStructureBuildRangeInfoKHR *const *ranges,
-                                     const uint32_t *const *maxima);
+                                     const VkAccelerationStructureBuildRangeInfoKHR *const *ranges);
     void             learn_limits(uint64_t device);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
@@ -590,7 +614,9 @@ private:
     IssuedBinaries       issued_;
     VulkanAddresses      addresses_;
     bool                 ray_limits_learnt_ = false;
+    mutable uint64_t     frame_device_ = 0u;
     HostCopyImages       copies_;
+    VulkanSparseResources sparse_{blocks_};
     VramBudget           vram_;
     BindableMemory       bindable_;
     AllocationRefusals   allocation_refusals_;

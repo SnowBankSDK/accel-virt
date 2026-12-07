@@ -11,6 +11,7 @@ VulkanBackendProbe::VulkanBackendProbe(VulkanBackend &target) : backend(target) 
 bool VulkanBackendProbe::run_through(vkproto::ServerDispatch &driver, uint32_t command_id,
                                      WireReader &payload, WireWriter &reply, WireArena &arena)
 {
+    backend.begin_command();
     const bool decoded = vkproto::dispatch_command(driver, command_id, payload, reply, arena);
     backend.parent_ = 0u;
     if (decoded) backend.ran_++;
@@ -41,26 +42,65 @@ void VulkanBackendProbe::enable_placement(VkDevice device)
 
 bool VulkanBackendProbe::memory_import() const { return backend.memory_import_; }
 
-void VulkanBackendProbe::begin_frame(bool recording) { backend.guard_.begin_frame(recording); }
-
-Status VulkanBackendProbe::add_template(uint64_t made, uint64_t device, const VkDescriptorUpdateTemplateEntry *entries,
-                                        uint32_t count, const uint32_t *immutable, uint32_t immutable_count)
+void VulkanBackendProbe::begin_frame(bool recording)
 {
-    DescriptorTemplateLayout layout;
-    const Status measured = layout.take(entries, count);
+    backend.guard_.begin_frame(recording);
+    backend.begin_command();
+}
+
+Status VulkanBackendProbe::add_layout(uint64_t made, uint64_t device, const VkDescriptorSetLayoutCreateInfo &create)
+{
+    VulkanSetLayout *layout = nullptr;
+    const Status     prepared = backend.layouts_.prepare(device, create, layout);
+    if (prepared != Status::ok) return prepared;
+    return backend.layouts_.take_layout(made, layout);
+}
+
+Status VulkanBackendProbe::add_set(uint64_t set, uint64_t layout, uint32_t variable)
+{
+    const VulkanSetLayout *const named = backend.layouts_.layout(layout);
+    return named != nullptr ? backend.layouts_.take_set(set, *named, variable) : Status::not_found;
+}
+
+Status VulkanBackendProbe::add_pipeline(uint64_t made, uint64_t device, uint64_t layout)
+{
+    const VkDescriptorSetLayout set = reinterpret_cast<VkDescriptorSetLayout>(layout);
+    return backend.layouts_.take_pipeline(made, device, &set, 1u);
+}
+
+Status VulkanBackendProbe::add_template(uint64_t made, uint64_t device, uint64_t layout,
+                                        const VkDescriptorUpdateTemplateEntry *entries, uint32_t count)
+{
+    const VulkanSetLayout *const named = backend.layouts_.layout(layout);
+    if (named == nullptr) return Status::not_found;
+    for (uint32_t index = 0u; index < count; index++)
+        if (!named->admits(entries[index], named->most_variable())) return Status::invalid_parameter;
+    DescriptorTemplateLayout measure;
+    const Status measured = measure.take(entries, count);
     if (measured != Status::ok) return measured;
-    const Status taken = backend.templates_.take(made, device, entries, count, immutable, immutable_count);
+    const Status taken = backend.templates_.take(made, device, entries, count);
     if (taken != Status::ok) return taken;
+    const Status used = backend.layouts_.take_template(made, *named);
+    if (used != Status::ok) return used;
     backend.made_through(device);
-    backend.keep(made, VulkanObjectKind::descriptor_template, layout.bytes());
+    backend.keep(made, VulkanObjectKind::descriptor_template, measure.bytes());
     return Status::ok;
 }
 
 bool VulkanBackendProbe::template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set,
                                         uint64_t device)
 {
-    return backend.template_named(made, data, set, device);
+    return backend.template_named(made, data, set, device, nullptr);
 }
+
+bool VulkanBackendProbe::template_pushed(VkDescriptorUpdateTemplate made, const void *data, uint64_t pipeline,
+                                         uint32_t set)
+{
+    const VulkanSetLayout *const pushed = backend.push_layout(reinterpret_cast<VkPipelineLayout>(pipeline), set, nullptr);
+    return pushed != nullptr && backend.template_named(made, data, 0u, 0u, pushed);
+}
+
+const VulkanSetLayouts &VulkanBackendProbe::layouts() const { return backend.layouts_; }
 
 VulkanGuard &VulkanBackendProbe::guard() { return backend.guard_; }
 

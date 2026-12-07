@@ -5,6 +5,7 @@
 #include "executor/vulkan/vulkan_destroyer.hpp"
 #include "executor/vulkan/vulkan_guard.hpp"
 #include "executor/vulkan/vulkan_progress.hpp"
+#include "executor/vulkan/vulkan_set_layouts.hpp"
 #include "harness/executor/counted_object.hpp"
 #include "malloc_blocks.hpp"
 
@@ -60,6 +61,7 @@ struct VulkanRig {
     NullDestroyer    destroyer;
     CompletedProgress progress;
     VulkanGuard      guard{platform, destroyer, progress};
+    av::VulkanSetLayouts layouts{platform};
 };
 
 void vulkan_descriptors(const BenchTimer &timer)
@@ -68,6 +70,16 @@ void vulkan_descriptors(const BenchTimer &timer)
     constexpr std::uint32_t per_set = 512u;
     constexpr std::uint32_t objects = 4096u;
     VulkanRig rig;
+    const VkDescriptorSetLayoutBinding binding = {0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, per_set, VK_SHADER_STAGE_ALL, nullptr};
+    VkDescriptorSetLayoutCreateInfo    create = {};
+    create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    create.bindingCount = 1u;
+    create.pBindings = &binding;
+    av::VulkanSetLayout *layout = nullptr;
+    if (rig.layouts.prepare(device, create, layout) != av::Status::ok || rig.layouts.take_layout(1u, layout) != av::Status::ok)
+        die(__LINE__);
+    for (std::uint32_t set = 0u; set < sets; set++)
+        if (rig.layouts.take_set(1000u + set, *layout, 0u) != av::Status::ok) die(__LINE__);
     for (std::uint32_t set = 0u; set < sets; set++)
         for (std::uint32_t at = 0u; at < per_set; at++)
             if (!rig.guard.bound(1000u + set, 0u, at, 10000u + at, 0u, device)) die(__LINE__);
@@ -100,7 +112,7 @@ void vulkan_descriptors(const BenchTimer &timer)
             for (std::uint32_t set = 1u; set < sets; set++) {
                 copy.srcSet = reinterpret_cast<VkDescriptorSet>(std::uintptr_t{1000u});
                 copy.dstSet = reinterpret_cast<VkDescriptorSet>(std::uintptr_t{1000u + set});
-                if (!rig.guard.copied(&copy, 1u, device)) die(__LINE__);
+                if (!rig.guard.copied(&copy, 1u, device, rig.layouts)) die(__LINE__);
             }
     });
     timer.report("vulkan descriptor copy (per descriptor)", copied, copy_ns);

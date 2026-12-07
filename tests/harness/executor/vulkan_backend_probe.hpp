@@ -29,11 +29,16 @@ struct VulkanBackendProbe {
     bool                    memory_import() const;
     void                    enable_placement(VkDevice device);
     void                    begin_frame(bool recording);
-    [[nodiscard]] Status    add_template(uint64_t made, uint64_t device, const VkDescriptorUpdateTemplateEntry *entries,
-                                         uint32_t count, const uint32_t *immutable = nullptr,
-                                         uint32_t immutable_count = 0u);
+    [[nodiscard]] Status    add_layout(uint64_t made, uint64_t device, const VkDescriptorSetLayoutCreateInfo &create);
+    [[nodiscard]] Status    add_set(uint64_t set, uint64_t layout, uint32_t variable = 0u);
+    [[nodiscard]] Status    add_pipeline(uint64_t made, uint64_t device, uint64_t layout);
+    [[nodiscard]] Status    add_template(uint64_t made, uint64_t device, uint64_t layout,
+                                         const VkDescriptorUpdateTemplateEntry *entries, uint32_t count);
     [[nodiscard]] bool      template_named(VkDescriptorUpdateTemplate made, const void *data, uint64_t set,
                                            uint64_t device);
+    [[nodiscard]] bool      template_pushed(VkDescriptorUpdateTemplate made, const void *data, uint64_t pipeline,
+                                            uint32_t set);
+    const VulkanSetLayouts &layouts() const;
     VulkanGuard            &guard();
     VulkanParkedSubmits    &parked();
     VulkanHostWaits        &host_waits();

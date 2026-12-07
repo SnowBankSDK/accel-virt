@@ -314,7 +314,8 @@ TEST(vulkan_robust_access, the_host_commands_that_take_guest_pointers_and_the_ca
                                    av::vkproto::kCmd_vkCopyMemoryToAccelerationStructureKHR,
                                    av::vkproto::kCmd_vkWriteAccelerationStructuresPropertiesKHR,
                                    av::vkproto::kCmd_vkGetBufferOpaqueCaptureAddress,
-                                   av::vkproto::kCmd_vkGetDeviceMemoryOpaqueCaptureAddressKHR};
+                                   av::vkproto::kCmd_vkGetDeviceMemoryOpaqueCaptureAddressKHR,
+                                   av::vkproto::kCmd_vkCmdBuildAccelerationStructuresIndirectKHR};
   for (const std::uint32_t command : refused) {
       av::RecordingLog sink;
       av::DriverLog    lines(sink, "vulkan: ");

@@ -4,113 +4,186 @@
 
 #include <cstdint>
 
+using av::VulkanSetLayout;
 using av::VulkanSetLayouts;
 
 namespace {
 
-VkDescriptorSetLayoutBinding binding_of(std::uint32_t binding, VkDescriptorType type, bool immutable)
+VkDescriptorSetLayoutBinding binding_of(std::uint32_t binding, VkDescriptorType type, std::uint32_t count = 1u)
 {
-    static const VkSampler samplers[1] = {};
     VkDescriptorSetLayoutBinding named = {};
     named.binding = binding;
     named.descriptorType = type;
-    named.descriptorCount = 1u;
-    named.pImmutableSamplers = immutable ? samplers : nullptr;
+    named.descriptorCount = count;
+    named.stageFlags = VK_SHADER_STAGE_ALL;
     return named;
 }
 
+VkDescriptorSetLayoutCreateInfo create_of(const VkDescriptorSetLayoutBinding *bindings, std::uint32_t count,
+                                          const void *next = nullptr)
+{
+    VkDescriptorSetLayoutCreateInfo create = {};
+    create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    create.pNext = next;
+    create.bindingCount = count;
+    create.pBindings = bindings;
+    return create;
 }
 
-TEST(vulkan_set_layouts, a_layout_remembers_the_bindings_that_carry_immutable_samplers_and_no_others)
-{ av::MockPlatform platform;
-  VulkanSetLayouts layouts(platform);
-  const VkDescriptorSetLayoutBinding bindings[4] = {
-      binding_of(0u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, true),
-      binding_of(1u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, false),
-      binding_of(5u, VK_DESCRIPTOR_TYPE_SAMPLER, true),
-      binding_of(7u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, true)};
-  CHECK_STATUS(layouts.take_layout(10u, 1u, bindings, 4u), av::Status::ok);
-  std::uint32_t count = 0u;
-  const std::uint32_t *const fixed = layouts.immutable(10u, count);
-  CHECK_EQ(count, 2u);
-  CHECK_EQ(fixed[0], 0u);
-  CHECK_EQ(fixed[1], 5u);
-  CHECK(layouts.immutable(11u, count) == nullptr);
-  CHECK_EQ(count, 0u);
-  CHECK(layouts.invariants_hold()); }
+av::Status make(VulkanSetLayouts &layouts, std::uint64_t made, std::uint64_t device,
+                const VkDescriptorSetLayoutCreateInfo &create)
+{
+    VulkanSetLayout *layout = nullptr;
+    const av::Status prepared = layouts.prepare(device, create, layout);
+    if (prepared != av::Status::ok) return prepared;
+    return layouts.take_layout(made, layout);
+}
 
-TEST(vulkan_set_layouts, a_layout_with_no_immutable_samplers_names_none)
-{ av::MockPlatform platform;
-  VulkanSetLayouts layouts(platform);
-  const VkDescriptorSetLayoutBinding bindings[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, false)};
-  CHECK_STATUS(layouts.take_layout(10u, 1u, bindings, 1u), av::Status::ok);
-  std::uint32_t count = 5u;
-  CHECK(layouts.immutable(10u, count) == nullptr);
-  CHECK_EQ(count, 0u);
-  CHECK_STATUS(layouts.take_layout(12u, 1u, nullptr, 0u), av::Status::ok);
-  CHECK_EQ(layouts.count(), 2u); }
+VkDescriptorSetLayout layout_handle(std::uint64_t number)
+{
+    return reinterpret_cast<VkDescriptorSetLayout>(number);
+}
 
-TEST(vulkan_set_layouts, a_pipeline_layout_names_the_set_layout_of_each_set)
+}
+
+TEST(vulkan_set_layouts, a_layout_its_sets_its_templates_and_its_pipelines_all_find_the_same_record)
 { av::MockPlatform platform;
   VulkanSetLayouts layouts(platform);
-  const VkDescriptorSetLayout sets[2] = {reinterpret_cast<VkDescriptorSetLayout>(std::uintptr_t{10u}),
-                                         reinterpret_cast<VkDescriptorSetLayout>(std::uintptr_t{11u})};
+  const VkDescriptorSetLayoutBinding bindings[2] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4u),
+                                                    binding_of(3u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)};
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(bindings, 2u)), av::Status::ok);
+  const VulkanSetLayout *const layout = layouts.layout(10u);
+  CHECK(layout != nullptr);
+  CHECK_EQ(layout->device(), 1u);
+  CHECK_STATUS(layouts.make_room(2u), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(30u, *layout, 0u), av::Status::ok);
+  CHECK_STATUS(layouts.take_template(40u, *layout), av::Status::ok);
+  const VkDescriptorSetLayout sets[2] = {layout_handle(10u), layout_handle(11u)};
   CHECK_STATUS(layouts.take_pipeline(20u, 1u, sets, 2u), av::Status::ok);
-  CHECK_EQ(layouts.layout_of(20u, 0u), 10u);
-  CHECK_EQ(layouts.layout_of(20u, 1u), 11u);
-  CHECK_EQ(layouts.layout_of(20u, 2u), 0u);
-  CHECK_EQ(layouts.layout_of(21u, 0u), 0u);
+  std::uint32_t variable = 9u;
+  CHECK(layouts.of_set(30u, variable) == layout);
+  CHECK_EQ(variable, 0u);
+  CHECK(layouts.of_template(40u) == layout);
+  CHECK(layouts.of_pipeline(20u, 0u) == layout);
+  CHECK(layouts.of_pipeline(20u, 1u) == nullptr);
+  CHECK(layouts.of_pipeline(20u, 2u) == nullptr);
+  CHECK(layouts.of_pipeline(21u, 0u) == nullptr);
+  CHECK_EQ(layouts.count(), 4u);
+  CHECK_EQ(layouts.layouts(), 1u);
   CHECK(layouts.invariants_hold()); }
 
-TEST(vulkan_set_layouts, a_layout_is_forgotten_by_itself_by_its_device_and_by_clearing)
+TEST(vulkan_set_layouts, a_handle_is_found_only_in_the_role_it_was_kept_for)
 { av::MockPlatform platform;
   VulkanSetLayouts layouts(platform);
-  const VkDescriptorSetLayoutBinding bindings[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLER, true)};
-  CHECK_STATUS(layouts.take_layout(10u, 1u, bindings, 1u), av::Status::ok);
-  CHECK_STATUS(layouts.take_layout(11u, 2u, bindings, 1u), av::Status::ok);
-  CHECK_STATUS(layouts.take_layout(12u, 2u, bindings, 1u), av::Status::ok);
+  const VkDescriptorSetLayoutBinding bindings[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLER)};
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(bindings, 1u)), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(30u, *layouts.layout(10u), 0u), av::Status::ok);
+  std::uint32_t variable = 0u;
+  CHECK(layouts.of_set(10u, variable) == nullptr);
+  CHECK(layouts.layout(30u) == nullptr);
+  CHECK(layouts.of_template(30u) == nullptr);
+  CHECK(layouts.layout(0u) == nullptr); }
+
+TEST(vulkan_set_layouts, a_set_keeps_its_variable_count_and_its_layout_after_the_layout_handle_is_destroyed)
+{ av::MockPlatform platform;
+  VulkanSetLayouts layouts(platform);
+  const VkDescriptorSetLayoutBinding bindings[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 100u)};
+  const VkDescriptorBindingFlags varies[1] = {VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
+  VkDescriptorSetLayoutBindingFlagsCreateInfo flags = {};
+  flags.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+  flags.bindingCount = 1u;
+  flags.pBindingFlags = varies;
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(bindings, 1u, &flags)), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(30u, *layouts.layout(10u), 7u), av::Status::ok);
+  const VkDescriptorSetLayout sets[1] = {layout_handle(10u)};
+  CHECK_STATUS(layouts.take_pipeline(20u, 1u, sets, 1u), av::Status::ok);
   layouts.forget(10u);
-  CHECK_EQ(layouts.count(), 2u);
-  layouts.forget_device(2u);
+  CHECK(layouts.layout(10u) == nullptr);
+  std::uint32_t variable = 0u;
+  const VulkanSetLayout *const kept = layouts.of_set(30u, variable);
+  CHECK(kept != nullptr);
+  CHECK_EQ(variable, 7u);
+  CHECK(kept->varies());
+  CHECK(layouts.of_pipeline(20u, 0u) == kept);
+  layouts.forget(30u);
+  CHECK_EQ(layouts.layouts(), 1u);
+  layouts.forget(20u);
+  CHECK_EQ(layouts.layouts(), 0u);
   CHECK_EQ(layouts.count(), 0u);
-  CHECK_STATUS(layouts.take_layout(10u, 1u, bindings, 1u), av::Status::ok);
+  CHECK(layouts.invariants_hold()); }
+
+TEST(vulkan_set_layouts, a_handle_kept_again_lets_its_old_layout_go)
+{ av::MockPlatform platform;
+  VulkanSetLayouts layouts(platform);
+  const VkDescriptorSetLayoutBinding first[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLER)};
+  const VkDescriptorSetLayoutBinding second[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)};
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(first, 1u)), av::Status::ok);
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(second, 1u)), av::Status::ok);
+  CHECK_EQ(layouts.layouts(), 1u);
+  CHECK_STATUS(layouts.take_set(30u, *layouts.layout(10u), 0u), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(30u, *layouts.layout(10u), 0u), av::Status::ok);
+  CHECK_EQ(layouts.count(), 2u);
+  CHECK(layouts.invariants_hold()); }
+
+TEST(vulkan_set_layouts, layouts_are_forgotten_by_their_device_and_by_clearing)
+{ av::MockPlatform platform;
+  VulkanSetLayouts layouts(platform);
+  const VkDescriptorSetLayoutBinding bindings[1] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLER)};
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(bindings, 1u)), av::Status::ok);
+  CHECK_STATUS(make(layouts, 11u, 2u, create_of(bindings, 1u)), av::Status::ok);
+  CHECK_STATUS(layouts.take_set(31u, *layouts.layout(11u), 0u), av::Status::ok);
+  const VkDescriptorSetLayout sets[1] = {layout_handle(11u)};
+  CHECK_STATUS(layouts.take_pipeline(21u, 2u, sets, 1u), av::Status::ok);
+  layouts.forget_device(2u);
+  CHECK_EQ(layouts.count(), 1u);
+  CHECK_EQ(layouts.layouts(), 1u);
+  CHECK(layouts.layout(10u) != nullptr);
   layouts.clear();
   CHECK_EQ(layouts.count(), 0u);
+  CHECK_EQ(layouts.layouts(), 0u);
   CHECK(layouts.invariants_hold()); }
 
-TEST(vulkan_set_layouts, a_layout_made_again_replaces_the_old_one_and_bad_input_keeps_nothing)
+TEST(vulkan_set_layouts, a_layout_refused_or_given_no_handle_keeps_nothing)
 { av::MockPlatform platform;
   VulkanSetLayouts layouts(platform);
-  const VkDescriptorSetLayoutBinding fixed[1] = {binding_of(3u, VK_DESCRIPTOR_TYPE_SAMPLER, true)};
-  const VkDescriptorSetLayoutBinding loose[1] = {binding_of(3u, VK_DESCRIPTOR_TYPE_SAMPLER, false)};
-  CHECK_STATUS(layouts.take_layout(10u, 1u, fixed, 1u), av::Status::ok);
-  CHECK_STATUS(layouts.take_layout(10u, 1u, loose, 1u), av::Status::ok);
-  std::uint32_t count = 0u;
-  CHECK(layouts.immutable(10u, count) == nullptr);
-  CHECK_STATUS(layouts.take_layout(0u, 1u, fixed, 1u), av::Status::invalid_parameter);
-  CHECK_STATUS(layouts.take_layout(13u, 1u, nullptr, 2u), av::Status::invalid_parameter);
+  const VkDescriptorSetLayoutBinding twice[2] = {binding_of(1u, VK_DESCRIPTOR_TYPE_SAMPLER),
+                                                 binding_of(1u, VK_DESCRIPTOR_TYPE_SAMPLER)};
+  VulkanSetLayout *layout = nullptr;
+  CHECK_STATUS(layouts.prepare(1u, create_of(twice, 2u), layout), av::Status::invalid_parameter);
+  CHECK(layout == nullptr);
+  CHECK_EQ(layouts.layouts(), 0u);
+  CHECK_STATUS(make(layouts, 0u, 1u, create_of(twice, 1u)), av::Status::invalid_parameter);
+  CHECK_EQ(layouts.layouts(), 0u);
+  CHECK_STATUS(layouts.take_layout(10u, nullptr), av::Status::invalid_parameter);
   CHECK_STATUS(layouts.take_pipeline(14u, 1u, nullptr, 2u), av::Status::invalid_parameter);
+  CHECK_STATUS(layouts.prepare(1u, create_of(twice, 1u), layout), av::Status::ok);
+  layouts.discard(layout);
+  CHECK_EQ(layouts.layouts(), 0u);
+  CHECK_STATUS(layouts.make_room(0xFFFFFFFFu), av::Status::no_memory);
   CHECK(layouts.invariants_hold()); }
 
 TEST(vulkan_set_layouts, a_layout_the_host_cannot_find_room_for_is_kept_nowhere)
-{ const VkDescriptorSetLayoutBinding fixed[1] = {binding_of(3u, VK_DESCRIPTOR_TYPE_SAMPLER, true)};
+{ const VkDescriptorSetLayoutBinding bindings[1] = {binding_of(3u, VK_DESCRIPTOR_TYPE_SAMPLER)};
   std::uint32_t refused = 0u;
-  for (std::uint32_t at = 1u; at < 5u; at++) {
+  for (std::uint32_t at = 1u; at < 6u; at++) {
       av::MockPlatform platform;
       VulkanSetLayouts layouts(platform);
       platform.fail_allocation_at(at);
-      if (layouts.take_layout(16u, 1u, fixed, 1u) == av::Status::ok) continue;
+      if (make(layouts, 16u, 1u, create_of(bindings, 1u)) == av::Status::ok) continue;
       refused++;
       CHECK_EQ(layouts.count(), 0u);
+      CHECK_EQ(layouts.layouts(), 0u);
       CHECK(layouts.invariants_hold());
   }
   CHECK(refused != 0u);
-  for (std::uint32_t at = 1u; at < 5u; at++) {
+  for (std::uint32_t at = 1u; at < 6u; at++) {
       av::MockPlatform platform;
       VulkanSetLayouts layouts(platform);
-      const VkDescriptorSetLayout sets[1] = {reinterpret_cast<VkDescriptorSetLayout>(std::uintptr_t{10u})};
+      CHECK_STATUS(make(layouts, 10u, 1u, create_of(bindings, 1u)), av::Status::ok);
+      const VkDescriptorSetLayout sets[1] = {layout_handle(10u)};
       platform.fail_allocation_at(at);
       if (layouts.take_pipeline(16u, 1u, sets, 1u) == av::Status::ok) continue;
-      CHECK_EQ(layouts.count(), 0u);
+      CHECK_EQ(layouts.count(), 1u);
+      CHECK_EQ(layouts.layout(10u)->users(), 1u);
       CHECK(layouts.invariants_hold());
   } }

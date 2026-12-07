@@ -50,8 +50,7 @@ bool VulkanBackend::refuse_addresses(const char *what)
 
 bool VulkanBackend::builds_admitted(VkDevice device, uint32_t count,
                                     const VkAccelerationStructureBuildGeometryInfoKHR *infos,
-                                    const VkAccelerationStructureBuildRangeInfoKHR *const *ranges,
-                                    const uint32_t *const *maxima)
+                                    const VkAccelerationStructureBuildRangeInfoKHR *const *ranges)
 {
     AV_SCOPE("VulkanBackend::builds_admitted");
     learn_ray_limits(physical_);
@@ -66,10 +65,9 @@ bool VulkanBackend::builds_admitted(VkDevice device, uint32_t count,
         uint32_t counts[most_geometries];
         uint64_t total = 0u;
         for (uint32_t index = 0u; index < info.geometryCount; index++) {
-            VkAccelerationStructureBuildRangeInfoKHR range = {};
-            if (ranges != nullptr && ranges[at] != nullptr) range = ranges[at][index];
-            else if (maxima != nullptr && maxima[at] != nullptr) range.primitiveCount = maxima[at][index];
-            else return refuse_addresses("an acceleration structure build carries no primitive counts");
+            if (ranges == nullptr || ranges[at] == nullptr)
+                return refuse_addresses("an acceleration structure build carries no primitive counts");
+            const VkAccelerationStructureBuildRangeInfoKHR &range = ranges[at][index];
             counts[index] = range.primitiveCount;
             total += range.primitiveCount;
             if (!addresses_.geometry_admitted(owner, info.pGeometries[index], range, range.primitiveCount))
@@ -103,29 +101,20 @@ void VulkanBackend::on_vkCmdBuildAccelerationStructuresKHR(VkCommandBuffer comma
 {
     AV_SCOPE("VulkanBackend::on_vkCmdBuildAccelerationStructuresKHR");
     const VkDevice device = reinterpret_cast<VkDevice>(owning_device(number(commandBuffer)));
-    if (!builds_admitted(device, infoCount, pInfos, ppBuildRangeInfos, nullptr)) return;
+    if (!builds_admitted(device, infoCount, pInfos, ppBuildRangeInfos)) return;
     RealVulkanDispatch::on_vkCmdBuildAccelerationStructuresKHR(commandBuffer, infoCount, pInfos, ppBuildRangeInfos);
 }
 
-void VulkanBackend::on_vkCmdBuildAccelerationStructuresIndirectKHR(
-    VkCommandBuffer commandBuffer, uint32_t infoCount, const VkAccelerationStructureBuildGeometryInfoKHR *pInfos,
-    const VkDeviceAddress *pIndirectDeviceAddresses, const uint32_t *pIndirectStrides, const uint32_t **ppMaxPrimitiveCounts)
+// An indirect build reads each geometry's primitiveOffset, firstVertex and transformOffset from GPU memory the guest
+// writes, so the host cannot know which bytes the driver will read; run() refuses the command before it is decoded,
+// and this override refuses it too if it is ever reached.
+void VulkanBackend::on_vkCmdBuildAccelerationStructuresIndirectKHR(VkCommandBuffer, uint32_t,
+                                                                   const VkAccelerationStructureBuildGeometryInfoKHR *,
+                                                                   const VkDeviceAddress *, const uint32_t *,
+                                                                   const uint32_t **)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdBuildAccelerationStructuresIndirectKHR");
-    const VkDevice device = reinterpret_cast<VkDevice>(owning_device(number(commandBuffer)));
-    for (uint32_t at = 0u; at < infoCount; at++) {
-        uint64_t bytes = 0u;
-        if (__builtin_mul_overflow(uint64_t{pIndirectStrides[at]}, uint64_t{pInfos[at].geometryCount}, &bytes) ||
-            pIndirectStrides[at] < sizeof(VkAccelerationStructureBuildRangeInfoKHR) ||
-            !addresses_.covers(number(device), pIndirectDeviceAddresses[at], bytes)) {
-            refuse_addresses("an indirect acceleration structure build reads its ranges outside every buffer of this device");
-            return;
-        }
-    }
-    if (!builds_admitted(device, infoCount, pInfos, nullptr, ppMaxPrimitiveCounts)) return;
-    RealVulkanDispatch::on_vkCmdBuildAccelerationStructuresIndirectKHR(commandBuffer, infoCount, pInfos,
-                                                                       pIndirectDeviceAddresses, pIndirectStrides,
-                                                                       ppMaxPrimitiveCounts);
+    refuse_addresses("an indirect acceleration structure build reads its ranges from guest-written GPU memory");
 }
 
 void VulkanBackend::on_vkCmdTraceRaysKHR(VkCommandBuffer commandBuffer,
@@ -209,7 +198,8 @@ VkDeviceAddress VulkanBackend::on_vkGetBufferDeviceAddress(VkDevice device, cons
 {
     AV_SCOPE("VulkanBackend::on_vkGetBufferDeviceAddress");
     const VkDeviceAddress address = RealVulkanDispatch::on_vkGetBufferDeviceAddress(device, pInfo);
-    static_cast<void>(addresses_.note_address(number(device), number(pInfo->buffer), address));
+    if (address != 0u && !addresses_.note_address(number(device), number(pInfo->buffer), address))
+        lines_.write("a buffer's device address could not be recorded, so every command reading it will be refused");
     return address;
 }
 
