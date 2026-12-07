@@ -159,12 +159,37 @@ def _handle_array_member(reg: Registry, struct_name: str) -> StructMember | None
     )
 
 
-def _wrap_member_handles(array: str, count_expr: str, member: StructMember) -> list[str]:
+def _member_bound(member: StructMember) -> str:
+    return member.type.api_constant or f"{member.type.fixed_dim}u"
+
+
+def _stage_member_handles(cmd: Command, array: str, count: str, member: StructMember) -> list[str]:
+    """The host's handles inside each structure arrive as 64-bit values
+    beside it, never through the structure: on a 32-bit guest a handle in
+    it is a 4-byte pointer, too narrow for the host's number. Asking for
+    fewer structures than the staging holds is what Vulkan's VK_INCOMPLETE
+    is for."""
+    if cmd.return_type.base != "VkResult":
+        raise ValueError(f"command {cmd.name} cannot answer VK_INCOMPLETE for the handles it stages")
+    staged = f"server_{member.name}"
+    bound = _member_bound(member)
     return [
-        f"    for (uint32_t k = 0; k < {count_expr}; ++k) {{",
+        f"    static_assert(kMaxStagedHandles / {bound} > 0, \"the staging holds one structure's handles\");",
+        f"    uint64_t {staged}[kMaxStagedHandles] = {{}};",
+        f"    uint32_t av_asked = *{count} < kMaxStagedHandles / {bound} "
+        f"? *{count} : static_cast<uint32_t>(kMaxStagedHandles / {bound});",
+    ]
+
+
+def _wrap_member_handles(array: str, count_expr: str, member: StructMember) -> list[str]:
+    staged = f"server_{member.name}"
+    bound = _member_bound(member)
+    return [
+        f"    {count_expr} = av_asked;",
+        f"    for (uint32_t k = 0; k < av_asked; ++k) {{",
         f"        for (uint32_t j = 0; j < {array}[k].{member.len_expr}; ++j) {{",
         f"            {array}[k].{member.name}[j] = ::av::icd::wrap_server_handle<{member.type.base}>("
-        f"reinterpret_cast<uint64_t>({array}[k].{member.name}[j]), conn);",
+        f"{staged}[static_cast<size_t>(k) * {bound} + j], conn);",
         f"            if ({array}[k].{member.name}[j] == VK_NULL_HANDLE) {{",
         "                return VK_ERROR_OUT_OF_HOST_MEMORY;",
         "            }",
@@ -179,6 +204,7 @@ def _emit_default_body(cmd: Command, reg: Registry) -> list[str]:
     post_call: list[str] = []
     call_args: list[str] = []
     has_handle_array_out = False
+    staged_member: str | None = None
 
     parent = _first_input_dispatchable(cmd)
     if parent is None:
@@ -240,8 +266,10 @@ def _emit_default_body(cmd: Command, reg: Registry) -> list[str]:
                     + ");"
                 )
                 pre_call.append("    }")
-                call_args.append(count.name)
+                pre_call.extend(_stage_member_handles(cmd, arr.name, count.name, member))
+                call_args.append("&av_asked")
                 call_args.append(arr.name)
+                staged_member = f"server_{member.name}"
                 post_call.extend(_wrap_member_handles(arr.name, f"*{count.name}", member))
                 has_handle_array_out = True
             else:
@@ -286,6 +314,8 @@ def _emit_default_body(cmd: Command, reg: Registry) -> list[str]:
             call_args.append(p.name)
         i += 1
 
+    if staged_member is not None:
+        call_args.append(staged_member)
     body: list[str] = []
     body.extend(pre_call)
     call_str = (

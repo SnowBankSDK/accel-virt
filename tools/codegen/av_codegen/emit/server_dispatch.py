@@ -234,6 +234,11 @@ def _emit_case(reg: Registry, cmd: Command) -> list[str]:  # noqa: PLR0915
             if p.null_refused and not reg.handles[p.type.base].dispatchable:
                 decode_lines.append(f"    if ({p.name} == VK_NULL_HANDLE) return false;")
             call_args.append(p.name)
+        elif kind == "in_object_handle":
+            decl_lines.append(f"    {p.type.cpp()} {p.name}{{}};")
+            decode_lines.append(
+                f"    if (!deserialize_object_handle(r, s, {serialize.object_type_param(cmd, p)}, {p.name})) return false;")
+            call_args.append(p.name)
         elif kind == "in_pod":
             decl_lines.append(f"    {p.type.cpp()} {p.name}{{}};")
             if classify.is_size_t(p.type):
@@ -422,10 +427,13 @@ def _emit_case(reg: Registry, cmd: Command) -> list[str]:  # noqa: PLR0915
                     room_terms.append(f"{p.name}_out.{count.name}")
             decl_lines.append(f"    {p.type.base} {p.name}_out{{}};")
             if reg.structs[p.type.base].has_stype:
+                stype = serialize.stype_of(reg.structs[p.type.base])
                 decode_lines.append(f"    if (!r.read_pod({p.name}_out.sType)) return false;")
+                decode_lines.append(f"    {p.name}_out.sType = {stype};")
                 decode_lines.append(
                     f"    if (!deserialize_pnext_chain(r, s, "
-                    f"reinterpret_cast<VkBaseOutStructure*>(&{p.name}_out), arena)) "
+                    f"reinterpret_cast<VkBaseOutStructure*>(&{p.name}_out), arena, "
+                    f"{serialize.chain_root(p.type.base)})) "
                     f"return false;"
                 )
             for arr, count in serialize.caller_arrays(reg, reg.structs[p.type.base]):

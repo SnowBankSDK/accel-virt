@@ -178,6 +178,20 @@ exclude = [
     "vkImportSemaphoreWin32HandleKHR",
 ]
 
+# Not offered to applications, but its pNext structures still cross the wire:
+# the ICD lays out the images it shares with the host by DRM format modifier.
+[chain_only]
+include = ["VK_EXT_image_drm_format_modifier"]
+
+# Structures held inside another whose chain does not take back the
+# structures that lead to it. The Vulkan properties a layered API reports
+# are one more VkPhysicalDeviceProperties2, whose chain is for that driver's
+# own properties, not the list of layered APIs again: taken as the registry
+# writes it, the decode could go round that loop for as long as a guest
+# kept sending it.
+[limited_chains]
+members = ["VkPhysicalDeviceLayeredApiVulkanPropertiesKHR.properties"]
+
 [chain_extras]
 VkGraphicsPipelineCreateInfo = "VkPipelineCreateInfoKHR"
 VkComputePipelineCreateInfo = "VkPipelineCreateInfoKHR"

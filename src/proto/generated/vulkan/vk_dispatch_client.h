@@ -187,6 +187,7 @@ void av_vkDestroyPrivateDataSlot(::av::ClientTransport& t, HandleTranslation& ha
 void av_vkDestroyQueryPool(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, VkQueryPool queryPool, const VkAllocationCallbacks* pAllocator);
 void av_vkDestroySamplerYcbcrConversion(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, VkSamplerYcbcrConversion ycbcrConversion, const VkAllocationCallbacks* pAllocator);
 VkResult av_vkEnumeratePhysicalDeviceGroups(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties);
+VkResult av_vkEnumeratePhysicalDeviceGroups(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties, uint64_t* pPhysicalDeviceGroupProperties_physicalDevices);
 VkResult av_vkFlushMappedMemoryRanges(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, uint32_t memoryRangeCount, const VkMappedMemoryRange* pMemoryRanges);
 VkDeviceAddress av_vkGetBufferDeviceAddress(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, const VkBufferDeviceAddressInfo* pInfo);
 void av_vkGetBufferMemoryRequirements2(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, const VkBufferMemoryRequirementsInfo2* pInfo, VkMemoryRequirements2* pMemoryRequirements);
@@ -264,6 +265,7 @@ VkResult av_vkCreateSamplerYcbcrConversionKHR(::av::ClientTransport& t, HandleTr
 void av_vkDestroyDescriptorUpdateTemplateKHR(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks* pAllocator);
 void av_vkDestroySamplerYcbcrConversionKHR(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, VkSamplerYcbcrConversion ycbcrConversion, const VkAllocationCallbacks* pAllocator);
 VkResult av_vkEnumeratePhysicalDeviceGroupsKHR(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties);
+VkResult av_vkEnumeratePhysicalDeviceGroupsKHR(::av::ClientTransport& t, HandleTranslation& handles, VkInstance instance, uint32_t* pPhysicalDeviceGroupCount, VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties, uint64_t* pPhysicalDeviceGroupProperties_physicalDevices);
 VkDeviceAddress av_vkGetBufferDeviceAddressKHR(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, const VkBufferDeviceAddressInfo* pInfo);
 uint64_t av_vkGetBufferOpaqueCaptureAddressKHR(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, const VkBufferDeviceAddressInfo* pInfo);
 void av_vkGetDescriptorSetLayoutSupportKHR(::av::ClientTransport& t, HandleTranslation& handles, VkDevice device, const VkDescriptorSetLayoutCreateInfo* pCreateInfo, VkDescriptorSetLayoutSupport* pSupport);

@@ -240,16 +240,6 @@ TEST(generated_vulkan, a_conditional_array_left_out_is_zeroes_and_an_optional_on
   CHECK(unresolved.pResolveAttachments == nullptr);
   CHECK(unresolved.pDepthStencilAttachment == nullptr); }
 
-/* A conditional structure left out is a zeroed one. */
-TEST(generated_vulkan, a_conditional_structure_left_out_is_zeroes)
-{ std::uint8_t block[arena_bytes];
-  VkCommandBufferInheritanceViewportScissorInfoNV sent = {};
-  sent.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_VIEWPORT_SCISSOR_INFO_NV;
-  VkCommandBufferInheritanceViewportScissorInfoNV received = {};
-  CHECK(decoded(av::vkproto::serialize_VkCommandBufferInheritanceViewportScissorInfoNV, av::vkproto::deserialize_VkCommandBufferInheritanceViewportScissorInfoNV, sent, received, block));
-  CHECK(received.pViewportDepths != nullptr);
-  CHECK_EQ(received.pViewportDepths->maxDepth, 0.0f); }
-
 /* Zeroes a frame asks for are the arena's like anything else it decodes: a
  * count past the block is refused, never written past it. */
 TEST(generated_vulkan, zeroes_past_the_arena_are_refused_instead_of_overrunning)

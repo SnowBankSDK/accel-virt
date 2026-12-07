@@ -16,13 +16,32 @@ def _out_handle_is_raw(reg: Registry, p, params) -> bool:
     return index > 0 and classify.is_count_array_pair(params, index - 1)
 
 
-def _signature(reg: Registry, cmd: Command, translates: bool = True) -> str:
+def answered_handles(reg: Registry, cmd: Command):
+    """The array of structures a command fills whose members hold
+    dispatchable handles (a device group's physical devices), and that
+    member: the caller is handed their full 64-bit values beside the
+    structures, which on a 32-bit guest cannot hold them."""
+    for index in range(len(cmd.params) - 1):
+        if not classify.is_count_array_pair(cmd.params, index):
+            continue
+        arr = cmd.params[index + 1]
+        st = reg.structs.get(arr.type.base)
+        member = serialize.answered_handles(reg, st) if st is not None else None
+        if member is not None:
+            return arr, member
+    return None
+
+
+def _signature(reg: Registry, cmd: Command, translates: bool = True, answered: bool = False) -> str:
     args = ["::av::ClientTransport& t", "HandleTranslation& handles" if translates else "HandleTranslation&"]
     for p in cmd.params:
         if _out_handle_is_raw(reg, p, cmd.params):
             args.append(f"uint64_t* {p.name}")
         else:
             args.append(f"{classify.param_cpp(p.type)} {p.name}")
+    if answered:
+        arr, member = answered_handles(reg, cmd)
+        args.append(f"uint64_t* {arr.name}_{member.name}")
     return f"{cmd.return_type.cpp()} av_{cmd.name}({', '.join(args)})"
 
 
@@ -84,6 +103,8 @@ def _emit_body(reg: Registry, cmd: Command) -> list[str]:  # noqa: PLR0915
             lines.append(f"(void){p.name};  // {p.type.base} not crossed over the wire")
         elif kind == "in_handle":
             lines.append(f"serialize_{p.type.base}(payload, handles, {p.name});")
+        elif kind == "in_object_handle":
+            lines.append(f"serialize_object_handle(payload, handles, {serialize.object_type_param(cmd, p)}, {p.name});")
         elif kind == "in_pod":
             if classify.is_size_t(p.type):
                 lines.append(f"payload.write_pod<uint64_t>({p.name});")
@@ -175,7 +196,8 @@ def _emit_body(reg: Registry, cmd: Command) -> list[str]:  # noqa: PLR0915
         elif kind == "out_struct":
             if reg.structs[p.type.base].has_stype:
                 lines.append(f"payload.write_pod({p.name}->sType);")
-                lines.append(f"serialize_pnext_chain(payload, handles, {p.name}->pNext);")
+                root = serialize.chain_root(p.type.base)
+                lines.append(f"serialize_pnext_chain(payload, handles, {p.name}->pNext, {root});")
             for arr, count in serialize.caller_arrays(reg, reg.structs[p.type.base]):
                 lines.append(f"payload.write_pod({p.name}->{count.name});")
                 lines.append(f"payload.write_pod<uint8_t>({p.name}->{arr.name} != nullptr ? 1 : 0);")
@@ -241,7 +263,16 @@ def _emit_body(reg: Registry, cmd: Command) -> list[str]:  # noqa: PLR0915
             lines.append("        " + on_fail.lstrip())
             lines.append("    }")
             lines.append(f"    for (uint32_t k = 0; k < {answered}; ++k) {{")
-            if element_is_struct:
+            staged = answered_handles(reg, cmd)
+            if element_is_struct and staged is not None and staged[0] is arr:
+                member = staged[1]
+                bound = member.type.api_constant or f"{member.type.fixed_dim}u"
+                into = f"{arr.name}_{member.name}"
+                lines.append(
+                    f"        if (!deserialize_{arr.type.base}(r, handles, &{arr.name}[k], t.decode_arena(), "
+                    f"{into} != nullptr ? {into} + static_cast<size_t>(k) * {bound} : nullptr)) {{"
+                )
+            elif element_is_struct:
                 lines.append(
                     f"        if (!{serialize.deserialize_call(reg, arr.type.base, 'r', f'&{arr.name}[k]', 't.decode_arena()')}) {{"
                 )
@@ -347,6 +378,8 @@ def emit(reg: Registry, out_dir: Path) -> None:
     ]
     for cmd in cmds:
         header.append(_signature(reg, cmd) + ";")
+        if answered_handles(reg, cmd) is not None:
+            header.append(_signature(reg, cmd, answered=True) + ";")
     header.append("")
     header.append("}  // namespace av::vkproto")
     header.append("")
@@ -368,7 +401,16 @@ def emit(reg: Registry, out_dir: Path) -> None:
     ]
     for cmd in cmds:
         body = _emit_body(reg, cmd)
-        source.append(_signature(reg, cmd, any("handles" in line for line in body)) + " {")
+        staged = answered_handles(reg, cmd)
+        if staged is not None:
+            arr, member = staged
+            forwarded = ["t", "handles", *(p.name for p in cmd.params), "nullptr"]
+            source.append(_signature(reg, cmd) + " {")
+            source.append(f'    AV_SCOPE("av_{cmd.name}");')
+            source.append(f"    return av_{cmd.name}({', '.join(forwarded)});")
+            source.append("}")
+            source.append("")
+        source.append(_signature(reg, cmd, any("handles" in line for line in body), staged is not None) + " {")
         source.append(f'    AV_SCOPE("av_{cmd.name}");')
         for line in body:
             source.append("    " + line)

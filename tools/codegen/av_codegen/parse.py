@@ -114,6 +114,7 @@ def find_handles(root: ET.Element) -> dict[str, dict]:
         out[name] = {
             "dispatchable": macro == "VK_DEFINE_HANDLE",
             "parent": t.get("parent"),
+            "object_type": t.get("objtypeenum"),
         }
     return out
 

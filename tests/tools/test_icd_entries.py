@@ -124,13 +124,27 @@ class GeneratedIcdEntries(unittest.TestCase):
             body = self.wrapper(name)
             self.assertIn("av_rc != VK_SUCCESS && av_rc != VK_INCOMPLETE", body)
             self.assertIn("if (pPhysicalDeviceGroupProperties == nullptr) {", body)
-            self.assertIn("::av::icd::wrap_server_handle<VkPhysicalDevice>(reinterpret_cast<uint64_t>(", body)
+            self.assertIn("::av::icd::wrap_server_handle<VkPhysicalDevice>(server_physicalDevices[", body)
             self.assertIn("return VK_ERROR_OUT_OF_HOST_MEMORY;", body)
             self.assertLess(body.index("av_" + name + "("), body.index("wrap_server_handle"))
 
+    def test_a_groups_devices_are_wrapped_from_the_full_width_numbers_staged_beside_it(self):
+        body = self.wrapper("vkEnumeratePhysicalDeviceGroups")
+        self.assertNotIn("reinterpret_cast<uint64_t>(", body,
+                         "a 32-bit guest's handle slot holds half the host's number")
+        self.assertIn("uint64_t server_physicalDevices[kMaxStagedHandles] = {};", body)
+        self.assertIn("&av_asked, pPhysicalDeviceGroupProperties, server_physicalDevices);", body)
+        self.assertIn("server_physicalDevices[static_cast<size_t>(k) * VK_MAX_DEVICE_GROUP_SIZE + j]", body)
+
+    def test_no_more_groups_are_asked_for_than_the_staging_holds(self):
+        body = self.wrapper("vkEnumeratePhysicalDeviceGroups")
+        self.assertIn("uint32_t av_asked = *pPhysicalDeviceGroupCount < kMaxStagedHandles / VK_MAX_DEVICE_GROUP_SIZE",
+                      body)
+        self.assertLess(body.index("return av_rc;\n    }"), body.index("*pPhysicalDeviceGroupCount = av_asked;"))
+
     def test_each_groups_own_count_bounds_the_devices_wrapped(self):
         body = self.wrapper("vkEnumeratePhysicalDeviceGroups")
-        self.assertIn("for (uint32_t k = 0; k < *pPhysicalDeviceGroupCount; ++k) {", body)
+        self.assertIn("for (uint32_t k = 0; k < av_asked; ++k) {", body)
         self.assertIn("for (uint32_t j = 0; j < pPhysicalDeviceGroupProperties[k].physicalDeviceCount; ++j) {",
                       body)
 

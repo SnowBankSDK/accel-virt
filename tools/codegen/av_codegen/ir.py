@@ -32,6 +32,7 @@ class Handle:
     name: str
     dispatchable: bool = True
     parent: str | None = None
+    object_type: str | None = None
 
 
 @dataclass
@@ -44,6 +45,7 @@ class Param:
     inner_len: str | None = None
     direction: str = "in"
     stride: str | None = None
+    object_type: str | None = None
 
 
 @dataclass
@@ -70,6 +72,7 @@ class StructMember:
     required: bool = False
     handle_required: bool = False
     conditional: bool = False
+    object_type: str | None = None
 
 
 @dataclass
@@ -79,6 +82,7 @@ class Struct:
     returned_only: bool = False
     extends: tuple[str, ...] = ()
     is_union: bool = False
+    allow_duplicate: bool = False
 
     @property
     def has_stype(self) -> bool:
@@ -96,3 +100,4 @@ class Registry:
     manual_commands: set[str] = field(default_factory=set)
     command_extensions: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     formats: list[dict] = field(default_factory=list)
+    limited_chains: set[str] = field(default_factory=set)
