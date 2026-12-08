@@ -34,6 +34,7 @@ class EventfdWake;
 class GuestBytes;
 class ImportTable;
 class SliceStorages;
+class SourceMemory;
 class TeardownBudget;
 class WatchedBlocks;
 class WireArena;
@@ -58,6 +59,7 @@ public:
     void end_batch();
     [[nodiscard]] bool drain_within(TeardownBudget &budget);
     void discard_slice(const SliceBindings::Binding &bound);
+    void abandon(const SourceMemory &memory);
 
     bool               knows(uint32_t command_id) const;
     [[nodiscard]] bool run(uint32_t command_id, WireReader &payload, WireWriter &reply, WireArena &arena);

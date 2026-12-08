@@ -183,6 +183,21 @@ void D3d9LentCopies::forget_device(IDirect3DDevice9 *device)
     static_cast<void>(copiers_.destroy(going));
 }
 
+void D3d9LentCopies::forget(const SourceMemory &memory)
+{
+    AV_SCOPE("D3d9LentCopies::forget");
+    // A storage is found by its memory's address, which the next import takes once this memory retires.
+    copier_of_.for_each([&memory](uint64_t, Copier *copier) {
+        for (Storage &held : copier->storages_) {
+            if (held.memory_ != &memory) continue;
+            if (held.buffer_.made()) copier->vulkan_.work().idle();
+            held.buffer_.release();
+            held.memory_ = nullptr;
+            held.handle_ = held.used_ = 0u;
+        }
+    });
+}
+
 void D3d9LentCopies::release()
 {
     AV_SCOPE("D3d9LentCopies::release");

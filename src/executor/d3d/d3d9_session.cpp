@@ -245,6 +245,12 @@ void D3d9Session::discard_slice(const SliceBindings::Binding &bound)
     slices_.discard(bound, buffer_object(bound.resource_));
 }
 
+void D3d9Session::abandon(const SourceMemory &memory)
+{
+    AV_SCOPE("D3d9Session::abandon");
+    lent_.forget(memory);
+}
+
 uint64_t D3d9Session::marked() const
 {
     AV_SCOPE("D3d9Session::marked");

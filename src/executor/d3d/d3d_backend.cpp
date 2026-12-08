@@ -445,6 +445,7 @@ void D3dBackend::abandon(const SourceMemory &memory, uint64_t)
 {
     AV_SCOPE("D3dBackend::abandon");
     d3d12_.abandon(memory);
+    d3d9_.abandon(memory);
     if (device11_ != nullptr && slices_.holds(memory)) retire_slices(memory);
 }
 

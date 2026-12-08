@@ -32,6 +32,7 @@ public:
     [[nodiscard]] Status copy(IDirect3DDevice9 *device, IDirect3DSurface9 *source, const d3d9proto::Rect &area,
                               uint64_t handle, SourceMemory &memory, uint32_t pitch, uint32_t x, uint32_t y);
     void forget_device(IDirect3DDevice9 *device);
+    void forget(const SourceMemory &memory);
     void reap();
     uint64_t issued() const;
     uint64_t reached() const;

@@ -39,6 +39,7 @@ namespace av {
 
 struct D3dBackendProbe {
     static WatchedBlocks &blocks(D3dBackend &backend) { return backend.blocks_; }
+    static D3d9Session   &d3d9(D3dBackend &backend) { return backend.d3d9_; }
 };
 
 struct WatchedBlocksProbe {
@@ -907,6 +908,67 @@ void fill_buffer(IDirect3DVertexBuffer9 *buffer, std::uint8_t byte)
     buffer->Unlock();
 }
 
+}
+
+namespace {
+
+bool lent_copies_done(av::D3dBackend &backend)
+{
+    const av::D3d9Session &session = av::D3dBackendProbe::d3d9(backend);
+    for (std::uint32_t tries = 0u; tries < 2000u && session.lent_reached() < session.lent_issued(); tries++) usleep(1000u);
+    return session.lent_reached() >= session.lent_issued();
+}
+
+}
+
+TEST(d3d9_session_device, a_copy_into_lent_memory_lands_in_the_memory_imported_now_where_a_retired_one_was)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice  *device11 = nullptr;
+    av::D3d9HostDevice   *device9 = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!slice_host(apis, device11, device9, source)) return;
+    av::D3dBackend    backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports, source, 16u << 20u, 8u << 20u);
+    const av::HostMemoryRequest upload(av::HostMemoryRequest::Kind::upload, 0u);
+    constexpr std::uint32_t edge = 8u;
+    constexpr std::uint32_t pitch = edge * 4u;
+    constexpr std::uint64_t small_bytes = 4096u;
+    constexpr std::uint64_t large_bytes = std::uint64_t{1} << 20u;
+    const Rect whole = {0, 0, static_cast<std::int32_t>(edge), static_cast<std::int32_t>(edge)};
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(wire, target, kind_render_target, edge, edge, format_a8r8g8b8, 0u, 0u, 0u));
+    CHECK(av_d3d9_ColorFill9(wire, target, 0u, Rect{0, 0, 0, 0}, red));
+    const std::uint64_t small = wire.open_memory(upload, small_bytes);
+    CHECK(small != 0u);
+    CHECK(av_d3d9_CopyToLent9(wire, target, 0u, whole, small, pitch, 0u, 0u));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(lent_copies_done(backend));
+    std::uint32_t texel = 0u;
+    if (wire.memory(small, 0u) != nullptr) std::memcpy(&texel, wire.memory(small, 0u), sizeof(texel));
+    CHECK_EQ(texel, red);
+    wire.close_memory(small);
+
+    // The next import takes the slot, so its address and handle, of the memory just retired.
+    const std::uint64_t large = wire.open_memory(upload, large_bytes);
+    CHECK_EQ(large, small);
+    CHECK(av_d3d9_ColorFill9(wire, target, 0u, Rect{0, 0, 0, 0}, blue));
+    CHECK(av_d3d9_CopyToLent9(wire, target, 0u, whole, large, pitch, 0u, edge));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(lent_copies_done(backend));
+    texel = 0u;
+    if (wire.memory(large, pitch * edge) != nullptr) std::memcpy(&texel, wire.memory(large, pitch * edge), sizeof(texel));
+    CHECK_EQ(texel, blue);
+    CHECK_EQ(wire.refused(), 0u);
+    wire.close_memory(large);
+    backend.shut_down();
 }
 
 TEST(d3d9_session_device, a_render_target_is_copied_into_lent_memory_row_by_row_and_a_copy_that_does_not_fit_is_refused)
