@@ -716,7 +716,9 @@ TEST(vulkan_backend_device, a_second_instance_and_device_are_the_ones_kept)
   av::MockPlatform memory;
   av::ImportTable  imports(memory);
   VulkanBackend    backend(lines);
-  backend.initialize(gpu, host.memory_source(0u), imports);
+  av::HostMemorySource *const source = host.memory_source(0u);
+  if (source != nullptr) source->honour_guest_pat();
+  backend.initialize(gpu, source, imports);
   GuestSequence guest(backend);
   const std::uint64_t first = guest.create_instance();
   if (first == 0u) return;
@@ -1142,6 +1144,7 @@ TEST(vulkan_backend_device, memory_is_host_visible_to_the_guest_only_where_the_s
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       av::HostMemorySource *const source = host.memory_source(i);
+      if (source != nullptr) source->honour_guest_pat();
       av::HostMemorySource *const sources[] = {source, nullptr, &typeless};
       for (av::HostMemorySource *const used : sources) {
           const std::uint32_t mappable = used != nullptr ? used->mappable_types() : 0u;
