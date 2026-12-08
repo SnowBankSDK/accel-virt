@@ -387,6 +387,43 @@ TEST(pipeline_state_bounds, pipeline_viewports_and_blend_attachments_fit_the_dev
   blend.pNext = &writes;
   CHECK(!bounds.graphics(create)); }
 
+TEST(pipeline_state_bounds, a_library_without_pre_rasterization_state_has_its_fragment_state_bounded_whatever_its_discard)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  VkPipelineColorBlendAttachmentState attachments[64] = {};
+  VkPipelineColorBlendStateCreateInfo blend = {};
+  blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+  blend.attachmentCount = 64u;
+  blend.pAttachments = attachments;
+  VkPipelineRasterizationStateCreateInfo raster = {};
+  raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+  raster.rasterizerDiscardEnable = VK_TRUE;
+  VkGraphicsPipelineLibraryCreateInfoEXT library = {};
+  library.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT;
+  library.flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
+  VkGraphicsPipelineCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  create.pNext = &library;
+  create.pRasterizationState = &raster;
+  create.pColorBlendState = &blend;
+  CHECK(!bounds.graphics(create));
+  library.flags |= VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT;
+  CHECK(bounds.graphics(create));
+  const VkDynamicState discard_dynamic[1] = {VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE};
+  VkPipelineDynamicStateCreateInfo dynamics = {};
+  dynamics.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+  dynamics.dynamicStateCount = 1u;
+  dynamics.pDynamicStates = discard_dynamic;
+  create.pDynamicState = &dynamics;
+  CHECK(!bounds.graphics(create));
+  create.pDynamicState = nullptr;
+  create.pNext = nullptr;
+  CHECK(bounds.graphics(create));
+  blend.attachmentCount = 8u;
+  library.flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
+  create.pNext = &library;
+  CHECK(bounds.graphics(create)); }
+
 TEST(pipeline_state_bounds, pipeline_sample_locations_and_rendering_formats_fit_the_device)
 { PipelineStateBounds bounds;
   bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);

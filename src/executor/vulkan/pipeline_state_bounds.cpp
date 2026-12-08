@@ -103,12 +103,16 @@ VkGraphicsPipelineLibraryFlagsEXT parts_of(const VkGraphicsPipelineCreateInfo &c
     return library != nullptr ? library->flags : every_part;
 }
 
-bool rasterizes(const VkGraphicsPipelineCreateInfo &create)
+// Rasterization is statically disabled only by pre-rasterization state this create info carries. A library without
+// that part has its rasterization state ignored, so whatever that state says, the library's fragment state is the
+// state the driver builds from and is bounded like any other.
+bool discards(const VkGraphicsPipelineCreateInfo &create, VkGraphicsPipelineLibraryFlagsEXT parts)
 {
-    AV_SCOPE("rasterizes");
+    AV_SCOPE("discards");
+    if ((parts & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) == 0u) return false;
     const VkPipelineRasterizationStateCreateInfo *const raster = create.pRasterizationState;
-    return raster == nullptr || raster->rasterizerDiscardEnable == VK_FALSE ||
-           dynamic(create.pDynamicState, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE);
+    return raster != nullptr && raster->rasterizerDiscardEnable != VK_FALSE &&
+           !dynamic(create.pDynamicState, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE);
 }
 
 }
@@ -375,7 +379,7 @@ bool PipelineStateBounds::graphics(const VkGraphicsPipelineCreateInfo &create) c
         !dynamic(dynamics, VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) && !vertex_state(*create.pVertexInputState))
         return false;
     if (!rendering_state(create)) return false;
-    if (!rasterizes(create)) return true;
+    if (discards(create, parts)) return true;
     if ((parts & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) != 0u && create.pViewportState != nullptr &&
         !viewport_state(*create.pViewportState, dynamics))
         return false;
