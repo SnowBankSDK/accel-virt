@@ -663,8 +663,10 @@ HOST_HOOKED = BUFFER_HOOKED + TEXTURE_HOOKED
 # A command is charged against the share group's host memory when its arguments say it allocates: an image or a
 # storage of an internal format and a width (not over imported memory, which its importer charged), a buffer store of a
 # size with its usage or flags, a page commitment over a region, or a delete of named objects that gives back what they
-# were charged. The set is read from the registry, not listed, so an allocator the profile carries is never forwarded
-# uncharged. Whether a texture is sparse is asked of the driver when its storage is made, so no glTexParameter is one.
+# were charged. A mipmap generation allocates too, though its arguments name only the texture: its levels are sized by
+# the texture's base level, which the guard asks the driver for. The set is read from the registry, not listed, so an
+# allocator the profile carries is never forwarded uncharged. Whether a texture is sparse is asked of the driver when
+# its storage is made, so no glTexParameter is one.
 VRAM_FORGETS = {"buffer": "forget_buffers", "texture": "forget_textures", "renderbuffer": "forget_renderbuffers"}
 
 VRAM_SLOTS = (
@@ -692,6 +694,8 @@ def _vram_act(cmd: Command) -> str | None:
         return "buffer_storage"
     if "PageCommitment" in cmd.name and "width" in names:
         return "commitment"
+    if cmd.name.startswith("glGenerate") and "Mipmap" in cmd.name:
+        return "mipmaps"
     if cmd.name.startswith("glDelete"):
         for p in cmd.params:
             if p.role is Role.ARRAY_IN and p.object_class in VRAM_FORGETS:
@@ -2029,7 +2033,7 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
            "// internal format, width, height, depth, samples, byte size, usage or flags, commit, and the",
            "// count and names of a delete.",
            "enum class VramAct : uint8_t {",
-           "    buffer_data, buffer_storage, image, storage, compressed, renderbuffer, commitment,",
+           "    buffer_data, buffer_storage, image, storage, compressed, renderbuffer, commitment, mipmaps,",
            "    forget_buffers, forget_textures, forget_renderbuffers,",
            "};",
            "enum VramSlot : uint8_t {",

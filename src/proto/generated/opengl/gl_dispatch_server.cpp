@@ -6387,7 +6387,12 @@ static bool decode_glGenerateMipmap(const RealGl& av_gl, ::av::WireReader& av_r,
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       target = static_cast<GLenum>(av_v); }
     if (av_gl.glGenerateMipmap == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(target)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glGenerateMipmap, av_vram_args)) return true;
+    }
     av_gl.glGenerateMipmap(target);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -6398,7 +6403,12 @@ static bool decode_glGenerateTextureMipmap(const RealGl& av_gl, ::av::WireReader
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       texture = static_cast<GLuint>(av_v); }
     if (av_gl.glGenerateTextureMipmap == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glGenerateTextureMipmap, av_vram_args)) return true;
+    }
     av_gl.glGenerateTextureMipmap(texture);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -50175,7 +50185,12 @@ static bool decode_glGenerateTextureMipmapEXT(const RealGl& av_gl, ::av::WireRea
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       target = static_cast<GLenum>(av_v); }
     if (av_gl.glGenerateTextureMipmapEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glGenerateTextureMipmapEXT, av_vram_args)) return true;
+    }
     av_gl.glGenerateTextureMipmapEXT(texture, target);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -50189,7 +50204,12 @@ static bool decode_glGenerateMultiTexMipmapEXT(const RealGl& av_gl, ::av::WireRe
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       target = static_cast<GLenum>(av_v); }
     if (av_gl.glGenerateMultiTexMipmapEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glGenerateMultiTexMipmapEXT, av_vram_args)) return true;
+    }
     av_gl.glGenerateMultiTexMipmapEXT(texunit, target);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 

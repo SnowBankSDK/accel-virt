@@ -119,3 +119,28 @@ TEST(gl_texture_shape, a_sum_of_levels_past_the_largest_number_is_the_largest_nu
   constexpr std::uint32_t r16 = 0x822Au;
   CHECK_EQ(GlTextureShape(texture_1d, r16, 1, 1, widest, 1, 1).least_bytes(), 0xFFFFFFFFFFFFFFFEull);
   CHECK_EQ(GlTextureShape(texture_1d, r16, 2, 1, widest, 1, 1).least_bytes(), UINT64_MAX); }
+
+TEST(gl_texture_shape, a_full_mipmap_chain_halves_every_edge_but_an_array_s_layers_down_to_one_texel)
+{ CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 1024, 1, 1).full_levels(), 11u);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 1, 1024, 1).full_levels(), 11u);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 1, 1, 1).full_levels(), 1u);
+  CHECK_EQ(GlTextureShape(texture_3d, rgba8, 1, 1, 4, 4, 64).full_levels(), 7u);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 4, 4, 64).full_levels(), 3u);
+  CHECK_EQ(GlTextureShape(texture_2d_array, rgba8, 1, 1, 16, 16, 1024).full_levels(), 5u);
+  CHECK_EQ(GlTextureShape(texture_1d_array, rgba8, 1, 1, 8, 1000, 1).full_levels(), 4u);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 0x7FFFFFFFFFFFFFFF, 1, 1).full_levels(), GlTextureShape::most_levels);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 0, 4, 1).full_levels(), 0u);
+  CHECK_EQ(GlTextureShape(proxy_texture_2d, rgba8, 1, 1, 4, 4, 1).full_levels(), 0u); }
+
+TEST(gl_texture_shape, one_level_of_a_chain_is_sized_at_its_own_edges_and_unsized_past_the_chain_or_the_table)
+{ CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 1024, 1024, 1).level_least_bytes(0u), 4u << 20u);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 1024, 1024, 1).level_least_bytes(1u), 1u << 20u);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 1024, 1024, 1).level_least_bytes(10u), 4u);
+  CHECK_EQ(GlTextureShape(texture_2d_array, rgba8, 1, 1, 16, 16, 8).level_least_bytes(2u), 4u * 4u * 4u * 8u);
+  CHECK_EQ(GlTextureShape(texture_3d, rgba8, 1, 1, 8, 8, 8).level_least_bytes(1u), 4u * 4u * 4u * 4u);
+  CHECK_EQ(GlTextureShape(texture_cube_map, rgba8, 1, 1, 64, 64, 1).level_least_bytes(1u), 6u * 32u * 32u * 4u);
+  CHECK_EQ(GlTextureShape(texture_2d, dxt5, 1, 1, 8, 8, 1).level_least_bytes(1u), 16u);
+  CHECK_EQ(GlTextureShape(texture_2d, dxt5, 1, 1, 8, 8, 1).level_least_bytes(2u), 16u);
+  CHECK_EQ(GlTextureShape(texture_2d, unlisted, 1, 1, 8, 8, 1).level_least_bytes(0u), UINT64_MAX);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 8, 8, 1).level_least_bytes(GlTextureShape::most_levels), UINT64_MAX);
+  CHECK_EQ(GlTextureShape(texture_2d, rgba8, 1, 1, 0, 8, 1).level_least_bytes(0u), UINT64_MAX); }

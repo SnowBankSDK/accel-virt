@@ -16,6 +16,8 @@ public:
     bool     valid() const;
     uint32_t binding() const;
     uint64_t least_bytes() const;
+    uint64_t level_least_bytes(uint32_t level) const;
+    uint32_t full_levels() const;
 
 private:
     struct Format {

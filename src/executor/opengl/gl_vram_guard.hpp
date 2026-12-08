@@ -63,6 +63,9 @@ private:
     uint32_t           bound(uint32_t binding);
     uint32_t           bound_on(uint32_t unit, uint32_t binding);
     uint32_t           texture(const Call &call, uint32_t binding);
+    bool               texture_state(const Call &call, uint32_t name, uint32_t target, uint32_t pname, GLint &value);
+    bool               level_state(const Call &call, uint32_t name, uint32_t target, uint32_t level, uint32_t pname,
+                                   GLint &value);
     bool               sparse(const Call &call, uint32_t name, uint32_t target);
     bool               buffer(const Call &call, bool resident);
     bool               level_image(const Call &call, uint32_t binding, uint32_t &name, uint32_t &slot);
@@ -71,6 +74,8 @@ private:
     bool               compressed(const Call &call);
     bool               renderbuffer(const Call &call);
     bool               commitment(const Call &call);
+    bool               mipmaps(const Call &call);
+    bool               derived_levels(const Call &call, uint32_t name, uint32_t target, uint32_t base, uint32_t top);
     void               forget(const Call &call, Kind kind);
 
     glproto::RealGl &gl_;

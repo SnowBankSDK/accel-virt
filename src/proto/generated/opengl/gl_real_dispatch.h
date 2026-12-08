@@ -22,56 +22,60 @@ constexpr uint32_t kVram_glCopyTexImage2D = 6u;
 constexpr uint32_t kVram_glDeleteBuffers = 7u;
 constexpr uint32_t kVram_glDeleteRenderbuffers = 8u;
 constexpr uint32_t kVram_glDeleteTextures = 9u;
-constexpr uint32_t kVram_glNamedBufferData = 10u;
-constexpr uint32_t kVram_glNamedBufferStorage = 11u;
-constexpr uint32_t kVram_glNamedRenderbufferStorage = 12u;
-constexpr uint32_t kVram_glNamedRenderbufferStorageMultisample = 13u;
-constexpr uint32_t kVram_glRenderbufferStorage = 14u;
-constexpr uint32_t kVram_glRenderbufferStorageMultisample = 15u;
-constexpr uint32_t kVram_glTexImage1D = 16u;
-constexpr uint32_t kVram_glTexImage2D = 17u;
-constexpr uint32_t kVram_glTexImage2DMultisample = 18u;
-constexpr uint32_t kVram_glTexImage3D = 19u;
-constexpr uint32_t kVram_glTexImage3DMultisample = 20u;
-constexpr uint32_t kVram_glTexStorage1D = 21u;
-constexpr uint32_t kVram_glTexStorage2D = 22u;
-constexpr uint32_t kVram_glTexStorage2DMultisample = 23u;
-constexpr uint32_t kVram_glTexStorage3D = 24u;
-constexpr uint32_t kVram_glTexStorage3DMultisample = 25u;
-constexpr uint32_t kVram_glTextureStorage1D = 26u;
-constexpr uint32_t kVram_glTextureStorage2D = 27u;
-constexpr uint32_t kVram_glTextureStorage2DMultisample = 28u;
-constexpr uint32_t kVram_glTextureStorage3D = 29u;
-constexpr uint32_t kVram_glTextureStorage3DMultisample = 30u;
-constexpr uint32_t kVram_glTexPageCommitmentARB = 31u;
-constexpr uint32_t kVram_glTexturePageCommitmentEXT = 32u;
-constexpr uint32_t kVram_glTextureImage1DEXT = 33u;
-constexpr uint32_t kVram_glTextureImage2DEXT = 34u;
-constexpr uint32_t kVram_glCopyTextureImage1DEXT = 35u;
-constexpr uint32_t kVram_glCopyTextureImage2DEXT = 36u;
-constexpr uint32_t kVram_glTextureImage3DEXT = 37u;
-constexpr uint32_t kVram_glMultiTexImage1DEXT = 38u;
-constexpr uint32_t kVram_glMultiTexImage2DEXT = 39u;
-constexpr uint32_t kVram_glCopyMultiTexImage1DEXT = 40u;
-constexpr uint32_t kVram_glCopyMultiTexImage2DEXT = 41u;
-constexpr uint32_t kVram_glMultiTexImage3DEXT = 42u;
-constexpr uint32_t kVram_glCompressedTextureImage3DEXT = 43u;
-constexpr uint32_t kVram_glCompressedTextureImage2DEXT = 44u;
-constexpr uint32_t kVram_glCompressedTextureImage1DEXT = 45u;
-constexpr uint32_t kVram_glCompressedMultiTexImage3DEXT = 46u;
-constexpr uint32_t kVram_glCompressedMultiTexImage2DEXT = 47u;
-constexpr uint32_t kVram_glCompressedMultiTexImage1DEXT = 48u;
-constexpr uint32_t kVram_glNamedBufferDataEXT = 49u;
-constexpr uint32_t kVram_glNamedRenderbufferStorageEXT = 50u;
-constexpr uint32_t kVram_glNamedRenderbufferStorageMultisampleEXT = 51u;
-constexpr uint32_t kVram_glNamedRenderbufferStorageMultisampleCoverageEXT = 52u;
-constexpr uint32_t kVram_glNamedBufferStorageEXT = 53u;
-constexpr uint32_t kVram_glTextureStorage1DEXT = 54u;
-constexpr uint32_t kVram_glTextureStorage2DEXT = 55u;
-constexpr uint32_t kVram_glTextureStorage3DEXT = 56u;
-constexpr uint32_t kVram_glTextureStorage2DMultisampleEXT = 57u;
-constexpr uint32_t kVram_glTextureStorage3DMultisampleEXT = 58u;
-constexpr uint32_t kVramCommands = 59u;
+constexpr uint32_t kVram_glGenerateMipmap = 10u;
+constexpr uint32_t kVram_glGenerateTextureMipmap = 11u;
+constexpr uint32_t kVram_glNamedBufferData = 12u;
+constexpr uint32_t kVram_glNamedBufferStorage = 13u;
+constexpr uint32_t kVram_glNamedRenderbufferStorage = 14u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageMultisample = 15u;
+constexpr uint32_t kVram_glRenderbufferStorage = 16u;
+constexpr uint32_t kVram_glRenderbufferStorageMultisample = 17u;
+constexpr uint32_t kVram_glTexImage1D = 18u;
+constexpr uint32_t kVram_glTexImage2D = 19u;
+constexpr uint32_t kVram_glTexImage2DMultisample = 20u;
+constexpr uint32_t kVram_glTexImage3D = 21u;
+constexpr uint32_t kVram_glTexImage3DMultisample = 22u;
+constexpr uint32_t kVram_glTexStorage1D = 23u;
+constexpr uint32_t kVram_glTexStorage2D = 24u;
+constexpr uint32_t kVram_glTexStorage2DMultisample = 25u;
+constexpr uint32_t kVram_glTexStorage3D = 26u;
+constexpr uint32_t kVram_glTexStorage3DMultisample = 27u;
+constexpr uint32_t kVram_glTextureStorage1D = 28u;
+constexpr uint32_t kVram_glTextureStorage2D = 29u;
+constexpr uint32_t kVram_glTextureStorage2DMultisample = 30u;
+constexpr uint32_t kVram_glTextureStorage3D = 31u;
+constexpr uint32_t kVram_glTextureStorage3DMultisample = 32u;
+constexpr uint32_t kVram_glTexPageCommitmentARB = 33u;
+constexpr uint32_t kVram_glTexturePageCommitmentEXT = 34u;
+constexpr uint32_t kVram_glTextureImage1DEXT = 35u;
+constexpr uint32_t kVram_glTextureImage2DEXT = 36u;
+constexpr uint32_t kVram_glCopyTextureImage1DEXT = 37u;
+constexpr uint32_t kVram_glCopyTextureImage2DEXT = 38u;
+constexpr uint32_t kVram_glTextureImage3DEXT = 39u;
+constexpr uint32_t kVram_glMultiTexImage1DEXT = 40u;
+constexpr uint32_t kVram_glMultiTexImage2DEXT = 41u;
+constexpr uint32_t kVram_glCopyMultiTexImage1DEXT = 42u;
+constexpr uint32_t kVram_glCopyMultiTexImage2DEXT = 43u;
+constexpr uint32_t kVram_glMultiTexImage3DEXT = 44u;
+constexpr uint32_t kVram_glCompressedTextureImage3DEXT = 45u;
+constexpr uint32_t kVram_glCompressedTextureImage2DEXT = 46u;
+constexpr uint32_t kVram_glCompressedTextureImage1DEXT = 47u;
+constexpr uint32_t kVram_glCompressedMultiTexImage3DEXT = 48u;
+constexpr uint32_t kVram_glCompressedMultiTexImage2DEXT = 49u;
+constexpr uint32_t kVram_glCompressedMultiTexImage1DEXT = 50u;
+constexpr uint32_t kVram_glNamedBufferDataEXT = 51u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageEXT = 52u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageMultisampleEXT = 53u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageMultisampleCoverageEXT = 54u;
+constexpr uint32_t kVram_glGenerateTextureMipmapEXT = 55u;
+constexpr uint32_t kVram_glGenerateMultiTexMipmapEXT = 56u;
+constexpr uint32_t kVram_glNamedBufferStorageEXT = 57u;
+constexpr uint32_t kVram_glTextureStorage1DEXT = 58u;
+constexpr uint32_t kVram_glTextureStorage2DEXT = 59u;
+constexpr uint32_t kVram_glTextureStorage3DEXT = 60u;
+constexpr uint32_t kVram_glTextureStorage2DMultisampleEXT = 61u;
+constexpr uint32_t kVram_glTextureStorage3DMultisampleEXT = 62u;
+constexpr uint32_t kVramCommands = 63u;
 
 // What a command the server charges host memory for does, and where among its arguments each value
 // the charge is read from sits (kVramNone where the command has none): the object it names
@@ -79,7 +83,7 @@ constexpr uint32_t kVramCommands = 59u;
 // internal format, width, height, depth, samples, byte size, usage or flags, commit, and the
 // count and names of a delete.
 enum class VramAct : uint8_t {
-    buffer_data, buffer_storage, image, storage, compressed, renderbuffer, commitment,
+    buffer_data, buffer_storage, image, storage, compressed, renderbuffer, commitment, mipmaps,
     forget_buffers, forget_textures, forget_renderbuffers,
 };
 enum VramSlot : uint8_t {
@@ -102,6 +106,8 @@ constexpr VramLayout kVramLayouts[kVramCommands] = {
     {VramAct::forget_buffers, {kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 0, 1}},  // glDeleteBuffers
     {VramAct::forget_renderbuffers, {kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 0, 1}},  // glDeleteRenderbuffers
     {VramAct::forget_textures, {kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 0, 1}},  // glDeleteTextures
+    {VramAct::mipmaps, {kVramNone, kVramNone, 0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glGenerateMipmap
+    {VramAct::mipmaps, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glGenerateTextureMipmap
     {VramAct::buffer_data, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferData
     {VramAct::buffer_storage, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferStorage
     {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorage
@@ -145,6 +151,8 @@ constexpr VramLayout kVramLayouts[kVramCommands] = {
     {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageEXT
     {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageMultisampleEXT
     {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 3, 4, 5, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageMultisampleCoverageEXT
+    {VramAct::mipmaps, {0, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glGenerateTextureMipmapEXT
+    {VramAct::mipmaps, {kVramNone, 0, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glGenerateMultiTexMipmapEXT
     {VramAct::buffer_storage, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferStorageEXT
     {VramAct::storage, {0, kVramNone, 1, kVramNone, 2, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage1DEXT
     {VramAct::storage, {0, kVramNone, 1, kVramNone, 2, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage2DEXT

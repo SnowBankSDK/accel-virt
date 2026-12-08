@@ -24,6 +24,13 @@ constexpr uint32_t whole_storage = 0xFFu;
 constexpr int64_t  largest_region = int64_t{1} << 31u;
 constexpr uint64_t unknown_texel_bytes = 4u;
 constexpr uint32_t cube_binding = 0x8514u;
+constexpr uint32_t gl_texture_cube_map = 0x8513u;
+constexpr GLenum   gl_texture_immutable_format = 0x912Fu;
+constexpr GLenum   gl_texture_base_level = 0x813Cu, gl_texture_max_level = 0x813Du;
+constexpr GLenum   gl_texture_width = 0x1000u, gl_texture_height = 0x1001u, gl_texture_depth = 0x8071u;
+constexpr GLenum   gl_texture_internal_format = 0x1003u;
+// GL_RGBA8, a format of unknown_texel_bytes a texel, which a level of a format the shape cannot size is counted as.
+constexpr uint32_t unknown_texel_format = 0x8058u;
 constexpr uint32_t pixel_pack_target = 0x88EBu, pixel_unpack_target = 0x88ECu;
 constexpr uint64_t read_usages[] = {0x88E1u, 0x88E5u, 0x88E9u};
 constexpr uint64_t host_storage_flags = 0x1u | 0x2u | 0x40u | 0x80u | 0x200u;
@@ -66,6 +73,14 @@ bool cube_face(uint32_t target)
 {
     AV_SCOPE("cube_face");
     return target >= gl_cube_face_first && target <= gl_cube_face_last;
+}
+
+// A cube map's face has a row of its own at each level, beside the other faces' rows at that level.
+uint32_t image_slot(uint32_t image_target, uint32_t level)
+{
+    AV_SCOPE("image_slot");
+    return cube_face(image_target) ? level + GlTextureShape::most_levels * (image_target - gl_cube_face_first + 1u)
+                                   : level;
 }
 
 uint64_t unshaped_bytes(uint64_t width, uint64_t height, uint64_t depth, uint64_t samples)
@@ -205,20 +220,59 @@ uint32_t GlVramGuard::texture(const Call &call, uint32_t binding)
     return bound(binding);
 }
 
+// A texture's state is asked of the driver by name, which reaches a texture bound on any unit or on none; a context
+// without direct state access is asked through the target of a command that names neither texture nor unit, which
+// is bound on the active unit.
+bool GlVramGuard::texture_state(const Call &call, uint32_t name, uint32_t target, uint32_t pname, GLint &value)
+{
+    AV_SCOPE("GlVramGuard::texture_state");
+    errors_.collect();
+    GLint answer = 0;
+    if (gl_.glGetTextureParameteriv != nullptr) {
+        gl_.glGetTextureParameteriv(name, pname, &answer);
+        if (errors_.drain() == 0u) {
+            value = answer;
+            return true;
+        }
+    }
+    if (call.has(glproto::kVramObject) || call.has(glproto::kVramUnit) || gl_.glGetTexParameteriv == nullptr)
+        return false;
+    gl_.glGetTexParameteriv(target, pname, &answer);
+    if (errors_.drain() != 0u) return false;
+    value = answer;
+    return true;
+}
+
+// The same rule for one image of a texture, which a cube map names by its face.
+bool GlVramGuard::level_state(const Call &call, uint32_t name, uint32_t target, uint32_t level, uint32_t pname,
+                              GLint &value)
+{
+    AV_SCOPE("GlVramGuard::level_state");
+    errors_.collect();
+    GLint answer = 0;
+    if (gl_.glGetTextureLevelParameteriv != nullptr) {
+        gl_.glGetTextureLevelParameteriv(name, static_cast<GLint>(level), pname, &answer);
+        if (errors_.drain() == 0u) {
+            value = answer;
+            return true;
+        }
+    }
+    if (call.has(glproto::kVramObject) || call.has(glproto::kVramUnit) || gl_.glGetTexLevelParameteriv == nullptr)
+        return false;
+    gl_.glGetTexLevelParameteriv(target, static_cast<GLint>(level), pname, &answer);
+    if (errors_.drain() != 0u) return false;
+    value = answer;
+    return true;
+}
+
 // Whether a texture is sparse is the driver's to say when its storage is made, rather than followed through every
 // glTexParameter spelling that can set it: a texture wrongly thought sparse would be stored whole and charged
 // nothing. A driver that cannot answer has no sparse textures, or is answered for by the dense charge.
 bool GlVramGuard::sparse(const Call &call, uint32_t name, uint32_t target)
 {
     AV_SCOPE("GlVramGuard::sparse");
-    errors_.collect();
     GLint answer = 0;
-    if (!call.has(glproto::kVramObject)) {
-        if (gl_.glGetTexParameteriv != nullptr) gl_.glGetTexParameteriv(target, gl_texture_sparse, &answer);
-    } else if (gl_.glGetTextureParameteriv != nullptr) {
-        gl_.glGetTextureParameteriv(name, gl_texture_sparse, &answer);
-    }
-    return errors_.drain() == 0u && answer != 0;
+    return texture_state(call, name, target, gl_texture_sparse, answer) && answer != 0;
 }
 
 bool GlVramGuard::buffer_bytes(uint32_t name, uint64_t size, bool resident)
@@ -266,9 +320,8 @@ bool GlVramGuard::level_image(const Call &call, uint32_t binding, uint32_t &name
     const uint32_t target = call.word(glproto::kVramTarget);
     const uint32_t level = call.word(glproto::kVramLevel);
     if (level >= GlTextureShape::most_levels) return false;
-    const bool face = cube_face(target);
-    name = texture(call, face ? cube_binding : binding);
-    slot = face ? level + GlTextureShape::most_levels * (target - gl_cube_face_first + 1u) : level;
+    name = texture(call, cube_face(target) ? cube_binding : binding);
+    slot = image_slot(target, level);
     return name != 0u;
 }
 
@@ -355,6 +408,53 @@ bool GlVramGuard::commitment(const Call &call)
     return pending_.raise(Kind::commitment, name, level, after) || refuse();
 }
 
+// A mipmap generation remakes each level below the base of a mutable texture from its base level, whose size and
+// format only the driver holds; an immutable texture's levels were all charged with its storage.
+bool GlVramGuard::mipmaps(const Call &call)
+{
+    AV_SCOPE("GlVramGuard::mipmaps");
+    const bool     named = call.has(glproto::kVramObject) && !call.has(glproto::kVramTarget);
+    const uint32_t object = call.word(glproto::kVramObject);
+    const uint32_t target = !named ? call.word(glproto::kVramTarget) : object != 0u ? targets_.target_of(object) : 0u;
+    const GlTextureShape kind(target, 0u, 1, 1, 1, 1, 1);
+    const uint32_t       name = kind.tracked() ? texture(call, kind.binding()) : 0u;
+    GLint                immutable = 1, base = 0, top = 0;
+    if (name == 0u || !texture_state(call, name, target, gl_texture_immutable_format, immutable) || immutable != 0 ||
+        !texture_state(call, name, target, gl_texture_base_level, base) ||
+        !texture_state(call, name, target, gl_texture_max_level, top) || base < 0 || top <= base ||
+        base >= static_cast<GLint>(GlTextureShape::most_levels))
+        return true;
+    return derived_levels(call, name, target, static_cast<uint32_t>(base), static_cast<uint32_t>(top));
+}
+
+// Each level below the base is made at half the one above it in the base level's format, on every face of a cube
+// map, down to one texel or the texture's max level.
+bool GlVramGuard::derived_levels(const Call &call, uint32_t name, uint32_t target, uint32_t base, uint32_t top)
+{
+    AV_SCOPE("GlVramGuard::derived_levels");
+    const bool     cube = target == gl_texture_cube_map;
+    const uint32_t flat = cube ? gl_texture_2d : target;
+    const uint32_t first = cube ? gl_cube_face_first : target, last = cube ? gl_cube_face_last : target;
+    GLint          width = 0, height = 0, depth = 0, format = 0;
+    if (!level_state(call, name, first, base, gl_texture_width, width) ||
+        !level_state(call, name, first, base, gl_texture_height, height) ||
+        !level_state(call, name, first, base, gl_texture_depth, depth) ||
+        !level_state(call, name, first, base, gl_texture_internal_format, format))
+        return true;
+    const GlTextureShape sized(flat, static_cast<uint32_t>(format), 1, 1, width, height, depth);
+    const GlTextureShape chain(flat, sized.least_bytes() == UINT64_MAX ? unknown_texel_format : static_cast<uint32_t>(format),
+                               1, 1, width, height, depth);
+    if (!chain.valid()) return true;
+    uint32_t end = base + chain.full_levels();
+    if (end > top + 1u) end = top + 1u;
+    if (end > GlTextureShape::most_levels) end = GlTextureShape::most_levels;
+    for (uint32_t level = base + 1u; level < end; level++)
+        for (uint32_t image = first; image <= last; image++)
+            if (!pending_.raise(Kind::texture, name, image_slot(image, level), chain.level_least_bytes(level - base)))
+                return refuse();
+    return true;
+}
+
 void GlVramGuard::forget(const Call &call, Kind kind)
 {
     AV_SCOPE("GlVramGuard::forget");
@@ -404,6 +504,7 @@ bool GlVramGuard::book(const Call &call)
     case VramAct::compressed: return compressed(call);
     case VramAct::renderbuffer: return renderbuffer(call);
     case VramAct::commitment: return commitment(call);
+    case VramAct::mipmaps: return mipmaps(call);
     case VramAct::forget_buffers: forget(call, Kind::buffer); return true;
     case VramAct::forget_textures: forget(call, Kind::texture); return true;
     case VramAct::forget_renderbuffers: forget(call, Kind::renderbuffer); return true;

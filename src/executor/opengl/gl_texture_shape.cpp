@@ -195,4 +195,27 @@ uint64_t GlTextureShape::least_bytes() const
     return total;
 }
 
+
+// One level of the chain this shape starts, where least_bytes is the whole chain.
+uint64_t GlTextureShape::level_least_bytes(uint32_t level) const
+{
+    AV_SCOPE("GlTextureShape::level_least_bytes");
+    Format format{};
+    if (!valid() || level >= most_levels || !describe_format(format)) return UINT64_MAX;
+    return level_bytes(level, format);
+}
+
+// How many levels a whole mipmap chain from this shape's edges has: down to one texel along every edge that halves,
+// which an array's layers do not.
+uint32_t GlTextureShape::full_levels() const
+{
+    AV_SCOPE("GlTextureShape::full_levels");
+    if (!valid()) return 0u;
+    int64_t edge = width_;
+    if (target_ != gl_texture_1d_array && height_ > edge) edge = height_;
+    if (target_ == gl_texture_3d && depth_ > edge) edge = depth_;
+    const uint32_t levels = 64u - static_cast<uint32_t>(__builtin_clzll(static_cast<uint64_t>(edge)));
+    return levels < most_levels ? levels : most_levels;
+}
+
 }

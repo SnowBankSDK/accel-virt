@@ -40,10 +40,44 @@ std::uint32_t pending_error = 0u;
 std::int32_t  unit_texture[8] = {};
 
 constexpr std::uint32_t texture_sparse = 0x91A6u, texture0 = 0x84C0u, active_texture = 0x84E0u;
+constexpr std::uint32_t texture_cube_map = 0x8513u, cube_map_binding = 0x8514u, positive_x = 0x8515u;
+
+// What the driver holds for a texture: its state and the size and format of its base level.
+struct Described {
+    bool         immutable = false;
+    std::int32_t base = 0, top = 1000;
+    std::int32_t width = 0, height = 0, depth = 0, format = 0;
+};
+
+Described described[16];
+
+GLint parameter_of(std::uint32_t texture, GLenum pname)
+{ switch (pname) {
+  case texture_sparse: return texture == sparse_texture ? 1 : 0;
+  case 0x912Fu: return described[texture].immutable ? 1 : 0;
+  case 0x813Cu: return described[texture].base;
+  case 0x813Du: return described[texture].top;
+  default: return static_cast<GLint>(texture_target_of[texture]);
+  } }
+
+GLint level_parameter_of(std::uint32_t texture, GLint level, GLenum pname)
+{ const Described &texel = described[texture];
+  if (level != texel.base) return 0;
+  switch (pname) {
+  case 0x1000u: return texel.width;
+  case 0x1001u: return texel.height;
+  case 0x8071u: return texel.depth;
+  case 0x1003u: return texel.format;
+  default: return 0;
+  } }
 
 void fake_texture_parameter(GLuint texture, GLenum pname, GLint *value)
 { if (texture >= 16u || texture_target_of[texture] == 0u) { pending_error = 0x0502u; return; }
-  *value = pname == texture_sparse ? (texture == sparse_texture ? 1 : 0) : static_cast<GLint>(texture_target_of[texture]); }
+  *value = parameter_of(texture, pname); }
+
+void fake_texture_level_parameter(GLuint texture, GLint level, GLenum pname, GLint *value)
+{ if (texture >= 16u || texture_target_of[texture] == 0u) { pending_error = 0x0502u; return; }
+  *value = level_parameter_of(texture, level, pname); }
 
 GLenum fake_get_error()
 { const std::uint32_t error = pending_error;
@@ -63,9 +97,16 @@ void fake_get_integerv(GLenum pname, GLint *data)
 
 void fake_tex_parameter(GLenum target, GLenum pname, GLint *value)
 { GLint bound = 0;
-  fake_get_integerv(target == texture_2d ? texture_2d_binding : 0u, &bound);
-  if (pname != texture_sparse) { pending_error = 0x0500u; return; }
-  *value = bound != 0 && static_cast<std::uint32_t>(bound) == sparse_texture ? 1 : 0; }
+  fake_get_integerv(target == texture_2d ? texture_2d_binding : target == texture_cube_map ? cube_map_binding : 0u, &bound);
+  if (bound <= 0 || bound >= 16) { pending_error = 0x0500u; return; }
+  *value = parameter_of(static_cast<std::uint32_t>(bound), pname); }
+
+// As the driver answers it, a cube map's image is named by its face and never by GL_TEXTURE_CUBE_MAP.
+void fake_tex_level_parameter(GLenum target, GLint level, GLenum pname, GLint *value)
+{ GLint bound = 0;
+  fake_get_integerv(target == texture_2d ? texture_2d_binding : target == positive_x ? cube_map_binding : 0u, &bound);
+  if (bound <= 0 || bound >= 16) { pending_error = 0x0500u; return; }
+  *value = level_parameter_of(static_cast<std::uint32_t>(bound), level, pname); }
 
 void fake_active_texture(GLenum unit)
 { if (unit < texture0 || unit >= texture0 + 8u) { pending_error = 0x0500u; return; }
@@ -79,12 +120,15 @@ public:
     { bindings = Bindings{};
       for (std::uint32_t &target : texture_target_of) target = 0u;
       for (std::int32_t &texture : unit_texture) texture = 0;
+      for (Described &texture : described) texture = Described{};
       sparse_texture = 0u;
       pending_error = 0u;
       gl_.glGetIntegerv = fake_get_integerv;
       gl_.glGetTexParameteriv = fake_tex_parameter;
       gl_.glActiveTexture = fake_active_texture;
       gl_.glGetTextureParameteriv = fake_texture_parameter;
+      gl_.glGetTextureLevelParameteriv = fake_texture_level_parameter;
+      gl_.glGetTexLevelParameteriv = fake_tex_level_parameter;
       gl_.glGetError = fake_get_error;
       ledger_.learn(2048 * mib);
       guard_.bind(&ledger_, nullptr);
@@ -129,7 +173,11 @@ TEST(gl_vram_guard, installing_puts_the_guard_in_front_of_every_allocating_comma
 { Rig rig;
   CHECK(rig.gl().av_vram_hook != nullptr);
   CHECK(rig.gl().av_vram_user == &rig.guard());
-  CHECK_EQ(kVramCommands, 59u);
+  CHECK_EQ(kVramCommands, 63u);
+  CHECK(kVramLayouts[kVram_glGenerateMipmap].act == VramAct::mipmaps);
+  CHECK(kVramLayouts[kVram_glGenerateTextureMipmap].act == VramAct::mipmaps);
+  CHECK(kVramLayouts[kVram_glGenerateTextureMipmapEXT].act == VramAct::mipmaps);
+  CHECK(kVramLayouts[kVram_glGenerateMultiTexMipmapEXT].act == VramAct::mipmaps);
   CHECK(kVramLayouts[kVram_glCopyTexImage2D].act == VramAct::image);
   CHECK(kVramLayouts[kVram_glTextureImage2DEXT].act == VramAct::image);
   CHECK(kVramLayouts[kVram_glMultiTexImage3DEXT].act == VramAct::image);
@@ -431,8 +479,8 @@ TEST(gl_vram_guard, a_compressed_image_costs_the_size_the_guest_gave)
 
 TEST(gl_vram_guard, a_compressed_cube_face_is_charged_to_the_cube_map_in_a_row_of_its_own)
 { Rig rig;
-  constexpr std::uint32_t cube_binding = 0x8514u, positive_x = 0x8515u, dxt5 = 0x83F3u;
-  bind(cube_binding, 7);
+  constexpr std::uint32_t dxt5 = 0x83F3u;
+  bind(cube_map_binding, 7);
   for (std::uint32_t face = 0u; face < 6u; face++)
       CHECK(rig.run(kVram_glCompressedTexImage2D, {positive_x + face, 0, dxt5, 4096, 4096, 0, 16 * mib, 0}));
   CHECK_EQ(rig.ledger().used(), 96 * mib);
@@ -449,6 +497,71 @@ TEST(gl_vram_guard, a_compressed_cube_face_is_charged_to_the_cube_map_in_a_row_o
   const std::uint32_t names[] = {7u, 9u};
   CHECK(rig.run(kVram_glDeleteTextures, {2u, reinterpret_cast<std::uintptr_t>(names)}));
   CHECK_EQ(rig.ledger().used(), 256 * mib);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_generated_mipmap_chain_is_charged_each_level_below_the_base_the_driver_reports)
+{ Rig rig;
+  constexpr std::uint32_t invalid_operation = 0x0502u;
+  constexpr std::uint64_t chain_below_1024 = 4u * ((1u << 20u) - 1u) / 3u;
+  bind(texture_2d_binding, 5);
+  described[5] = Described{false, 0, 1000, 1024, 1024, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glTexImage2D, {texture_2d, 0, rgba8, 1024, 1024, 0, 0, 0, 0}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib);
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_2d}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + chain_below_1024);
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_2d}));
+  CHECK(rig.run(kVram_glTexImage2D, {texture_2d, 1, rgba8, 512, 512, 0, 0, 0, 0}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + chain_below_1024);
+  bind(texture_2d_binding, 6);
+  described[6] = Described{false, 0, 1000, 4096, 4096, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.judged(kVram_glGenerateMipmap, {texture_2d}, invalid_operation));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + chain_below_1024);
+  bind(texture_2d_binding, 7);
+  described[7] = Described{false, 2, 4, 256, 256, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_2d}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + chain_below_1024 + 128u * 128u * 4u + 64u * 64u * 4u);
+  bind(texture_2d_binding, 8);
+  described[8] = Described{true, 0, 1000, 4096, 4096, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_2d}));
+  bind(texture_2d_binding, 9);
+  described[9] = Described{false, 0, 0, 4096, 4096, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_2d}));
+  bind(texture_2d_binding, 10);
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_2d}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + chain_below_1024 + 128u * 128u * 4u + 64u * 64u * 4u);
+  const std::uint32_t names[] = {5u, 7u};
+  CHECK(rig.run(kVram_glDeleteTextures, {2u, reinterpret_cast<std::uintptr_t>(names)}));
+  CHECK_EQ(rig.ledger().used(), 0u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_mipmap_chain_generated_by_name_or_on_a_unit_is_charged_every_face_and_layer)
+{ Rig rig;
+  texture_target_of[9] = texture_cube_map;
+  described[9] = Described{false, 0, 1000, 64, 64, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glGenerateTextureMipmap, {9}));
+  constexpr std::uint64_t face_below_64 = 4u * (1024u + 256u + 64u + 16u + 4u + 1u);
+  CHECK_EQ(rig.ledger().used(), 6u * face_below_64);
+  constexpr std::uint32_t texture_2d_array = 0x8C1Au;
+  texture_target_of[10] = texture_2d_array;
+  described[10] = Described{false, 0, 1000, 16, 16, 8, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glGenerateTextureMipmapEXT, {10, texture_2d_array}));
+  constexpr std::uint64_t layers_below_16 = 8u * 4u * (64u + 16u + 4u + 1u);
+  CHECK_EQ(rig.ledger().used(), 6u * face_below_64 + layers_below_16);
+  texture_target_of[11] = texture_2d;
+  unit_texture[3] = 11;
+  described[11] = Described{false, 0, 1000, 4, 4, 1, 0x1234};
+  CHECK(rig.run(kVram_glGenerateMultiTexMipmapEXT, {texture0 + 3u, texture_2d}));
+  constexpr std::uint64_t unsized_below_4 = 4u * (4u + 1u);
+  CHECK_EQ(rig.ledger().used(), 6u * face_below_64 + layers_below_16 + unsized_below_4);
+  bind(cube_map_binding, 12);
+  described[12] = Described{false, 0, 1000, 4, 4, 1, static_cast<std::int32_t>(rgba8)};
+  CHECK(rig.run(kVram_glGenerateMipmap, {texture_cube_map}));
+  CHECK_EQ(rig.ledger().used(), 6u * face_below_64 + layers_below_16 + unsized_below_4 + 6u * unsized_below_4);
+  CHECK(rig.run(kVram_glCompressedTexImage2D, {positive_x + 5u, 1, 0x83F3u, 2, 2, 0, 16, 0}));
+  CHECK_EQ(rig.ledger().used(), 6u * face_below_64 + layers_below_16 + unsized_below_4 + 6u * unsized_below_4);
+  const std::uint32_t names[] = {9u, 10u, 11u, 12u};
+  CHECK(rig.run(kVram_glDeleteTextures, {4u, reinterpret_cast<std::uintptr_t>(names)}));
+  CHECK_EQ(rig.ledger().used(), 0u);
   CHECK(rig.guard().invariants_hold()); }
 
 TEST(gl_vram_guard, a_sparse_texture_costs_nothing_until_pages_are_committed_and_gives_them_back_on_decommit)

@@ -1,6 +1,7 @@
 #ifndef AV_GL_PENDING_CHARGES_HPP
 #define AV_GL_PENDING_CHARGES_HPP
 
+#include "executor/opengl/gl_texture_shape.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 
 #include <stdint.h>
@@ -13,7 +14,8 @@ namespace av {
 // only then too.
 class GlPendingCharges {
 public:
-    static constexpr uint32_t most_rows = 2u;
+    // The most rows one command charges: a mipmap generation remakes every level of all six faces of a cube map.
+    static constexpr uint32_t most_rows = GlTextureShape::most_levels * 6u;
 
     GlPendingCharges();
     GlPendingCharges(const GlPendingCharges &) = delete;
