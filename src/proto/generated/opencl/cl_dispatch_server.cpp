@@ -1611,7 +1611,7 @@ static bool decode_clEnqueueReadBuffer(ServerDispatch& s, ::av::WireReader& r,
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReadBuffer(command_queue, buffer, blocking_read, offset, size, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReadBuffer(command_queue, buffer, blocking_read, offset, size, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (ptr_wanted) {
         uint64_t wire_written = (ret == CL_SUCCESS) ? static_cast<uint64_t>(ptr_capacity) : 0u;
@@ -1727,7 +1727,7 @@ static bool decode_clEnqueueWriteBuffer(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueWriteBuffer(command_queue, buffer, blocking_write, offset, size, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueWriteBuffer(command_queue, buffer, blocking_write, offset, size, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -1818,7 +1818,7 @@ static bool decode_clEnqueueCopyBuffer(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyBuffer(command_queue, src_buffer, dst_buffer, src_offset, dst_offset, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyBuffer(command_queue, src_buffer, dst_buffer, src_offset, dst_offset, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -1919,7 +1919,7 @@ static bool decode_clEnqueueFillBuffer(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueFillBuffer(command_queue, buffer, pattern, pattern_size, offset, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueFillBuffer(command_queue, buffer, pattern, pattern_size, offset, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -2076,7 +2076,7 @@ static bool decode_clEnqueueReadImage(ServerDispatch& s, ::av::WireReader& r,
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReadImage(command_queue, image, blocking_read, origin, region, row_pitch, slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReadImage(command_queue, image, blocking_read, origin, region, row_pitch, slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (ptr_wanted) {
         uint64_t wire_written = (ret == CL_SUCCESS) ? static_cast<uint64_t>(ptr_capacity) : 0u;
@@ -2238,7 +2238,7 @@ static bool decode_clEnqueueWriteImage(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueWriteImage(command_queue, image, blocking_write, origin, region, input_row_pitch, input_slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueWriteImage(command_queue, image, blocking_write, origin, region, input_row_pitch, input_slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -2374,7 +2374,7 @@ static bool decode_clEnqueueCopyImage(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyImage(command_queue, src_image, dst_image, src_origin, dst_origin, region, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyImage(command_queue, src_image, dst_image, src_origin, dst_origin, region, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -2495,7 +2495,7 @@ static bool decode_clEnqueueCopyImageToBuffer(ServerDispatch& s, ::av::WireReade
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyImageToBuffer(command_queue, src_image, dst_buffer, src_origin, region, dst_offset, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyImageToBuffer(command_queue, src_image, dst_buffer, src_origin, region, dst_offset, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -2616,7 +2616,7 @@ static bool decode_clEnqueueCopyBufferToImage(ServerDispatch& s, ::av::WireReade
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyBufferToImage(command_queue, src_buffer, dst_image, src_offset, dst_origin, region, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyBufferToImage(command_queue, src_buffer, dst_image, src_offset, dst_origin, region, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -3557,7 +3557,7 @@ static bool decode_clEnqueueNDRangeKernel(ServerDispatch& s, ::av::WireReader& r
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueNDRangeKernel(command_queue, kernel, work_dim, global_work_offset, global_work_size, local_work_size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueNDRangeKernel(command_queue, kernel, work_dim, global_work_offset, global_work_size, local_work_size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -3616,7 +3616,7 @@ static bool decode_clEnqueueMarkerWithWaitList(ServerDispatch& s, ::av::WireRead
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueMarkerWithWaitList(command_queue, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueMarkerWithWaitList(command_queue, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -3675,7 +3675,7 @@ static bool decode_clEnqueueBarrierWithWaitList(ServerDispatch& s, ::av::WireRea
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueBarrierWithWaitList(command_queue, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueBarrierWithWaitList(command_queue, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -3719,7 +3719,7 @@ static bool decode_clWaitForEvents(ServerDispatch& s, ::av::WireReader& r,
         }
     }
     if (event_list != nullptr && event_list_count < static_cast<uint64_t>(num_events)) return false;
-    const cl_int ret = s.on_clWaitForEvents(num_events, event_list);
+    const cl_int ret = (event_list == nullptr) != (num_events == 0) ? CL_INVALID_VALUE : s.on_clWaitForEvents(num_events, event_list);
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     return true;
 }
@@ -4368,7 +4368,7 @@ static bool decode_clEnqueueAcquireGLObjects(ServerDispatch& s, ::av::WireReader
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueAcquireGLObjects(command_queue, num_objects, mem_objects, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueAcquireGLObjects(command_queue, num_objects, mem_objects, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -4455,7 +4455,7 @@ static bool decode_clEnqueueReleaseGLObjects(ServerDispatch& s, ::av::WireReader
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReleaseGLObjects(command_queue, num_objects, mem_objects, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReleaseGLObjects(command_queue, num_objects, mem_objects, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -4717,7 +4717,7 @@ static bool decode_clEnqueueTask(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueTask(command_queue, kernel, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueTask(command_queue, kernel, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -4817,7 +4817,7 @@ static bool decode_clEnqueueWaitForEvents(ServerDispatch& s, ::av::WireReader& r
         }
     }
     if (event_list != nullptr && event_list_count < static_cast<uint64_t>(num_events)) return false;
-    const cl_int ret = s.on_clEnqueueWaitForEvents(command_queue, num_events, event_list);
+    const cl_int ret = (event_list == nullptr) != (num_events == 0) ? CL_INVALID_VALUE : s.on_clEnqueueWaitForEvents(command_queue, num_events, event_list);
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     return true;
 }
@@ -4905,7 +4905,7 @@ static bool decode_clEnqueueMigrateMemObjects(ServerDispatch& s, ::av::WireReade
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueMigrateMemObjects(command_queue, num_mem_objects, mem_objects, flags, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueMigrateMemObjects(command_queue, num_mem_objects, mem_objects, flags, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -5095,7 +5095,7 @@ static bool decode_clEnqueueReadBufferRect(ServerDispatch& s, ::av::WireReader& 
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReadBufferRect(command_queue, buffer, blocking_read, buffer_origin, host_origin, region, buffer_row_pitch, buffer_slice_pitch, host_row_pitch, host_slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueReadBufferRect(command_queue, buffer, blocking_read, buffer_origin, host_origin, region, buffer_row_pitch, buffer_slice_pitch, host_row_pitch, host_slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (ptr_wanted) {
         uint64_t wire_written = (ret == CL_SUCCESS) ? static_cast<uint64_t>(ptr_capacity) : 0u;
@@ -5290,7 +5290,7 @@ static bool decode_clEnqueueWriteBufferRect(ServerDispatch& s, ::av::WireReader&
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueWriteBufferRect(command_queue, buffer, blocking_write, buffer_origin, host_origin, region, buffer_row_pitch, buffer_slice_pitch, host_row_pitch, host_slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueWriteBufferRect(command_queue, buffer, blocking_write, buffer_origin, host_origin, region, buffer_row_pitch, buffer_slice_pitch, host_row_pitch, host_slice_pitch, ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -5450,7 +5450,7 @@ static bool decode_clEnqueueCopyBufferRect(ServerDispatch& s, ::av::WireReader& 
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyBufferRect(command_queue, src_buffer, dst_buffer, src_origin, dst_origin, region, src_row_pitch, src_slice_pitch, dst_row_pitch, dst_slice_pitch, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueCopyBufferRect(command_queue, src_buffer, dst_buffer, src_origin, dst_origin, region, src_row_pitch, src_slice_pitch, dst_row_pitch, dst_slice_pitch, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -5575,7 +5575,7 @@ static bool decode_clEnqueueFillImage(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueFillImage(command_queue, image, fill_color, origin, region, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueFillImage(command_queue, image, fill_color, origin, region, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -7163,7 +7163,10 @@ static bool decode_clEnqueueMapBuffer(ServerDispatch& s, ::av::WireReader& r,
     cl_int errcode_ret_storage{};
     cl_int* errcode_ret = errcode_ret_wanted ? &errcode_ret_storage : nullptr;
     void* ret = nullptr;
-    if (s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u)))) ret = s.on_clEnqueueMapBuffer(command_queue, buffer, blocking_map, map_flags, offset, size, num_events_in_wait_list, event_wait_list, event, errcode_ret);
+    if ((event_wait_list == nullptr) != (num_events_in_wait_list == 0)) {
+        if (errcode_ret != nullptr) *errcode_ret = CL_INVALID_EVENT_WAIT_LIST;
+    }
+    else if (s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u)))) ret = s.on_clEnqueueMapBuffer(command_queue, buffer, blocking_map, map_flags, offset, size, num_events_in_wait_list, event_wait_list, event, errcode_ret);
     else if (errcode_ret != nullptr) *errcode_ret = CL_OUT_OF_HOST_MEMORY;
     reply.write_pod<uint64_t>(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ret)));
     if (event_wanted) {
@@ -7240,7 +7243,7 @@ static bool decode_clEnqueueUnmapMemObject(ServerDispatch& s, ::av::WireReader& 
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueUnmapMemObject(command_queue, memobj, mapped_ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueUnmapMemObject(command_queue, memobj, mapped_ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -7384,7 +7387,7 @@ static bool decode_clEnqueueSVMMap(ServerDispatch& s, ::av::WireReader& r,
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMMap(command_queue, blocking_map, flags, svm_ptr, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMMap(command_queue, blocking_map, flags, svm_ptr, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -7450,7 +7453,7 @@ static bool decode_clEnqueueSVMUnmap(ServerDispatch& s, ::av::WireReader& r,
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMUnmap(command_queue, svm_ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMUnmap(command_queue, svm_ptr, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -7537,7 +7540,7 @@ static bool decode_clEnqueueSVMMemcpy(ServerDispatch& s, ::av::WireReader& r,
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMMemcpy(command_queue, blocking_copy, dst_ptr, src_ptr, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMMemcpy(command_queue, blocking_copy, dst_ptr, src_ptr, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;
@@ -7632,7 +7635,7 @@ static bool decode_clEnqueueSVMMemFill(ServerDispatch& s, ::av::WireReader& r,
     }
     cl_event event_storage = nullptr;
     cl_event* event = event_wanted ? &event_storage : nullptr;
-    const cl_int ret = s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMMemFill(command_queue, svm_ptr, pattern, pattern_size, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
+    const cl_int ret = (event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? CL_INVALID_EVENT_WAIT_LIST : s.room_for(static_cast<uint64_t>((event_wanted ? 1u : 0u))) ? s.on_clEnqueueSVMMemFill(command_queue, svm_ptr, pattern, pattern_size, size, num_events_in_wait_list, event_wait_list, event) : CL_OUT_OF_HOST_MEMORY;
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     if (event_wanted) {
         if (!(ret == CL_SUCCESS)) event_storage = nullptr;

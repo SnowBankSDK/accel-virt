@@ -233,7 +233,7 @@ TEST(cl_pointer_uses, behind_adds_the_event_of_every_use_still_to_run_after_the_
   CHECK_EQ(count, 1u);
   CHECK(joined[0] == event(1)); }
 
-TEST(cl_pointer_uses, behind_hands_the_guest_s_list_on_when_nothing_uses_the_memory_or_the_list_is_malformed)
+TEST(cl_pointer_uses, behind_hands_the_guest_s_list_on_when_nothing_uses_the_memory)
 { Rig rig;
   rig.used(block_a, 0u);
   const cl_event listed[1] = {event(5)};
@@ -242,12 +242,9 @@ TEST(cl_pointer_uses, behind_hands_the_guest_s_list_on_when_nothing_uses_the_mem
   CHECK_STATUS(rig.uses.behind(block_b, 1u, listed, count, joined), Status::ok);
   CHECK_EQ(count, 1u);
   CHECK(joined == listed);
-  CHECK_STATUS(rig.uses.behind(block_a, 2u, nullptr, count, joined), Status::ok);
-  CHECK_EQ(count, 2u);
-  CHECK(joined == nullptr);
-  CHECK_STATUS(rig.uses.behind(block_a, 0u, listed, count, joined), Status::ok);
+  CHECK_STATUS(rig.uses.behind(block_b, 0u, nullptr, count, joined), Status::ok);
   CHECK_EQ(count, 0u);
-  CHECK(joined == listed); }
+  CHECK(joined == nullptr); }
 
 TEST(cl_pointer_uses, behind_refuses_while_a_use_has_no_event_to_wait_for)
 { Rig rig;

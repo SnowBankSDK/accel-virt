@@ -602,6 +602,26 @@ def _resolve_addresses(cmd: Command) -> list[str]:
     return out
 
 
+# A counted list of events whose count and pointer disagree - a list with no events, or events with no list - is
+# refused with the error the specification gives it before the handler sees it: a lenient driver takes the count
+# or the pointer alone, and a handler that adds events of its own to the list would read the other one. Each name
+# the registry gives such a list is here, so a list this table does not name stops the generator.
+EVENT_LIST_REFUSALS = {"event_wait_list": "CL_INVALID_EVENT_WAIT_LIST", "event_list": "CL_INVALID_VALUE"}
+
+
+def _event_list_refusals(cmd: Command) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for p in cmd.params:
+        if p.role != Role.HANDLE_ARRAY or (p.element or p.type.base) != "cl_event":
+            continue
+        if _count_of(cmd, p.len_param) is None or p.len_param.isdigit():
+            raise ValueError(f"{cmd.name}.{p.name} is a list of events no scalar counts")
+        if p.name not in EVENT_LIST_REFUSALS:
+            raise ValueError(f"{cmd.name}.{p.name} is a list of events with no refusal for a count it disagrees with")
+        out.append((f"({p.name} == nullptr) != ({p.len_param} == 0)", EVENT_LIST_REFUSALS[p.name]))
+    return out
+
+
 def _succeeded(cmd: Command) -> str:
     if cmd.returns_handle or cmd.returns_address:
         return "ret != nullptr"
@@ -1564,20 +1584,35 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         call = f"s.on_{cmd.name}({args})"
         if cmd.name == "clSetKernelArg":
             call = f"s.set_kernel_argument({args}, named_kind, named)"
+        refusals = _event_list_refusals(cmd)
+        errcode = [p for p in cmd.out_params if p.role == Role.SCALAR_OUT and p.name == "errcode_ret"]
+        if refusals and (cmd.returns_void or cmd.returns_handle or
+                         (cmd.returns_address and not errcode) or
+                         (not cmd.returns_address and cmd.return_type.cpp() != "cl_int")):
+            raise ValueError(f"{cmd.name} lists events but has no error to refuse a list with")
         if cmd.returns_void:
             c.append(f"    if ({room}) {call};" if room else f"    {call};")
-        elif room is None:
-            c.append(f"    const {cmd.return_type.cpp()} ret = {call};")
-        elif cmd.returns_handle or cmd.returns_address:
-            errcode = [p for p in cmd.out_params if p.role == Role.SCALAR_OUT and p.name == "errcode_ret"]
+        elif (cmd.returns_handle or cmd.returns_address) and (room is not None or refusals):
             c.append(f"    {cmd.return_type.cpp()} ret = nullptr;")
-            c.append(f"    if ({room}) ret = {call};")
-            if errcode:
-                c.append("    else if (errcode_ret != nullptr) *errcode_ret = CL_OUT_OF_HOST_MEMORY;")
+            branch = "if"
+            for refused, code in refusals:
+                c.append(f"    {branch} ({refused}) {{")
+                c.append(f"        if (errcode_ret != nullptr) *errcode_ret = {code};")
+                c.append("    }")
+                branch = "else if"
+            if room is None:
+                c.append(f"    {'else ' if refusals else ''}ret = {call};")
+            else:
+                c.append(f"    {branch} ({room}) ret = {call};")
+                if errcode:
+                    c.append("    else if (errcode_ret != nullptr) *errcode_ret = CL_OUT_OF_HOST_MEMORY;")
         else:
-            if cmd.return_type.cpp() != "cl_int":
+            if room is not None and cmd.return_type.cpp() != "cl_int":
                 raise ValueError(f"{cmd.name} answers objects and no cl_int to refuse them with")
-            c.append(f"    const cl_int ret = {room} ? {call} : CL_OUT_OF_HOST_MEMORY;")
+            answer = call if room is None else f"{room} ? {call} : CL_OUT_OF_HOST_MEMORY"
+            for refused, code in reversed(refusals):
+                answer = f"{refused} ? {code} : {answer}"
+            c.append(f"    const {cmd.return_type.cpp()} ret = {answer};")
         succeeded = _succeeded(cmd)
         lifecycle = _lifecycle(cmd)
         if lifecycle is not None:

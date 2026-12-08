@@ -160,6 +160,57 @@ class Emitted(unittest.TestCase):
         self.assertLess(mapping, refused)
 
 
+class EventLists(unittest.TestCase):
+    @staticmethod
+    def command(name, return_type, list_name="event_wait_list", count="num_events_in_wait_list", extra=()):
+        return cl_model.Command(
+            name=name, return_type=return_type, cmd_id=0x20200, since="CL_VERSION_1_2",
+            params=[cl_model.Param(count, CType(base="cl_uint"), cl_model.Role.SCALAR),
+                    cl_model.Param(list_name, CType(base="cl_event", pointer_depth=1, is_const=True),
+                                   cl_model.Role.HANDLE_ARRAY, len_param=count, element="cl_event"),
+                    *extra])
+
+    def emitted(self, command):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        registry = cl_model.Registry()
+        registry.handles = {"cl_event"}
+        registry.commands[command.name] = command
+        cl_emit.emit_server(registry, out)
+        return (out / "cl_dispatch_server.cpp").read_text()
+
+    def test_a_wait_list_whose_count_and_pointer_disagree_is_refused_before_the_handler(self):
+        body = function_body(self.emitted(self.command("clWaitTest", CType(base="cl_int"))), "clWaitTest")
+        refused = body.index("(event_wait_list == nullptr) != (num_events_in_wait_list == 0) ? "
+                             "CL_INVALID_EVENT_WAIT_LIST : ")
+        self.assertLess(refused, body.index("s.on_clWaitTest("))
+
+    def test_a_list_a_command_waits_on_by_itself_is_refused_as_an_invalid_value(self):
+        body = function_body(self.emitted(self.command("clEventsTest", CType(base="cl_int"), "event_list",
+                                                       "num_events")), "clEventsTest")
+        self.assertIn("(event_list == nullptr) != (num_events == 0) ? CL_INVALID_VALUE : s.on_clEventsTest(",
+                      body)
+
+    def test_an_address_returning_command_refuses_its_list_through_errcode_ret(self):
+        errcode = cl_model.Param("errcode_ret", CType(base="cl_int", pointer_depth=1), cl_model.Role.SCALAR_OUT)
+        body = function_body(self.emitted(self.command("clMapTest", CType(base="void", pointer_depth=1),
+                                                       extra=(errcode,))), "clMapTest")
+        refused = body.index("if ((event_wait_list == nullptr) != (num_events_in_wait_list == 0)) {\n"
+                             "        if (errcode_ret != nullptr) *errcode_ret = CL_INVALID_EVENT_WAIT_LIST;\n"
+                             "    }\n    else ret = s.on_clMapTest(")
+        self.assertGreater(refused, 0)
+
+    def test_a_list_of_events_the_generator_has_no_refusal_for_stops_it(self):
+        with self.assertRaisesRegex(ValueError, "no refusal"):
+            self.emitted(self.command("clOddTest", CType(base="cl_int"), "events_named_oddly"))
+
+    def test_a_command_that_cannot_answer_an_error_may_not_list_events(self):
+        with self.assertRaisesRegex(ValueError, "no error to refuse"):
+            self.emitted(self.command("clQuietTest", CType(base="void")))
+        with self.assertRaisesRegex(ValueError, "no error to refuse"):
+            self.emitted(self.command("clBareTest", CType(base="void", pointer_depth=1)))
+
+
 class LoweredFromTheRegistry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -369,6 +420,12 @@ class CommittedTreeCarriesThem(unittest.TestCase):
         self.assertIn("kCarriedExtensions[]", header)
         self.assertIn('"cl_khr_external_memory_win32",', header)
         self.assertIn("extension_is_carried(const char* name)", header)
+
+    def test_every_decoder_that_reads_a_wait_list_refuses_one_whose_count_and_pointer_disagree(self):
+        server = (ROOT / "src" / "proto" / "generated" / "opencl" / "cl_dispatch_server.cpp").read_text()
+        lists = server.count("const cl_event* event_wait_list = nullptr;")
+        self.assertGreater(lists, 20)
+        self.assertEqual(server.count("(event_wait_list == nullptr) != (num_events_in_wait_list == 0)"), lists)
 
     def test_exec_info_resolves_svm_pointers_and_refuses_the_ones_nothing_carries(self):
         server = (ROOT / "src" / "proto" / "generated" / "opencl" / "cl_dispatch_server.cpp").read_text()

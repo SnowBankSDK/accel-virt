@@ -586,6 +586,81 @@ TEST(opencl_dispatch, an_event_the_host_made_may_be_waited_on_and_no_other)
   }
   CHECK_EQ(session.dispatch().strangers(), 0u); }
 
+TEST(opencl_dispatch, an_event_wait_list_whose_count_and_pointer_disagree_is_refused_before_the_handler)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  struct Case { std::uint64_t count; bool listed; cl_int answer; };
+  const Case cases[] = {{0u, true, CL_INVALID_EVENT_WAIT_LIST}, {1u, false, CL_INVALID_EVENT_WAIT_LIST},
+                        {0u, false, CL_SUCCESS}};
+  for (const Case &item : cases) {
+      const std::uint32_t before = session.dispatch().calls();
+      std::uint8_t bytes[frame_bytes];
+      WireWriter frame(bytes, sizeof bytes);
+      frame.write_pod<std::uint64_t>(queue);
+      frame.write_varint(item.count);
+      frame.write_pod<std::uint8_t>(item.listed ? 1u : 0u);
+      if (item.listed) frame.write_varint(0u);
+      frame.write_pod<std::uint8_t>(1u);
+      CHECK(session.run(av::clproto::kCmd_clEnqueueMarkerWithWaitList, frame, bytes));
+      WireReader reply = session.answer();
+      std::uint64_t result = 0u;
+      std::uint64_t event = 1u;
+      CHECK(reply.read_varint(result));
+      CHECK(reply.read_pod(event));
+      CHECK_EQ(result, static_cast<std::uint64_t>(static_cast<std::int64_t>(item.answer)));
+      CHECK_EQ(event == 0u, item.answer != CL_SUCCESS);
+      CHECK_EQ(session.dispatch().calls(), before + (item.answer == CL_SUCCESS ? 1u : 0u));
+  }
+  CHECK_EQ(session.dispatch().strangers(), 0u); }
+
+TEST(opencl_dispatch, a_map_whose_wait_list_disagrees_answers_no_address_and_the_error_it_asked_for)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint64_t buffer = session.make_buffer(context, 64u);
+  const std::uint32_t before = session.dispatch().calls();
+  std::uint8_t bytes[frame_bytes];
+  WireWriter frame(bytes, sizeof bytes);
+  frame.write_pod<std::uint64_t>(queue);
+  frame.write_pod<std::uint64_t>(buffer);
+  frame.write_varint(CL_TRUE);
+  frame.write_varint(CL_MAP_READ);
+  frame.write_varint(0u);
+  frame.write_varint(64u);
+  frame.write_varint(0u);
+  frame.write_pod<std::uint8_t>(1u);
+  frame.write_varint(0u);
+  frame.write_pod<std::uint8_t>(1u);
+  frame.write_pod<std::uint8_t>(1u);
+  CHECK(session.run(av::clproto::kCmd_clEnqueueMapBuffer, frame, bytes));
+  WireReader reply = session.answer();
+  std::uint64_t address = 1u;
+  std::uint64_t event = 1u;
+  std::uint64_t error = 0u;
+  CHECK(reply.read_pod(address));
+  CHECK(reply.read_pod(event));
+  CHECK(reply.read_varint(error));
+  CHECK_EQ(address, 0u);
+  CHECK_EQ(event, 0u);
+  CHECK_EQ(error, static_cast<std::uint64_t>(CL_INVALID_EVENT_WAIT_LIST));
+  CHECK_EQ(session.dispatch().calls(), before); }
+
+TEST(opencl_dispatch, a_wait_for_events_whose_count_and_list_disagree_is_the_apis_invalid_value)
+{ ClSession session;
+  const std::uint32_t before = session.dispatch().calls();
+  std::uint8_t bytes[frame_bytes];
+  WireWriter frame(bytes, sizeof bytes);
+  frame.write_varint(0u);
+  frame.write_pod<std::uint8_t>(1u);
+  frame.write_varint(0u);
+  CHECK(session.run(av::clproto::kCmd_clWaitForEvents, frame, bytes));
+  WireReader reply = session.answer();
+  std::uint64_t result = 0u;
+  CHECK(reply.read_varint(result));
+  CHECK_EQ(result, static_cast<std::uint64_t>(static_cast<std::int64_t>(CL_INVALID_VALUE)));
+  CHECK_EQ(session.dispatch().calls(), before); }
+
 TEST(opencl_dispatch, an_image_description_naming_an_unknown_buffer_is_refused)
 { ClSession session;
   std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;

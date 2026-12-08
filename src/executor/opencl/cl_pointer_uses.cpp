@@ -78,15 +78,14 @@ bool ClPointerUses::in_use(uint64_t memory) const
 }
 
 // The wait list of a command that ends `memory`: the guest's, then the event of every use of it still to run. A use
-// whose event is not held cannot be waited on, so the command is refused and the memory kept. A list whose count and
-// events disagree goes on as it is, for the driver to refuse.
+// whose event is not held cannot be waited on, so the command is refused and the memory kept. The guest's list holds
+// `count` events: the decoder refuses one whose count and pointer disagree before any handler sees it.
 Status ClPointerUses::behind(uint64_t memory, cl_uint count, const cl_event *listed, cl_uint &joined_count,
                              const cl_event *&joined)
 {
     AV_SCOPE("ClPointerUses::behind");
     joined_count = count;
     joined = listed;
-    if ((listed == nullptr) != (count == 0u)) return Status::ok;
     uint32_t reached = 0u;
     for (const Use &use : uses_) reached += use.memory_ == memory ? 1u : 0u;
     if (reached == 0u) return Status::ok;
