@@ -132,23 +132,6 @@ TEST(vulkan_backend, an_instance_asking_for_a_version_below_one_zero_is_refused)
       CHECK_EQ(made, 0u);
       CHECK(!backend.lost());
       backend.shut_down();
-  }
-  constexpr std::uint32_t allowed[] = {0u, api_1_0};
-  for (const std::uint32_t version : allowed) {
-      Rig rig;
-      VulkanBackend backend(rig.lines);
-      std::uint8_t  frame[1024];
-      const std::size_t length = create_instance_frame(frame, sizeof frame, version);
-      std::uint8_t  block[block_bytes];
-      WireArena     arena(block, sizeof block);
-      std::uint8_t  reply[256] = {};
-      WireReader    payload(frame, length);
-      WireWriter    answer(reply, sizeof reply);
-      CHECK(backend.run(av::vkproto::kCmd_vkCreateInstance, payload, answer, arena));
-      std::int32_t result = 0;
-      std::memcpy(&result, reply, sizeof result);
-      CHECK(result != static_cast<std::int32_t>(VK_ERROR_INCOMPATIBLE_DRIVER));
-      backend.shut_down();
   } }
 
 TEST(vulkan_backend, a_truncated_command_is_refused_at_every_length)
@@ -267,31 +250,6 @@ TEST(vulkan_backend, knows_only_the_handles_it_made)
       CHECK(!backend.knows_handle(raw ^ 0x1000u));
   }
   backend.shut_down(); }
-
-TEST(vulkan_backend, shutting_down_gives_back_what_the_guest_never_destroyed)
-{ Rig rig;
-  VulkanBackend backend(rig.lines);
-  std::uint8_t block[block_bytes];
-  WireArena arena(block, sizeof block);
-  std::uint8_t frame[1024];
-  const std::size_t length = create_instance_frame(frame, sizeof frame);
-  std::uint8_t reply[256] = {};
-  WireReader payload(frame, length);
-  WireWriter answer(reply, sizeof reply);
-  CHECK(backend.run(av::vkproto::kCmd_vkCreateInstance, payload, answer, arena));
-
-  av::WireReader read_back(reply, answer.offset());
-  std::int32_t   returned = 0;
-  std::uint64_t  raw = 0u;
-  CHECK(read_back.read_pod(returned));
-  CHECK(read_back.read_pod(raw));
-
-  backend.shut_down();
-  CHECK(!backend.knows_handle(raw));
-  CHECK_EQ(backend.ran(), 0u);
-  CHECK(!backend.lost());
-  backend.shut_down();
-  CHECK(!backend.knows_handle(raw)); }
 
 TEST(vulkan_backend, an_identity_translation_reads_a_handle_as_the_number_it_is)
 { std::uint8_t frame[16];

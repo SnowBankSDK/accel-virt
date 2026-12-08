@@ -86,14 +86,14 @@ public:
         return ran;
     }
 
-    std::uint64_t create_instance()
+    std::uint64_t create_instance(std::uint32_t api_version = (1u << 22) | (1u << 12))
     {
         std::uint8_t frame[1024];
         WireWriter   writer(frame, sizeof frame);
         VkApplicationInfo application = {};
         application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         application.pApplicationName = "test";
-        application.apiVersion = (1u << 22) | (1u << 12);
+        application.apiVersion = api_version;
         VkInstanceCreateInfo create = {};
         create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         create.pApplicationInfo = &application;
@@ -2151,3 +2151,34 @@ TEST(vulkan_backend_device, a_window_slot_imported_at_the_size_the_guest_packs_s
       ::vkFreeMemory(device, exported_memory, nullptr);
   }
 }
+
+TEST(vulkan_backend_device, an_instance_asking_for_version_zero_or_one_zero_is_made)
+{ av::LoaderHostApis &host = opened_host();
+  if (host.gpu_count() == 0u) return;
+  constexpr std::uint32_t allowed[] = {0u, 1u << 22};
+  for (const std::uint32_t version : allowed) {
+      av::RecordingLog sink;
+      av::DriverLog    lines(sink, "vulkan: ");
+      VulkanBackend    backend(lines);
+      GuestSequence    guest(backend);
+      CHECK(guest.create_instance(version) != 0u);
+      CHECK(!backend.lost());
+      backend.shut_down();
+  } }
+
+TEST(vulkan_backend_device, shutting_down_gives_back_what_the_guest_never_destroyed)
+{ av::LoaderHostApis &host = opened_host();
+  if (host.gpu_count() == 0u) return;
+  av::RecordingLog sink;
+  av::DriverLog    lines(sink, "vulkan: ");
+  VulkanBackend    backend(lines);
+  GuestSequence    guest(backend);
+  const std::uint64_t instance = guest.create_instance();
+  CHECK(instance != 0u);
+  CHECK(backend.knows_handle(instance));
+  backend.shut_down();
+  CHECK(!backend.knows_handle(instance));
+  CHECK_EQ(backend.ran(), 0u);
+  CHECK(!backend.lost());
+  backend.shut_down();
+  CHECK(!backend.knows_handle(instance)); }
