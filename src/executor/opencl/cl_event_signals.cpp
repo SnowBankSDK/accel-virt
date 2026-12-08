@@ -28,14 +28,14 @@ ClEventRegistration *ClEventSignals::take()
     const uint32_t made = slots_.slots();
     uint32_t       slot = KeyedSlots<uint32_t, ClEventRegistration>::no_slot;
     for (uint32_t looked = 0u; looked < made && slot == KeyedSlots<uint32_t, ClEventRegistration>::no_slot; looked++)
-        if (!slots_.at((cursor_ + looked) % made)->armed()) slot = (cursor_ + looked) % made;
+        if (!slots_.at((cursor_ + looked) % made)->lent()) slot = (cursor_ + looked) % made;
     if (slot == KeyedSlots<uint32_t, ClEventRegistration>::no_slot) {
         if (slots_.insert(made, ClEventRegistration(), slot) != Status::ok) return nullptr;
         slots_.at(slot)->bind(*this);
     }
     cursor_ = slot + 1u;
     ClEventRegistration *const taken = slots_.at(slot);
-    taken->arm(generation_);
+    taken->arm(__atomic_load_n(&generation_, __ATOMIC_ACQUIRE));
     __atomic_fetch_add(&taken_, 1u, __ATOMIC_ACQ_REL);
     return taken;
 }
@@ -43,9 +43,8 @@ ClEventRegistration *ClEventSignals::take()
 void ClEventSignals::give_back(ClEventRegistration *registration)
 {
     AV_SCOPE("ClEventSignals::give_back");
-    if (registration == nullptr || !registration->armed()) return;
-    registration->disarm();
-    __atomic_fetch_sub(&taken_, 1u, __ATOMIC_ACQ_REL);
+    if (registration == nullptr || !registration->lent()) return;
+    if (registration->disarm()) answered();
 }
 
 void ClEventSignals::answered()
@@ -54,12 +53,15 @@ void ClEventSignals::answered()
     __atomic_fetch_sub(&taken_, 1u, __ATOMIC_ACQ_REL);
 }
 
+// A registration the host still holds stays lent: its callback may run long after the session it signalled ended,
+// so the session only takes its generation away and a later take() leaves the slot alone until the callback has run.
 void ClEventSignals::shut_down()
 {
     AV_SCOPE("ClEventSignals::shut_down");
-    ++generation_;
-    slots_.for_each([](uint32_t, ClEventRegistration &registration) { registration.disarm(); });
-    __atomic_store_n(&taken_, 0u, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&generation_, uint64_t{1}, __ATOMIC_ACQ_REL);
+    slots_.for_each([this](uint32_t, ClEventRegistration &registration) {
+        if (registration.retire()) answered();
+    });
     wake_.clear();
 }
 
@@ -99,7 +101,7 @@ bool ClEventSignals::invariants_hold() const
     bool     holds = true;
     slots_.for_each([this, &taken, &holds](uint32_t, const ClEventRegistration &registration) {
         holds = holds && registration.invariants_hold();
-        if (!registration.armed()) return;
+        if (registration.generation() == 0u) return;
         holds = holds && registration.generation() == generation_;
         ++taken;
     });

@@ -689,11 +689,14 @@ cl_int OpenClBackend::answers_type(cl_device_type device_type) const
     return (device_type & (CL_DEVICE_TYPE_GPU | CL_DEVICE_TYPE_DEFAULT)) != 0u ? CL_SUCCESS : CL_DEVICE_NOT_FOUND;
 }
 
+// A leaked backend is forgotten and a new one made in its place, whose event signals start their generations again:
+// the host still holds this one's registrations, so their callbacks must signal nobody before that happens.
 void OpenClBackend::leave_device()
 {
     AV_SCOPE("OpenClBackend::leave_device");
     heap_.bind(nullptr, UINT64_MAX);
     binaries_.bind(nullptr);
+    events_.shut_down();
 }
 
 void OpenClBackend::let_go_of_thread()

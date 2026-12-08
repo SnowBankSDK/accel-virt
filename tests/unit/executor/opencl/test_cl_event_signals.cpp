@@ -14,12 +14,12 @@ namespace av {
 struct ClEventRegistrationProbe {
     static void an_epoch_with_no_owner(ClEventRegistration &slot)
     { slot.owner_ = nullptr; slot.generation_ = 1u; }
-    static void armed_with_no_owner(ClEventRegistration &slot)
-    { slot.owner_ = nullptr; slot.armed_ = true; }
-    static void an_epoch_it_is_not_armed_for(ClEventRegistration &slot)
-    { slot.armed_ = false; slot.generation_ = 1u; }
+    static void lent_with_no_owner(ClEventRegistration &slot)
+    { slot.owner_ = nullptr; slot.lent_ = true; }
+    static void an_epoch_it_is_not_lent_for(ClEventRegistration &slot)
+    { slot.lent_ = false; slot.generation_ = 1u; }
     static void another_sessions_epoch(ClEventRegistration &slot) { slot.generation_ += 1u; }
-    static void disarm(ClEventRegistration &slot) { slot.armed_ = false; }
+    static void given_back_by_the_host(ClEventRegistration &slot) { slot.lent_ = false; }
 };
 
 struct ClEventSignalsProbe {
@@ -109,7 +109,7 @@ TEST(cl_event_signals, a_completed_registration_gives_its_slot_back)
   for (ClEventRegistration *registration : held) registration->completed();
   CHECK_EQ(signals.outstanding(), 0u);
   CHECK_EQ(signals.signalled(), many);
-  CHECK(!held[0]->armed());
+  CHECK(!held[0]->lent());
   CHECK(signals.invariants_hold());
   held[0]->completed();
   CHECK_EQ(signals.stale(), 1u);
@@ -155,14 +155,67 @@ TEST(cl_event_signals, a_callback_from_a_session_before_this_one_does_nothing)
   signals.bind(&wake, &device);
   ClEventRegistration *const older = signals.take();
   signals.shut_down();
+  CHECK(older->lent());
+  CHECK(signals.invariants_hold());
   signals.bind(&wake, &device);
   ClEventRegistration *const newer = signals.take();
-  CHECK(older == newer);
+  CHECK(older != newer);
+  CHECK_EQ(signals.outstanding(), 1u);
   older->completed();
-  CHECK_EQ(woken.count, 1u);
-  CHECK_EQ(signals.stale(), 0u);
-  signals.shut_down();
+  CHECK_EQ(woken.count, 0u);
+  CHECK_EQ(signals.stale(), 1u);
+  CHECK_EQ(signals.outstanding(), 1u);
+  CHECK(newer->lent());
+  CHECK(signals.invariants_hold());
   newer->completed();
+  CHECK_EQ(woken.count, 1u);
+  CHECK_EQ(signals.outstanding(), 0u);
+  CHECK(signals.invariants_hold()); }
+
+TEST(cl_event_signals, a_slot_the_host_still_holds_is_taken_again_only_once_its_callback_has_run)
+{ forget_wakes();
+  av::MockPlatform platform;
+  ClEventSignals   signals(platform);
+  signals.bind(&wake, &device);
+  ClEventRegistration *older[3] = {};
+  for (ClEventRegistration *&registration : older) registration = signals.take();
+  signals.shut_down();
+  CHECK_EQ(signals.outstanding(), 0u);
+  signals.bind(&wake, &device);
+  ClEventRegistration *const newer = signals.take();
+  for (ClEventRegistration *registration : older) CHECK(newer != registration);
+  CHECK_EQ(ClEventSignalsProbe::made(signals), 4u);
+  for (ClEventRegistration *registration : older) registration->completed();
+  CHECK_EQ(woken.count, 0u);
+  CHECK_EQ(signals.stale(), 3u);
+  CHECK_EQ(signals.outstanding(), 1u);
+  CHECK(signals.invariants_hold());
+  ClEventRegistration *const reused = signals.take();
+  bool                       was_older = false;
+  for (ClEventRegistration *registration : older) was_older = was_older || reused == registration;
+  CHECK(was_older);
+  CHECK_EQ(ClEventSignalsProbe::made(signals), 4u);
+  CHECK_EQ(signals.outstanding(), 2u);
+  newer->completed();
+  reused->completed();
+  CHECK_EQ(woken.count, 2u);
+  CHECK_EQ(signals.outstanding(), 0u);
+  CHECK(signals.invariants_hold()); }
+
+TEST(cl_event_signals, each_registration_is_counted_answered_once_whether_its_callback_or_the_shutdown_comes_first)
+{ forget_wakes();
+  av::MockPlatform platform;
+  ClEventSignals   signals(platform);
+  signals.bind(&wake, &device);
+  ClEventRegistration *const first = signals.take();
+  ClEventRegistration *const second = signals.take();
+  first->completed();
+  CHECK_EQ(signals.outstanding(), 1u);
+  signals.shut_down();
+  CHECK_EQ(signals.outstanding(), 0u);
+  CHECK(!second->retire());
+  second->completed();
+  CHECK_EQ(signals.outstanding(), 0u);
   CHECK_EQ(woken.count, 1u);
   CHECK_EQ(signals.stale(), 1u);
   CHECK(signals.invariants_hold()); }
@@ -216,7 +269,7 @@ TEST(cl_event_signals, a_collection_that_cannot_grow_refuses_and_stays_usable)
   CHECK(signals.invariants_hold());
   signals.give_back(first);
   CHECK(signals.take() == first);
-  CHECK(first->armed());
+  CHECK(first->lent());
   CHECK(signals.invariants_hold()); }
 
 TEST(cl_event_signals, every_registration_of_a_full_collection_signals)
@@ -243,7 +296,7 @@ TEST(cl_event_signals, every_registration_of_a_full_collection_signals)
 
 TEST(cl_event_registration, one_that_belongs_to_nothing_signals_nothing)
 { ClEventRegistration registration;
-  CHECK(!registration.armed());
+  CHECK(!registration.lent());
   CHECK_EQ(registration.generation(), 0u);
   CHECK(registration.invariants_hold());
   registration.completed();
@@ -255,13 +308,20 @@ TEST(cl_event_registration, arming_carries_the_generation_it_was_armed_at)
   ClEventRegistration registration;
   registration.bind(signals);
   registration.arm(7u);
-  CHECK(registration.armed());
+  CHECK(registration.lent());
   CHECK_EQ(registration.generation(), 7u);
   CHECK(registration.invariants_hold());
-  registration.disarm();
-  CHECK(!registration.armed());
+  CHECK(registration.retire());
+  CHECK(registration.lent());
   CHECK_EQ(registration.generation(), 0u);
-  CHECK(registration.invariants_hold()); }
+  CHECK(registration.invariants_hold());
+  CHECK(!registration.disarm());
+  CHECK(!registration.lent());
+  CHECK(registration.invariants_hold());
+  registration.arm(8u);
+  CHECK(registration.disarm());
+  CHECK(!registration.lent());
+  CHECK_EQ(registration.generation(), 0u); }
 
 TEST(cl_event_signals, a_callback_naming_no_epoch_at_all_does_nothing)
 { forget_wakes();
@@ -302,7 +362,7 @@ TEST(cl_event_signals, the_invariant_catches_a_slot_disarmed_with_its_epoch_left
   signals.bind(&wake, &device);
   ClEventRegistration *const taken = signals.take();
   CHECK(taken != nullptr);
-  ClEventRegistrationProbe::disarm(*taken);
+  ClEventRegistrationProbe::given_back_by_the_host(*taken);
   CHECK(!signals.invariants_hold());
   signals.shut_down(); }
 
@@ -320,14 +380,14 @@ TEST(cl_event_signals, a_registrations_invariant_catches_an_owner_and_an_epoch_d
   CHECK(!idle.invariants_hold());
 
   ClEventRegistration armed;
-  ClEventRegistrationProbe::armed_with_no_owner(armed);
+  ClEventRegistrationProbe::lent_with_no_owner(armed);
   CHECK(!armed.invariants_hold());
 
   av::MockPlatform           platform;
   ClEventSignals             signals(platform);
   ClEventRegistration *const taken = signals.take();
   CHECK(taken != nullptr);
-  ClEventRegistrationProbe::an_epoch_it_is_not_armed_for(*taken);
+  ClEventRegistrationProbe::an_epoch_it_is_not_lent_for(*taken);
   CHECK(!taken->invariants_hold());
   signals.shut_down(); }
 

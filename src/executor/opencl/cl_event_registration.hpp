@@ -9,15 +9,19 @@ class ClEventSignals;
 
 struct ClEventRegistrationProbe;
 
+// One clSetEventCallback the executor made: the host driver holds it as the callback's user data from the
+// registration until the callback runs, and only then is it free for another. The session it signals is its
+// generation, which a session that ends takes away (0 signals nobody) while the host still holds it.
 class ClEventRegistration {
 public:
     ClEventRegistration();
 
-    void bind(ClEventSignals &owner);
-    void arm(uint64_t generation);
-    void disarm();
-    bool armed() const;
-    uint64_t generation() const;
+    void               bind(ClEventSignals &owner);
+    void               arm(uint64_t generation);
+    [[nodiscard]] bool retire();
+    [[nodiscard]] bool disarm();
+    bool               lent() const;
+    uint64_t           generation() const;
 
     void completed();
 
@@ -28,7 +32,7 @@ private:
 
     ClEventSignals *owner_;
     uint64_t        generation_;
-    bool            armed_;
+    bool            lent_;
 };
 
 }

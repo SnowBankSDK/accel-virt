@@ -7,6 +7,7 @@
 #include "device/abi/av_executor.h"
 #include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/host_svm_ranges.hpp"
+#include "executor/opencl/cl_event_registration.hpp"
 #include "executor/opencl/opencl_backend.hpp"
 #include "executor/shim/gl_display.hpp"
 #include "executor/shim/loader_host_apis.hpp"
@@ -695,8 +696,30 @@ struct OpenClBackendProbe {
 
     Status share(void *object, std::uint64_t detail) const
     { return backend.hold_for_share(static_cast<cl_mem>(object), detail); }
+    ClEventRegistration *registration() const { return backend.events_.take(); }
 };
 }
+
+namespace {
+std::uint32_t backend_wakes = 0u;
+void count_backend_wake(void *) { ++backend_wakes; }
+}
+
+TEST(opencl_backend, the_event_callbacks_of_a_backend_that_left_its_device_wake_nobody)
+{ Lines lines;
+  OpenClBackend backend(lines.log);
+  backend.bind_signal(&count_backend_wake, nullptr);
+  backend_wakes = 0u;
+  av::ClEventRegistration *const kept = av::OpenClBackendProbe{backend}.registration();
+  av::ClEventRegistration *const left = av::OpenClBackendProbe{backend}.registration();
+  CHECK(kept != nullptr && left != nullptr);
+  kept->completed();
+  CHECK_EQ(backend_wakes, 1u);
+  backend.leave_device();
+  left->completed();
+  CHECK_EQ(backend_wakes, 1u);
+  CHECK(!left->lent());
+  backend.shut_down(); }
 
 TEST(opencl_backend, memory_a_share_holds_is_let_go_by_closing_the_share_and_by_nothing_the_guest_sends)
 { Lines lines;
