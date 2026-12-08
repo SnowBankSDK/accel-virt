@@ -1732,6 +1732,15 @@ PFN_vkVoidFunction VulkanBackend::instance_entry(uint64_t handle, const char *na
     return instance != 0u ? ::vkGetInstanceProcAddr(reinterpret_cast<VkInstance>(instance), name) : nullptr;
 }
 
+// Reached when the driver answered no entry point for a command of an extension the object enabled, or through an
+// object that ended: the work or answer the command carried would be dropped unseen, so the device is lost instead.
+void VulkanBackend::unresolved(const char *name)
+{
+    AV_SCOPE("VulkanBackend::unresolved");
+    LogLine(lines_).text("an extension command reached no entry point of the object it names: ").text(name).text("; the device is lost").write();
+    lost_ = true;
+}
+
 GuestDevice *VulkanBackend::importer_of(uint64_t device)
 {
     AV_SCOPE("VulkanBackend::importer_of");

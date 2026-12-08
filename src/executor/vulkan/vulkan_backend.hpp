@@ -736,6 +736,7 @@ private:
     uint64_t owning_device(uint64_t handle) const;
     PFN_vkVoidFunction device_entry(uint64_t handle, vkproto::DeviceEntry entry) override;
     PFN_vkVoidFunction instance_entry(uint64_t handle, const char *name) override;
+    void               unresolved(const char *name) override;
     uint64_t device_of_buffer(uint64_t handle) const;
     bool     reusable(VkCommandBuffer commandBuffer);
     void     refuse_reuse();

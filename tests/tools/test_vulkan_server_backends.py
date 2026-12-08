@@ -79,8 +79,14 @@ class TheRealDispatch(unittest.TestCase):
                       '"vkGetPhysicalDeviceMultisamplePropertiesEXT")', body)
         self.assertNotIn("device_entry", body)
 
-    def test_a_command_its_object_lacks_returns_what_its_type_says_without_calling_anything(self):
-        self.assertIn("return VK_ERROR_EXTENSION_NOT_PRESENT;", body_of(self.text, "vkGetDeferredOperationResultKHR"))
+    def test_a_command_its_object_lacks_is_reported_by_name_and_answers_device_lost_without_calling_anything(self):
+        for name in ("vkGetDeferredOperationResultKHR", "vkGetDeferredOperationMaxConcurrencyKHR", "vkCmdSetLogicOpEXT",
+                     "vkGetPhysicalDeviceMultisamplePropertiesEXT"):
+            body = body_of(self.text, name)
+            missing = body[body.index("if (resolved == nullptr) {"):]
+            self.assertTrue(missing.splitlines()[1].strip() == f'unresolved("{name}");', name)
+        self.assertIn("return VK_ERROR_DEVICE_LOST;", body_of(self.text, "vkGetDeferredOperationResultKHR"))
+        self.assertNotIn("VK_ERROR_EXTENSION_NOT_PRESENT", self.text)
         self.assertIn("return uint32_t{};", body_of(self.text, "vkGetDeferredOperationMaxConcurrencyKHR"))
         self.assertIn("            return;", body_of(self.text, "vkCmdSetLogicOpEXT"))
         self.assertIn("resolved(commandBuffer, logicOp);", body_of(self.text, "vkCmdSetLogicOpEXT"))
@@ -88,6 +94,7 @@ class TheRealDispatch(unittest.TestCase):
     def test_the_owners_answer_through_hooks_the_backend_must_provide(self):
         self.assertIn("virtual PFN_vkVoidFunction device_entry(uint64_t handle, DeviceEntry entry) = 0;", self.text)
         self.assertIn("virtual PFN_vkVoidFunction instance_entry(uint64_t handle, const char* name) = 0;", self.text)
+        self.assertIn("virtual void unresolved(const char* name) = 0;", self.text)
 
     def test_an_extension_command_without_an_owner_to_resolve_through_is_refused(self):
         for first in (param("pDevices", "VkDevice", 1, True), param("flags", "uint32_t")):

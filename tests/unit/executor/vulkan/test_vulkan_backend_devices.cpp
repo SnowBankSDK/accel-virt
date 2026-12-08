@@ -637,6 +637,8 @@ TEST(vulkan_backend_devices, each_instance_answers_an_extension_command_by_its_o
   rig.sample_grid(1u);
   CHECK_EQ(driver.answers, 0u);
   CHECK_EQ(driver.resolved_through, driver.physicals[1].instance);
+  CHECK(rig.backend().lost());
+  CHECK_EQ(rig.sink().holding("no entry point of the object it names: vkGetPhysicalDeviceMultisamplePropertiesEXT"), 1u);
   rig.sample_grid(0u);
   CHECK_EQ(driver.answers, 1u);
   CHECK_EQ(driver.answered_on, driver.physicals[0].handle);
@@ -651,9 +653,11 @@ TEST(vulkan_backend_devices, an_ended_instance_leaves_no_entry_point_behind_for_
   rig.sample_grid(0u);
   CHECK_EQ(driver.answers, 1u);
   rig.destroy_instance(0u);
+  CHECK(!rig.backend().lost());
   rig.sample_grid(0u);
   CHECK_EQ(driver.answers, 1u);
   CHECK_EQ(driver.asked_of_gone, 0u);
+  CHECK(rig.backend().lost());
   driver.physicals[0].extended = false;
   rig.create_instance(0u);
   rig.sample_grid(0u);
@@ -664,12 +668,14 @@ TEST(vulkan_backend_devices, a_device_extension_command_resolves_through_its_own
 { Rig rig;
   const VkDevice plain = rig.device_on(1u);
   const VkDevice extended = rig.device_on(0u);
-  CHECK_EQ(static_cast<int>(rig.operation_result(plain)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
-  CHECK_EQ(driver.answers, 0u);
   CHECK_EQ(static_cast<int>(rig.operation_result(extended)), static_cast<int>(VK_SUCCESS));
   CHECK_EQ(driver.answers, 1u);
   CHECK_EQ(driver.answered_on, as_number(extended));
-  CHECK_EQ(static_cast<int>(rig.operation_result(plain)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  CHECK(!rig.backend().lost());
+  CHECK_EQ(static_cast<int>(rig.operation_result(plain)), static_cast<int>(VK_ERROR_DEVICE_LOST));
+  CHECK_EQ(driver.answers, 1u);
+  CHECK(rig.backend().lost());
+  CHECK_EQ(rig.sink().holding("no entry point of the object it names: vkGetDeferredOperationResultKHR"), 1u);
   CHECK_EQ(driver.answers, 1u);
   CHECK_EQ(driver.device_entries_asked_of_instances, 0u); }
 
@@ -679,11 +685,14 @@ TEST(vulkan_backend_devices, a_command_buffer_s_extension_command_resolves_throu
   const VkDevice extended = rig.device_on(0u);
   const VkCommandBuffer refused = rig.recorder(plain, first_structure);
   const VkCommandBuffer answered = rig.recorder(extended, second_structure);
-  rig.logic_op(refused);
-  CHECK_EQ(driver.answers, 0u);
   rig.logic_op(answered);
   CHECK_EQ(driver.answers, 1u);
   CHECK_EQ(driver.answered_on, as_number(answered));
+  CHECK(!rig.backend().lost());
+  rig.logic_op(refused);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK(rig.backend().lost());
+  CHECK_EQ(rig.sink().holding("no entry point of the object it names: vkCmdSetLogicOpEXT"), 1u);
   CHECK_EQ(driver.device_entries_asked_of_instances, 0u); }
 
 // The driver hands the ended device's handle to a device without the extension: it answers for itself.
@@ -693,9 +702,9 @@ TEST(vulkan_backend_devices, an_ended_device_leaves_no_entry_point_behind_for_it
   CHECK_EQ(static_cast<int>(rig.operation_result(ended)), static_cast<int>(VK_SUCCESS));
   CHECK_EQ(driver.answers, 1u);
   rig.destroy_device(ended);
-  CHECK_EQ(static_cast<int>(rig.operation_result(ended)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  CHECK_EQ(static_cast<int>(rig.operation_result(ended)), static_cast<int>(VK_ERROR_DEVICE_LOST));
   driver.reused = as_number(ended);
   const VkDevice successor = rig.device_on(1u);
   CHECK_EQ(as_number(successor), as_number(ended));
-  CHECK_EQ(static_cast<int>(rig.operation_result(successor)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  CHECK_EQ(static_cast<int>(rig.operation_result(successor)), static_cast<int>(VK_ERROR_DEVICE_LOST));
   CHECK_EQ(driver.answers, 1u); }

@@ -165,7 +165,14 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
   if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
   return nullptr; }
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *) { return nullptr; }
+VKAPI_ATTR VkResult VKAPI_CALL fake_calibrated_timestamps(VkDevice, uint32_t, const VkCalibratedTimestampInfoKHR *,
+                                                          uint64_t *, uint64_t *)
+{ return VK_SUCCESS; }
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
+{ if (std::strcmp(name, "vkGetCalibratedTimestampsKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_calibrated_timestamps);
+  return nullptr; }
 VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice, const VkAllocationCallbacks *) {}
 VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance, const VkAllocationCallbacks *) {}
 

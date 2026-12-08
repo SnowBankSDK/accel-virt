@@ -169,11 +169,12 @@ def _extension_body(cmd: Command, sig: str, args: str) -> list[str]:
         f"    {sig} override {{",
         f"        const auto resolved = reinterpret_cast<PFN_{cmd.name}>({_resolution(cmd)});",
         "        if (resolved == nullptr) {",
+        f'            unresolved("{cmd.name}");',
     ]
     if cmd.return_type.base == "void":
         body.append("            return;")
     elif cmd.return_type.base == "VkResult":
-        body.append("            return VK_ERROR_EXTENSION_NOT_PRESENT;")
+        body.append("            return VK_ERROR_DEVICE_LOST;")
     else:
         body.append(f"            return {cmd.return_type.cpp()}{{}};")
     body.append("        }")
@@ -230,6 +231,10 @@ def _emit_real(reg: Registry) -> str:
         "    // VkInstance that owns `handle` (that instance or a physical device of",
         "    // it): null when no instance owns `handle` or its instance has none.",
         "    virtual PFN_vkVoidFunction instance_entry(uint64_t handle, const char* name) = 0;",
+        "    // Called before a command whose object answered no entry point for it",
+        "    // returns without reaching the driver: the device is lost, as the",
+        "    // command's work or answer would otherwise be dropped unseen.",
+        "    virtual void unresolved(const char* name) = 0;",
         "};",
         "",
         "}  // namespace av::vkproto",
