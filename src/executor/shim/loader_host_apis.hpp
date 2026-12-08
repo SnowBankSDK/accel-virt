@@ -59,6 +59,7 @@ public:
     ClFreedMemory      *cl_freed(uint32_t index) override;
     HostRamLedger      *host_ram_ledger() override;
     HostLifecycleGate  *lifecycle_gate(uint32_t index) override;
+    const VramGate     &vram_gate() const;
 
 private:
     void enumerate();

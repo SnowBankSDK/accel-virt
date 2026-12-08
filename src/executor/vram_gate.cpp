@@ -1,5 +1,6 @@
 #include "executor/vram_gate.hpp"
 
+#include "core/log/log_line.hpp"
 #include "core/platform/thread_lock_hold.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/host_apis.hpp"
@@ -11,8 +12,8 @@
 
 namespace av {
 
-GateAccount::GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger)
-    : vram_(vram_ledger), host_(), wanted_(false)
+GateAccount::GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger, uint32_t gpu)
+    : vram_(vram_ledger), host_(), gpu_(gpu), wanted_(false)
 {
     AV_SCOPE("GateAccount::GateAccount");
     host_.bind(host_ledger);
@@ -28,6 +29,12 @@ VramAccount &GateAccount::host()
 {
     AV_SCOPE("GateAccount::host");
     return host_;
+}
+
+uint32_t GateAccount::gpu() const
+{
+    AV_SCOPE("GateAccount::gpu");
+    return gpu_;
 }
 
 bool GateAccount::holds(const VramAccount *account) const
@@ -114,7 +121,8 @@ int gate_relief_wanted(void *account)
 
 }
 
-VramGate::VramGate(HostApis &apis, BlockSource &blocks) : apis_(apis), abi_{}, lock_(), accounts_(blocks), leaked_(0u), leaked_host_(0u)
+VramGate::VramGate(HostApis &apis, BlockSource &blocks, DriverLog &lines)
+    : apis_(apis), lines_(lines), abi_{}, lock_(), accounts_(blocks), leaked_(0u), leaked_host_(0u)
 {
     AV_SCOPE("VramGate::VramGate");
     abi_.size = sizeof(AvVramGate);
@@ -141,10 +149,13 @@ GateAccount *VramGate::open(const uint8_t *gpu_uuid)
     AV_SCOPE("VramGate::open");
     if (gpu_uuid == nullptr) return nullptr;
     VramLedger *ledger = nullptr;
+    uint32_t    gpu = 0u;
     for (uint32_t index = 0u; index < apis_.gpu_count() && ledger == nullptr; index++) {
         uint8_t uuid[uuid_bytes] = {};
         apis_.gpu_uuid(index, uuid);
-        if (memcmp(uuid, gpu_uuid, uuid_bytes) == 0) ledger = apis_.vram_ledger(index);
+        if (memcmp(uuid, gpu_uuid, uuid_bytes) != 0) continue;
+        ledger = apis_.vram_ledger(index);
+        gpu = index;
     }
     if (ledger == nullptr) return nullptr;
     HostRamLedger *const host = apis_.host_ram_ledger();
@@ -152,7 +163,7 @@ GateAccount *VramGate::open(const uint8_t *gpu_uuid)
     if (host != nullptr) host->relieve_by(this);
     const ThreadLockHold held(lock_);
     GateAccount *account = nullptr;
-    return accounts_.create(account, *ledger, host) == Status::ok ? account : nullptr;
+    return accounts_.create(account, *ledger, host, gpu) == Status::ok ? account : nullptr;
 }
 
 void VramGate::relieve(const ByteLedger &ledger, const VramAccount *taker)
@@ -168,11 +179,28 @@ void VramGate::close(GateAccount *account)
 {
     AV_SCOPE("VramGate::close");
     if (account == nullptr) return;
-    const ThreadLockHold held(lock_);
-    if (accounts_.find(account) == nullptr) return;
-    leaked_ += account->vram().close();
-    leaked_host_ += account->host().close();
-    static_cast<void>(accounts_.destroy(account));
+    uint32_t gpu = 0u;
+    uint64_t vram = 0u;
+    uint64_t host = 0u;
+    {
+        const ThreadLockHold held(lock_);
+        if (accounts_.find(account) == nullptr) return;
+        gpu = account->gpu();
+        vram = account->vram().close();
+        host = account->host().close();
+        leaked_ += vram;
+        leaked_host_ += host;
+        static_cast<void>(accounts_.destroy(account));
+    }
+    if (vram == 0u && host == 0u) return;
+    LogLine(lines_)
+        .text("a device's memory account on GPU ")
+        .number(gpu)
+        .text(" closed with bytes still charged: video memory ")
+        .number(vram)
+        .text(", host memory ")
+        .number(host)
+        .write();
 }
 
 uint32_t VramGate::live() const

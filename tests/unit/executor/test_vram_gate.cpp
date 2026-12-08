@@ -1,9 +1,11 @@
+#include "core/log/driver_log.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "executor/vram_account.hpp"
 #include "executor/vram_gate.hpp"
 #include "executor/vram_ledger.hpp"
 #include "harness/executor/mock_host_apis.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "harness/icd/recording_log.hpp"
 #include "harness/platform/failing_blocks.hpp"
 
 #include <cstdint>
@@ -18,14 +20,25 @@ const std::uint8_t card[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
 const std::uint8_t other[16] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
 
 struct Rig {
-    Rig() : apis(), blocks(), gate(apis, blocks)
+    Rig() : apis(), blocks(), sink(), lines(sink, "gate: "), gate(apis, blocks, lines)
     { apis.add_gpu(card, 1u);
       apis.ledger().learn(16 * gib);
       apis.host_ram().budget(10 * gib); }
 
     av::MockHostApis  apis;
     av::FailingBlocks blocks;
+    av::RecordingLog  sink;
+    av::DriverLog     lines;
     VramGate          gate;
+};
+
+struct GateReadingLog final : av::LogSink {
+    GateReadingLog() : gate(nullptr), live(UINT32_MAX) {}
+
+    void write(const char *) override { live = gate->live(); }
+
+    const VramGate *gate;
+    std::uint32_t   live;
 };
 
 }
@@ -80,6 +93,42 @@ TEST(vram_gate, closing_an_account_returns_what_its_device_leaked_to_the_card)
   CHECK_EQ(abi.take(peer, 8 * gib), 1);
   CHECK(rig.gate.invariants_hold()); }
 
+TEST(vram_gate, an_account_closed_with_bytes_still_charged_is_logged_with_its_gpu_and_both_amounts_and_a_clean_one_is_not)
+{ Rig rig;
+  rig.apis.add_gpu(other, 1u);
+  const AvVramGate &abi = rig.gate.abi();
+  void *const clean = abi.open(abi.self, card);
+  CHECK_EQ(abi.take(clean, gib), 1);
+  CHECK_EQ(abi.take_host(clean, gib), 1);
+  abi.give(clean, gib);
+  abi.give_host(clean, gib);
+  abi.close(abi.self, clean);
+  CHECK_EQ(rig.sink.lines(), 0u);
+  void *const card_only = abi.open(abi.self, card);
+  CHECK_EQ(abi.take(card_only, 3 * gib), 1);
+  abi.close(abi.self, card_only);
+  void *const host_only = abi.open(abi.self, other);
+  CHECK_EQ(abi.take_host(host_only, 2 * gib), 1);
+  abi.close(abi.self, host_only);
+  CHECK_EQ(rig.sink.lines(), 2u);
+  CHECK_EQ(rig.sink.holding("gate: a device's memory account on GPU 0 closed with bytes still charged: video memory 3221225472, host memory 0"), 1u);
+  CHECK_EQ(rig.sink.holding("gate: a device's memory account on GPU 1 closed with bytes still charged: video memory 0, host memory 2147483648"), 1u); }
+
+TEST(vram_gate, the_line_for_an_account_closed_with_bytes_still_charged_is_written_after_the_gate_lets_go_of_its_lock)
+{ av::MockHostApis apis;
+  av::FailingBlocks blocks;
+  GateReadingLog    sink;
+  av::DriverLog     lines(sink, "gate: ");
+  VramGate          gate(apis, blocks, lines);
+  sink.gate = &gate;
+  apis.add_gpu(card, 1u);
+  apis.ledger().learn(16 * gib);
+  const AvVramGate &abi = gate.abi();
+  void *const account = abi.open(abi.self, card);
+  CHECK_EQ(abi.take(account, gib), 1);
+  abi.close(abi.self, account);
+  CHECK_EQ(sink.live, 0u); }
+
 TEST(vram_gate, closing_an_account_twice_or_a_stranger_changes_nothing)
 { Rig rig;
   const AvVramGate &abi = rig.gate.abi();
@@ -91,7 +140,8 @@ TEST(vram_gate, closing_an_account_twice_or_a_stranger_changes_nothing)
   abi.close(abi.self, &stranger);
   abi.close(abi.self, nullptr);
   CHECK_EQ(rig.gate.leaked(), gib);
-  CHECK_EQ(rig.gate.live(), 0u); }
+  CHECK_EQ(rig.gate.live(), 0u);
+  CHECK_EQ(rig.sink.lines(), 1u); }
 
 TEST(vram_gate, an_account_that_cannot_be_recorded_is_no_account_and_leaves_the_books_clean)
 { Rig rig;
@@ -148,7 +198,7 @@ TEST(gate_account, holds_one_account_for_the_card_and_one_for_the_vms_host_ram)
   av::HostRamLedger host;
   vram.learn(16 * gib);
   host.budget(4 * gib);
-  av::GateAccount account(vram, &host);
+  av::GateAccount account(vram, &host, 0u);
   CHECK(account.vram().take(5 * gib));
   CHECK(account.host().take(3 * gib));
   CHECK_EQ(vram.used(), 5 * gib);
@@ -159,7 +209,7 @@ TEST(gate_account, holds_one_account_for_the_card_and_one_for_the_vms_host_ram)
 
 TEST(gate_account, with_no_host_ledger_the_host_side_takes_everything)
 { av::VramLedger vram;
-  av::GateAccount account(vram, nullptr);
+  av::GateAccount account(vram, nullptr, 0u);
   CHECK(!account.host().bound());
   CHECK(account.host().take(1000 * gib)); }
 
@@ -211,17 +261,17 @@ TEST(gate_account, it_charges_only_the_card_and_host_ledgers_it_was_opened_on)
 { av::VramLedger vram;
   av::VramLedger stranger;
   av::HostRamLedger host;
-  av::GateAccount account(vram, &host);
+  av::GateAccount account(vram, &host, 0u);
   CHECK(account.charges(vram));
   CHECK(account.charges(host));
   CHECK(!account.charges(stranger));
-  av::GateAccount card_only(vram, nullptr);
+  av::GateAccount card_only(vram, nullptr, 0u);
   CHECK(card_only.charges(vram));
   CHECK(!card_only.charges(host)); }
 
 TEST(gate_account, a_wanted_relief_is_reported_once_however_often_it_was_asked_for)
 { av::VramLedger vram;
-  av::GateAccount account(vram, nullptr);
+  av::GateAccount account(vram, nullptr, 0u);
   CHECK(!account.relief_wanted());
   account.want_relief();
   account.want_relief();

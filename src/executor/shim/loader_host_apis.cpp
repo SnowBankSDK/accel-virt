@@ -22,7 +22,7 @@ LoaderHostApis::LoaderHostApis(ExecutorLog &log) : LoaderHostApis(log, EnvSettin
 LoaderHostApis::LoaderHostApis(ExecutorLog &log, const char *pinned_gpu)
     : pin_(pinned_gpu), instance_(nullptr), uuids_{}, sub_apis_{}, opencl_devices_{},
       lifecycles_(), gl_displays_{}, d3d_runtime_(), d3d11_devices_{}, d3d12_devices_{}, d3d9_devices_{}, heap_(), surfaces_{},
-      shares_{}, ledgers_{}, gauge_(), host_ram_(), vram_gate_(*this, heap_), reopen_lock_(), reopened_{}, count_(0u), opened_(false)
+      shares_{}, ledgers_{}, gauge_(), host_ram_(), vram_gate_(*this, heap_, log.sessions()), reopen_lock_(), reopened_{}, count_(0u), opened_(false)
 {
     AV_SCOPE("LoaderHostApis::LoaderHostApis");
     host_ram_.watch(&gauge_);
@@ -182,6 +182,12 @@ HostLifecycleGate *LoaderHostApis::lifecycle_gate(uint32_t index)
 {
     AV_SCOPE("LoaderHostApis::lifecycle_gate");
     return index < count_ ? lifecycles_.of(uuids_[index].raw()) : nullptr;
+}
+
+const VramGate &LoaderHostApis::vram_gate() const
+{
+    AV_SCOPE("LoaderHostApis::vram_gate");
+    return vram_gate_;
 }
 
 HostMemorySource *LoaderHostApis::memory_source(uint32_t index)

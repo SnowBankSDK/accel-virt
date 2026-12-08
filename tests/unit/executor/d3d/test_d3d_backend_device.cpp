@@ -6,6 +6,9 @@
 #include "executor/d3d/d3d11_tiles.hpp"
 #include "executor/d3d/d3d_backend.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/host_ram_ledger.hpp"
+#include "executor/vram_gate.hpp"
+#include "executor/vram_ledger.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d9_host_device.hpp"
 #include "executor/shim/d3d_runtime.hpp"
@@ -2648,6 +2651,51 @@ TEST(d3d_backend_device, every_host_d3d_runtime_creates_and_destroys_its_vulkan_
     CHECK_EQ(counted.unbalanced.load(), 0u);
     static av::HostLifecycleGates none;
     CHECK_EQ(runtime.give_lifecycle_gates(none.abi()), 3u);
+}
+
+TEST(d3d_backend_device, a_device_of_the_host_runtime_holds_one_account_of_the_gate_while_it_lives_and_gives_every_byte_back_when_destroyed)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    av::D3dRuntime runtime;
+    CHECK(runtime.open());
+    std::uint8_t uuid[16] = {};
+    apis.gpu_uuid(index, uuid);
+    IDXGIAdapter1 *const adapter = runtime.adapter_for(uuid);
+    CHECK(adapter != nullptr);
+    const av::VramGate &gate = apis.vram_gate();
+    const std::uint32_t live_at_start = gate.live();
+    const std::uint64_t leaked_at_start = gate.leaked();
+    const std::uint64_t leaked_host_at_start = gate.leaked_host();
+    const std::uint64_t charged_at_start = vram->used() + host->used();
+    const D3D11_BUFFER_DESC staging = {16u << 10u, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+    const D3D11_TEXTURE2D_DESC texture = {256u, 256u, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                          D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0u, 0u};
+    ID3D11Device        *device = nullptr;
+    ID3D11DeviceContext *context = nullptr;
+    std::uint32_t        level = 0u;
+    CHECK(adapter != nullptr && SUCCEEDED(runtime.create_device11(adapter, device, context, level)));
+    if (device != nullptr) {
+        CHECK_EQ(gate.live(), live_at_start + 1u);
+        ID3D11Buffer    *buffer = nullptr;
+        ID3D11Texture2D *image = nullptr;
+        CHECK(SUCCEEDED(device->CreateBuffer(&staging, nullptr, &buffer)));
+        CHECK(SUCCEEDED(device->CreateTexture2D(&texture, nullptr, &image)));
+        CHECK(vram->used() + host->used() > charged_at_start);
+        if (image != nullptr) image->Release();
+        if (buffer != nullptr) buffer->Release();
+        if (context != nullptr) context->Release();
+        device->Release();
+    }
+    if (adapter != nullptr) adapter->Release();
+    CHECK_EQ(gate.live(), live_at_start);
+    CHECK_EQ(gate.leaked(), leaked_at_start);
+    CHECK_EQ(gate.leaked_host(), leaked_host_at_start);
+    CHECK_EQ(vram->used() + host->used(), charged_at_start);
 }
 
 TEST(d3d_backend_device, creates_past_the_leased_room_are_refused_up_front_and_the_device_keeps_drawing_its_earlier_objects)

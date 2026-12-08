@@ -12,17 +12,19 @@
 namespace av {
 
 class BlockSource;
+class DriverLog;
 class ByteLedger;
 class HostApis;
 
 class GateAccount {
 public:
-    GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger);
+    GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger, uint32_t gpu);
     GateAccount(const GateAccount &) = delete;
     GateAccount &operator=(const GateAccount &) = delete;
 
     VramAccount &vram();
     VramAccount &host();
+    uint32_t     gpu() const;
     bool         holds(const VramAccount *account) const;
     bool         charges(const ByteLedger &ledger) const;
     void         want_relief() const;
@@ -31,12 +33,13 @@ public:
 private:
     VramAccount vram_;
     VramAccount host_;
+    uint32_t    gpu_;
     mutable bool wanted_;
 };
 
 class VramGate final : public LedgerRelief {
 public:
-    VramGate(HostApis &apis, BlockSource &blocks);
+    VramGate(HostApis &apis, BlockSource &blocks, DriverLog &lines);
     VramGate(const VramGate &) = delete;
     VramGate &operator=(const VramGate &) = delete;
 
@@ -52,6 +55,7 @@ public:
 
 private:
     HostApis                &apis_;
+    DriverLog               &lines_;
     AvVramGate               abi_;
     mutable PosixLock        lock_;
     ObjectPool<GateAccount>  accounts_;
