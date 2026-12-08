@@ -7,6 +7,7 @@
 #include "icd/vulkan/connection.hpp"
 #include "icd/vulkan/handle_bits.hpp"
 #include "proto/generated/vulkan/vk_dispatch_client.h"
+#include "proto/generated/vulkan/vk_handle_translation.h"
 
 namespace av::icd {
 
@@ -42,13 +43,15 @@ VkResult DeviceMemory::allocate(VkPhysicalDevice physical, VkDevice device, cons
     if (!learn(physical)) return refusal();
     for (auto *link = static_cast<const VkBaseInStructure *>(info.pNext); link != nullptr; link = link->pNext)
         if (link->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT)
-            return lend(info, *reinterpret_cast<const VkImportMemoryHostPointerInfoEXT *>(link), memory);
+            return lend(device, info, *reinterpret_cast<const VkImportMemoryHostPointerInfoEXT *>(link), memory);
     if (placing_ && types_.placed(info.memoryTypeIndex)) return place(device, info, allocator, memory);
     if (!types_.host_visible(info.memoryTypeIndex)) return allocate_leased(device, info, allocator, memory);
     if (info.allocationSize == 0u) return refusal();
     HostAllocation *made = nullptr;
-    const Status    opened = connection_.channel().open_memory(
-        info.allocationSize, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex), this, made);
+    const Status    opened =
+        connection_.channel().open_memory(info.allocationSize,
+                                          HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex),
+                                          this, made, owned_by(device));
     if (opened != Status::ok) {
         lines_.note("vkAllocateMemory: no host-visible memory, status", static_cast<uint64_t>(opened));
         return refusal(opened);
@@ -94,8 +97,8 @@ void DeviceMemory::enable_placement()
     placing_ = true;
 }
 
-VkResult DeviceMemory::lend(const VkMemoryAllocateInfo &info, const VkImportMemoryHostPointerInfoEXT &import,
-                            VkDeviceMemory &memory)
+VkResult DeviceMemory::lend(VkDevice device, const VkMemoryAllocateInfo &info,
+                            const VkImportMemoryHostPointerInfoEXT &import, VkDeviceMemory &memory)
 {
     AV_SCOPE("DeviceMemory::lend");
     const auto at = reinterpret_cast<uintptr_t>(import.pHostPointer);
@@ -107,7 +110,7 @@ VkResult DeviceMemory::lend(const VkMemoryAllocateInfo &info, const VkImportMemo
     HostAllocation *made = nullptr;
     const Status    lent = connection_.channel().adopt_memory(
         import.pHostPointer, info.allocationSize, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex),
-        this, made);
+        this, made, owned_by(device));
     if (lent == Status::no_memory) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (lent != Status::ok) {
         lines_.note("vkAllocateMemory: the device took no host pointer's pages, status", static_cast<uint64_t>(lent));
@@ -128,6 +131,12 @@ VkResult DeviceMemory::host_pointer_types(VkPhysicalDevice physical, VkExternalM
     if (!learn(physical)) return refusal();
     types = types_.lendable_types();
     return VK_SUCCESS;
+}
+
+BlobRole DeviceMemory::owned_by(VkDevice device) const
+{
+    AV_SCOPE("DeviceMemory::owned_by");
+    return BlobRole(BlobRole::Kind::device_memory, handles_.wire_for(vkproto::HandleKind::device, HandleBits(device).value()));
 }
 
 VkResult DeviceMemory::refusal() const

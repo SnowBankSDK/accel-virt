@@ -65,11 +65,11 @@ void VulkanMemoryImport::release(uint64_t memory)
     held_--;
 }
 
-VkExternalMemoryHandleTypeFlags VulkanMemoryImport::buffer_external_types(VkPhysicalDevice physical,
-                                                                   const VkBufferCreateInfo &create,
-                                                                   VkExternalMemoryHandleTypeFlagBits type)
+VkExternalMemoryHandleTypeFlags VulkanMemoryImport::buffer_external_types(const VkBufferCreateInfo &create,
+                                                                   VkExternalMemoryHandleTypeFlagBits type) const
 {
     AV_SCOPE("VulkanMemoryImport::buffer_external_types");
+    const VkPhysicalDevice physical = table_.physical();
     if (physical == VK_NULL_HANDLE) return 0u;
     VkPhysicalDeviceExternalBufferInfo buffer = {};
     buffer.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO;
@@ -84,11 +84,11 @@ VkExternalMemoryHandleTypeFlags VulkanMemoryImport::buffer_external_types(VkPhys
                : 0u;
 }
 
-VkExternalMemoryHandleTypeFlags VulkanMemoryImport::image_external_types(VkPhysicalDevice physical,
-                                                                  const VkImageCreateInfo &create,
-                                                                  VkExternalMemoryHandleTypeFlagBits type)
+VkExternalMemoryHandleTypeFlags VulkanMemoryImport::image_external_types(const VkImageCreateInfo &create,
+                                                                  VkExternalMemoryHandleTypeFlagBits type) const
 {
     AV_SCOPE("VulkanMemoryImport::image_external_types");
+    const VkPhysicalDevice physical = table_.physical();
     if (physical == VK_NULL_HANDLE) return 0u;
     VkPhysicalDeviceExternalImageFormatInfo external = {};
     external.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;

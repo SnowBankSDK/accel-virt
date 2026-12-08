@@ -1,6 +1,7 @@
 #include "executor/vulkan/guest_device.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/source_memory.hpp"
 
 namespace av {
 
@@ -32,6 +33,23 @@ VulkanMemoryImport &GuestDevice::memory()
 {
     AV_SCOPE("GuestDevice::memory");
     return memory_;
+}
+
+uint32_t GuestDevice::import_type(const SourceMemory &blob, int fd) const
+{
+    AV_SCOPE("GuestDevice::import_type");
+    const uint32_t reported = memory_.dmabuf_types(fd);
+    const uint32_t source = blob.memory_type();
+    if (memory_.exported_here(fd) && source < VK_MAX_MEMORY_TYPES &&
+        (reported == 0u || (reported & (1u << source)) != 0u))
+        return source;
+    return memory_.import_type(memory_.admitted(fd, reported != 0u ? reported : ~0u));
+}
+
+bool GuestDevice::lose() const
+{
+    AV_SCOPE("GuestDevice::lose");
+    return table_.lose();
 }
 
 void GuestDevice::enable_placement(bool enabled)

@@ -131,7 +131,8 @@ void HostChannel::close(bool lost)
     staging_ = nullptr;
 }
 
-Status HostChannel::open_memory(uint64_t bytes, HostMemoryRequest memory, const void *owner, HostAllocation *&made)
+Status HostChannel::open_memory(uint64_t bytes, HostMemoryRequest memory, const void *owner, HostAllocation *&made,
+                                const BlobRole &role)
 {
     AV_SCOPE("HostChannel::open_memory");
     made = nullptr;
@@ -139,7 +140,7 @@ Status HostChannel::open_memory(uint64_t bytes, HostMemoryRequest memory, const 
     Kept                *kept = nullptr;
     const Status         room = keep(owner, kept);
     if (room != Status::ok) return counted(room);
-    return counted(settle(kept, kept->allocation_.object().open(bytes, memory), made));
+    return counted(settle(kept, kept->allocation_.object().open(bytes, memory, role), made));
 }
 
 Status HostChannel::place_memory(uint64_t bytes, HostMemoryRequest memory, const void *owner, uint64_t named,
@@ -155,7 +156,7 @@ Status HostChannel::place_memory(uint64_t bytes, HostMemoryRequest memory, const
 }
 
 Status HostChannel::adopt_memory(void *address, uint64_t bytes, HostMemoryRequest memory, const void *owner,
-                                 HostAllocation *&made)
+                                 HostAllocation *&made, const BlobRole &role)
 {
     AV_SCOPE("HostChannel::adopt_memory");
     made = nullptr;
@@ -163,7 +164,7 @@ Status HostChannel::adopt_memory(void *address, uint64_t bytes, HostMemoryReques
     Kept                *kept = nullptr;
     const Status         room = keep(owner, kept);
     if (room != Status::ok) return counted(room);
-    return counted(settle(kept, kept->allocation_.object().adopt(address, bytes, memory), made));
+    return counted(settle(kept, kept->allocation_.object().adopt(address, bytes, memory, role), made));
 }
 
 Status HostChannel::counted(Status status)

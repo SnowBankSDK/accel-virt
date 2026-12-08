@@ -13,6 +13,8 @@
 #include "icd/vulkan/loader_handle.hpp"
 #include "proto/generated/vulkan/vk_protocol_ids.h"
 #include "proto/submission/blob_import_answer.hpp"
+#include "proto/submission/blob_import_request.hpp"
+#include "proto/submission/blob_role.hpp"
 #include "proto/submission/command_header.hpp"
 
 #include <cstdint>
@@ -146,6 +148,16 @@ public:
       CHECK(rig_.root().invariants_hold()); }
 
     std::uint32_t last_command() { return kmt().command_id(kmt().commands() - 1u); }
+
+    av::BlobRole last_import_role()
+    { for (std::uint32_t index = kmt().commands(); index-- > 0u;) {
+          if (kmt().command_id(index) != CommandHeader::import_blob_id) continue;
+          av::BlobImportRequest request;
+          const Status decoded = request.decode(kmt().command_bytes(index) + CommandHeader::encoded_size,
+                                                av::BlobImportRequest::encoded_size);
+          return decoded == Status::ok ? request.role() : av::BlobRole();
+      }
+      return av::BlobRole(); }
 
 private:
     IcdRig           rig_;
@@ -335,6 +347,36 @@ TEST(icd_memory, a_host_visible_allocation_maps_its_own_chunk_with_no_round_trip
   CHECK_EQ(rig.map(second, 0u, VK_WHOLE_SIZE, data), VK_SUCCESS);
   rig.host().nop();
   rig.free(second);
+  CHECK_EQ(rig.kmt().window_chunks(), 0u); }
+
+TEST(icd_memory, each_host_visible_allocation_names_the_device_that_asked_for_it_on_its_import)
+{ MemoryRig rig;
+  const av::BlobRole by_first(av::BlobRole::Kind::device_memory, ScriptedHost::vk_device);
+  const av::BlobRole by_second(av::BlobRole::Kind::device_memory, ScriptedHost::vk_device + 1u);
+  const VkDeviceMemory first = rig.host_visible(page, imported, true);
+  CHECK(rig.last_import_role() == by_first);
+
+  VkDeviceCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+  VkDevice second = VK_NULL_HANDLE;
+  rig.host().vk_handle(0, ScriptedHost::vk_device + 1u);
+  CHECK_EQ(rig.entry<CreateDevice>("vkCreateDevice")(rig.physical(), &info, nullptr, &second), VK_SUCCESS);
+  rig.host().vk_memory_properties(types, visible);
+  rig.host().blob_import(0u, imported + 1u);
+  const VkMemoryAllocateInfo asked = allocation(page, 1u);
+  VkDeviceMemory             theirs = VK_NULL_HANDLE;
+  CHECK_EQ(rig.entry<AllocateMemory>("vkAllocateMemory")(second, &asked, nullptr, &theirs), VK_SUCCESS);
+  CHECK(theirs == as_memory(imported + 1u));
+  CHECK(rig.last_import_role() == by_second);
+
+  const VkDeviceMemory again = rig.host_visible(page, imported + 2u, false);
+  CHECK(rig.last_import_role() == by_first);
+  rig.host().nop();
+  rig.entry<FreeMemory>("vkFreeMemory")(second, theirs, nullptr);
+  rig.host().nop();
+  rig.free(again);
+  rig.host().nop();
+  rig.free(first);
   CHECK_EQ(rig.kmt().window_chunks(), 0u); }
 
 TEST(icd_memory, a_map_outside_the_allocation_fails)
@@ -804,6 +846,7 @@ TEST(icd_memory, a_host_pointer_is_lent_to_the_host_as_an_allocation_and_given_b
   CHECK_EQ(rig.kmt().window_chunks(), 1u);
   const av::HostMemoryRequest asked(av::HostMemoryRequest::Kind::vulkan, 2u);
   CHECK_EQ(rig.kmt().window_request(MockKmt::first_window_resource).encoded(), asked.encoded());
+  CHECK(rig.last_import_role() == av::BlobRole(av::BlobRole::Kind::device_memory, ScriptedHost::vk_device));
   void *data = nullptr;
   CHECK_EQ(rig.map(memory, 0u, VK_WHOLE_SIZE, data), VK_SUCCESS);
   CHECK(data == lent_pages);

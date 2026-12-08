@@ -16,6 +16,7 @@
 #include "icd/common/locked_transport.hpp"
 #include "proto/context/gl_context_options.hpp"
 #include "proto/context/sub_api.hpp"
+#include "proto/submission/blob_role.hpp"
 #include "proto/submission/fault_code.hpp"
 
 #include <stddef.h>
@@ -80,9 +81,9 @@ public:
     [[nodiscard]] Status place_memory(uint64_t bytes, HostMemoryRequest memory, const void *owner, uint64_t named,
                                       HostAllocation *&made);
     [[nodiscard]] Status open_memory(uint64_t bytes, HostMemoryRequest memory, const void *owner,
-                                     HostAllocation *&made);
+                                     HostAllocation *&made, const BlobRole &role = BlobRole());
     [[nodiscard]] Status adopt_memory(void *address, uint64_t bytes, HostMemoryRequest memory, const void *owner,
-                                      HostAllocation *&made);
+                                      HostAllocation *&made, const BlobRole &role = BlobRole());
     [[nodiscard]] Status close_memory(HostAllocation &allocation);
     void                 retire_memory(HostAllocation &allocation);
     void                 reclaim_retired();

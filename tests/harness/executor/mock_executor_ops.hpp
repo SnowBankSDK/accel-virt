@@ -92,7 +92,7 @@ public:
     int           answered_descriptor(std::uint32_t domain, std::uint64_t key);
     std::uint32_t imported();
     std::uint32_t last_role();
-    std::uint64_t last_arena_base();
+    std::uint64_t last_role_named();
     std::uint32_t released();
     std::uint32_t threads_left() const { return threads_left_.load(); }
     std::uint32_t threads_joined() const { return threads_joined_.load(); }
@@ -182,7 +182,7 @@ private:
     std::uint32_t              sub_apis_;
     std::uint32_t              imported_;
     std::uint32_t              last_role_;
-    std::uint64_t              last_arena_base_;
+    std::uint64_t              last_role_named_;
     std::uint32_t              released_blobs_;
     pthread_mutex_t            lock_;
     pthread_cond_t             released_;

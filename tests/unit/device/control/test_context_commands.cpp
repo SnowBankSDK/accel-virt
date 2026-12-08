@@ -185,23 +185,24 @@ TEST(context_commands_capset_info, names_one_capset_at_index_zero)
   CHECK_EQ(fixture.send(capset_info(0u)), ok_capset_info);
   CHECK_EQ(fixture.last_size(), 40u);
   CHECK_EQ(u32(fixture.last(), 24u), 0x72u);
-  CHECK_EQ(u32(fixture.last(), 28u), ProtocolVersion::current_major);
+  CHECK_EQ(u32(fixture.last(), 28u), DeviceCapset::capset_version);
   CHECK_EQ(u32(fixture.last(), 32u), 128u);
   CHECK_EQ(fixture.send(capset_info(1u)), err_invalid_parameter);
   CHECK_EQ(fixture.send(capset_info(0u).truncate(31u)), err_invalid_parameter); }
 
 TEST(context_commands_capset, answers_the_described_capset_for_its_id_and_version_only)
 { Fixture fixture;
-  CHECK_EQ(fixture.send(capset(0x72u, ProtocolVersion::current_major)), ok_capset);
+  CHECK_EQ(fixture.send(capset(0x72u, DeviceCapset::capset_version)), ok_capset);
   CHECK_EQ(fixture.last_size(), 152u);
   CapsetInfo decoded;
   CHECK_STATUS(decoded.decode(fixture.last() + 24u, CapsetInfo::encoded_size), Status::ok);
   CHECK(decoded.offers(SubApi::vulkan));
   CHECK(decoded.has_feature(CapsetInfo::feature_host_visible_memory));
   CHECK(std::memcmp(decoded.gpu().uuid(), uuid, sizeof uuid) == 0);
-  CHECK_EQ(fixture.send(capset(0x04u, ProtocolVersion::current_major)), err_invalid_parameter);
-  CHECK_EQ(fixture.send(capset(0x72u, ProtocolVersion::current_major + 1u)), err_invalid_parameter);
-  CHECK_EQ(fixture.send(capset(0x72u, ProtocolVersion::current_major).truncate(31u)), err_invalid_parameter); }
+  CHECK_EQ(decoded.version().major_version(), ProtocolVersion::current_major);
+  CHECK_EQ(fixture.send(capset(0x04u, DeviceCapset::capset_version)), err_invalid_parameter);
+  CHECK_EQ(fixture.send(capset(0x72u, DeviceCapset::capset_version + 1u)), err_invalid_parameter);
+  CHECK_EQ(fixture.send(capset(0x72u, DeviceCapset::capset_version).truncate(31u)), err_invalid_parameter); }
 
 TEST(context_commands_create, creates_a_context_on_the_av_capset)
 { Fixture fixture;

@@ -202,6 +202,11 @@ TEST(vulkan_backend, without_a_device_nothing_is_adopted)
   std::uint64_t handle = 9u;
   CHECK(!backend.adopt(memory, av::BlobRole(), handle));
   CHECK_EQ(handle, 0u);
+  handle = 9u;
+  CHECK(!backend.adopt(memory, av::BlobRole(av::BlobRole::Kind::device_memory, 0x5000u), handle));
+  CHECK_EQ(handle, 0u);
+  CHECK_EQ(rig.sink.holding("named no device of this session"), 2u);
+  CHECK(!backend.lose_device());
   backend.abandon(memory, 0x10u);
   CHECK(av::VulkanBackendProbe(backend).imports_held() == 0u);
   backend.shut_down(); }

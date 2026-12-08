@@ -27,13 +27,13 @@ Status HostAllocation::open(uint64_t bytes, HostMemoryRequest memory, const Blob
     return import_taken(role);
 }
 
-Status HostAllocation::adopt(void *address, uint64_t bytes, HostMemoryRequest memory)
+Status HostAllocation::adopt(void *address, uint64_t bytes, HostMemoryRequest memory, const BlobRole &role)
 {
     AV_SCOPE("HostAllocation::adopt");
     if (chunk_.resource_id() != 0u) return Status::invalid_state;
     const Status lent = chunk_.adopt(address, bytes, memory);
     if (lent != Status::ok) return lent;
-    return import_taken(BlobRole());
+    return import_taken(role);
 }
 
 Status HostAllocation::place(uint64_t bytes, HostMemoryRequest memory, uint64_t named)

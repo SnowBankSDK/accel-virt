@@ -41,7 +41,7 @@ Status BlobImportRequest::encode(uint8_t *bytes, size_t capacity) const
     WireWriter writer(bytes, capacity);
     writer.write_u32(resource_id_);
     writer.write_u32(static_cast<uint32_t>(role_.kind()));
-    writer.write_u64(role_.base());
+    writer.write_u64(role_.named());
     return writer.status();
 }
 

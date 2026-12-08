@@ -40,7 +40,7 @@ void VulkanBackendProbe::enable_placement(VkDevice device)
     if (made != nullptr) made->enable_placement(true);
 }
 
-bool VulkanBackendProbe::memory_import() const { return backend.memory_import_; }
+GuestDevice *VulkanBackendProbe::importer(uint64_t device) { return backend.importer_of(device); }
 
 void VulkanBackendProbe::begin_frame(bool recording)
 {

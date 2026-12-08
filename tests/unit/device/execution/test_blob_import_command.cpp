@@ -113,7 +113,7 @@ TEST(blob_import_command_run, the_role_in_the_request_is_the_role_the_executor_i
   const Run plain = import(rig, ImportBody(rig.blob(0u)));
   CHECK_EQ(plain.answer().status(), BlobImportAnswer::imported);
   CHECK_EQ(rig.ops().last_role(), 0u);
-  CHECK_EQ(rig.ops().last_arena_base(), 0u);
+  CHECK_EQ(rig.ops().last_role_named(), 0u);
   CHECK_STATUS(release(rig, plain.answer().device_memory()).status(), Status::ok);
   const av::BlobRole arena(av::BlobRole::Kind::arena_segment, av::GuestBytes::slot_bytes * 3u);
   std::uint8_t       body[BlobImportRequest::encoded_size] = {};
@@ -121,8 +121,17 @@ TEST(blob_import_command_run, the_role_in_the_request_is_the_role_the_executor_i
   const Run roled(rig, CommandHeader::import_blob_id, body, sizeof body);
   CHECK_EQ(roled.answer().status(), BlobImportAnswer::imported);
   CHECK_EQ(rig.ops().last_role(), 1u);
-  CHECK_EQ(rig.ops().last_arena_base(), av::GuestBytes::slot_bytes * 3u);
+  CHECK_EQ(rig.ops().last_role_named(), av::GuestBytes::slot_bytes * 3u);
   CHECK_STATUS(release(rig, roled.answer().device_memory()).status(), Status::ok);
+  constexpr std::uint64_t device = 0xFEDCBA9876543210ull;
+  CHECK_STATUS(BlobImportRequest(rig.blob(0u), av::BlobRole(av::BlobRole::Kind::device_memory, device))
+                   .encode(body, sizeof body),
+               Status::ok);
+  const Run owned(rig, CommandHeader::import_blob_id, body, sizeof body);
+  CHECK_EQ(owned.answer().status(), BlobImportAnswer::imported);
+  CHECK_EQ(rig.ops().last_role(), 2u);
+  CHECK_EQ(rig.ops().last_role_named(), device);
+  CHECK_STATUS(release(rig, owned.answer().device_memory()).status(), Status::ok);
   CHECK_EQ(rig.imports().imports(), 0u); }
 
 TEST(blob_import_command_run, every_refusal_is_its_own_status_with_no_handle_and_no_fault)

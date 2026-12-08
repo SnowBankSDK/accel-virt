@@ -488,7 +488,7 @@ void ExecutorConformance::check_memory_channel(AvExecutor *executor, std::uint32
     require(ops_->imported_handle(ops_->opaque, executor, channel_blob) == 0u,
             "imported_handle answered a handle for an import that was refused");
     if (domain_ == 0u) return;
-    check_foreign_key(executor, HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u));
+    check_foreign_key(executor, HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u), BlobRole());
 
     AvHostMemory memory = {-1, 0u, 0u};
     if (allocate(domain_, channel_key, page_bytes, HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u),
@@ -521,7 +521,7 @@ void ExecutorConformance::check_memory_channel(AvExecutor *executor, std::uint32
     if (late == AV_EXECUTED) ops_->release_blob(ops_->opaque, executor, channel_blob);
 }
 
-void ExecutorConformance::check_foreign_key(AvExecutor *executor, HostMemoryRequest request)
+void ExecutorConformance::check_foreign_key(AvExecutor *executor, HostMemoryRequest request, const BlobRole &role)
 {
     const std::uint32_t other =
         second_domain("a second domain was not opened; an import across domains went unchecked");
@@ -529,7 +529,8 @@ void ExecutorConformance::check_foreign_key(AvExecutor *executor, HostMemoryRequ
     AvHostMemory memory = {-1, 0u, 0u};
     if (allocate(other, foreign_key, page_bytes, request, memory) == 0u) {
         if (memory.fd >= 0) (void)close(memory.fd);
-        const std::uint32_t imported = ops_->import_blob(ops_->opaque, executor, foreign_blob, foreign_key, 0u, 0u);
+        const std::uint32_t imported = ops_->import_blob(ops_->opaque, executor, foreign_blob, foreign_key,
+                                                         static_cast<std::uint32_t>(role.kind()), role.named());
         require(imported == AV_UNDECODABLE, "import_blob took memory allocated in another domain");
         if (imported == AV_EXECUTED) ops_->release_blob(ops_->opaque, executor, foreign_blob);
         ops_->free_memory(ops_->opaque, other, foreign_key);
@@ -694,12 +695,19 @@ void ExecutorConformance::check_gpu_round_trip(AvExecutor *executor, ExecutorTra
         for (std::uint64_t at = 0u; at < page_bytes; at++)
             window[at] = static_cast<std::uint8_t>(at < half ? at * 7u + 1u : 0u);
 
-    const std::uint32_t imported = ops_->import_blob(ops_->opaque, executor, imported_blob, imported_key, 0u, 0u);
+    const std::uint32_t device_memory = static_cast<std::uint32_t>(BlobRole::Kind::device_memory);
+    require(ops_->import_blob(ops_->opaque, executor, imported_blob, imported_key, 0u, 0u) == AV_UNDECODABLE,
+            "import_blob took Vulkan memory that named no device");
+    require(ops_->import_blob(ops_->opaque, executor, imported_blob, imported_key, device_memory, device ^ 0x1000u) ==
+                AV_UNDECODABLE,
+            "import_blob took Vulkan memory that named a device the session does not own");
+    const std::uint32_t imported =
+        ops_->import_blob(ops_->opaque, executor, imported_blob, imported_key, device_memory, device);
     require(imported == AV_EXECUTED,
             "import_blob refused memory allocated for a type the guest's device maps, once it had a device");
     const std::uint64_t handle = ops_->imported_handle(ops_->opaque, executor, imported_blob);
     require(imported != AV_EXECUTED || handle != 0u, "imported_handle answered no handle for an import it took");
-    check_foreign_key(executor, request);
+    check_foreign_key(executor, request, BlobRole(BlobRole::Kind::device_memory, device));
 
     const VkDevice vk_device = as<VkDevice>(device);
     const VkBuffer vk_buffer = as<VkBuffer>(buffer);

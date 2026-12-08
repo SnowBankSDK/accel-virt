@@ -9,6 +9,7 @@
 #include "proto/context/sub_api.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/submission/blob_import_answer.hpp"
+#include "proto/submission/blob_role.hpp"
 #include "proto/submission/command_header.hpp"
 
 #include <cstdint>
@@ -177,6 +178,33 @@ TEST(host_allocation, adopts_the_processs_own_pages_and_imports_them)
   CHECK_STATUS(rig.allocation().adopt(pages + 1, 4096u, readback), Status::invalid_parameter);
   rig.host().blob_import(BlobImportAnswer::executor_refused, 0u);
   CHECK_STATUS(rig.allocation().adopt(pages, sizeof pages, readback), Status::invalid_parameter);
+  rig.check_nothing_is_held(); }
+
+TEST(host_allocation, the_import_carries_the_role_it_is_given_and_a_plain_one_by_default)
+{ Rig rig;
+  const av::BlobRole owner(av::BlobRole::Kind::device_memory, 0xFEDCBA9876543210ull);
+  rig.host().blob_import(0u, imported_memory);
+  CHECK_STATUS(rig.allocation().open(4096u, vulkan, owner), Status::ok);
+  const std::uint8_t *const body = rig.kmt().command_bytes(0u) + CommandHeader::encoded_size;
+  CHECK_EQ(u32_at(body, 4u), static_cast<std::uint32_t>(av::BlobRole::Kind::device_memory));
+  CHECK_EQ(u64_at(body, 8u), 0xFEDCBA9876543210ull);
+  rig.host().nop();
+  CHECK_STATUS(rig.allocation().close(), Status::ok);
+  alignas(4096) static std::uint8_t pages[4096u];
+  rig.host().blob_import(0u, imported_memory);
+  CHECK_STATUS(rig.allocation().adopt(pages, sizeof pages, vulkan, owner), Status::ok);
+  const std::uint8_t *const adopted = rig.kmt().command_bytes(2u) + CommandHeader::encoded_size;
+  CHECK_EQ(u32_at(adopted, 4u), static_cast<std::uint32_t>(av::BlobRole::Kind::device_memory));
+  CHECK_EQ(u64_at(adopted, 8u), 0xFEDCBA9876543210ull);
+  rig.host().nop();
+  CHECK_STATUS(rig.allocation().close(), Status::ok);
+  rig.host().blob_import(0u, imported_memory);
+  CHECK_STATUS(rig.allocation().open(4096u, HostMemoryRequest(HostMemoryRequest::Kind::upload, 0u)), Status::ok);
+  const std::uint8_t *const plain = rig.kmt().command_bytes(4u) + CommandHeader::encoded_size;
+  CHECK_EQ(u32_at(plain, 4u), 0u);
+  CHECK_EQ(u64_at(plain, 8u), 0u);
+  rig.host().nop();
+  CHECK_STATUS(rig.allocation().close(), Status::ok);
   rig.check_nothing_is_held(); }
 
 TEST(host_allocation, a_refused_chunk_imports_nothing)

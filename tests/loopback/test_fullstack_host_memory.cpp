@@ -14,6 +14,7 @@
 #include "proto/resources/host_blob_id.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/submission/blob_import_answer.hpp"
+#include "proto/submission/blob_role.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -175,6 +176,21 @@ TEST(fullstack_host_memory, a_closed_allocation_leaves_nothing_behind)
   CHECK_EQ(again.resource_id(), resource);
   CHECK_EQ(rig.device().host().last_placement().offset, 0u);
   CHECK_STATUS(again.release(), Status::ok); }
+
+TEST(fullstack_host_memory, the_device_a_vulkan_allocation_names_reaches_the_executor_with_its_import)
+{ FullStackRig rig;
+  CHECK_EQ(rig.started(), 0);
+  Process process(rig);
+  CHECK(process.started());
+  MockExecutorOps         &executor = rig.device().executor();
+  constexpr std::uint64_t device = 0xFEDCBA9876543210ull;
+  HostAllocation          allocation(process.connection(), process.transport());
+  CHECK_STATUS(allocation.open(chunk_bytes, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, 1u),
+                               av::BlobRole(av::BlobRole::Kind::device_memory, device)),
+               Status::ok);
+  CHECK_EQ(executor.last_role(), static_cast<std::uint32_t>(av::BlobRole::Kind::device_memory));
+  CHECK_EQ(executor.last_role_named(), device);
+  CHECK_STATUS(allocation.close(), Status::ok); }
 
 TEST(fullstack_host_memory, an_import_keeps_the_memory_after_its_chunk_is_closed)
 { FullStackRig rig;

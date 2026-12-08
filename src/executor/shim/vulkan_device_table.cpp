@@ -159,6 +159,12 @@ bool VulkanDeviceTable::loaded() const
     return device_ != VK_NULL_HANDLE;
 }
 
+VkPhysicalDevice VulkanDeviceTable::physical() const
+{
+    AV_SCOPE("VulkanDeviceTable::physical");
+    return physical_;
+}
+
 VkDevice VulkanDeviceTable::device() const
 {
     AV_SCOPE("VulkanDeviceTable::device");

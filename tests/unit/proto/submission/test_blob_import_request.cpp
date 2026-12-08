@@ -55,6 +55,16 @@ TEST(blob_import_request_encode, lays_out_an_arena_role_with_its_base)
   CHECK(layout.at(4u, 4u) == 1u);
   CHECK(layout.at(8u, 8u) == av::GuestBytes::slot_bytes * 3u); }
 
+TEST(blob_import_request_encode, lays_out_a_device_memory_role_with_the_whole_device_handle)
+{ std::uint8_t bytes[BlobImportRequest::encoded_size];
+  std::memset(bytes, 0xEE, sizeof bytes);
+  constexpr std::uint64_t device = 0xFEDCBA9876543210ull;
+  encode(BlobImportRequest(9u, BlobRole(BlobRole::Kind::device_memory, device)), bytes);
+  const ByteLayout layout(bytes, sizeof bytes);
+  CHECK(layout.at(0u, 4u) == 9u);
+  CHECK(layout.at(4u, 4u) == 2u);
+  CHECK(layout.at(8u, 8u) == device); }
+
 TEST(blob_import_request_encode, a_short_destination_is_too_large_and_untouched)
 { GuardedBuffer buffer(BlobImportRequest::encoded_size - 1u);
   CHECK_STATUS(BlobImportRequest(1u).encode(buffer.data(), buffer.size()), Status::too_large);
@@ -72,7 +82,9 @@ TEST(blob_import_request_decode, round_trips_every_resource_but_none)
 
 TEST(blob_import_request_decode, round_trips_the_role_it_was_sent_with)
 { const BlobRole roles[] = {BlobRole(), BlobRole(BlobRole::Kind::arena_segment, 0u),
-                            BlobRole(BlobRole::Kind::arena_segment, av::GuestBytes::slot_bytes * 63u)};
+                            BlobRole(BlobRole::Kind::arena_segment, av::GuestBytes::slot_bytes * 63u),
+                            BlobRole(BlobRole::Kind::device_memory, 1u),
+                            BlobRole(BlobRole::Kind::device_memory, ~std::uint64_t{0})};
   for (const BlobRole &role : roles) {
       std::uint8_t bytes[BlobImportRequest::encoded_size] = {};
       encode(BlobImportRequest(5u, role), bytes);
@@ -93,7 +105,8 @@ TEST(blob_import_request_decode, any_length_but_its_own_is_framing)
 
 TEST(blob_import_request_decode, no_resource_or_a_bad_role_is_an_invalid_parameter_left_unread)
 { struct Case { std::size_t offset; std::uint64_t value; std::size_t width; };
-  const Case cases[] = {{0u, 0u, 4u}, {4u, 2u, 4u}, {4u, 0x80000000u, 4u}, {8u, 1u, 8u}, {8u, ~std::uint64_t{0}, 8u}};
+  const Case cases[] = {{0u, 0u, 4u}, {4u, 2u, 4u}, {4u, 3u, 4u}, {4u, 0x80000000u, 4u},
+                        {8u, 1u, 8u}, {8u, ~std::uint64_t{0}, 8u}};
   for (const Case &c : cases) {
       std::uint8_t bytes[BlobImportRequest::encoded_size] = {};
       encode(BlobImportRequest(5u), bytes);

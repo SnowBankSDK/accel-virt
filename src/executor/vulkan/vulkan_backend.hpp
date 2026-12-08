@@ -763,6 +763,7 @@ private:
     GuestDevice       *forgot(uint64_t made);
     bool               share_held(uint64_t memory) const;
     GuestDevice       *device_of(uint64_t device);
+    GuestDevice       *importer_of(uint64_t device);
     GuestDevice       *owner_of(uint64_t made);
     [[nodiscard]] bool import_memory(GuestDevice &device, int fd, uint64_t size, uint64_t &wire_handle);
     bool               image_fits(VkDevice device, const VkBindImageMemoryInfo &bind);
@@ -792,13 +793,11 @@ private:
 
     BudgetedHeap          heap_;
     BlockSource      &blocks_;
-    bool backs_with_source(VkDevice device, const void *next, VkStructureType external,
-                           VkExternalMemoryHandleTypeFlags types) const;
+    bool backs_with_source(const void *next, VkStructureType external, VkExternalMemoryHandleTypeFlags types) const;
     void for_source(VkDevice device, VkBufferCreateInfo &create, VkExternalMemoryBufferCreateInfo &external);
     bool for_source(VkDevice device, VkImageCreateInfo &create, VkExternalMemoryImageCreateInfo &external);
     void learn_types(VkPhysicalDevice physical);
     uint32_t image_bits(uint32_t host_bits, bool external) const;
-    uint32_t                           import_type(const SourceMemory &memory, int fd) const;
     void                               agree_features(VkPhysicalDevice physical, VkFormat format, FormatUsages &usages);
     bool                               format_admits(VkPhysicalDevice physical, VkFormat format, VkImageTiling tiling,
                                                      VkImageUsageFlags usage);
@@ -863,10 +862,8 @@ private:
     ExtensionNames     extensions_;
     VkApplicationInfo  application_;
     ObjectPool<GuestDevice> devices_;
-    GuestDevice     *adopting_;
     HostLifecycleGate *lifecycle_;
     VkPhysicalDevice physical_;
-    bool             memory_import_;
     HostObjectRegistry<uint64_t, VulkanObjectKind, uint64_t> handles_;
     mutable BufferDevice buffer_device_;
     ImportTable     *imports_;

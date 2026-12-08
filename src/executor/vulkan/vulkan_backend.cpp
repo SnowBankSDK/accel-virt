@@ -106,8 +106,8 @@ VulkanBackend::VulkanBackend(DriverLog &lines) : VulkanBackend(heap_, lines)
 
 VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
     : heap_(), blocks_(blocks), gpu_(nullptr), source_(nullptr), listed_(), extensions_(blocks, Pool::paged),
-      application_(), devices_(blocks), adopting_(nullptr), lifecycle_(nullptr), physical_(VK_NULL_HANDLE),
-      memory_import_(false), handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
+      application_(), devices_(blocks), lifecycle_(nullptr), physical_(VK_NULL_HANDLE),
+      handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
       frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
       timeline_submit_(blocks), fence_targets_(blocks), timeline_waits_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
@@ -767,10 +767,8 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
     physical_ = physicalDevice;
     const auto instance = reinterpret_cast<VkInstance>(handles_.parent_of(reinterpret_cast<uint64_t>(physicalDevice)));
     if (made->load(instance, physicalDevice, *pDevice)) {
-        adopting_ = made;
         made->note_invalid_shader_extension(enables(pCreateInfo, VK_NV_GLSL_SHADER_EXTENSION_NAME));
         made->enable_placement(enables(pCreateInfo, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME));
-        memory_import_ = made->memory().imports();
     } else {
         static_cast<void>(devices_.destroy(made));
     }
@@ -883,11 +881,11 @@ void VulkanBackend::on_vkGetPhysicalDeviceQueueFamilyProperties2KHR(VkPhysicalDe
     on_vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, pQueueFamilyPropertyCount, pQueueFamilyProperties);
 }
 
-bool VulkanBackend::backs_with_source(VkDevice device, const void *next, VkStructureType external,
+bool VulkanBackend::backs_with_source(const void *next, VkStructureType external,
                                       VkExternalMemoryHandleTypeFlags types) const
 {
     AV_SCOPE("VulkanBackend::backs_with_source");
-    if (!memory_import_ || adopting_ == nullptr || device != adopting_->device() || types == 0u) return false;
+    if (types == 0u) return false;
     for (auto *structure = static_cast<const VkBaseInStructure *>(next); structure != nullptr;
          structure = structure->pNext) {
         if (structure->sType == external) return false;
@@ -901,10 +899,10 @@ void VulkanBackend::for_source(VkDevice device, VkBufferCreateInfo &create, VkEx
     external = {};
     external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
     external.pNext = create.pNext;
-    if (adopting_ != nullptr)
-        external.handleTypes = adopting_->memory().buffer_external_types(physical_, create,
-                                                                         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
-    if (backs_with_source(device, create.pNext, external.sType, external.handleTypes)) create.pNext = &external;
+    GuestDevice *const owner = importer_of(reinterpret_cast<uint64_t>(device));
+    if (owner != nullptr)
+        external.handleTypes = owner->memory().buffer_external_types(create, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+    if (backs_with_source(create.pNext, external.sType, external.handleTypes)) create.pNext = &external;
 }
 
 bool VulkanBackend::for_source(VkDevice device, VkImageCreateInfo &create, VkExternalMemoryImageCreateInfo &external)
@@ -913,10 +911,10 @@ bool VulkanBackend::for_source(VkDevice device, VkImageCreateInfo &create, VkExt
     external = {};
     external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
     external.pNext = create.pNext;
-    if (adopting_ != nullptr && create.tiling != VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
-        external.handleTypes = adopting_->memory().image_external_types(physical_, create,
-                                                                        VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
-    if (backs_with_source(device, create.pNext, external.sType, external.handleTypes)) create.pNext = &external;
+    GuestDevice *const owner = importer_of(reinterpret_cast<uint64_t>(device));
+    if (owner != nullptr && create.tiling != VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
+        external.handleTypes = owner->memory().image_external_types(create, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+    if (backs_with_source(create.pNext, external.sType, external.handleTypes)) create.pNext = &external;
     for (auto *node = static_cast<const VkBaseInStructure *>(create.pNext); node != nullptr; node = node->pNext) {
         if (node->sType != external.sType) continue;
         const auto *named = reinterpret_cast<const VkExternalMemoryImageCreateInfo *>(node);
@@ -1241,10 +1239,6 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     progress_.forget(device);
     timing_.forget(device, idle);
     GuestDevice *const ending = device_of(reinterpret_cast<uint64_t>(device));
-    if (ending != nullptr && ending == adopting_) {
-        adopting_ = nullptr;
-        memory_import_ = false;
-    }
     const uint32_t slots = ending != nullptr ? ending->slots() : 0u;
     if (ending != nullptr) static_cast<void>(devices_.destroy(ending));
     if (!idle) {
@@ -1485,22 +1479,15 @@ bool VulkanBackend::imports_nothing(const void *next) const
     return true;
 }
 
-uint32_t VulkanBackend::import_type(const SourceMemory &memory, int fd) const
-{
-    AV_SCOPE("VulkanBackend::import_type");
-    const uint32_t reported = adopting_->memory().dmabuf_types(fd);
-    const bool     here = adopting_->memory().exported_here(fd);
-    if (here && memory.memory_type() < max_memory_types &&
-        (reported == 0u || (reported & (1u << memory.memory_type())) != 0u))
-        return memory.memory_type();
-    return adopting_->memory().import_type(adopting_->memory().admitted(fd, reported != 0u ? reported : ~0u));
-}
-
 bool VulkanBackend::adopt(SourceMemory &memory, const BlobRole &role, uint64_t &handle)
 {
     AV_SCOPE("VulkanBackend::adopt");
     handle = 0u;
-    if (role.is_arena() || adopting_ == nullptr || !memory_import_) return false;
+    GuestDevice *const owner = importer_of(role.device());
+    if (owner == nullptr) {
+        LogLine(lines_).text("a guest memory blob named no device of this session that imports it: device ").number(role.device()).write();
+        return false;
+    }
     uint64_t made = 0u;
     uint32_t preferred = max_memory_types;
     uint32_t listed = 0u;
@@ -1508,9 +1495,9 @@ bool VulkanBackend::adopt(SourceMemory &memory, const BlobRole &role, uint64_t &
     {
         OwnedFd probe;
         if (!memory.share(probe)) return false;
-        preferred = import_type(memory, probe.fd());
-        listed = adopting_->memory().dmabuf_types(probe.fd());
-        admitted = adopting_->memory().admitted(probe.fd(), ~0u);
+        preferred = owner->import_type(memory, probe.fd());
+        listed = owner->memory().dmabuf_types(probe.fd());
+        admitted = owner->memory().admitted(probe.fd(), ~0u);
     }
     bool imported = false;
     for (uint32_t pass = 0u; pass < 3u && !imported; pass++) {
@@ -1519,20 +1506,20 @@ bool VulkanBackend::adopt(SourceMemory &memory, const BlobRole &role, uint64_t &
             if (!wanted || (pass != 0u && (type == preferred || (admitted & (1u << type)) == 0u))) continue;
             OwnedFd descriptor;
             if (!memory.share(descriptor)) return false;
-            imported = adopting_->memory().import_dmabuf(descriptor, memory.size(), type, made);
+            imported = owner->memory().import_dmabuf(descriptor, memory.size(), type, made);
         }
     }
     if (!imported) {
         LogLine(lines_).text("a guest memory blob of ").number(memory.size()).text(" bytes could not be imported by the host driver: dma-buf types ").number(listed).text(", preferred ").number(preferred).text(", host pointer ").number(reinterpret_cast<uint64_t>(memory.pointer()) & 0xFFFu).write();
         return false;
     }
-    if (!kept_on(*adopting_, made)) {
-        adopting_->memory().release(made);
+    if (!kept_on(*owner, made)) {
+        owner->memory().release(made);
         return false;
     }
     if (bindable_.note(made, memory.size()) != Status::ok) {
         static_cast<void>(forgot(made));
-        adopting_->memory().release(made);
+        owner->memory().release(made);
         return false;
     }
     handle = made;
@@ -1620,6 +1607,13 @@ GuestDevice *VulkanBackend::device_of(uint64_t device)
     if (device == 0u) return nullptr;
     return devices_.find_if(
         [device](const GuestDevice &made) { return reinterpret_cast<uint64_t>(made.device()) == device; });
+}
+
+GuestDevice *VulkanBackend::importer_of(uint64_t device)
+{
+    AV_SCOPE("VulkanBackend::importer_of");
+    GuestDevice *const named = device_of(device);
+    return named != nullptr && named->memory().imports() ? named : nullptr;
 }
 
 GuestDevice *VulkanBackend::owner_of(uint64_t made)
@@ -1720,7 +1714,9 @@ void VulkanBackend::end_batch()
 bool VulkanBackend::lose_device()
 {
     AV_SCOPE("VulkanBackend::lose_device");
-    return adopting_ != nullptr && adopting_->table().lose();
+    bool every = devices_.live() != 0u;
+    devices_.for_each([&every](const GuestDevice &device) { every = device.lose() && every; });
+    return every;
 }
 
 bool VulkanBackend::lost() const

@@ -13,6 +13,7 @@
 #include "proto/generated/vulkan/vk_serialize.h"
 #include "proto/submission/blob_import_answer.hpp"
 #include "proto/submission/blob_import_request.hpp"
+#include "proto/submission/blob_role.hpp"
 #include "proto/submission/command_header.hpp"
 #include "proto/wire/wire_arena.hpp"
 #include "proto/wire/wire_reader.hpp"
@@ -251,6 +252,7 @@ TEST(host_visible_import_scenario, what_crosses_names_the_chunk_the_range_and_th
           BlobImportRequest request;
           CHECK_STATUS(request.decode(body, BlobImportRequest::encoded_size), Status::ok);
           CHECK_EQ(request.resource_id(), MockKmt::first_window_resource + imports);
+          CHECK(request.role() == av::BlobRole(av::BlobRole::Kind::device_memory, ScriptedHost::vk_device));
           imports++;
       }
       if (id == kCmd_vkCreateBuffer) {

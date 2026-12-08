@@ -22,7 +22,8 @@ public:
     HostAllocation &operator=(const HostAllocation &) = delete;
 
     [[nodiscard]] Status open(uint64_t bytes, HostMemoryRequest memory, const BlobRole &role = BlobRole());
-    [[nodiscard]] Status adopt(void *address, uint64_t bytes, HostMemoryRequest memory);
+    [[nodiscard]] Status adopt(void *address, uint64_t bytes, HostMemoryRequest memory,
+                               const BlobRole &role = BlobRole());
     [[nodiscard]] Status place(uint64_t bytes, HostMemoryRequest memory, uint64_t named);
     [[nodiscard]] Status close();
     [[nodiscard]] Status abandon();

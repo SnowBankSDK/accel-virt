@@ -370,7 +370,10 @@ bool free_memory(BackendTransport &wire, std::uint64_t device, std::uint64_t mem
 { vkproto::av_vkFreeMemory(wire, translation, as_handle<VkDevice>(device), as_handle<VkDeviceMemory>(memory), nullptr);
   return wire.ran(); }
 
-bool import_blob(GuestDevice &made, Allocation &allocation, std::uint64_t id, std::uint64_t &handle)
+av::BlobRole owned_by(std::uint64_t device) { return av::BlobRole(av::BlobRole::Kind::device_memory, device); }
+
+bool import_into(GuestDevice &made, std::uint64_t device, Allocation &allocation, std::uint64_t id,
+                 std::uint64_t &handle)
 { handle = 0u;
   av::SourceMemory *const memory = allocation.acquire();
   if (memory == nullptr) return false;
@@ -379,12 +382,15 @@ bool import_blob(GuestDevice &made, Allocation &allocation, std::uint64_t id, st
       allocation.release(*memory);
       return false;
   }
-  if (!made.backend().adopt(*memory, av::BlobRole(), handle) || made.imports().name(*taken, handle) != av::Status::ok) {
+  if (!made.backend().adopt(*memory, owned_by(device), handle) || made.imports().name(*taken, handle) != av::Status::ok) {
       allocation.release(*made.imports().forget(id));
       handle = 0u;
       return false;
   }
   return true; }
+
+bool import_blob(GuestDevice &made, Allocation &allocation, std::uint64_t id, std::uint64_t &handle)
+{ return import_into(made, made.device(), allocation, id, handle); }
 
 void drop_blob(GuestDevice &made, Allocation &allocation, std::uint64_t id)
 { av::ImportedBlob *const blob = made.imports().find(id);
@@ -401,17 +407,24 @@ TEST(vulkan_backend_device, a_guest_s_device_imports_source_memory_and_tears_dow
       VulkanBackend &backend = made.backend();
       if (made.device() == 0u || made.mappable() == 0u) continue;
       CHECK(backend.knows_handle(made.device()));
-      CHECK(made.probe().memory_import());
+      CHECK(made.probe().importer(made.device()) != nullptr);
 
       Allocation allocation(made.source(), 1u, lowest(made.mappable()));
       av::SourceMemory *const memory = allocation.acquire();
       CHECK(memory != nullptr);
       if (memory == nullptr) continue;
-      std::uint64_t handle = 0u;
+      std::uint64_t       handle = 0u;
+      const std::uint32_t known = made.probe().handles().count();
       CHECK(!backend.adopt(*memory, av::BlobRole(av::BlobRole::Kind::arena_segment, 0u), handle));
       CHECK_EQ(handle, 0u);
-      CHECK(backend.adopt(*memory, av::BlobRole(), handle));
+      CHECK(!backend.adopt(*memory, av::BlobRole(), handle));
+      CHECK_EQ(handle, 0u);
+      CHECK(!backend.adopt(*memory, owned_by(made.device() ^ 0x1000u), handle));
+      CHECK_EQ(handle, 0u);
+      CHECK_EQ(made.probe().handles().count(), known);
+      CHECK(backend.adopt(*memory, owned_by(made.device()), handle));
       CHECK(handle != 0u);
+      CHECK_EQ(made.probe().handles().parent_of(handle), made.device());
       CHECK(backend.knows_handle(handle));
       CHECK(!backend.knows_handle(handle, av::VulkanObjectKind::device));
       backend.abandon(*memory, handle);
@@ -421,7 +434,8 @@ TEST(vulkan_backend_device, a_guest_s_device_imports_source_memory_and_tears_dow
       CHECK(!made.guest().destroy(vkproto::kCmd_vkDestroyDevice, made.device() ^ 0x1000u));
       CHECK(made.guest().destroy(vkproto::kCmd_vkDestroyDevice, made.device()));
       CHECK(!backend.knows_handle(made.device()));
-      CHECK(!backend.adopt(*memory, av::BlobRole(), handle));
+      CHECK(made.probe().importer(made.device()) == nullptr);
+      CHECK(!backend.adopt(*memory, owned_by(made.device()), handle));
       CHECK_EQ(handle, 0u);
       allocation.release(*memory);
   }
@@ -465,7 +479,7 @@ TEST(vulkan_backend_device, memory_with_no_descriptor_to_share_is_not_adopted)
                               av::ExportedMemory(0x1000u, -1, backing, page));
       const std::uint32_t known = made.probe().handles().count();
       std::uint64_t handle = 9u;
-      CHECK(!made.backend().adopt(memory, av::BlobRole(), handle));
+      CHECK(!made.backend().adopt(memory, owned_by(made.device()), handle));
       CHECK_EQ(handle, 0u);
       CHECK_EQ(made.probe().imports_held(), 0u);
       CHECK_EQ(made.probe().handles().count(), known);
@@ -749,6 +763,80 @@ TEST(vulkan_backend_device, memory_of_a_device_that_is_gone_is_not_freed_through
       drop_blob(made, allocation, 1u);
       CHECK_EQ(made.probe().imports_held(), 0u);
       CHECK(made.imports().invariants_hold());
+  }
+}
+
+TEST(vulkan_backend_device, memory_is_imported_into_the_device_that_asked_and_outlives_a_later_device)
+{ av::LoaderHostApis &host = opened_host();
+  for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
+      GuestDevice made(host, i);
+      if (made.device() == 0u || made.mappable() == 0u) continue;
+      VulkanBackend      &backend = made.backend();
+      const std::uint64_t first = made.device();
+      const std::uint64_t second = made.guest().create_device(made.physical());
+      CHECK(second != 0u && second != first);
+      if (second == 0u) continue;
+      CHECK(made.probe().importer(first) != nullptr);
+      CHECK(made.probe().importer(second) != nullptr);
+
+      BackendTransport   wire(backend);
+      const VkDevice     device = as_handle<VkDevice>(first);
+      VkBufferCreateInfo create = {};
+      create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+      create.size = page;
+      create.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+      VkBuffer buffer = VK_NULL_HANDLE;
+      CHECK_EQ(vkproto::av_vkCreateBuffer(wire, translation, device, &create, nullptr, &buffer), VK_SUCCESS);
+      VkMemoryRequirements requirements = {};
+      vkproto::av_vkGetBufferMemoryRequirements(wire, translation, device, buffer, &requirements);
+      const av::GuestMemoryTypes &view = made.probe().types();
+      std::uint32_t               type = av::GuestMemoryTypes::no_type;
+      for (std::uint32_t guest = VK_MAX_MEMORY_TYPES; guest-- > 0u;)
+          if ((requirements.memoryTypeBits >> guest & 1u) != 0u && view.source_type(guest) != av::GuestMemoryTypes::no_type)
+              type = view.source_type(guest);
+      CHECK(type != av::GuestMemoryTypes::no_type);
+
+      Allocation allocation(made.source(), 1u, type);
+      {
+          av::GuestDevice *const  owner = made.probe().importer(first);
+          av::GuestDevice *const  other = made.probe().importer(second);
+          av::SourceMemory *const blob = allocation.acquire();
+          CHECK(owner != nullptr && other != nullptr && owner != other && blob != nullptr);
+          av::OwnedFd descriptor;
+          if (owner != nullptr && other != nullptr && blob != nullptr && blob->share(descriptor)) {
+              const std::uint32_t chosen = owner->import_type(*blob, descriptor.fd());
+              CHECK(chosen < VK_MAX_MEMORY_TYPES);
+              CHECK_EQ(other->import_type(*blob, descriptor.fd()), chosen);
+          }
+          if (blob != nullptr) allocation.release(*blob);
+      }
+      std::uint64_t memory = 0u;
+      CHECK(import_into(made, first, allocation, 1u, memory));
+      CHECK(memory != 0u);
+      CHECK_EQ(made.probe().handles().parent_of(memory), first);
+      CHECK_EQ(vkproto::av_vkBindBufferMemory(wire, translation, device, buffer, as_handle<VkDeviceMemory>(memory), 0u),
+               VK_SUCCESS);
+      vkproto::av_vkDestroyBuffer(wire, translation, device, buffer, nullptr);
+      drop_blob(made, allocation, 1u);
+
+      std::uint64_t theirs = 0u;
+      Allocation    shared(made.source(), 2u, type);
+      CHECK(import_into(made, second, shared, 2u, theirs));
+      CHECK_EQ(made.probe().handles().parent_of(theirs), second);
+      drop_blob(made, shared, 2u);
+
+      CHECK(made.guest().destroy(vkproto::kCmd_vkDestroyDevice, second));
+      CHECK(made.probe().importer(second) == nullptr);
+      CHECK(made.probe().importer(first) != nullptr);
+      Allocation    later(made.source(), 3u, type);
+      std::uint64_t kept = 0u;
+      CHECK(!import_into(made, second, later, 3u, kept));
+      CHECK_EQ(kept, 0u);
+      CHECK(import_into(made, first, later, 4u, kept));
+      CHECK(backend.knows_handle(kept));
+      CHECK_EQ(made.probe().handles().parent_of(kept), first);
+      drop_blob(made, later, 4u);
+      CHECK_EQ(made.probe().imports_held(), 0u);
   }
 }
 

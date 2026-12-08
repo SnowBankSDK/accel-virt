@@ -10,6 +10,7 @@
 
 namespace av {
 
+class GuestDevice;
 class PollClock;
 class WireArena;
 class WireReader;
@@ -26,7 +27,7 @@ struct VulkanBackendProbe {
     void                    learn_types(VkPhysicalDevice physical);
     const GuestMemoryTypes &types() const;
     void                    show_types(const VkPhysicalDeviceMemoryProperties &host, uint32_t backed);
-    bool                    memory_import() const;
+    GuestDevice            *importer(uint64_t device);
     void                    enable_placement(VkDevice device);
     void                    begin_frame(bool recording);
     [[nodiscard]] Status    add_layout(uint64_t made, uint64_t device, const VkDescriptorSetLayoutCreateInfo &create);

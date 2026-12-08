@@ -22,10 +22,10 @@ public:
     uint32_t           admitted(int fd, uint32_t allowed) const;
     bool               exported_here(int fd) const;
     [[nodiscard]] bool import_dmabuf(OwnedFd &descriptor, uint64_t size, uint32_t memory_type, uint64_t &memory);
-    VkExternalMemoryHandleTypeFlags buffer_external_types(VkPhysicalDevice physical, const VkBufferCreateInfo &create,
-                                                          VkExternalMemoryHandleTypeFlagBits type);
-    VkExternalMemoryHandleTypeFlags image_external_types(VkPhysicalDevice physical, const VkImageCreateInfo &create,
-                                                         VkExternalMemoryHandleTypeFlagBits type);
+    VkExternalMemoryHandleTypeFlags buffer_external_types(const VkBufferCreateInfo &create,
+                                                          VkExternalMemoryHandleTypeFlagBits type) const;
+    VkExternalMemoryHandleTypeFlags image_external_types(const VkImageCreateInfo &create,
+                                                         VkExternalMemoryHandleTypeFlagBits type) const;
 
     [[nodiscard]] bool export_memory(uint64_t memory, VkExternalMemoryHandleTypeFlagBits type, OwnedFd &descriptor);
     [[nodiscard]] bool export_semaphore(uint64_t semaphore, OwnedFd &descriptor);

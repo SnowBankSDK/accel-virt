@@ -25,6 +25,7 @@ public:
     bool               integrated() const;
     bool               snoops_host_memory() const;
     int64_t            render_minor() const;
+    VkPhysicalDevice   physical() const;
     VkDevice           device() const;
     [[nodiscard]] bool lose() const;
 

@@ -98,7 +98,8 @@ Status HostVisibleImportScenario::import_chunk(uint32_t side)
     const Status     opened = chunk.open(chunk_bytes, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, type));
     if (opened != Status::ok) return steps_.check(names.chunk, opened);
     static_cast<void>(steps_.check_measured(names.chunk, opened, chunk.resource_id()));
-    const Status imported = imports_[side].import(chunk.resource_id());
+    const BlobRole owner(BlobRole::Kind::device_memory, vkproto::as_number(chain_.device()));
+    const Status   imported = imports_[side].import(chunk.resource_id(), owner);
     if (imported == Status::ok) return steps_.check_measured(names.import, imported, type);
     return steps_.check_measured(names.import, imported, imports_[side].host_status());
 }

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define AV_EXECUTOR_ABI_VERSION 36u
+#define AV_EXECUTOR_ABI_VERSION 37u
 #define AV_EXECUTOR_OPS_SYMBOL "av_executor_ops"
 
 #define AV_EXECUTOR_SUB_API_VULKAN 1u
@@ -137,7 +137,7 @@ typedef struct AvExecutorOps {
     void (*set_signal)(void *opaque, AvExecutor *executor, void (*signal)(void *context), void *context);
 
     uint32_t (*import_blob)(void *opaque, AvExecutor *executor, uint64_t blob_id, uint64_t memory_key,
-                            uint32_t role, uint64_t arena_base);
+                            uint32_t role, uint64_t role_named);
     void (*release_blob)(void *opaque, AvExecutor *executor, uint64_t blob_id);
     uint64_t (*imported_handle)(void *opaque, AvExecutor *executor, uint64_t blob_id);
 

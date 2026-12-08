@@ -239,11 +239,14 @@ uint32_t ContextSession::import_blob(uint64_t blob_id, uint64_t memory_key, cons
     }
     uint64_t handle = 0u;
     if (!backend_->adopt(*memory, role, handle)) {
+        const char *const as = role.is_arena()          ? " as the arena segment at "
+                               : role.device() != 0u ? " as the memory of device "
+                                                     : " as plain memory at ";
         LogLine(lines_)
             .text("a backend that would not adopt blob ")
             .number(blob_id)
-            .text(role.is_arena() ? " as the arena segment at " : " as plain memory at ")
-            .number(role.base())
+            .text(as)
+            .number(role.named())
             .text(", status ")
             .number(static_cast<uint64_t>(AV_UNDECODABLE))
             .write();

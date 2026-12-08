@@ -158,7 +158,7 @@ uint32_t ExecutorLibrary::import_blob(AvExecutor *executor, uint64_t blob_id, ui
 {
     AV_SCOPE("ExecutorLibrary::import_blob");
     return ops_->import_blob(ops_->opaque, executor, blob_id, memory_key, static_cast<uint32_t>(role.kind()),
-                             role.base());
+                             role.named());
 }
 
 void ExecutorLibrary::release_blob(AvExecutor *executor, uint64_t blob_id) const

@@ -3,6 +3,7 @@
 
 #include "device/abi/av_executor.h"
 #include "proto/resources/host_memory_request.hpp"
+#include "proto/submission/blob_role.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,7 +50,7 @@ private:
     void check_request_classes();
     void check_keys_per_domain();
     void check_memory_channel(AvExecutor *executor, std::uint32_t sub_api);
-    void check_foreign_key(AvExecutor *executor, HostMemoryRequest request);
+    void check_foreign_key(AvExecutor *executor, HostMemoryRequest request, const BlobRole &role);
     void check_other_executor(AvExecutor *executor, std::uint32_t sub_api, std::uint64_t blob,
                               std::uint64_t handle);
     void check_imported_handle(AvExecutor *executor);

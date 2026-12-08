@@ -3,6 +3,7 @@
 
 #include "core/support/status.hpp"
 #include "icd/vulkan/memory_type_table.hpp"
+#include "proto/submission/blob_role.hpp"
 
 #include <stdint.h>
 
@@ -47,8 +48,9 @@ public:
 private:
     static constexpr uintptr_t host_pointer_alignment = 4096u;
 
-    VkResult           lend(const VkMemoryAllocateInfo &info, const VkImportMemoryHostPointerInfoEXT &import,
-                            VkDeviceMemory &memory);
+    VkResult           lend(VkDevice device, const VkMemoryAllocateInfo &info,
+                            const VkImportMemoryHostPointerInfoEXT &import, VkDeviceMemory &memory);
+    BlobRole           owned_by(VkDevice device) const;
     VkResult           place(VkDevice device, const VkMemoryAllocateInfo &info, const VkAllocationCallbacks *allocator,
                              VkDeviceMemory &memory);
     VkResult           allocate_leased(VkDevice device, const VkMemoryAllocateInfo &info,
