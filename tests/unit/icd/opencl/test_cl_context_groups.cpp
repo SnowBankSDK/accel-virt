@@ -454,3 +454,44 @@ TEST(cl_context_groups, a_program_is_made_and_built_in_every_session_and_a_kerne
   CHECK_EQ(count_commands(rig.kmt(), before_again, av::clproto::kCmd_clCreateKernel), 0u);
   CHECK_EQ(count_commands(rig.kmt(), before_again, av::clproto::kCmd_clSetKernelArg), 2u);
   CHECK(rig.root().invariants_hold()); }
+
+namespace {
+
+std::uint32_t freed_here = 0u;
+
+void CL_CALLBACK count_free(cl_command_queue, cl_uint, void *[], void *)
+{
+    ++freed_here;
+}
+
+}
+
+TEST(cl_context_groups, an_svm_free_is_gated_by_a_user_event_of_its_own_queues_session)
+{ ClIcdRig rig;
+  Group    group(rig);
+  CHECK(group.made());
+  if (!group.made()) return;
+  freed_here = 0u;
+  int   only = 0;
+  void *pointers[1] = {&only};
+  for (std::uint32_t device = 0u; device < 2u; ++device) {
+      const std::uint64_t gate = host_event + 0x40u + 2u * device;
+      rig.host().cl_handle(gate, CL_SUCCESS);
+      rig.host().cl_enqueued(CL_SUCCESS, gate + 1u);
+      rig.host().cl_result(CL_SUCCESS);
+      rig.host().cl_result(CL_SUCCESS);
+      const std::uint32_t sent = rig.kmt().commands();
+      CHECK_EQ(rig.root().enqueue_svm_free(group.queue(device), 1u, pointers, &count_free, nullptr, nullptr), CL_SUCCESS);
+      CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clCreateUserEvent);
+      CHECK(carries_handle(rig.kmt(), sent, host_context + device));
+      CHECK(!carries_handle(rig.kmt(), sent, host_context + 1u - device));
+      CHECK(carries_handle(rig.kmt(), sent + 1u, host_queue + device));
+      CHECK(carries_handle(rig.kmt(), sent + 2u, gate));
+      const cl_int complete = CL_COMPLETE;
+      rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&complete), sizeof complete);
+      for (int answer = 0; answer < 3; ++answer) rig.host().cl_result(CL_SUCCESS);
+      CHECK(rig.watcher().step());
+      CHECK_EQ(freed_here, device + 1u);
+  }
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }

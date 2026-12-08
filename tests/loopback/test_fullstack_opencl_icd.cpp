@@ -2105,6 +2105,13 @@ TEST(fullstack_opencl_icd, shared_memory_is_copied_in_read_by_a_kernel_filled_an
     cl_event gone = nullptr;
     CHECK_EQ(table->clEnqueueSVMFree(run.queue(), 1u, freed, nullptr, nullptr, 0u, nullptr, &gone), CL_SUCCESS);
     CHECK_EQ(run.flush(), CL_SUCCESS);
+    cl_int status = CL_QUEUED;
+    while (status > CL_COMPLETE) {
+        static_cast<void>(process.watcher().step());
+        CHECK_EQ(loader.event_info(gone, CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof status, &status, nullptr),
+                 CL_SUCCESS);
+    }
+    CHECK_EQ(status, CL_COMPLETE);
     CHECK_EQ(loader.wait_for_events(1u, &gone), CL_SUCCESS);
     CHECK_EQ(loader.release_event(gone), CL_SUCCESS);
     CHECK_EQ(loader.release_event(ran), CL_SUCCESS);

@@ -23,6 +23,7 @@
 #include "icd/opencl/cl_object_table.hpp"
 #include "icd/opencl/cl_pending_reads.hpp"
 #include "icd/opencl/cl_refusal_log.hpp"
+#include "icd/opencl/cl_svm_free.hpp"
 #include "icd/opencl/cl_platform.hpp"
 #include "icd/opencl/cl_program_notify.hpp"
 #include "icd/opencl/cl_property_list.hpp"
@@ -301,7 +302,7 @@ public:
                       cl_event *event, const ClWaitList &waits = ClWaitList());
     cl_int svm_mem_fill(cl_command_queue queue, void *pointer, const void *pattern, size_t pattern_bytes,
                         size_t bytes, cl_event *event, const ClWaitList &waits = ClWaitList());
-    using SvmFreed = void(CL_CALLBACK *)(cl_command_queue queue, cl_uint count, void *pointers[], void *user_data);
+    using SvmFreed = ClSvmFree::Freed;
     cl_int enqueue_svm_free(cl_command_queue queue, cl_uint count, void *pointers[], SvmFreed freed,
                             void *user_data, cl_event *event, const ClWaitList &waits = ClWaitList());
     cl_int enqueue_svm_migrate(cl_command_queue queue, cl_uint count, const void **pointers,
@@ -376,6 +377,9 @@ private:
     cl_int           drain(ClientTransport &wire, uint64_t queue, bool driven, const uint64_t *waits,
                            uint32_t count);
     [[nodiscard]] cl_int settle(ClientTransport &wire, ClObject &queue, const ClWaitList &waits);
+    [[nodiscard]] cl_int gate_svm_free(ClientTransport &wire, ClObject &queue, uint64_t host_context,
+                                       ClSvmFree &command, uint32_t count, const uint64_t *listed, cl_event *event);
+    uint64_t             host_context_of(GuestClContext &session, const ClObject &owner);
     uint32_t             without_unset_user_events(ClientTransport &wire, const ClWaitList &waits, uint64_t *listed);
     void             describe_adapter(uint32_t adapter, ClDevice &device);
     void             learn_devices();
@@ -512,6 +516,7 @@ private:
     ObjectPool<ClContextGroup>  groups_;
     ObjectPool<ClReplicas>      replicas_;
     ObjectPool<ClKernelArgs>    kernel_args_;
+    ObjectPool<ClSvmFree>       svm_frees_;
     BlockSource           &memory_;
     ThreadLock            &send_lock_;
     ThreadLock            &blocks_lock_;

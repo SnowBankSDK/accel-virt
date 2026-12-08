@@ -99,6 +99,16 @@ void ClIcdRoot::retire_group(ClContextGroup &group)
     static_cast<void>(groups_.destroy(&group));
 }
 
+// Each session of a context over several devices has its own host context; a context of one device has only the one
+// its object names.
+uint64_t ClIcdRoot::host_context_of(GuestClContext &session, const ClObject &owner)
+{
+    AV_SCOPE("ClIcdRoot::host_context_of");
+    ClContextGroup *const               group = session.group();
+    const ClContextGroup::Member *const member = group != nullptr ? group->of(&session) : nullptr;
+    return member != nullptr ? member->host_context_ : owner.wire();
+}
+
 ClContextGroup::Member *ClIcdRoot::member_of(ClObject &context, ClObject *device)
 {
     AV_SCOPE("ClIcdRoot::member_of");

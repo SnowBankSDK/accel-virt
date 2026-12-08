@@ -23,6 +23,14 @@ void report_error(cl_int *error, cl_int value)
 
 constexpr size_t fill_colour_bytes = 16u;
 
+// The event watcher's notification for the marker an SVM free waits behind; the C callback has nowhere else to put
+// the command.
+void CL_CALLBACK svm_free_due(cl_event, cl_int status, void *command)
+{
+    AV_SCOPE("svm_free_due");
+    static_cast<ClSvmFree *>(command)->complete(status);
+}
+
 }
 
 cl_int ClIcdRoot::settle(ClientTransport &wire, ClObject &queue, const ClWaitList &waits)
@@ -680,22 +688,71 @@ cl_int ClIcdRoot::enqueue_svm_free(cl_command_queue queue, cl_uint count, void *
     ClObject *const held = judged(queue, ClObject::Kind::command_queue);
     if (held == nullptr) return CL_INVALID_COMMAND_QUEUE;
     GuestClContext *const context = held->context();
-    if (context == nullptr) return CL_INVALID_CONTEXT;
+    ClObject *const       owner = held->nearest(ClObject::Kind::context);
+    if (context == nullptr || owner == nullptr) return CL_INVALID_CONTEXT;
     if (count == 0u || pointers == nullptr) return CL_INVALID_VALUE;
     for (cl_uint index = 0u; index < count; ++index) {
         if (pointers[index] == nullptr) return CL_INVALID_VALUE;
     }
     ClientTransport *const wire = context->wire();
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
-    const cl_int settled = settle(*wire, *held, waits);
-    if (settled != CL_SUCCESS) return settled;
-    if (freed != nullptr) {
-        freed(static_cast<cl_command_queue>(static_cast<void *>(held)), count, pointers, user_data);
-    } else {
-        const cl_context owner = reinterpret_cast<cl_context>(held->nearest(ClObject::Kind::context));
-        for (cl_uint index = 0u; index < count; ++index) svm_free(owner, pointers[index]);
+    ClHostNumbers listed_room(memory_);
+    uint64_t     *listed = nullptr;
+    const cl_int judged_list = wait_list(*held, waits.count(), waits.events(), listed_room, listed);
+    if (judged_list != CL_SUCCESS) return judged_list;
+    ClSvmFree *command = nullptr;
+    {
+        const ThreadLockHold locked(lock_);
+        if (svm_frees_.create(command, memory_, svm_frees_, lock_, *this) != Status::ok) return CL_OUT_OF_HOST_MEMORY;
     }
-    return marker_event(*wire, *held, event, CL_COMMAND_SVM_FREE);
+    if (command->take(queue, reinterpret_cast<cl_context>(owner), pointers, count, freed, user_data) != Status::ok) {
+        command->complete(CL_OUT_OF_HOST_MEMORY);
+        return CL_OUT_OF_HOST_MEMORY;
+    }
+    return gate_svm_free(*wire, *held, host_context_of(*context, *owner), *command, waits.count(), listed, event);
+}
+
+// The free runs on the event watcher once a marker carrying the command's wait list completes, so the application's
+// thread never waits for the queue. A second marker, held back by a host user event the free ends, stands for the
+// command: the event the application holds and every later command of an in-order queue follow the free as they
+// would follow a driver's own clEnqueueSVMFree.
+cl_int ClIcdRoot::gate_svm_free(ClientTransport &wire, ClObject &queue, uint64_t host_context, ClSvmFree &command,
+                                uint32_t count, const uint64_t *listed, cl_event *event)
+{
+    AV_SCOPE("ClIcdRoot::gate_svm_free");
+    cl_int         answer = CL_SUCCESS;
+    const uint64_t done = av::clproto::av_clCreateUserEvent(wire, host_context, &answer);
+    if (done == 0u) {
+        if (answer == CL_SUCCESS) answer = CL_OUT_OF_RESOURCES;
+        command.complete(answer);
+        return answer;
+    }
+    command.gate(wire, done);
+    uint64_t marker = 0u;
+    answer = av::clproto::av_clEnqueueMarkerWithWaitList(wire, queue.wire(), count, count != 0u ? listed : nullptr, &marker);
+    if (answer != CL_SUCCESS) {
+        command.complete(answer);
+        return answer;
+    }
+    queue.busy();
+    void *const watched = wrap(wire, ClObject::Kind::event, marker, queue.context(), &queue, &answer);
+    if (watched == nullptr) {
+        command.complete(answer);
+        return answer;
+    }
+    uint64_t after = 0u;
+    answer = av::clproto::av_clEnqueueMarkerWithWaitList(wire, queue.wire(), 1u, &done, event != nullptr ? &after : nullptr);
+    if (answer == CL_SUCCESS) answer = watch_event(static_cast<cl_event>(watched), CL_COMPLETE, &svm_free_due, &command);
+    static_cast<void>(release(watched, ClObject::Kind::event));
+    if (answer != CL_SUCCESS) {
+        if (after != 0u) give_back_to_host(wire, ClObject::Kind::event, after);
+        command.complete(answer);
+        return answer;
+    }
+    if (event == nullptr) return CL_SUCCESS;
+    hand_over(wire, queue, after, event);
+    if (*event != nullptr) static_cast<ClObject *>(static_cast<void *>(*event))->keep_command_type(CL_COMMAND_SVM_FREE);
+    return CL_SUCCESS;
 }
 
 cl_int ClIcdRoot::enqueue_svm_migrate(cl_command_queue queue, cl_uint count, const void **pointers,

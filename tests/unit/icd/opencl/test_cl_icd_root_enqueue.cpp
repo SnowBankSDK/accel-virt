@@ -5,9 +5,11 @@
 #include "icd/opencl/cl_icd_root.hpp"
 #include "icd/opencl/cl_wait_list.hpp"
 #include "proto/generated/opencl/cl_protocol_ids.h"
+#include "proto/wire/wire_writer.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 using av::ClIcdRig;
 using av::ClRunningRig;
@@ -31,6 +33,11 @@ struct ClIcdRootProbe {
     static std::uint32_t without_unset_user_events(ClIcdRoot &root, ClientTransport &wire, const ClWaitList &waits,
                                                    std::uint64_t *listed)
     { return root.without_unset_user_events(wire, waits, listed); }
+    static std::uint32_t svm_frees(const ClIcdRoot &root) { return root.svm_frees_.live(); }
+    static ClObject *queue_of_no_context_object(ClIcdRoot &root, GuestClContext *session, std::uint64_t wire)
+    { ClObject *made = nullptr;
+      return root.objects_.make(ClObject::Kind::command_queue, wire, session, nullptr, made) == av::Status::ok ? made
+                                                                                                             : nullptr; }
 };
 }
 
@@ -45,6 +52,65 @@ constexpr std::size_t apart[3] = {8u, 4u, 0u};
 cl_mem foreign_memory(ClIcdRig &rig)
 {
     return reinterpret_cast<cl_mem>(ClIcdRootProbe::without_a_context(rig.root(), ClObject::Kind::mem, 0x7700u));
+}
+
+constexpr std::uint64_t free_gate = 0x7C00u;
+constexpr std::uint64_t free_marker = 0x7C01u;
+constexpr std::uint64_t free_event = 0x7C02u;
+constexpr std::uint64_t free_shared = 0x7D000u;
+
+struct Heard {
+    std::uint32_t    times;
+    cl_command_queue queue;
+    cl_uint          count;
+    void            *pointers[2];
+    void            *user_data;
+};
+
+void CL_CALLBACK hear(cl_command_queue queue, cl_uint count, void *pointers[], void *user_data)
+{
+    Heard *const heard = static_cast<Heard *>(user_data);
+    ++heard->times;
+    heard->queue = queue;
+    heard->count = count;
+    for (cl_uint index = 0u; index < count && index < 2u; ++index) heard->pointers[index] = pointers[index];
+    heard->user_data = user_data;
+}
+
+bool holds_bytes(const av::MockKmt &kmt, std::uint32_t index, const void *bytes, std::size_t count)
+{
+    const std::uint8_t *const frame = kmt.command_bytes(index);
+    if (frame == nullptr) return false;
+    const std::uint32_t size = kmt.command_size(index) < av::MockKmt::journal_bytes ? kmt.command_size(index)
+                                                                                     : av::MockKmt::journal_bytes;
+    for (std::uint32_t at = 0u; at + count <= size; at++)
+        if (std::memcmp(frame + at, bytes, count) == 0) return true;
+    return false;
+}
+
+bool carries(const av::MockKmt &kmt, std::uint32_t index, std::uint64_t value)
+{
+    return holds_bytes(kmt, index, &value, sizeof value);
+}
+
+bool sets(const av::MockKmt &kmt, std::uint32_t index, std::uint64_t event, cl_int status)
+{
+    std::uint8_t   wanted[32] = {};
+    av::WireWriter writer(wanted, sizeof wanted);
+    writer.write_pod(event);
+    writer.write_varint(static_cast<std::uint64_t>(status));
+    return kmt.command_id(index) == av::clproto::kCmd_clSetUserEventStatus &&
+           holds_bytes(kmt, index, wanted, writer.offset());
+}
+
+void answer_status(ClIcdRig &rig, cl_int status)
+{
+    rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&status), sizeof status);
+}
+
+void answer_results(ClIcdRig &rig, std::uint32_t count, cl_int result = CL_SUCCESS)
+{
+    for (std::uint32_t index = 0u; index < count; ++index) rig.host().cl_result(result);
 }
 
 }
@@ -253,6 +319,12 @@ TEST(cl_icd_root_enqueue, a_queue_that_belongs_to_no_context_runs_no_map_copy_fi
   CHECK_EQ(rig.root().svm_memcpy(queue, CL_TRUE, into, from, sizeof from, nullptr), CL_OUT_OF_RESOURCES);
   CHECK_EQ(rig.root().svm_mem_fill(queue, into, &pattern, sizeof pattern, 4u, nullptr), CL_INVALID_CONTEXT);
   CHECK_EQ(rig.root().enqueue_svm_free(queue, 1u, pointers, nullptr, nullptr, nullptr), CL_INVALID_CONTEXT);
+  ClObject *const unowned =
+      ClIcdRootProbe::queue_of_no_context_object(rig.root(), ClIcdRootProbe::context(rig.root(), run.context()), 0x6502u);
+  CHECK(unowned != nullptr);
+  CHECK_EQ(rig.root().enqueue_svm_free(reinterpret_cast<cl_command_queue>(unowned), 1u, pointers, nullptr, nullptr,
+                                       nullptr),
+           CL_INVALID_CONTEXT);
   CHECK_EQ(rig.root().enqueue_svm_migrate(queue, 1u, migrated, nullptr), CL_INVALID_CONTEXT);
   CHECK_EQ(rig.kmt().commands(), sent);
   CHECK(rig.root().invariants_hold()); }
@@ -904,4 +976,204 @@ TEST(cl_icd_root_enqueue, a_queue_that_never_waited_on_a_user_event_keeps_its_ho
   CHECK_EQ(rig.root().enqueue_marker(run.queue(), 0u, nullptr, nullptr), CL_SUCCESS);
   CHECK_EQ(count_commands(rig.kmt(), before, av::clproto::kCmd_clCreateCommandQueueWithProperties), 0u);
   CHECK_EQ(count_commands(rig.kmt(), before, av::clproto::kCmd_clReleaseCommandQueue), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_icd_root_enqueue, an_svm_free_behind_a_user_event_not_yet_set_returns_at_once_and_frees_on_the_watcher_once_its_marker_completes)
+{ ClIcdRig     rig;
+  ClRunningRig run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  int              first = 0, second = 0;
+  void            *pointers[2] = {&first, &second};
+  Heard            heard = {};
+  const cl_event   gate = run.gate();
+  const ClWaitList waits(1u, &gate);
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, free_marker);
+  rig.host().cl_enqueued(CL_SUCCESS, free_event);
+  answer_results(rig, 1u);
+  const std::uint32_t sent = rig.kmt().commands();
+  cl_event            event = nullptr;
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 2u, pointers, &hear, &heard, &event, waits), CL_SUCCESS);
+  pointers[0] = nullptr;
+  pointers[1] = nullptr;
+  CHECK_EQ(heard.times, 0u);
+  CHECK_EQ(rig.kmt().commands(), sent + 4u);
+  CHECK_EQ(rig.kmt().command_id(sent), av::clproto::kCmd_clCreateUserEvent);
+  CHECK(carries(rig.kmt(), sent, ClRunningRig::host_context));
+  CHECK_EQ(rig.kmt().command_id(sent + 1u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
+  CHECK(carries(rig.kmt(), sent + 1u, ClRunningRig::host_gate));
+  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
+  CHECK(carries(rig.kmt(), sent + 2u, free_gate));
+  CHECK(!carries(rig.kmt(), sent + 2u, ClRunningRig::host_gate));
+  CHECK_EQ(rig.kmt().command_id(sent + 3u), av::clproto::kCmd_clSetEventCallback);
+  CHECK(carries(rig.kmt(), sent + 3u, free_marker));
+  CHECK(event != nullptr);
+  cl_command_type type = 0u;
+  CHECK_EQ(rig.root().event_info(event, CL_EVENT_COMMAND_TYPE, sizeof type, &type, nullptr), CL_SUCCESS);
+  CHECK_EQ(type, static_cast<cl_command_type>(CL_COMMAND_SVM_FREE));
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 1u);
+
+  answer_status(rig, CL_QUEUED);
+  CHECK(rig.watcher().step());
+  CHECK_EQ(heard.times, 0u);
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 1u);
+
+  answer_status(rig, CL_COMPLETE);
+  answer_results(rig, 3u);
+  const std::uint32_t asked = rig.kmt().commands();
+  CHECK(rig.watcher().step());
+  CHECK_EQ(heard.times, 1u);
+  CHECK(heard.queue == run.queue());
+  CHECK_EQ(heard.count, 2u);
+  CHECK(heard.pointers[0] == &first);
+  CHECK(heard.pointers[1] == &second);
+  CHECK(heard.user_data == &heard);
+  CHECK_EQ(rig.kmt().commands(), asked + 4u);
+  CHECK(sets(rig.kmt(), asked + 1u, free_gate, CL_COMPLETE));
+  CHECK_EQ(rig.kmt().command_id(asked + 2u), av::clproto::kCmd_clReleaseEvent);
+  CHECK(carries(rig.kmt(), asked + 2u, free_gate));
+  CHECK_EQ(rig.kmt().command_id(asked + 3u), av::clproto::kCmd_clReleaseEvent);
+  CHECK(carries(rig.kmt(), asked + 3u, free_marker));
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 0u);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_icd_root_enqueue, an_svm_free_with_no_callback_gives_each_pointer_back_through_the_icd_only_once_its_marker_completes)
+{ ClIcdRig     rig;
+  ClRunningRig run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  rig.host().cl_handle(free_shared, CL_SUCCESS);
+  void *const shared = rig.root().svm_alloc(run.context(), CL_MEM_READ_WRITE, 256u, 0u);
+  CHECK(shared != nullptr);
+  if (shared == nullptr) return;
+  void *pointers[1] = {shared};
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, free_marker);
+  answer_results(rig, 2u);
+  const std::uint32_t sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, nullptr, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), sent + 4u);
+  for (std::uint32_t index = sent; index < sent + 4u; ++index)
+      CHECK(rig.kmt().command_id(index) != av::clproto::kCmd_clSVMFree);
+  CHECK_EQ(rig.kmt().command_id(sent + 2u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
+  CHECK(carries(rig.kmt(), sent + 2u, free_gate));
+
+  answer_status(rig, CL_COMPLETE);
+  answer_results(rig, 4u);
+  const std::uint32_t asked = rig.kmt().commands();
+  CHECK(rig.watcher().step());
+  CHECK_EQ(rig.kmt().commands(), asked + 5u);
+  CHECK_EQ(rig.kmt().command_id(asked + 1u), av::clproto::kCmd_clSVMFree);
+  CHECK(carries(rig.kmt(), asked + 1u, free_shared));
+  CHECK(sets(rig.kmt(), asked + 2u, free_gate, CL_COMPLETE));
+  const std::uint32_t freed = rig.kmt().commands();
+  rig.root().svm_free(run.context(), shared);
+  CHECK_EQ(rig.kmt().commands(), freed);
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 0u);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_icd_root_enqueue, an_svm_free_whose_marker_failed_frees_nothing_and_ends_its_gate_with_that_failure)
+{ ClIcdRig     rig;
+  ClRunningRig run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  int   only = 0;
+  void *pointers[1] = {&only};
+  Heard heard = {};
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, free_marker);
+  answer_results(rig, 2u);
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, nullptr), CL_SUCCESS);
+  answer_status(rig, CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST);
+  answer_results(rig, 3u);
+  const std::uint32_t asked = rig.kmt().commands();
+  CHECK(rig.watcher().step());
+  CHECK_EQ(heard.times, 0u);
+  CHECK_EQ(rig.kmt().commands(), asked + 4u);
+  CHECK(sets(rig.kmt(), asked + 1u, free_gate, CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST));
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 0u);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_icd_root_enqueue, an_svm_free_the_host_or_the_watcher_cannot_carry_frees_nothing_and_leaves_no_gate_shut)
+{ ClIcdRig     rig;
+  ClRunningRig run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  int      only = 0;
+  void    *pointers[1] = {&only};
+  Heard    heard = {};
+  cl_event event = nullptr;
+
+  rig.watcher().refuse_start();
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, free_marker);
+  answer_results(rig, 2u);
+  answer_results(rig, 3u);
+  std::uint32_t sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, nullptr), CL_OUT_OF_RESOURCES);
+  CHECK_EQ(rig.kmt().commands(), sent + 7u);
+  CHECK(sets(rig.kmt(), sent + 5u, free_gate, CL_OUT_OF_RESOURCES));
+
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, free_marker);
+  rig.host().cl_enqueued(CL_SUCCESS, free_event);
+  answer_results(rig, 1u, CL_INVALID_OPERATION);
+  answer_results(rig, 4u);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, &event), CL_INVALID_OPERATION);
+  CHECK(event == nullptr);
+  CHECK_EQ(rig.kmt().commands(), sent + 8u);
+  CHECK(carries(rig.kmt(), sent + 4u, free_marker));
+  CHECK_EQ(rig.kmt().command_id(sent + 5u), av::clproto::kCmd_clReleaseEvent);
+  CHECK(carries(rig.kmt(), sent + 5u, free_event));
+  CHECK(sets(rig.kmt(), sent + 6u, free_gate, CL_INVALID_OPERATION));
+
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, free_marker);
+  answer_results(rig, 1u, CL_OUT_OF_HOST_MEMORY);
+  answer_results(rig, 3u);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, nullptr), CL_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(rig.kmt().commands(), sent + 6u);
+  CHECK(sets(rig.kmt(), sent + 4u, free_gate, CL_OUT_OF_HOST_MEMORY));
+
+  rig.host().cl_handle(free_gate, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_OUT_OF_RESOURCES, 0u);
+  answer_results(rig, 2u);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, nullptr), CL_OUT_OF_RESOURCES);
+  CHECK_EQ(rig.kmt().commands(), sent + 4u);
+  CHECK(sets(rig.kmt(), sent + 2u, free_gate, CL_OUT_OF_RESOURCES));
+
+  rig.host().cl_handle(0u, CL_OUT_OF_HOST_MEMORY);
+  sent = rig.kmt().commands();
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, nullptr), CL_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(rig.kmt().commands(), sent + 1u);
+  rig.host().cl_handle(0u, CL_SUCCESS);
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, &hear, &heard, nullptr), CL_OUT_OF_RESOURCES);
+
+  CHECK_EQ(heard.times, 0u);
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 0u);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_icd_root_enqueue, an_svm_free_with_no_room_for_its_command_or_its_pointers_sends_nothing)
+{ ClIcdRig     rig;
+  ClRunningRig run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  int                 only = 0;
+  void               *pointers[1] = {&only};
+  const std::uint32_t sent = rig.kmt().commands();
+  rig.platform().fail_allocation_at(1u);
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, nullptr, nullptr, nullptr), CL_OUT_OF_HOST_MEMORY);
+  rig.platform().fail_allocation_at(2u);
+  CHECK_EQ(rig.root().enqueue_svm_free(run.queue(), 1u, pointers, nullptr, nullptr, nullptr), CL_OUT_OF_HOST_MEMORY);
+  rig.platform().fail_allocation_at(0u);
+  CHECK_EQ(rig.kmt().commands(), sent);
+  CHECK_EQ(ClIcdRootProbe::svm_frees(rig.root()), 0u);
   CHECK(rig.root().invariants_hold()); }

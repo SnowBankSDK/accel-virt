@@ -80,7 +80,7 @@ ClIcdRoot::ClIcdRoot(BlockSource &memory, Kmt &kmt, ThreadLock &lock,
                      ClIcdBinding &binding)
     : lock_(lock), lines_(log), gl_share_(gl_share), d3d_adapters_(d3d_adapters), d3d11_(d3d11), headers_(headers), binding_(binding), dispatch_(), platform_(),
       objects_(memory, dispatch_.table(), objects_lock), kmt_(kmt), devices_(memory, kmt),
-      shared_handles_(kmt, lock, memory), contexts_(memory), shapes_(memory), sources_(memory), groups_(memory), replicas_(memory), kernel_args_(memory), memory_(memory), send_lock_(send_lock), blocks_lock_(blocks_lock),
+      shared_handles_(kmt, lock, memory), contexts_(memory), shapes_(memory), sources_(memory), groups_(memory), replicas_(memory), kernel_args_(memory), svm_frees_(memory), memory_(memory), send_lock_(send_lock), blocks_lock_(blocks_lock),
       watcher_(memory, watcher_thread, log, lock, *this), waits_(kmt, watcher_), device_answers_(memory), reads_(), refused_(lines_), refusals_(lines_),
       destructor_callbacks_(memory)
 {
