@@ -106,6 +106,13 @@ public:
 
     av::D3d12Session &session() { return rig.session(); }
 
+    void unordered_view(const DescriptorRef &at, std::uint32_t viewed)
+    {
+        ViewDesc view = {};
+        view.resource = viewed;
+        CHECK(session().on_CreateUnorderedAccessView12(at, 0u, view));
+    }
+
     av::FakeDevice          device;
     av::FakeCommandList     commands, bundle;
     av::FakeResource        target, source, written, odd;
@@ -399,6 +406,8 @@ TEST(d3d12_session_extended_lists, an_unordered_access_view_is_cleared_through_t
   const DescriptorRef cpu = {cpu_heap_id, 3u};
   const Uint4 integers = {{7u, 0u, 0u, 0u}};
   const Rect areas[2] = {{0, 0, 4, 4}, {4, 4, 8, 8}};
+  scene.unordered_view(gpu, resolved);
+  scene.unordered_view(cpu, resolved);
   CHECK(scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, cpu, resolved, integers, 2u, areas));
   CHECK_EQ(scene.commands.uav_clears, 1u);
   CHECK_EQ(scene.commands.uav_gpu, 0x2000u + 2u * 32u);
@@ -419,6 +428,9 @@ TEST(d3d12_session_extended_lists, an_unordered_access_view_clear_naming_a_bad_h
   const Uint4 integers = {};
   const DescriptorRef gpu = {shader_heap_id, 2u};
   const DescriptorRef cpu = {cpu_heap_id, 3u};
+  scene.unordered_view(gpu, resolved);
+  scene.unordered_view(cpu, resolved);
+  scene.unordered_view({cpu_heap_id, 0u}, resolved);
   CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, {cpu_heap_id, 0u}, cpu, resolved, integers, 0u, nullptr));
   CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, {shader_heap_id, 8u}, cpu, resolved, integers, 0u, nullptr));
   CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, {cpu_heap_id, 8u}, resolved, integers, 0u, nullptr));
@@ -429,11 +441,36 @@ TEST(d3d12_session_extended_lists, an_unordered_access_view_clear_naming_a_bad_h
   CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, cpu, resolved, integers, 17u, areas));
   CHECK_EQ(scene.commands.uav_clears, 0u); }
 
+TEST(d3d12_session_extended_lists, an_unordered_access_view_clear_whose_descriptors_view_another_resource_or_none_is_refused)
+{ Scene scene;
+  const Uint4 integers = {};
+  const DescriptorRef gpu = {shader_heap_id, 2u};
+  const DescriptorRef cpu = {cpu_heap_id, 3u};
+  const DescriptorRef other_cpu = {cpu_heap_id, 4u};
+  const DescriptorRef other_gpu = {shader_heap_id, 4u};
+  CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, cpu, resolved, integers, 0u, nullptr));
+  scene.unordered_view(gpu, resolved);
+  scene.unordered_view(cpu, resolved);
+  scene.unordered_view(other_cpu, buffer);
+  scene.unordered_view(other_gpu, buffer);
+  CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, cpu, buffer, integers, 0u, nullptr));
+  CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, other_cpu, resolved, integers, 0u, nullptr));
+  CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, other_gpu, cpu, resolved, integers, 0u, nullptr));
+  CHECK(!scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, {cpu_heap_id, 5u}, resolved, integers, 0u, nullptr));
+  CHECK_EQ(scene.commands.uav_clears, 0u);
+  CHECK(scene.session().on_ClearUnorderedAccessViewUint12(list, other_gpu, other_cpu, buffer, integers, 0u, nullptr));
+  CHECK(scene.session().on_CopyDescriptors12({cpu_heap_id, 6u}, cpu, 1u));
+  CHECK(scene.session().on_ClearUnorderedAccessViewUint12(list, gpu, {cpu_heap_id, 6u}, resolved, integers, 0u, nullptr));
+  CHECK_EQ(scene.commands.uav_clears, 2u);
+  CHECK(scene.session().invariants_hold()); }
+
 TEST(d3d12_session_extended_lists, a_cleared_unordered_access_view_keeps_its_heaps_and_resource_alive)
 { Scene scene;
   const DescriptorRef gpu = {shader_heap_id, 0u};
   const DescriptorRef cpu = {cpu_heap_id, 0u};
   const Float4 floats = {};
+  scene.unordered_view(gpu, resolved);
+  scene.unordered_view(cpu, resolved);
   CHECK(scene.session().on_ClearUnorderedAccessViewFloat12(list, gpu, cpu, resolved, floats, 0u, nullptr));
   const std::uint32_t before = references_of(&scene.target);
   CHECK(scene.session().on_Destroy12(resolved));

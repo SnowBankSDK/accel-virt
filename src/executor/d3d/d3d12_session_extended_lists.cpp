@@ -241,10 +241,15 @@ bool D3d12Session::clear_unordered_access_view(uint32_t id, const d3d12proto::De
     AV_SCOPE("D3d12Session::clear_unordered_access_view");
     ID3D12GraphicsCommandList *const recorded = list(id);
     ID3D12Resource *const            target = objects_.find_as<ID3D12Resource>(resource, D3dObjectKind::resource12);
+    IUnknown *const                  viewed = objects_.find(resource, D3dObjectKind::resource12);
     uint64_t                         gpu = 0u;
     size_t                           cpu = 0u;
+    // vkd3d-proton clears the named resource at the address, mips and slices of the descriptor's view, so both
+    // descriptors must view that resource, as Direct3D 12 requires.
     if (recorded == nullptr || target == nullptr || rect_count > most_clear_rects ||
         !gpu_handle(gpu_view, gpu) || !cpu_handle(cpu_view, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, cpu) ||
+        descriptors_.resource_at(gpu_view.heap, gpu_view.index) != viewed ||
+        descriptors_.resource_at(cpu_view.heap, cpu_view.index) != viewed ||
         !retain_object(id, gpu_view.heap, D3dObjectKind::descriptor_heap12) || !retain_slot(id, gpu_view) ||
         !retain_object(id, cpu_view.heap, D3dObjectKind::descriptor_heap12) || !retain_slot(id, cpu_view) ||
         !retain_resource(id, resource))
