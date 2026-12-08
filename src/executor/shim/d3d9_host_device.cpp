@@ -81,6 +81,12 @@ StagedFrame *D3d9HostDevice::stage_frame(IDirect3DDevice9 *device, IDirect3DSurf
     return d3d9_ != nullptr ? frames_.stage(device, source, width, height, format, multisampled) : nullptr;
 }
 
+void D3d9HostDevice::forget_device(IDirect3DDevice9 *device)
+{
+    AV_SCOPE("D3d9HostDevice::forget_device");
+    frames_.forget_device(device);
+}
+
 bool D3d9HostDevice::opened() const
 {
     AV_SCOPE("D3d9HostDevice::opened");

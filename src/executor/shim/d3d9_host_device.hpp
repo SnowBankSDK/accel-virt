@@ -32,6 +32,7 @@ public:
     d3d9proto::FormatCaps9 format_caps(uint32_t format) const;
     StagedFrame *stage_frame(IDirect3DDevice9 *device, IDirect3DSurface9 *source, uint32_t width, uint32_t height,
                              uint32_t format, bool multisampled);
+    void         forget_device(IDirect3DDevice9 *device);
 
 private:
     uint32_t adapter_for(const uint8_t *uuid);

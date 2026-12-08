@@ -19,6 +19,7 @@ StagedFrame *D3d9FramePool::stage(IDirect3DDevice9 *device, IDirect3DSurface9 *s
                                   uint32_t height, uint32_t format, bool multisampled)
 {
     AV_SCOPE("D3d9FramePool::stage");
+    frames_.each([](Frame &frame) { frame.drop_forsaken(); });
     Frame *const chosen = frames_.claim(
         [&](const Frame &frame) { return frame.fits(device, width, height, format, multisampled); });
     if (chosen == nullptr) return nullptr;
@@ -27,6 +28,13 @@ StagedFrame *D3d9FramePool::stage(IDirect3DDevice9 *device, IDirect3DSurface9 *s
         return nullptr;
     }
     return chosen;
+}
+
+// A frame holds a reference to the guest's device, so the device it copied from is let go when that device goes.
+void D3d9FramePool::forget_device(IDirect3DDevice9 *device)
+{
+    AV_SCOPE("D3d9FramePool::forget_device");
+    frames_.each([device](Frame &frame) { frame.forget(device); });
 }
 
 void D3d9FramePool::clear()
@@ -100,6 +108,24 @@ bool D3d9FramePool::Frame::copy_to_memory()
     if (FAILED(copied_->Issue(D3DISSUE_END))) return false;
     staged_ = true;
     return true;
+}
+
+void D3d9FramePool::Frame::forget(IDirect3DDevice9 *device)
+{
+    AV_SCOPE("D3d9FramePool::Frame::forget");
+    if (device_ == nullptr || device_ != device) return;
+    if (out()) forsake();
+    else drop();
+}
+
+// A frame still read when its device went is dropped once the reader gives it back.
+void D3d9FramePool::Frame::drop_forsaken()
+{
+    AV_SCOPE("D3d9FramePool::Frame::drop_forsaken");
+    if (!forsaken() || !claim()) return;
+    drop();
+    readmit();
+    release();
 }
 
 void D3d9FramePool::Frame::drop()

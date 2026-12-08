@@ -59,8 +59,10 @@ void D3d9Session::shut_down()
     device11_ = nullptr;
     shares_ = nullptr;
     refused_.clear();
-    for (IDirect3DDevice9 *device = devices_.remove_any(); device != nullptr; device = devices_.remove_any())
+    for (IDirect3DDevice9 *device = devices_.remove_any(); device != nullptr; device = devices_.remove_any()) {
+        if (host_ != nullptr) host_->forget_device(device);
         device->Release();
+    }
     host_ = nullptr;
 }
 
@@ -172,6 +174,7 @@ bool D3d9Session::on_Destroy9(uint32_t object)
         lent_.forget_device(device);
         rows_.forget_device(device);
         slices_.forget_device(device);
+        if (host_ != nullptr) host_->forget_device(device);
         device->Release();
         return true;
     }
