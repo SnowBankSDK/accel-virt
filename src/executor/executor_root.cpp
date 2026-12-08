@@ -168,6 +168,15 @@ void ExecutorRoot::close_domain(uint32_t domain)
     static_cast<void>(domains_.close(domain, gpu));
 }
 
+// The guest maps host memory only through a type its domain's source can map under that domain's guest PAT setting;
+// a domain with no such type, or on a GPU with no source, has no memory to share with it.
+bool ExecutorRoot::shares_memory(uint32_t domain) const
+{
+    AV_SCOPE("ExecutorRoot::shares_memory");
+    HostMemorySource *const source = source_of(domain);
+    return source != nullptr && source->mappable_types() != 0u;
+}
+
 HostMemorySource *ExecutorRoot::source_of(uint32_t domain) const
 {
     AV_SCOPE("ExecutorRoot::source_of");

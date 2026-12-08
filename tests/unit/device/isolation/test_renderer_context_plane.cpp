@@ -457,6 +457,26 @@ TEST(renderer_context_plane_start, starts_greets_and_hands_over_guest_memory)
   CHECK_EQ(fixture.plane().sub_apis(), both);
   CHECK(fixture.plane().invariants_hold()); }
 
+TEST(renderer_context_plane_start, the_renderer_s_answer_says_whether_its_domain_shares_memory_with_the_guest)
+{ Fixture sharing;
+  CHECK(!sharing.plane().shares_memory());
+  CHECK_STATUS(sharing.start(), Status::ok);
+  CHECK(sharing.plane().shares_memory());
+  CHECK_EQ(sharing.ops().last_sharing_domain(), sharing.renderer_plane().memory_domain());
+  Fixture unshared;
+  unshared.ops().share_no_memory();
+  CHECK_STATUS(unshared.start(), Status::ok);
+  CHECK(unshared.plane().alive());
+  CHECK(!unshared.plane().shares_memory());
+  CHECK_EQ(unshared.ops().sharing_questions(), 1u);
+  CHECK(unshared.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_start, a_renderer_that_never_answered_shares_no_memory)
+{ Fixture fixture;
+  fixture.peer().fall_silent();
+  CHECK_STATUS(fixture.start(), Status::invalid_state);
+  CHECK(!fixture.plane().shares_memory()); }
+
 TEST(renderer_context_plane_start, refuses_before_configure_or_without_a_gpu)
 { Fixture fixture;
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::invalid_state);

@@ -240,6 +240,75 @@ TEST(device_capset, the_guest_pat_is_announced_only_where_the_host_honours_it)
   announced.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(honouring));
   CHECK(announced.info().has_feature(CapsetInfo::feature_guest_pat_honoured)); }
 
+TEST(device_capset_resolve_memory, a_domain_that_shares_memory_keeps_the_feature_and_logs_nothing)
+{ MockHost host;
+  host.add_gpu(first);
+  host.set_hostmem_size(0x100000u);
+  DeviceCapset capset(host);
+  capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
+  capset.resolve_memory(true);
+  CHECK(capset.info().has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK_EQ(host.logged(), 0u); }
+
+TEST(device_capset_resolve_memory, a_domain_sharing_no_memory_withdraws_the_feature_naming_the_gpu_and_guest_pat_in_one_line)
+{ MockHost host;
+  host.add_gpu(GpuIdentity(0x8086u, 0x3185u, GpuIdentity::integrated_gpu, first, 0u, 8ull << 30,
+                           "Intel(R) UHD Graphics 600 (GLK 3)"));
+  host.set_hostmem_size(0x100000u);
+  DeviceCapset capset(host);
+  capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan),
+                  decided(host) | CapsetInfo::feature_present_engine);
+  capset.resolve_memory(false);
+  CHECK(!capset.info().has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK(capset.info().has_feature(CapsetInfo::feature_present_engine));
+  CHECK_EQ(host.logged(), 1u);
+  CHECK(std::strcmp(host.last_log(),
+                    "virtio-gpu-av: Intel(R) UHD Graphics 600 gives the guest no host-visible memory: the "
+                    "guest can map none of its memory types while the host's KVM ignores the guest's page attributes; "
+                    "a host kernel whose KVM honours guest PAT lets it map the write-combined ones") == 0);
+  capset.resolve_memory(false);
+  CHECK_EQ(host.logged(), 1u); }
+
+TEST(device_capset_resolve_memory, on_a_host_honouring_the_guest_pat_the_line_does_not_blame_the_page_attributes)
+{ MockHost host;
+  host.add_gpu(first);
+  host.set_hostmem_size(0x100000u);
+  host.honour_guest_pat();
+  DeviceCapset capset(host);
+  capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
+  capset.resolve_memory(false);
+  CHECK(!capset.info().has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK(capset.info().has_feature(CapsetInfo::feature_guest_pat_honoured));
+  CHECK_EQ(host.logged(), 1u);
+  CHECK(std::strcmp(host.last_log(),
+                    "virtio-gpu-av: mock gpu gives the guest no host-visible memory: the executor can export none of "
+                    "its memory types for the guest to map") == 0); }
+
+TEST(device_capset_resolve_memory, without_a_window_or_a_description_there_is_nothing_to_withdraw_or_log)
+{ MockHost windowless;
+  windowless.add_gpu(first);
+  DeviceCapset capset(windowless);
+  capset.resolve_memory(false);
+  CHECK(!capset.described());
+  capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(windowless));
+  capset.resolve_memory(false);
+  CHECK(!capset.info().has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK_EQ(windowless.logged(), 0u); }
+
+TEST(device_capset_resolve_memory, runs_only_on_the_main_loop)
+{ MockHost host;
+  host.add_gpu(first);
+  host.set_hostmem_size(0x100000u);
+  DeviceCapset capset(host);
+  capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
+  void *thread = nullptr;
+  CHECK_STATUS(host.start_thread([](void *context) { static_cast<DeviceCapset *>(context)->resolve_memory(true); },
+                                 &capset, thread),
+               Status::ok);
+  host.join_thread(thread);
+  CHECK(host.claim(HostViolation::main_loop_required));
+  CHECK_EQ(host.unclaimed_violations(), 0u); }
+
 TEST(device_capset_host_ram, the_executor_is_told_the_floor_host_memory_may_not_fall_below)
 { MockHost host;
   host.add_gpu(first);

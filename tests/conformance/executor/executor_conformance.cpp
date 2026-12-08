@@ -130,6 +130,7 @@ void ExecutorConformance::check_table()
 {
     require(ops_->abi_version == AV_EXECUTOR_ABI_VERSION, "the table's abi_version is not this device's");
     require(ops_->sub_apis != nullptr && ops_->open_domain != nullptr && ops_->close_domain != nullptr &&
+                ops_->shares_memory != nullptr &&
                 ops_->allocate_memory != nullptr && ops_->free_memory != nullptr && ops_->create != nullptr &&
                 ops_->destroy != nullptr &&
                 ops_->execute != nullptr && ops_->end_batch != nullptr && ops_->poll != nullptr &&
@@ -405,6 +406,8 @@ void ExecutorConformance::check_memory_refusals()
     require(refuses(home, page_bytes + 1u), "allocate_memory answered a size that is not a whole number of host pages");
     require(refuses(0u, page_bytes), "allocate_memory answered memory in domain 0, which open_domain never answers");
     require(refuses(nowhere, page_bytes), "allocate_memory answered memory in a domain no device opened");
+    require(ops_->shares_memory(ops_->opaque, 0u) == 0u, "shares_memory answered memory in domain 0, which open_domain never answers");
+    require(ops_->shares_memory(ops_->opaque, nowhere) == 0u, "shares_memory answered memory in a domain no device opened");
 
     ops_->free_memory(ops_->opaque, home, never_allocated_key);
     ops_->free_memory(ops_->opaque, nowhere, never_allocated_key);

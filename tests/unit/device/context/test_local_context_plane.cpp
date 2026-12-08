@@ -166,6 +166,35 @@ TEST(local_context_plane, starting_tells_the_executor_the_guest_pat_is_honoured_
   CHECK_STATUS(honoured.plane().start(other_gpu, capset), Status::ok);
   CHECK_EQ(honoured.ops().last_domain_flags(), std::uint32_t{AV_DOMAIN_GUEST_PAT_HONOURED}); }
 
+TEST(local_context_plane, shares_memory_as_its_executor_answers_for_the_domain_it_opened)
+{ Fixture sharing;
+  CHECK_STATUS(sharing.plane().accept(&sharing.ops().table()), Status::ok);
+  CHECK(!sharing.plane().shares_memory());
+  CHECK_EQ(sharing.ops().sharing_questions(), 0u);
+  CHECK_STATUS(sharing.plane().start(uuid, capset()), Status::ok);
+  CHECK(sharing.plane().shares_memory());
+  CHECK_EQ(sharing.ops().last_sharing_domain(), sharing.plane().memory_domain());
+  Fixture unshared;
+  unshared.ops().share_no_memory();
+  CHECK_STATUS(unshared.plane().accept(&unshared.ops().table()), Status::ok);
+  CHECK_STATUS(unshared.plane().start(uuid, capset()), Status::ok);
+  CHECK(unshared.plane().memory_domain() != 0u);
+  CHECK(!unshared.plane().shares_memory());
+  CHECK_EQ(unshared.ops().sharing_questions(), 1u); }
+
+TEST(local_context_plane, a_plane_with_no_executor_or_no_domain_shares_no_memory)
+{ Fixture none;
+  CHECK_STATUS(none.plane().accept(nullptr), Status::ok);
+  CHECK_STATUS(none.plane().start(uuid, capset()), Status::ok);
+  CHECK(!none.plane().shares_memory());
+  Fixture refused;
+  refused.ops().refuse_domain_at(1u);
+  CHECK_STATUS(refused.plane().accept(&refused.ops().table()), Status::ok);
+  CHECK_STATUS(refused.plane().start(uuid, capset()), Status::ok);
+  CHECK_EQ(refused.plane().memory_domain(), 0u);
+  CHECK(!refused.plane().shares_memory());
+  CHECK_EQ(refused.ops().sharing_questions(), 0u); }
+
 TEST(local_context_plane, a_placed_request_is_made_on_the_worker_of_the_context_that_asked_and_by_no_other)
 { Fixture fixture;
   const av::HostMemoryRequest placed(av::HostMemoryRequest::Kind::placed, 3u);

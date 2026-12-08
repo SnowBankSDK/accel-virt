@@ -82,7 +82,7 @@ TEST(executor_library, the_vram_reserve_goes_to_the_executor_with_the_domain)
   library.close_domain(); }
 
 TEST(executor_library_accept, another_abi_version_or_any_missing_operation_is_refused)
-{ for (std::uint32_t broken = 0u; broken <= 30u; broken++) {
+{ for (std::uint32_t broken = 0u; broken <= 31u; broken++) {
       MockExecutorOps ops(AV_EXECUTOR_SUB_API_VULKAN);
       AvExecutorOps  &table = ops.editable();
       switch (broken) {
@@ -116,12 +116,36 @@ TEST(executor_library_accept, another_abi_version_or_any_missing_operation_is_re
       case 24u: table.copy_surface = nullptr; break;
       case 28u: table.sync_surface = nullptr; break;
       case 29u: table.map_surface = nullptr; break;
+      case 30u: table.shares_memory = nullptr; break;
       default: table.unmap_surface = nullptr; break;
       }
       ExecutorLibrary library;
       CHECK_STATUS(library.accept(&table), Status::invalid_parameter);
       CHECK(!library.available());
   } }
+
+TEST(executor_library, asks_whether_the_domain_it_opened_shares_memory)
+{ MockExecutorOps ops(AV_EXECUTOR_SUB_API_VULKAN);
+  ExecutorLibrary library;
+  CHECK_STATUS(library.accept(&ops.table()), Status::ok);
+  CHECK(!library.shares_memory());
+  CHECK_EQ(ops.sharing_questions(), 0u);
+  CHECK_STATUS(library.open_domain(some_gpu, 0u, 0u, 0u, 0u), Status::ok);
+  CHECK(library.shares_memory());
+  CHECK_EQ(ops.sharing_questions(), 1u);
+  CHECK_EQ(ops.last_sharing_domain(), library.domain());
+  ops.share_no_memory();
+  CHECK(!library.shares_memory());
+  CHECK_EQ(ops.last_sharing_domain(), library.domain());
+  library.close_domain();
+  CHECK(!library.shares_memory());
+  CHECK_EQ(ops.sharing_questions(), 2u); }
+
+TEST(executor_library, a_device_without_an_executor_shares_no_memory)
+{ ExecutorLibrary library;
+  CHECK_STATUS(library.accept(nullptr), Status::ok);
+  CHECK_STATUS(library.open_domain(some_gpu, 0u, 0u, 0u, 0u), Status::ok);
+  CHECK(!library.shares_memory()); }
 
 TEST(executor_library_sub_apis, bits_the_protocol_does_not_know_are_not_offered)
 { MockExecutorOps ops(0xFFFFFFFFu);

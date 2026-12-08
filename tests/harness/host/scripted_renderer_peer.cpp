@@ -17,7 +17,7 @@ namespace av {
 
 ScriptedRendererPeer::ScriptedRendererPeer(MockHost &host)
     : host_(host), datagrams_{}, delivered_(0u), answers_{}, first_(0u), queued_(0u), outcome_(Status::ok),
-      ready_(1u, AV_EXECUTOR_ABI_VERSION, AV_EXECUTOR_SUB_API_VULKAN), silent_(false), refuse_memory_(false),
+      ready_(1u, AV_EXECUTOR_ABI_VERSION, AV_EXECUTOR_SUB_API_VULKAN, true), silent_(false), refuse_memory_(false),
       dying_(false)
 {
 }

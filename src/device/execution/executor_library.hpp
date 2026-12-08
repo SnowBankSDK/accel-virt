@@ -28,6 +28,7 @@ public:
                                        uint64_t host_ram_floor_bytes, uint32_t flags);
     void                 close_domain();
     uint32_t             domain() const;
+    bool                 shares_memory() const;
     [[nodiscard]] Status allocate_memory(uint64_t key, uint64_t size, uint32_t request, AvHostMemory &memory) const;
     void                 free_memory(uint64_t key) const;
     [[nodiscard]] Status alias_memory(uint64_t key, uint32_t from_domain, uint64_t from_key,

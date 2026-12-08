@@ -38,6 +38,7 @@ public:
         return Status::ok;
     }
     std::uint32_t memory_domain() const override { return memory_domain_; }
+    bool          shares_memory() const override { return true; }
     void          alias_as(const AvHostMemory &memory) { alias_ = true; alias_memory_ = memory; }
     void          set_memory_domain(std::uint32_t domain) { memory_domain_ = domain; }
     struct AliasAsked {

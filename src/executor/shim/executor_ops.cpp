@@ -107,6 +107,12 @@ void close_domain(void *, uint32_t domain)
     library.root().close_domain(domain);
 }
 
+uint32_t shares_memory(void *, uint32_t domain)
+{
+    AV_SCOPE("shares_memory");
+    return library.root().shares_memory(domain) ? 1u : 0u;
+}
+
 AvExecutor *create(void *, uint32_t sub_api, const AvContextOptions *options, AvExecutor *share)
 {
     AV_SCOPE("create");
@@ -371,6 +377,7 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               sub_apis,
                               open_domain,
                               close_domain,
+                              shares_memory,
                               allocate_memory,
                               free_memory,
                               alias_memory,

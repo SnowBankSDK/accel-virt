@@ -399,11 +399,27 @@ TEST(renderer_service_hello, answers_ready_with_the_librarys_sub_apis)
   CHECK_EQ(ready.version(), av::HelloMessage::protocol_version);
   CHECK_EQ(ready.executor_abi(), static_cast<std::uint32_t>(AV_EXECUTOR_ABI_VERSION));
   CHECK_EQ(ready.sub_apis(), both);
+  CHECK(ready.shares_memory());
   CHECK_EQ(rig.answer_descriptor(), -1);
   CHECK(rig.service().invariants_hold());
   CHECK_STATUS(rig.hello(10u), Status::malformed);
   CHECK_EQ(rig.answer_length(), 0u);
   CHECK_EQ(rig.resources().executor_loads(), 1u); }
+
+TEST(renderer_service_hello, the_ready_says_the_domain_shares_no_memory_when_its_executor_says_so)
+{ Rig rig;
+  rig.ops().share_no_memory();
+  CHECK_STATUS(rig.hello(9u), Status::ok);
+  RendererMessageHeader header;
+  CHECK_STATUS(header.decode(rig.answer(), rig.answer_length()), Status::ok);
+  av::ReadyMessage ready;
+  CHECK_STATUS(ready.decode(rig.answer() + RendererMessageHeader::encoded_size, header.body_length(), 0u), Status::ok);
+  CHECK(!ready.shares_memory());
+  CHECK_EQ(ready.sub_apis(), both);
+  CHECK_EQ(rig.ops().sharing_questions(), 1u);
+  CHECK_EQ(rig.ops().last_sharing_domain(), rig.ops().last_opened_domain());
+  CHECK_EQ(rig.ops().domains_opened(), 1u);
+  CHECK(rig.service().invariants_hold()); }
 
 TEST(renderer_service_hello, refuses_another_version_a_bad_capset_or_descriptors)
 { Rig rig;

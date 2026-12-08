@@ -39,6 +39,7 @@ public:
     const GpuIdentity     &gpu() const;
     bool                   offers(SubApi api) const;
     void                   announce(uint64_t feature);
+    void                   withdraw(uint64_t feature);
     uint32_t               vram_reserve_mib() const;
     void                   reserve_vram(uint32_t mib);
     uint64_t               host_ram_floor() const;

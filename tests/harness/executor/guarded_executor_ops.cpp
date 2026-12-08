@@ -45,6 +45,7 @@ GuardedExecutorOps::GuardedExecutorOps(MockHost &host, std::uint32_t sub_apis)
     table_.sub_apis = guarded<&AvExecutorOps::sub_apis>;
     table_.open_domain = guarded<&AvExecutorOps::open_domain>;
     table_.close_domain = guarded<&AvExecutorOps::close_domain>;
+    table_.shares_memory = guarded<&AvExecutorOps::shares_memory>;
     table_.allocate_memory = guarded<&AvExecutorOps::allocate_memory>;
     table_.free_memory = guarded<&AvExecutorOps::free_memory>;
     table_.alias_memory = guarded<&AvExecutorOps::alias_memory>;

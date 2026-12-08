@@ -129,6 +129,12 @@ uint32_t LocalContextPlane::memory_domain() const
     return library_.domain();
 }
 
+bool LocalContextPlane::shares_memory() const
+{
+    AV_SCOPE("LocalContextPlane::shares_memory");
+    return library_.shares_memory();
+}
+
 Status LocalContextPlane::create(uint32_t id, const char *name, ContextReply &)
 {
     AV_SCOPE("LocalContextPlane::create");

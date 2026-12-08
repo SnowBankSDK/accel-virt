@@ -172,8 +172,8 @@ TEST(renderer_link_exchange, skips_stale_replies_other_kinds_and_garbage_closing
   std::uint8_t ready[RendererMessageHeader::encoded_size + av::ReadyMessage::encoded_size] = {};
   CHECK_STATUS(RendererMessageHeader(Kind::ready, av::ReadyMessage::encoded_size, 1u).encode(ready, sizeof ready),
                Status::ok);
-  CHECK_STATUS(av::ReadyMessage(1u, 1u, 1u).encode(ready + RendererMessageHeader::encoded_size,
-                                                             av::ReadyMessage::encoded_size),
+  CHECK_STATUS(av::ReadyMessage(1u, 1u, 1u, true).encode(ready + RendererMessageHeader::encoded_size,
+                                                         av::ReadyMessage::encoded_size),
                Status::ok);
   fixture.peer().queue(ready, sizeof ready, 1u);
   const std::uint8_t garbage[5] = {0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
@@ -215,7 +215,7 @@ TEST(renderer_link_exchange, a_wait_is_given_what_is_left_rounded_up_to_the_mill
 
 TEST(renderer_link_greet, sends_the_hello_and_decodes_the_ready)
 { Fixture fixture;
-  fixture.peer().ready_with(av::ReadyMessage(1u, 6u, 5u));
+  fixture.peer().ready_with(av::ReadyMessage(1u, 6u, 5u, false));
   const std::uint8_t body[4] = {1u, 2u, 3u, 4u};
   av::ReadyMessage   ready;
   CHECK_STATUS(fixture.link().greet(body, sizeof body, ready), Status::ok);
@@ -225,7 +225,8 @@ TEST(renderer_link_greet, sends_the_hello_and_decodes_the_ready)
   CHECK_EQ(fixture.host().last_receive_timeout(), RendererLink::hello_timeout_ms);
   CHECK_EQ(ready.version(), 1u);
   CHECK_EQ(ready.executor_abi(), 6u);
-  CHECK_EQ(ready.sub_apis(), 5u); }
+  CHECK_EQ(ready.sub_apis(), 5u);
+  CHECK(!ready.shares_memory()); }
 
 TEST(renderer_link_greet, a_silent_gone_or_garbled_renderer_is_refused)
 { { Fixture fixture;

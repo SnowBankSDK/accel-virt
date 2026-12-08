@@ -371,7 +371,7 @@ private:
     pthread_cond_t  work_queued_;
     std::uint32_t   violations_[violation_kinds];
     std::uint32_t   logged_;
-    char            last_log_[192];
+    char            last_log_[320];
     Thread          threads_[max_threads];
     Event           events_[max_events];
     Mutex           mutexes_[max_mutexes];

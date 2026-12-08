@@ -114,7 +114,7 @@ Status RendererService::hello(const RendererMessageHeader &header, const uint8_t
         return Status::no_memory;
     static_cast<void>(plane_.start(hello.gpu_uuid(), capset_));
     const uint32_t     sub_apis = plane_.sub_apis() & ((1u << ReadyMessage::lanes) - 1u);
-    const ReadyMessage ready(HelloMessage::protocol_version, ops->abi_version, sub_apis);
+    const ReadyMessage ready(HelloMessage::protocol_version, ops->abi_version, sub_apis, plane_.shares_memory());
     const RendererMessageHeader out(RendererMessageHeader::Kind::ready, ReadyMessage::encoded_size,
                                     header.sequence());
     if (capacity < RendererMessageHeader::encoded_size + ReadyMessage::encoded_size) return Status::too_large;

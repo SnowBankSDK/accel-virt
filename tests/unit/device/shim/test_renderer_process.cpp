@@ -185,6 +185,7 @@ TEST(renderer_process, greets_serves_survives_refusals_and_leaves_when_qemu_does
   CHECK_STATUS(ready.decode(answer, length, 0u), Status::ok);
   CHECK_EQ(ready.version(), 1u);
   CHECK((ready.sub_apis() & AV_EXECUTOR_SUB_API_VULKAN) != 0u);
+  CHECK(ready.shares_memory());
 
   const int ram = ::memfd_create("guest-ram", MFD_CLOEXEC);
   CHECK_EQ(::ftruncate(ram, 0x10000), 0);

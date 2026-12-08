@@ -243,6 +243,12 @@ uint32_t RendererContextPlane::memory_domain() const
     return 0u;
 }
 
+bool RendererContextPlane::shares_memory() const
+{
+    AV_SCOPE("RendererContextPlane::shares_memory");
+    return ready_.shares_memory();
+}
+
 ObjectStorage<RemoteContext> *RendererContextPlane::slot_of(uint32_t id)
 {
     AV_SCOPE("RendererContextPlane::slot_of");

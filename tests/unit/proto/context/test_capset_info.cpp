@@ -130,6 +130,26 @@ TEST(capset_info_has_feature, carries_the_retired_memory_bits_as_unknown_ones)
   CHECK(decoded.has_feature(CapsetInfo::feature_dmabuf_scanout));
   CHECK(!decoded.has_feature(CapsetInfo::feature_present_engine)); }
 
+TEST(capset_info_withdraw, takes_back_only_the_feature_named_and_the_encoding_drops_it)
+{ CapsetInfo capset(ProtocolVersion(1u, 0u), 0x1u, 1u, 12u, 12u,
+                    CapsetInfo::feature_host_visible_memory | CapsetInfo::feature_present_engine, GpuIdentity());
+  capset.withdraw(CapsetInfo::feature_dmabuf_scanout);
+  CHECK(capset.has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK(capset.has_feature(CapsetInfo::feature_present_engine));
+  capset.withdraw(CapsetInfo::feature_host_visible_memory);
+  CHECK(!capset.has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK(capset.has_feature(CapsetInfo::feature_present_engine));
+  std::uint8_t bytes[CapsetInfo::encoded_size] = {};
+  CHECK_STATUS(capset.encode(bytes, sizeof bytes), Status::ok);
+  CapsetInfo decoded;
+  CHECK_STATUS(decoded.decode(bytes, sizeof bytes), Status::ok);
+  CHECK(!decoded.has_feature(CapsetInfo::feature_host_visible_memory));
+  CHECK(decoded.has_feature(CapsetInfo::feature_present_engine));
+  capset.withdraw(CapsetInfo::feature_host_visible_memory);
+  CHECK(!capset.has_feature(CapsetInfo::feature_host_visible_memory));
+  capset.announce(CapsetInfo::feature_host_visible_memory);
+  CHECK(capset.has_feature(CapsetInfo::feature_host_visible_memory)); }
+
 TEST(capset_info_decode, tolerates_unknown_feature_bits)
 { Encoded encoded(sample());
   encoded.bytes()[31] = 0x80u;

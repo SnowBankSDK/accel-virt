@@ -1,5 +1,6 @@
 #include "device/gpu/device_capset.hpp"
 
+#include "core/support/text_buffer.hpp"
 #include "core/trace/function_scope.hpp"
 #include "device/context/device_context_table.hpp"
 #include "device/gpu/adapter_name.hpp"
@@ -79,6 +80,26 @@ void DeviceCapset::announce_hybrid(uint32_t role)
     if (!described_) return;
     if (role == hybrid_integrated) info_.announce(CapsetInfo::feature_hybrid_integrated);
     if (role == hybrid_discrete) info_.announce(CapsetInfo::feature_hybrid_discrete);
+}
+
+// The guest offers host-visible memory only where the capset says the host has it; a domain whose executor can map no
+// memory type for the guest would refuse every such request, so the capset withdraws the feature before the guest reads it.
+void DeviceCapset::resolve_memory(bool shared)
+{
+    AV_SCOPE("DeviceCapset::resolve_memory");
+    host_.require_main_loop("DeviceCapset::resolve_memory");
+    if (shared || !info_.has_feature(CapsetInfo::feature_host_visible_memory)) return;
+    info_.withdraw(CapsetInfo::feature_host_visible_memory);
+    char       line[most_line] = {};
+    TextBuffer text(line, sizeof line);
+    text.append("virtio-gpu-av: ");
+    text.append(info_.gpu().name());
+    text.append(" gives the guest no host-visible memory: ");
+    text.append(info_.has_feature(CapsetInfo::feature_guest_pat_honoured)
+                    ? "the executor can export none of its memory types for the guest to map"
+                    : "the guest can map none of its memory types while the host's KVM ignores the guest's page "
+                      "attributes; a host kernel whose KVM honours guest PAT lets it map the write-combined ones");
+    host_.log(text.text());
 }
 
 bool DeviceCapset::display_resolved() const

@@ -3,6 +3,7 @@
 
 #include "proto/context/capset_info.hpp"
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace av {
@@ -26,11 +27,14 @@ public:
     void              describe(uint32_t gpu_index, uint32_t sub_apis, uint64_t features);
     void              resolve_display(bool takes_dmabuf);
     bool              display_resolved() const;
+    void              resolve_memory(bool shared);
     void              announce_hybrid(uint32_t role);
     bool              described() const;
     const CapsetInfo &info() const;
 
 private:
+    static constexpr size_t most_line = 320u;
+
     uint64_t   host_total();
 
     Host      &host_;

@@ -92,6 +92,7 @@ TEST(renderer_loopback, a_hello_loads_the_executor_and_is_answered_ready)
   CHECK_EQ(ready.version(), av::HelloMessage::protocol_version);
   CHECK_EQ(ready.executor_abi(), static_cast<std::uint32_t>(AV_EXECUTOR_ABI_VERSION));
   CHECK_EQ(ready.sub_apis(), static_cast<std::uint32_t>(av::SubApi::vulkan));
+  CHECK(ready.shares_memory());
   CHECK_STATUS(qemu.receive_renderer(answer, sizeof answer, answered, nullptr, 0u, count, 100u),
                Status::invalid_state);
 

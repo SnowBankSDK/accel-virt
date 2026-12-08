@@ -675,6 +675,8 @@ TEST(virtio_gpu_av_realize, offers_host_visible_memory_with_a_window_and_no_reti
   char bytes[96];
   TextBuffer message(bytes, sizeof bytes);
   CHECK_STATUS(device.realize("auto", false, &library.table(), nullptr, nullptr, nullptr, 0u, 0u, message), Status::ok);
+  CHECK_EQ(host.logged(), 0u);
+  CHECK_EQ(library.sharing_questions(), 1u);
   device.status(DriverStatus::driver_ok);
   const std::uint32_t features = features_of(device);
   CHECK((features & static_cast<std::uint32_t>(av::CapsetInfo::feature_host_visible_memory)) != 0u);
@@ -687,6 +689,43 @@ TEST(virtio_gpu_av_realize, offers_host_visible_memory_with_a_window_and_no_reti
   CHECK_STATUS(without.realize("auto", false, &library.table(), nullptr, nullptr, nullptr, 0u, 0u, other), Status::ok);
   without.status(DriverStatus::driver_ok);
   CHECK_EQ(features_of(without) & static_cast<std::uint32_t>(av::CapsetInfo::feature_host_visible_memory), 0u); }
+
+TEST(virtio_gpu_av_realize, a_window_on_a_domain_that_shares_no_memory_is_not_offered_and_the_host_says_why_once)
+{ MockHost host;
+  host.add_gpu(first);
+  host.set_hostmem_size(0x100000u);
+  av::MockExecutorOps library(AV_EXECUTOR_SUB_API_VULKAN);
+  library.share_no_memory();
+  VirtioGpuAv device(host);
+  char bytes[96];
+  TextBuffer message(bytes, sizeof bytes);
+  CHECK_STATUS(device.realize("auto", false, &library.table(), nullptr, nullptr, nullptr, 0u, 0u, message), Status::ok);
+  CHECK_EQ(library.domains_opened(), 1u);
+  CHECK_EQ(library.last_sharing_domain(), library.last_opened_domain());
+  CHECK_EQ(host.logged(), 1u);
+  CHECK(std::strcmp(host.last_log(),
+                    "virtio-gpu-av: mock gpu gives the guest no host-visible memory: the guest can map none of its "
+                    "memory types while the host's KVM ignores the guest's page attributes; a host kernel whose KVM "
+                    "honours guest PAT lets it map the write-combined ones") == 0);
+  device.status(DriverStatus::driver_ok);
+  const std::uint32_t features = features_of(device);
+  CHECK_EQ(features & static_cast<std::uint32_t>(av::CapsetInfo::feature_host_visible_memory), 0u);
+  CHECK((features & static_cast<std::uint32_t>(av::CapsetInfo::feature_present_engine)) != 0u);
+  CHECK(device.invariants_hold());
+  device.reset(); }
+
+TEST(virtio_gpu_av_realize, without_a_window_a_domain_sharing_no_memory_is_not_worth_a_line)
+{ MockHost host;
+  host.add_gpu(first);
+  av::MockExecutorOps library(AV_EXECUTOR_SUB_API_VULKAN);
+  library.share_no_memory();
+  VirtioGpuAv device(host);
+  char bytes[96];
+  TextBuffer message(bytes, sizeof bytes);
+  CHECK_STATUS(device.realize("auto", false, &library.table(), nullptr, nullptr, nullptr, 0u, 0u, message), Status::ok);
+  CHECK_EQ(host.logged(), 0u);
+  device.status(DriverStatus::driver_ok);
+  CHECK_EQ(features_of(device) & static_cast<std::uint32_t>(av::CapsetInfo::feature_host_visible_memory), 0u); }
 
 TEST(virtio_gpu_av_realize, a_device_with_no_record_property_records_nothing)
 { MockHost host;
@@ -1000,6 +1039,7 @@ TEST(virtio_gpu_av_realize, with_a_renderer_the_capset_is_what_the_renderer_offe
   CHECK_STATUS(importing.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
   CHECK_EQ(importing.host().renderer_starts(), 1u);
   CHECK(importing.peer().service().ready());
+  CHECK_EQ(importing.host().logged(), 0u);
   importing.device().status(DriverStatus::driver_ok);
   CHECK_EQ(importing.device().capsets(), 1u);
   CHECK((features_of(importing.device()) & av::CapsetInfo::feature_host_visible_memory) != 0u);
@@ -1013,6 +1053,20 @@ TEST(virtio_gpu_av_realize, with_a_renderer_the_capset_is_what_the_renderer_offe
   CHECK_EQ(importing.host().renderer_waits(), waits);
   CHECK_EQ(importing.device().contexts(), 1u);
   CHECK(importing.device().invariants_hold()); }
+
+TEST(virtio_gpu_av_realize, with_a_renderer_a_domain_that_shares_no_memory_offers_none_and_the_host_says_why_once)
+{ RendererDevice unshared;
+  unshared.executor().share_no_memory();
+  CHECK_STATUS(unshared.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
+  CHECK(unshared.peer().service().ready());
+  CHECK_EQ(unshared.executor().sharing_questions(), 1u);
+  CHECK_EQ(unshared.host().logged(), 1u);
+  CHECK(std::strstr(unshared.host().last_log(), "mock gpu gives the guest no host-visible memory") != nullptr);
+  unshared.device().status(DriverStatus::driver_ok);
+  CHECK_EQ(unshared.device().capsets(), 1u);
+  CHECK_EQ(features_of(unshared.device()) & av::CapsetInfo::feature_host_visible_memory, 0u);
+  CHECK((features_of(unshared.device()) & av::CapsetInfo::feature_present_engine) != 0u);
+  CHECK(unshared.device().invariants_hold()); }
 
 TEST(virtio_gpu_av_renderer_lost, with_a_renderer_it_is_started_again)
 { RendererDevice rig;

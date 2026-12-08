@@ -115,6 +115,7 @@ Status VirtioGpuAv::start_bound(bool isolated, const AvRecordingOptions *recordi
     }
     capset_.describe(binding_.index(), contexts_->sub_apis(), features);
     if (!isolated) static_cast<void>(contexts_->start(capset_.info().gpu().uuid(), capset_.info()));
+    capset_.resolve_memory(contexts_->shares_memory());
     attach_exports();
     if (clock_.initialize() == Status::no_memory || presents_.initialize() == Status::no_memory ||
         planes_.initialize() == Status::no_memory) {

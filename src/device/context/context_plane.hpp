@@ -36,6 +36,7 @@ public:
     [[nodiscard]] virtual Status alias_memory(uint64_t key, const ContextPlane &lender, uint64_t lender_key,
                                               AvHostMemory &memory) = 0;
     virtual uint32_t             memory_domain() const = 0;
+    virtual bool                 shares_memory() const = 0;
 
     [[nodiscard]] virtual Status create(uint32_t id, const char *name, ContextReply &reply) = 0;
     [[nodiscard]] virtual Status destroy(uint32_t id) = 0;

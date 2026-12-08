@@ -62,6 +62,7 @@ public:
     [[nodiscard]] Status alias_memory(uint64_t key, const ContextPlane &lender, uint64_t lender_key,
                                       AvHostMemory &memory) override;
     uint32_t             memory_domain() const override;
+    bool                 shares_memory() const override;
 
     [[nodiscard]] Status create(uint32_t id, const char *name, ContextReply &reply) override;
     [[nodiscard]] Status destroy(uint32_t id) override;

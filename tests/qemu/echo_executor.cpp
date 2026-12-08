@@ -329,6 +329,7 @@ void set_signal(void *, AvExecutor *, void (*)(void *), void *) {}
 
 std::uint32_t open_domain(void *, const std::uint8_t *, std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) { return __atomic_add_fetch(&domains, 1u, __ATOMIC_ACQ_REL); }
 void          close_domain(void *, std::uint32_t) {}
+std::uint32_t shares_memory(void *, std::uint32_t domain) { return domain != 0u && domain <= __atomic_load_n(&domains, __ATOMIC_ACQUIRE) ? 1u : 0u; }
 
 void          end_batch(void *, AvExecutor *) {}
 std::uint32_t poll(void *, AvExecutor *handle)
@@ -442,6 +443,7 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               sub_apis,
                               open_domain,
                               close_domain,
+                              shares_memory,
                               allocate_memory,
                               free_memory,
                               alias_memory,

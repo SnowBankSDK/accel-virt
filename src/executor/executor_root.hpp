@@ -58,6 +58,7 @@ public:
     uint32_t open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserve_mib, uint64_t host_ram_bytes,
                          uint64_t host_ram_floor_bytes, uint32_t flags);
     void     close_domain(uint32_t domain);
+    bool     shares_memory(uint32_t domain) const;
     [[nodiscard]] Status allocate_memory(uint32_t domain, uint64_t key, uint64_t size, uint32_t request,
                                          AvHostMemory &memory);
     [[nodiscard]] Status place_memory(ContextSession *session, uint64_t size, uint32_t request, uint64_t named,

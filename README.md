@@ -289,6 +289,10 @@ flowchart LR
   (`VK_EXT_external_memory_dma_buf`). Every API's guest-mapped memory comes
   from it; without it a GPU's arenas cross inline in the ring and its Vulkan
   allocations have no host-visible memory.
+- On a GPU whose host-coherent memory is all write-combined (some Intel
+  integrated GPUs under ANV), a KVM that honours the guest's page attributes
+  (guest PAT). Without it the guest can map none of that GPU's memory: QEMU
+  says so once and the guest runs without host-visible memory.
 - Per API you want served (an API the host lacks is not offered):
   - a Vulkan loader and driver (Mesa RADV or ANV, NVIDIA, ...);
   - EGL with desktop OpenGL;

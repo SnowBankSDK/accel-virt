@@ -26,6 +26,7 @@ bool ExecutorLibrary::complete(const AvExecutorOps &ops) const
 {
     AV_SCOPE("ExecutorLibrary::complete");
     return ops.sub_apis != nullptr && ops.open_domain != nullptr && ops.close_domain != nullptr &&
+           ops.shares_memory != nullptr &&
            ops.allocate_memory != nullptr && ops.free_memory != nullptr && ops.alias_memory != nullptr && ops.create != nullptr && ops.destroy != nullptr && ops.execute != nullptr &&
            ops.end_batch != nullptr && ops.poll != nullptr && ops.gpu_progress != nullptr &&
            ops.set_signal != nullptr && ops.import_blob != nullptr && ops.release_blob != nullptr &&
@@ -69,6 +70,12 @@ uint32_t ExecutorLibrary::domain() const
 {
     AV_SCOPE("ExecutorLibrary::domain");
     return domain_;
+}
+
+bool ExecutorLibrary::shares_memory() const
+{
+    AV_SCOPE("ExecutorLibrary::shares_memory");
+    return domain_ != 0u && ops_->shares_memory(ops_->opaque, domain_) != 0u;
 }
 
 Status ExecutorLibrary::allocate_memory(uint64_t key, uint64_t size, uint32_t request, AvHostMemory &memory) const

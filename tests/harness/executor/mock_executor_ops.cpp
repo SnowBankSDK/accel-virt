@@ -129,6 +129,13 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
         mock.last_domain_flags_ = flags;
         return domain_bit | ++mock.domains_opened_;
     };
+    table_.shares_memory = [](void *opaque, std::uint32_t domain) -> std::uint32_t {
+        MockExecutorOps &mock = mock_of(opaque);
+        Lock             lock(mock.lock_);
+        mock.sharing_questions_++;
+        mock.last_sharing_domain_ = domain;
+        return mock.shares_memory_ ? 1u : 0u;
+    };
     table_.close_domain = [](void *opaque, std::uint32_t domain) {
         MockExecutorOps &mock = mock_of(opaque);
         Lock             lock(mock.lock_);
@@ -477,6 +484,9 @@ std::uint8_t  MockExecutorOps::last_domain_gpu() { Lock lock(lock_); return last
 std::uint32_t MockExecutorOps::last_vram_reserve_mib() { Lock lock(lock_); return last_vram_reserve_mib_; }
 std::uint64_t MockExecutorOps::last_host_ram_bytes() { Lock lock(lock_); return last_host_ram_bytes_; }
 std::uint32_t MockExecutorOps::last_domain_flags() { Lock lock(lock_); return last_domain_flags_; }
+void MockExecutorOps::share_no_memory() { Lock lock(lock_); shares_memory_ = false; }
+std::uint32_t MockExecutorOps::sharing_questions() { Lock lock(lock_); return sharing_questions_; }
+std::uint32_t MockExecutorOps::last_sharing_domain() { Lock lock(lock_); return last_sharing_domain_; }
 std::uint64_t MockExecutorOps::last_host_ram_floor_bytes() { Lock lock(lock_); return last_host_ram_floor_bytes_; }
 std::uint32_t MockExecutorOps::misuses() { return misuses_.load(); }
 
