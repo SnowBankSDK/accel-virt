@@ -732,6 +732,54 @@ TEST(d3d9_session_device, a_flipped_primary_is_shared_under_its_key_as_it_was_dr
     shares->release(domain, 0u);
 }
 
+TEST(d3d9_session_device, a_shared_surface_refused_for_a_taken_id_publishes_no_key_and_leaves_the_id_presented_as_itself)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d9HostDevice  *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::HostShares *const shares = apis.shares(gpu_of(apis, device9));
+    constexpr std::uint64_t key = 0x9168u;
+    constexpr std::uint32_t domain = 1u, kind_surface = 1u;
+    av::HostHeap       surfaces_heap;
+    av::SharedSurfaces surfaces(surfaces_heap);
+    av::D3dBackend     backend(rig.log);
+    av::SessionShares  session;
+    session.bind(*shares, domain, backend);
+    CHECK(backend.initialize(session, rig.imports, device11, nullptr, &surfaces, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t   hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK(av_d3d9_SelectDevice9(wire, other_device));
+    CHECK(av_d3d9_CreateDevice9(wire, other_device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(wire, target, kind_render_target, size, size, format_a8r8g8b8, 0u, 0u, 0u));
+    CHECK(av_d3d9_SetRenderTarget9(wire, 0u, target, 0u));
+    CHECK(av_d3d9_Clear9(wire, 0u, nullptr, clear_target, red, 1.0f, 0u));
+
+    CHECK(av_d3d9_SelectDevice9(wire, device));
+    CHECK(av_d3d9_CreateSharedSurface9(wire, target, kind_surface, size, size, format_a8r8g8b8, key));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK(hresult != 0u);
+    std::uint32_t shown[size * size] = {};
+    CHECK(!device11->read_image(domain, key, shown, size * 4u, size, size));
+
+    CHECK(av_d3d9_SelectDevice9(wire, other_device));
+    bool flipped = false;
+    constexpr std::uint32_t most_flips = 4u;
+    for (std::uint32_t flip = 0u; flip < most_flips && !flipped; flip++) {
+        CHECK(av_d3d9_PresentPoint9(wire, target, 0u, key, 0u));
+        CHECK(av_d3d9_Finish9(wire, &hresult));
+        flipped = device11->read_image(domain, key, shown, size * 4u, size, size) &&
+                  (shown[size * size / 2u] & 0x00ffffffu) == (red & 0x00ffffffu);
+    }
+    CHECK(flipped);
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+    shares->release(domain, 0u);
+}
+
 TEST(d3d9_session_device,
      a_shared_render_target_is_the_image_direct3d_11_and_a_second_direct3d_9_device_read_with_no_present_point)
 {

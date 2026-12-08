@@ -572,15 +572,21 @@ bool D3d9Session::on_CreateSharedSurface9(uint32_t surface, uint32_t kind, uint3
         lines_.note_hex("a shared surface was not made over its image, status", static_cast<uint32_t>(aliased), 8u);
         return false;
     }
-    if (shares_->publish_resource(key, shared, ShareOrigin::d3d11) != Status::ok ||
-        aliases_.reserve(aliases_.count() + 1u) != Status::ok) {
+    if (aliases_.reserve(aliases_.count() + 1u) != Status::ok) {
         made->Release();
+        return false;
+    }
+    // The surface takes its id before its key is published or aliased to that id: keep refuses an id another object
+    // holds, and a share or alias made first would outlive the refusal and name that other object.
+    if (!keep(surface, kind == D3d9RowSurfaces::kind_texture ? D3dObjectKind::texture9 : D3dObjectKind::surface9, made))
+        return false;
+    if (shares_->publish_resource(key, shared, ShareOrigin::d3d11) != Status::ok) {
+        static_cast<void>(on_Destroy9(surface));
         return false;
     }
     uint32_t slot = 0u;
     static_cast<void>(aliases_.insert(surface, key, slot));
-    return keep(surface, kind == D3d9RowSurfaces::kind_texture ? D3dObjectKind::texture9 : D3dObjectKind::surface9,
-                made);
+    return true;
 }
 
 bool D3d9Session::on_OpenSharedSurface9(uint32_t surface, uint64_t key, uint32_t &hresult)
