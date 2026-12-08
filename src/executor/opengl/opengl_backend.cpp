@@ -127,7 +127,7 @@ OpenGlBackend::OpenGlBackend(DriverLog &lines) : OpenGlBackend(heap_, lines)
 }
 
 OpenGlBackend::OpenGlBackend(BlockSource &blocks, DriverLog &lines)
-    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), progress_(gl_, natives_, wake_), pending_(gl_, errors_), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, guest_, lines),
+    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), pending_(gl_, errors_), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, guest_, lines),
       textures_(gl_, memories_, images_, pending_, texture_targets_), framebuffers_(blocks, gl_, pending_), guest_(), region_(guest_, lines), published_(guest_), errors_(),
       resolved_(0u), ran_(0u), submitted_(0u), fenced_at_(0u), drained_at_(0u), drain_fence_(nullptr),
       current_(false), fence_owed_(false), poll_failure_logged_(false), lines_(lines)
@@ -161,6 +161,7 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
     }
     if (group != nullptr) privates_.join(group->reserved_buffers());
     shared_fences_ = group != nullptr ? &group->fences() : nullptr;
+    loans_.join(shared_fences_);
     resolved_ = static_cast<uint32_t>(load_real_gl(gl_, resolve_through, &context_));
     install_hooks();
     gl_.av_fixed_function = granted_fixed_function();
@@ -263,10 +264,8 @@ void OpenGlBackend::shut_down()
         progress_.release();
         pacer_.stop(gl_);
         void *fence = nullptr;
-        while (fences_.take_any(fence)) {
-            if (shared_fences_ != nullptr) shared_fences_->withdraw(fence);
-            if (gl_.glDeleteSync != nullptr) gl_.glDeleteSync(static_cast<GLsync>(fence));
-        }
+        while (fences_.take_any(fence))
+            if (lets_go_of(fence) && gl_.glDeleteSync != nullptr) gl_.glDeleteSync(static_cast<GLsync>(fence));
         privates_.part();
     } else {
         framebuffers_.forget_all();
@@ -307,8 +306,7 @@ void OpenGlBackend::leave_group()
     privates_.part();
     memories_.part();
     void *fence = nullptr;
-    while (fences_.take_any(fence))
-        if (shared_fences_ != nullptr) shared_fences_->withdraw(fence);
+    while (fences_.take_any(fence)) static_cast<void>(lets_go_of(fence));
 }
 
 void OpenGlBackend::let_go_of_thread()
@@ -339,7 +337,9 @@ bool OpenGlBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
         ran_++;
         return true;
     }
-    if (!glproto::dispatch_command(gl_, command_id, payload, reply, arena)) {
+    const bool dispatched = glproto::dispatch_command(gl_, command_id, payload, reply, arena);
+    loans_.settle();
+    if (!dispatched) {
         LogLine(lines_).text(glproto::cmd_id_to_string(command_id)).text(" could not run").write();
         return false;
     }
@@ -534,24 +534,30 @@ void OpenGlBackend::retire_passed_fence()
     if (reached != gl_already_signaled && reached != gl_condition_satisfied) return;
     void *deleted = nullptr;
     if (fences_.retire_oldest(deleted) != Status::ok) return;
-    if (shared_fences_ != nullptr) shared_fences_->withdraw(deleted);
-    if (deleted != nullptr && gl_.glDeleteSync != nullptr) gl_.glDeleteSync(static_cast<GLsync>(deleted));
+    if (deleted != nullptr && lets_go_of(deleted) && gl_.glDeleteSync != nullptr)
+        gl_.glDeleteSync(static_cast<GLsync>(deleted));
 }
 
-void *OpenGlBackend::fence_for(uint64_t token) const
+// Returns whether this context deletes a sync it owns now; a sibling still waiting on it deletes it once done.
+bool OpenGlBackend::lets_go_of(void *fence)
+{
+    AV_SCOPE("OpenGlBackend::lets_go_of");
+    return shared_fences_ == nullptr || shared_fences_->withdraw(fence);
+}
+
+void *OpenGlBackend::fence_for(uint64_t token)
 {
     AV_SCOPE("OpenGlBackend::fence_for");
     void *const own = fences_.fence_for(token);
-    if (own != nullptr || shared_fences_ == nullptr) return own;
-    return shared_fences_->await(token, GlSharedFences::await_nanoseconds);
+    if (own != nullptr) return own;
+    return loans_.borrow(token, GlSharedFences::await_nanoseconds);
 }
 
 void *OpenGlBackend::forget_fence(uint64_t token)
 {
     AV_SCOPE("OpenGlBackend::forget_fence");
     void *const forgotten = fences_.forget(token);
-    if (shared_fences_ != nullptr) shared_fences_->withdraw(forgotten);
-    return forgotten;
+    return forgotten != nullptr && lets_go_of(forgotten) ? forgotten : nullptr;
 }
 
 

@@ -16,6 +16,7 @@
 #include "executor/opengl/gl_fence_deferral.hpp"
 #include "executor/opengl/gl_framebuffer_names.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
+#include "executor/opengl/gl_fence_loans.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/opengl/gl_texture_slices.hpp"
@@ -85,7 +86,7 @@ public:
     void               release_object(uint32_t kind, uint64_t wire_handle, uint64_t detail) override;
 
     [[nodiscard]] bool bind_fence(uint64_t token, void *fence);
-    void              *fence_for(uint64_t token) const;
+    void              *fence_for(uint64_t token);
     void              *forget_fence(uint64_t token);
     void               record_error(uint32_t error);
     [[nodiscard]] bool pack(uint64_t offset, uint64_t bytes, void *&packed);
@@ -100,6 +101,7 @@ private:
     [[nodiscard]] bool import_image_only(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name);
     void install_hooks();
     void retire_passed_fence();
+    [[nodiscard]] bool lets_go_of(void *fence);
     void leave_group();
     void destroy_made(uint32_t kind, uint32_t name);
     bool granted_fixed_function();
@@ -120,6 +122,7 @@ private:
     GlFenceDeferral deferral_;
     GlClientReads   client_reads_;
     GlSharedFences *shared_fences_;
+    GlFenceLoans    loans_;
     GlBatchProgress progress_;
     GlErrorQueue    pending_;
     GlTextureTargets texture_targets_;

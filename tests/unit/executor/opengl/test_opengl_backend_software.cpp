@@ -696,6 +696,17 @@ TEST(opengl_backend_software, a_session_that_joined_no_group_cannot_store_into_a
   user.shut_down();
   maker.shut_down(); }
 
+namespace {
+
+bool lendable(av::GlSharedFences &fences, std::uint64_t token)
+{
+    void *const lent = fences.borrow(token, 0u);
+    if (lent != nullptr) CHECK(!fences.give_back(lent));
+    return lent != nullptr;
+}
+
+}
+
 TEST(opengl_backend_software, a_backend_leaked_with_its_slot_leaves_its_share_group_and_takes_its_fences_with_it)
 { if (skipped()) return;
   constexpr std::uint64_t          kept_token = 0x51u, leaked_token = 0x52u;
@@ -708,12 +719,12 @@ TEST(opengl_backend_software, a_backend_leaked_with_its_slot_leaves_its_share_gr
   CHECK(fence_sync(kept, kept_token));
   CHECK(fence_sync(slot.object(), leaked_token));
   CHECK_EQ(group.members(), 2u);
-  CHECK(group.fences().find(leaked_token) != nullptr);
+  CHECK(lendable(group.fences(), leaked_token));
   slot.object().leave_device();
   CHECK_EQ(group.members(), 1u);
   CHECK(group.at(0u) == &OpenGlBackendProbe::memories(kept));
-  CHECK(group.fences().find(leaked_token) == nullptr);
-  CHECK(group.fences().find(kept_token) != nullptr);
+  CHECK(!lendable(group.fences(), leaked_token));
+  CHECK(lendable(group.fences(), kept_token));
   CHECK(group.fences().invariants_hold());
   slot.forget();
   CHECK_EQ(slot.construct(executor_log.opengl()), av::Status::ok);
@@ -859,6 +870,38 @@ TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_ever
   storer.shut_down();
   maker.shut_down();
   CHECK_EQ(ledger.used(), 0u); }
+
+TEST(opengl_backend_software, a_sync_a_sibling_is_waiting_on_outlives_its_owner_s_delete_and_the_sibling_deletes_it_after_its_command)
+{ if (skipped()) return;
+  constexpr unsigned gpu_commands_complete = 0x9117u;
+  constexpr std::uint64_t token = 77u, kept_token = 78u;
+  av::GlMemoryGroup group;
+  OpenGlBackend     owner(executor_log.opengl());
+  OpenGlBackend     waiter(executor_log.opengl());
+  CHECK(owner.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(waiter.initialize(software().display(), nullptr, &owner, &group));
+  const av::glproto::RealGl &gl = OpenGlBackendProbe::gl(owner);
+  GLsync const sync = gl.glFenceSync(gpu_commands_complete, 0u);
+  GLsync const kept = gl.glFenceSync(gpu_commands_complete, 0u);
+  CHECK(owner.bind_fence(token, sync));
+  CHECK(owner.bind_fence(kept_token, kept));
+  CHECK(waiter.fence_for(token) == sync);
+  OpenGlBackendProbe::gl(owner);
+  CHECK(owner.forget_fence(token) == nullptr);
+  CHECK(gl.glIsSync(sync) != 0);
+  CHECK(Command(av::glproto::kCmd_glFlush).run(waiter));
+  OpenGlBackendProbe::gl(owner);
+  CHECK(gl.glIsSync(sync) == 0);
+  CHECK(waiter.fence_for(kept_token) == kept);
+  CHECK(Command(av::glproto::kCmd_glFlush).run(waiter));
+  OpenGlBackendProbe::gl(owner);
+  CHECK(gl.glIsSync(kept) != 0);
+  CHECK(owner.forget_fence(kept_token) == kept);
+  gl.glDeleteSync(kept);
+  CHECK_EQ(group.fences().count(), 0u);
+  CHECK(group.fences().invariants_hold());
+  waiter.shut_down();
+  owner.shut_down(); }
 
 TEST(opengl_backend_software, a_row_pitch_shorter_than_a_row_makes_no_image_and_the_memory_is_still_imported)
 { if (skipped() || foreign_memory_refused()) return;
