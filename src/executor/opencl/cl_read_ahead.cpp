@@ -1,6 +1,8 @@
 #include "executor/opencl/cl_read_ahead.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/host_object_registry.hpp"
+#include "proto/generated/opencl/cl_dispatch_server.h"
 
 namespace av {
 
@@ -14,8 +16,9 @@ uint64_t key_of(cl_mem memory)
 
 }
 
-ClReadAhead::ClReadAhead(const KeyedSlots<uint64_t, uint64_t> &shares)
-    : shares_(shares), bytes_(), queue_(nullptr), buffer_(nullptr), offset_(0u), held_(0u)
+ClReadAhead::ClReadAhead(const KeyedSlots<uint64_t, uint64_t> &shares,
+                         const HostObjectRegistry<uint64_t, clproto::HandleKind, void *> &handles)
+    : shares_(shares), handles_(handles), bytes_(), queue_(nullptr), buffer_(nullptr), offset_(0u), held_(0u)
 {
     AV_SCOPE("ClReadAhead::ClReadAhead");
 }
@@ -31,7 +34,7 @@ bool ClReadAhead::read(cl_command_queue queue, cl_mem buffer, size_t offset, siz
         return true;
     }
     forget();
-    if (written_elsewhere(buffer)) return false;
+    if (!ordered_alone(queue) || written_elsewhere(buffer)) return false;
     size_t total = 0u;
     if (::clGetMemObjectInfo(buffer, CL_MEM_SIZE, sizeof total, &total, nullptr) != CL_SUCCESS || offset >= total)
         return false;
@@ -62,6 +65,20 @@ bool ClReadAhead::written_elsewhere(cl_mem buffer) const
     if (::clGetMemObjectInfo(whole, CL_MEM_FLAGS, sizeof flags, &flags, nullptr) != CL_SUCCESS) return true;
     return (flags & CL_MEM_USE_HOST_PTR) != 0u || shares_.find(key_of(buffer)) != nullptr ||
            shares_.find(key_of(whole)) != nullptr;
+}
+
+// A blocking read on an in-order queue follows every command before it there. Work on a second queue of the session
+// (a device queue too) may still write the buffer after the read, and the guest may learn that it finished from an
+// event's status alone, which is no command and so forgets nothing.
+bool ClReadAhead::ordered_alone(cl_command_queue queue) const
+{
+    AV_SCOPE("ClReadAhead::ordered_alone");
+    if (handles_.count_kinds(clproto::HandleKind::command_queue, clproto::HandleKind::command_queue) != 1u)
+        return false;
+    cl_command_queue_properties properties = 0u;
+    return ::clGetCommandQueueInfo(queue, CL_QUEUE_PROPERTIES, sizeof properties, &properties, nullptr) ==
+               CL_SUCCESS &&
+           (properties & CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE) == 0u;
 }
 
 void ClReadAhead::forget()

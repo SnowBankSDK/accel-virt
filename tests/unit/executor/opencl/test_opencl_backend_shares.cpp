@@ -49,6 +49,7 @@ cl_mem imported() { return reinterpret_cast<cl_mem>(&host_objects[0]); }
 cl_mem guest_s() { return reinterpret_cast<cl_mem>(&host_objects[1]); }
 cl_command_queue queue() { return reinterpret_cast<cl_command_queue>(&host_objects[2]); }
 cl_event         marker() { return reinterpret_cast<cl_event>(&host_objects[3]); }
+cl_command_queue second_queue() { return reinterpret_cast<cl_command_queue>(&mapping[0]); }
 
 std::uint64_t address_of(const void *pointer) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer)); }
 
@@ -125,6 +126,14 @@ CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event, cl_event_info, size_t, 
 
 CL_API_ENTRY cl_int CL_API_CALL clReleaseEvent(cl_event) { return CL_SUCCESS; }
 
+CL_API_ENTRY cl_int CL_API_CALL clGetCommandQueueInfo(cl_command_queue, cl_command_queue_info name, size_t size,
+                                                      void *value, size_t *)
+{ if (name != CL_QUEUE_PROPERTIES || size < sizeof(cl_command_queue_properties)) return CL_INVALID_VALUE;
+  *static_cast<cl_command_queue_properties *>(value) = 0u;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clReleaseCommandQueue(cl_command_queue) { return CL_SUCCESS; }
+
 }
 
 TEST(opencl_backend_shares, closing_a_share_forgets_the_host_address_a_map_of_its_memory_answered)
@@ -191,6 +200,7 @@ TEST(opencl_backend_shares, the_session_s_own_buffer_is_still_read_ahead_once_an
 { fake = FakeCl{};
   Lines lines;
   OpenClBackend backend(lines.log);
+  backend.made(av::clproto::HandleKind::command_queue, queue());
   backend.made(av::clproto::HandleKind::mem, guest_s());
   std::uint8_t seen[64] = {};
   CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), guest_s(), CL_TRUE, 0u, sizeof seen, seen, 0u, nullptr, nullptr),
@@ -201,4 +211,25 @@ TEST(opencl_backend_shares, the_session_s_own_buffer_is_still_read_ahead_once_an
   CHECK_EQ(fake.reads, 1u);
   CHECK_EQ(seen[0], 1u);
   backend.released(av::clproto::HandleKind::mem, guest_s());
+  backend.released(av::clproto::HandleKind::command_queue, queue());
+  backend.shut_down(); }
+
+TEST(opencl_backend_shares, with_a_second_queue_whose_work_may_still_write_the_buffer_each_read_reaches_the_driver)
+{ fake = FakeCl{};
+  Lines lines;
+  OpenClBackend backend(lines.log);
+  backend.made(av::clproto::HandleKind::command_queue, queue());
+  backend.made(av::clproto::HandleKind::command_queue, second_queue());
+  backend.made(av::clproto::HandleKind::mem, guest_s());
+  std::uint8_t seen[64] = {};
+  CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), guest_s(), CL_TRUE, 0u, sizeof seen, seen, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), guest_s(), CL_TRUE, sizeof seen, sizeof seen, seen, 0u, nullptr,
+                                          nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(fake.reads, 2u);
+  CHECK_EQ(seen[0], 2u);
+  backend.released(av::clproto::HandleKind::mem, guest_s());
+  backend.released(av::clproto::HandleKind::command_queue, second_queue());
+  backend.released(av::clproto::HandleKind::command_queue, queue());
   backend.shut_down(); }

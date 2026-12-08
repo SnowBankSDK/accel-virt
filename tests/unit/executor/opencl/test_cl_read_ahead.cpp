@@ -1,7 +1,9 @@
 #include "core/support/keyed_slots.hpp"
+#include "executor/host_object_registry.hpp"
 #include "executor/opencl/cl_read_ahead.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
+#include "proto/generated/opencl/cl_dispatch_server.h"
 
 #include <CL/cl.h>
 
@@ -84,6 +86,24 @@ private:
     av::KeyedSlots<std::uint64_t, std::uint64_t> held_;
 };
 
+std::uint64_t queue_key(cl_command_queue queue) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(queue)); }
+
+using Handles = av::HostObjectRegistry<std::uint64_t, av::clproto::HandleKind, void *>;
+
+class Queues {
+public:
+    Queues() : blocks_(), held_(blocks_) {}
+
+    const Handles &held() const { return held_; }
+    void open(cl_command_queue queue)
+    { CHECK_STATUS(held_.remember(queue_key(queue), av::clproto::HandleKind::command_queue, 0u, queue), av::Status::ok); }
+    void close(cl_command_queue queue) { held_.forget(queue_key(queue)); }
+
+private:
+    av::MockPlatform blocks_;
+    Handles          held_;
+};
+
 bool holds_pattern(const std::uint8_t *bytes, std::size_t offset, std::size_t size)
 {
     for (std::size_t i = 0u; i < size; i++)
@@ -95,7 +115,8 @@ bool holds_pattern(const std::uint8_t *bytes, std::size_t offset, std::size_t si
 
 TEST(cl_read_ahead_read, declines_an_empty_or_oversized_read_and_one_with_nowhere_to_go)
 { Shares shares;
- ClReadAhead ahead(shares.held());
+  Queues queues;
+  ClReadAhead ahead(shares.held(), queues.held());
   std::uint8_t into[16] = {};
   cl_int result = 7;
   CHECK(!ahead.read(nullptr, nullptr, 0u, 0u, into, result));
@@ -109,7 +130,9 @@ TEST(cl_read_ahead_read, serves_the_pieces_after_the_first_from_the_copy)
 { HostBuffer host;
   if (!host.made()) return;
   Shares shares;
-  ClReadAhead ahead(shares.held());
+  Queues queues;
+  queues.open(host.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
   std::uint8_t piece[4096] = {};
   cl_int result = 1;
   CHECK(ahead.read(host.queue(), host.buffer(), 1000u, sizeof piece, piece, result));
@@ -132,7 +155,9 @@ TEST(cl_read_ahead_read, a_read_that_is_the_rest_of_the_buffer_or_past_it_is_the
 { HostBuffer host;
   if (!host.made()) return;
   Shares shares;
-  ClReadAhead ahead(shares.held());
+  Queues queues;
+  queues.open(host.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
   static std::uint8_t rest[buffer_bytes];
   cl_int result = 1;
   CHECK(!ahead.read(host.queue(), host.buffer(), 0u, buffer_bytes, rest, result));
@@ -144,7 +169,9 @@ TEST(cl_read_ahead_forget, a_forgotten_copy_is_never_served)
 { HostBuffer host;
   if (!host.made()) return;
   Shares shares;
-  ClReadAhead ahead(shares.held());
+  Queues queues;
+  queues.open(host.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
   std::uint8_t piece[64] = {};
   cl_int result = 1;
   CHECK(ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
@@ -159,11 +186,15 @@ TEST(cl_read_ahead_read, the_copy_grows_to_a_larger_buffer_s_read_ahead)
   HostBuffer large;
   if (!small.made() || !large.made()) return;
   Shares shares;
-  ClReadAhead ahead(shares.held());
+  Queues queues;
+  queues.open(small.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
   std::uint8_t piece[4096] = {};
   cl_int result = 1;
   CHECK(ahead.read(small.queue(), small.buffer(), 0u, 16u, piece, result));
   CHECK(holds_pattern(piece, 0u, 16u));
+  queues.close(small.queue());
+  queues.open(large.queue());
   CHECK(ahead.read(large.queue(), large.buffer(), 0u, sizeof piece, piece, result));
   CHECK(holds_pattern(piece, 0u, sizeof piece));
   result = 1;
@@ -176,7 +207,9 @@ TEST(cl_read_ahead_read, memory_a_share_holds_and_every_sub_buffer_of_it_is_read
   if (!host.made()) return;
   Shares shares;
   shares.hold(host.buffer());
-  ClReadAhead ahead(shares.held());
+  Queues queues;
+  queues.open(host.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
   std::uint8_t piece[64] = {};
   cl_int result = 1;
   CHECK(!ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
@@ -196,9 +229,51 @@ TEST(cl_read_ahead_read, a_buffer_over_host_memory_in_place_is_read_by_the_calle
 { HostBuffer host(buffer_bytes, CL_MEM_USE_HOST_PTR);
   if (!host.made()) return;
   Shares shares;
-  ClReadAhead ahead(shares.held());
+  Queues queues;
+  queues.open(host.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
   std::uint8_t piece[64] = {};
   cl_int result = 1;
   CHECK(!ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
   CHECK(!ahead.read(host.queue(), host.buffer(), sizeof piece, sizeof piece, piece, result));
   CHECK_EQ(result, 1); }
+
+TEST(cl_read_ahead_read, with_a_second_queue_in_the_session_every_read_is_the_caller_s)
+{ HostBuffer host;
+  HostBuffer other;
+  if (!host.made() || !other.made()) return;
+  Shares shares;
+  Queues queues;
+  queues.open(host.queue());
+  queues.open(other.queue());
+  ClReadAhead ahead(shares.held(), queues.held());
+  std::uint8_t piece[4096] = {};
+  cl_int result = 1;
+  CHECK(!ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
+  CHECK(!ahead.read(host.queue(), host.buffer(), sizeof piece, sizeof piece, piece, result));
+  CHECK_EQ(result, 1);
+  queues.close(other.queue());
+  CHECK(ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
+  CHECK_EQ(result, CL_SUCCESS);
+  CHECK(holds_pattern(piece, 0u, sizeof piece)); }
+
+TEST(cl_read_ahead_read, a_queue_that_runs_out_of_order_leaves_every_read_to_the_caller)
+{ HostBuffer host;
+  if (!host.made()) return;
+  cl_context   context = nullptr;
+  cl_device_id device = nullptr;
+  CHECK_EQ(clGetCommandQueueInfo(host.queue(), CL_QUEUE_CONTEXT, sizeof context, &context, nullptr), CL_SUCCESS);
+  CHECK_EQ(clGetCommandQueueInfo(host.queue(), CL_QUEUE_DEVICE, sizeof device, &device, nullptr), CL_SUCCESS);
+  const cl_queue_properties out_of_order[] = {CL_QUEUE_PROPERTIES, CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE, 0u};
+  cl_int made = CL_INVALID_VALUE;
+  cl_command_queue const queue = clCreateCommandQueueWithProperties(context, device, out_of_order, &made);
+  if (queue == nullptr) return;
+  Shares shares;
+  Queues queues;
+  queues.open(queue);
+  ClReadAhead ahead(shares.held(), queues.held());
+  std::uint8_t piece[64] = {};
+  cl_int result = 1;
+  CHECK(!ahead.read(queue, host.buffer(), 0u, sizeof piece, piece, result));
+  CHECK_EQ(result, 1);
+  clReleaseCommandQueue(queue); }
