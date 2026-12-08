@@ -328,6 +328,33 @@ public:
           return 0u;
       return answered.memoryTypeBits; }
 
+    // What the driver names for a dma-buf it exports itself from a page of `type`: the kinds memory of that type
+    // imports as. NVIDIA names placement, not host access - a BAR page as device-local memory - so they need not
+    // include `type`'s own flags.
+    std::uint32_t driver_dmabuf_types(std::uint32_t type) const
+    { const VkDevice device = as_handle<VkDevice>(device_);
+      auto *const memory_fd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(::vkGetDeviceProcAddr(device, "vkGetMemoryFdKHR"));
+      if (memory_fd == nullptr) return 0u;
+      VkExportMemoryAllocateInfo exportable = {};
+      exportable.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+      exportable.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+      VkMemoryAllocateInfo allocate = {};
+      allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+      allocate.pNext = &exportable;
+      allocate.allocationSize = page;
+      allocate.memoryTypeIndex = type;
+      VkDeviceMemory memory = VK_NULL_HANDLE;
+      if (::vkAllocateMemory(device, &allocate, nullptr, &memory) != VK_SUCCESS) return 0u;
+      VkMemoryGetFdInfoKHR asked = {};
+      asked.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+      asked.memory = memory;
+      asked.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+      int fd = -1;
+      const std::uint32_t named = memory_fd(device, &asked, &fd) == VK_SUCCESS ? importable_dmabuf(fd) : 0u;
+      if (fd >= 0) ::close(fd);
+      ::vkFreeMemory(device, memory, nullptr);
+      return named; }
+
     std::uint32_t memory_types() const
     { VkPhysicalDeviceMemoryProperties memory = {};
       ::vkGetPhysicalDeviceMemoryProperties(as_handle<VkPhysicalDevice>(physical_), &memory);
@@ -357,15 +384,6 @@ av::LoaderHostApis &opened_host()
 
 std::uint32_t lowest(std::uint32_t mask)
 { return mask != 0u ? static_cast<std::uint32_t>(__builtin_ctz(mask)) : 0u; }
-
-bool same_kind(std::uint64_t physical, std::uint32_t mask, std::uint32_t type)
-{ VkPhysicalDeviceMemoryProperties memory = {};
-  ::vkGetPhysicalDeviceMemoryProperties(as_handle<VkPhysicalDevice>(physical), &memory);
-  for (std::uint32_t named = 0u; named < memory.memoryTypeCount; named++)
-      if ((mask >> named & 1u) != 0u &&
-          memory.memoryTypes[named].propertyFlags == memory.memoryTypes[type].propertyFlags)
-          return true;
-  return false; }
 
 bool free_memory(BackendTransport &wire, std::uint64_t device, std::uint64_t memory)
 { vkproto::av_vkFreeMemory(wire, translation, as_handle<VkDevice>(device), as_handle<VkDeviceMemory>(memory), nullptr);
@@ -455,7 +473,9 @@ TEST(vulkan_backend_device, every_mappable_type_imports_as_itself_and_no_other_i
           const bool may = ((mappable >> type) & 1u) != 0u;
           CHECK_EQ(allocation.made(), may);
           if (!may) continue;
-          CHECK(same_kind(made.physical(), made.importable_dmabuf(allocation.descriptor()), type));
+          const std::uint32_t named = made.driver_dmabuf_types(type);
+          CHECK(named != 0u);
+          CHECK_EQ(made.importable_dmabuf(allocation.descriptor()), named);
           std::uint64_t memory = 0u;
           CHECK(import_blob(made, allocation, 1u, memory));
           CHECK(memory != 0u);
