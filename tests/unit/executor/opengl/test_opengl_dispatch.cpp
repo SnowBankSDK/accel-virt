@@ -327,6 +327,12 @@ void counted_bind(GLenum, GLuint) { driver_buffer_calls++; }
 void counted_data(GLenum, GLsizeiptr, const void *, GLenum) { driver_buffer_calls++; }
 void counted_storage(GLenum, GLsizeiptr, const void *, GLbitfield) { driver_buffer_calls++; }
 void counted_copy(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr) { driver_buffer_calls++; }
+
+std::uint32_t driver_binary_calls = 0u;
+
+void counted_program_binary(GLuint, GLenum, const void *, GLsizei) { driver_binary_calls++; }
+void counted_shader_binary(GLsizei, const GLuint *, GLenum, const void *, GLsizei) { driver_binary_calls++; }
+void counted_get_program_binary(GLuint, GLsizei, GLsizei *, GLenum *, void *) { driver_binary_calls++; }
 void indexed_boolean(GLenum, GLuint, GLboolean *data) { driver_buffer_calls++; data[0] = 1u; }
 
 constexpr std::uint32_t first_fill = 0xA5A5A5A5u;
@@ -719,6 +725,35 @@ TEST(opengl_dispatch, the_unified_memory_arrays_cannot_be_enabled_so_no_fetch_fo
       CHECK(!send(session, av::glproto::kCmd_glEnableVertexArrayEXT, Frame().varint(0u).varint(array)));
   }
   CHECK_EQ(session.gl().calls(), 0u); }
+
+TEST(opengl_dispatch, no_native_program_or_shader_binary_reaches_the_driver_and_spir_v_does)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glProgramBinary = counted_program_binary;
+  table.glShaderBinary = counted_shader_binary;
+  table.glGetProgramBinary = counted_get_program_binary;
+  driver_binary_calls = 0u;
+  constexpr std::uint64_t native_format = 0x8E21u;
+  constexpr std::uint64_t spir_v = 0x9551u;
+  constexpr std::uint32_t invalid_operation = 0x0502u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glProgramBinary,
+                Frame().varint(1u).varint(native_format).run(64u).varint(64u)));
+  CHECK_EQ(session.gl().errors(), 1u);
+  CHECK_EQ(session.gl().last_error(), invalid_enum);
+  CHECK(send_to(session, table, av::glproto::kCmd_glShaderBinary,
+                Frame().varint(1u).run(4u).varint(native_format).run(64u).varint(64u)));
+  CHECK_EQ(session.gl().errors(), 2u);
+  CHECK_EQ(session.gl().last_error(), invalid_enum);
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetProgramBinary,
+                Frame().varint(1u).varint(64u).room(4u).room(4u).room(64u)));
+  CHECK_EQ(session.gl().errors(), 3u);
+  CHECK_EQ(session.gl().last_error(), invalid_operation);
+  CHECK_EQ(session.answered(), 3u);
+  CHECK_EQ(driver_binary_calls, 0u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glShaderBinary,
+                Frame().varint(1u).run(4u).varint(spir_v).run(64u).varint(64u)));
+  CHECK_EQ(driver_binary_calls, 1u);
+  CHECK_EQ(session.gl().errors(), 3u); }
 
 TEST(opengl_dispatch, a_refused_output_answers_zero_bytes_whatever_room_the_guest_claims)
 { GlSession session;

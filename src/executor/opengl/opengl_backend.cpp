@@ -36,6 +36,10 @@ constexpr uint32_t gl_already_signaled = 0x911Au, gl_condition_satisfied = 0x911
 constexpr uint32_t gl_out_of_memory = 0x0505u;
 
 constexpr GLenum gl_device_node_mask = 0x959Au;
+constexpr GLenum gl_num_program_binary_formats = 0x87FEu, gl_program_binary_formats = 0x87FFu;
+constexpr GLenum gl_num_shader_binary_formats = 0x8DF9u, gl_shader_binary_formats = 0x8DF8u;
+constexpr GLint  gl_shader_binary_format_spir_v = 0x9551;
+constexpr GLint  most_shader_binary_formats = 32;
 
 template <typename Value>
 class GuardedQuery {
@@ -59,10 +63,47 @@ private:
             if (data != nullptr) *data = static_cast<Value>(1);
             return;
         }
+        // The decoders refuse every native binary (NATIVE_BINARIES in the OpenGL generator), so the guest is told of
+        // no program binary format and of no shader binary format but SPIR-V.
+        if (pname == gl_num_program_binary_formats || pname == gl_program_binary_formats) {
+            if (pname == gl_num_program_binary_formats && data != nullptr) *data = static_cast<Value>(0);
+            return;
+        }
+        if (pname == gl_num_shader_binary_formats || pname == gl_shader_binary_formats) {
+            answer_shader_formats(pname, data);
+            return;
+        }
         real_.load(std::memory_order_relaxed)(pname, data);
     }
 
+    static void answer_shader_formats(GLenum pname, Value *data)
+    {
+        AV_SCOPE("GuardedQuery::answer_shader_formats");
+        if (data == nullptr) return;
+        const bool spir_v = offers_spir_v();
+        if (pname == gl_num_shader_binary_formats) *data = static_cast<Value>(spir_v ? 1 : 0);
+        else if (spir_v) *data = static_cast<Value>(gl_shader_binary_format_spir_v);
+    }
+
+    static bool offers_spir_v()
+    {
+        AV_SCOPE("GuardedQuery::offers_spir_v");
+        const auto integers = GuardedQuery<GLint>::real_.load(std::memory_order_relaxed);
+        if (integers == nullptr) return false;
+        GLint count = 0;
+        integers(gl_num_shader_binary_formats, &count);
+        if (count <= 0 || count > most_shader_binary_formats) return false;
+        GLint formats[most_shader_binary_formats] = {};
+        integers(gl_shader_binary_formats, formats);
+        for (GLint at = 0; at < count; at++)
+            if (formats[at] == gl_shader_binary_format_spir_v) return true;
+        return false;
+    }
+
     static inline std::atomic<Query> real_{nullptr};
+
+    template <typename>
+    friend class GuardedQuery;
 };
 
 void *guard_query(const char *name, void *found)

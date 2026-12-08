@@ -1236,6 +1236,8 @@ def _pixels_out_checks(cmd: Command, p: Param) -> list[str]:
 
 GL_INVALID_ENUM = "0x0500"
 GL_INVALID_VALUE = "0x0501"
+GL_INVALID_OPERATION = "0x0502"
+GL_SHADER_BINARY_FORMAT_SPIR_V = "0x9551"
 GL_ARRAY_BUFFER_BINDING = "0x8894"
 GL_ELEMENT_ARRAY_BUFFER_BINDING = "0x8895"
 GL_PIXEL_UNPACK_BUFFER_BINDING = "0x88EF"
@@ -1259,6 +1261,16 @@ NOT_BUFFER_TARGETS = {"glGetBooleani_v.target", "glGetBooleanIndexedvEXT.target"
 MEASURED_ANSWERS = {
     "glGetUniformfv.params", "glGetUniformiv.params", "glGetUniformuiv.params", "glGetUniformdv.params",
     "glGetUniformi64vNV.params", "glGetUniformui64vNV.params",
+}
+
+# A program or shader binary in the host driver's own format is read by a deserializer never hardened against hostile
+# bytes, so none comes from the guest: the server offers no program binary format and no shader binary format but
+# SPIR-V (GuardedQuery in src/executor/opengl/opengl_backend.cpp answers those queries) and refuses the rest as GL
+# refuses a format it does not list. Without a format, reading a program binary is an invalid operation.
+NATIVE_BINARIES = {
+    "glProgramBinary": ("true", GL_INVALID_ENUM),
+    "glShaderBinary": (f"binaryFormat != {GL_SHADER_BINARY_FORMAT_SPIR_V}", GL_INVALID_ENUM),
+    "glGetProgramBinary": ("true", GL_INVALID_OPERATION),
 }
 
 REFUSED_COMMANDS = {
@@ -1600,6 +1612,9 @@ def _refusals(cmd: Command) -> list[str]:
     if cmd.name in ENABLED_ARRAYS:
         _scalar(cmd, "array")
         late.append(f"    if (!({ENABLED_ARRAYS[cmd.name]})) return false;")
+    if cmd.name in NATIVE_BINARIES:
+        condition, code = NATIVE_BINARIES[cmd.name]
+        late.append(f"    if ({condition}) return av_refuse({code});")
     return out + late
 
 

@@ -523,6 +523,34 @@ TEST(opengl_backend_software, an_error_recorded_by_the_decoder_lands_in_the_publ
   CHECK_EQ(OpenGlBackendProbe::errors(backend, 1u), 2u);
   CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 0u); }
 
+TEST(opengl_backend_software, the_guest_is_offered_no_program_binary_format_and_no_shader_binary_format_but_spir_v)
+{ if (skipped()) return;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  const av::glproto::RealGl &gl = OpenGlBackendProbe::gl(backend);
+  constexpr GLenum num_program_formats = 0x87FEu, program_formats = 0x87FFu;
+  constexpr GLenum num_shader_formats = 0x8DF9u, shader_formats = 0x8DF8u;
+  constexpr GLint  untouched = 0x5A5A;
+  GLint            count = -1;
+  gl.glGetIntegerv(num_program_formats, &count);
+  CHECK_EQ(count, 0);
+  GLint64 wide = -1;
+  gl.glGetInteger64v(num_program_formats, &wide);
+  CHECK_EQ(wide, 0);
+  GLfloat real = -1.0f;
+  gl.glGetFloatv(num_program_formats, &real);
+  CHECK(real == 0.0f);
+  GLint listed = untouched;
+  gl.glGetIntegerv(program_formats, &listed);
+  CHECK_EQ(listed, untouched);
+  GLint shaders = -1;
+  gl.glGetIntegerv(num_shader_formats, &shaders);
+  CHECK(shaders == 0 || shaders == 1);
+  GLint format = untouched;
+  gl.glGetIntegerv(shader_formats, &format);
+  CHECK_EQ(format, shaders == 1 ? 0x9551 : untouched);
+  backend.shut_down(); }
+
 TEST(opengl_backend_software, a_negative_count_reaches_the_gl_error_state_and_the_context_keeps_decoding)
 { if (skipped()) return;
   OpenGlBackend backend(executor_log.opengl());

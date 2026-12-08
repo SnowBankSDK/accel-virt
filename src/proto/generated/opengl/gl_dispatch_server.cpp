@@ -9234,6 +9234,7 @@ static bool decode_glGetProgramBinary(const RealGl& av_gl, ::av::WireReader& av_
         if (binary_answered) av_reply.write_varint(0);
         return true;
     };
+    if (true) return av_refuse(0x0502);
     const uint64_t length_elements = 1;
     if (length_answered) {
         uint64_t av_room = static_cast<uint64_t>(length_bytes / sizeof(GLsizei));
@@ -15346,6 +15347,7 @@ static bool decode_glProgramBinary(const RealGl& av_gl, ::av::WireReader& av_r, 
     uint64_t binary_needed = 0;
     if (__builtin_mul_overflow(binary_elements, static_cast<uint64_t>(sizeof(uint8_t)), &binary_needed)) return false;
     if (binary == nullptr ? (binary_needed != 0 && !(false)) : binary_room < binary_needed) return false;
+    if (true) return av_refuse(0x0500);
     if (av_gl.glProgramBinary == nullptr) return false;
     av_gl.glProgramBinary(program, binaryFormat, binary, length);
     return true;
@@ -18398,6 +18400,7 @@ static bool decode_glShaderBinary(const RealGl& av_gl, ::av::WireReader& av_r, :
     uint64_t binary_needed = 0;
     if (__builtin_mul_overflow(binary_elements, static_cast<uint64_t>(sizeof(uint8_t)), &binary_needed)) return false;
     if (binary == nullptr ? (binary_needed != 0 && !(false)) : binary_room < binary_needed) return false;
+    if (binaryFormat != 0x9551) return av_refuse(0x0500);
     if (av_gl.glShaderBinary == nullptr) return false;
     av_gl.glShaderBinary(count, shaders, binaryFormat, binary, length);
     return true;
