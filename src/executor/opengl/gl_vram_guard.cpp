@@ -20,17 +20,10 @@ constexpr uint32_t whole_storage = 0xFFu;
 constexpr uint32_t gl_texture_sparse = 0x91A6u;
 constexpr int64_t  largest_region = int64_t{1} << 31u;
 constexpr uint64_t unknown_texel_bytes = 4u;
-constexpr uint64_t most_names = 1u << 20u;
 constexpr uint32_t cube_binding = 0x8514u;
 constexpr uint32_t pixel_pack_target = 0x88EBu, pixel_unpack_target = 0x88ECu;
 constexpr uint64_t read_usages[] = {0x88E1u, 0x88E5u, 0x88E9u};
 constexpr uint64_t host_storage_flags = 0x1u | 0x2u | 0x40u | 0x80u | 0x200u;
-
-uint64_t key_of(uint64_t kind, uint32_t name, uint32_t slot)
-{
-    AV_SCOPE("key_of");
-    return (kind << 56u) | (static_cast<uint64_t>(name) << 8u) | slot;
-}
 
 uint64_t saturating_product(uint64_t first, uint64_t second)
 {
@@ -70,18 +63,21 @@ uint32_t u32(uint64_t value)
 
 GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
                          GlTextureTargets &targets)
-    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), account_(), host_(), sizes_(blocks, Pool::paged), sparse_(blocks, Pool::paged)
+    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), own_(blocks), books_(&own_), vram_(nullptr),
+      host_(nullptr)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
+    static_cast<void>(own_.enter(nullptr, nullptr));
 }
 
 void GlVramGuard::bind(ByteLedger *vram, ByteLedger *host)
 {
     AV_SCOPE("GlVramGuard::bind");
-    sizes_.clear();
-    sparse_.clear();
-    account_.bind(vram);
-    host_.bind(host);
+    vram_ = vram;
+    host_ = host;
+    books_->leave();
+    books_ = &own_;
+    static_cast<void>(own_.enter(vram, host));
 }
 
 void GlVramGuard::install()
@@ -91,13 +87,29 @@ void GlVramGuard::install()
     gl_.av_vram_hook = hook_vram;
 }
 
-void GlVramGuard::clear()
+// A context that cannot share its group's books, which draw on another GPU's ledgers, keeps its own.
+void GlVramGuard::join(GlVramBooks &group)
 {
-    AV_SCOPE("GlVramGuard::clear");
-    sizes_.clear();
-    sparse_.clear();
-    static_cast<void>(account_.close());
-    static_cast<void>(host_.close());
+    AV_SCOPE("GlVramGuard::join");
+    if (books_ == &group || !group.enter(vram_, host_)) return;
+    books_->leave();
+    books_ = &group;
+}
+
+void GlVramGuard::part()
+{
+    AV_SCOPE("GlVramGuard::part");
+    books_->leave();
+    books_ = &own_;
+    static_cast<void>(own_.enter(vram_, host_));
+}
+
+void GlVramGuard::abandon()
+{
+    AV_SCOPE("GlVramGuard::abandon");
+    books_->abandon();
+    books_ = &own_;
+    static_cast<void>(own_.enter(vram_, host_));
 }
 
 bool GlVramGuard::refuse()
@@ -116,39 +128,13 @@ uint32_t GlVramGuard::bound(uint32_t binding)
     return name > 0 ? static_cast<uint32_t>(name) : 0u;
 }
 
-uint64_t GlVramGuard::row_bytes(Kind kind, uint32_t name, uint32_t slot)
-{
-    AV_SCOPE("GlVramGuard::row_bytes");
-    const uint64_t *const row = sizes_.find(key_of(static_cast<uint64_t>(kind), name, slot));
-    return row != nullptr ? *row : 0u;
-}
-
-bool GlVramGuard::account(VramAccount &against, Kind kind, uint32_t name, uint32_t slot, uint64_t bytes)
-{
-    AV_SCOPE("GlVramGuard::account");
-    const uint64_t key = key_of(static_cast<uint64_t>(kind), name, slot);
-    uint64_t *const row = sizes_.find(key);
-    const uint64_t before = row != nullptr ? *row : 0u;
-    if (row == nullptr && bytes == 0u) return true;
-    if (bytes > before && !against.take(bytes - before)) return false;
-    if (bytes < before) against.give(before - bytes);
-    if (row != nullptr) {
-        *row = bytes;
-        return true;
-    }
-    uint32_t position = 0u;
-    if (sizes_.insert(key, bytes, position) == Status::ok) return true;
-    against.give(bytes);
-    return false;
-}
-
 bool GlVramGuard::buffer_bytes(uint32_t name, uint64_t size, bool resident)
 {
     AV_SCOPE("GlVramGuard::buffer_bytes");
-    const uint64_t before = row_bytes(Kind::host_buffer, name, 0u);
-    if (!account(host_, Kind::host_buffer, name, 0u, resident ? size : 0u)) return false;
-    if (account(account_, Kind::buffer, name, 0u, size)) return true;
-    static_cast<void>(account(host_, Kind::host_buffer, name, 0u, before));
+    const uint64_t before = books_->row(Kind::host_buffer, name, 0u);
+    if (!books_->charge(Kind::host_buffer, name, 0u, resident ? size : 0u)) return false;
+    if (books_->charge(Kind::buffer, name, 0u, size)) return true;
+    static_cast<void>(books_->charge(Kind::host_buffer, name, 0u, before));
     return false;
 }
 
@@ -183,7 +169,7 @@ bool GlVramGuard::image(uint32_t target, uint32_t level, uint32_t format, uint64
     if (bytes == UINT64_MAX)
         bytes = saturating_product(saturating_product(saturating_product(width, height), saturating_product(depth, samples)),
                                    unknown_texel_bytes);
-    return account(account_, Kind::texture, name, face ? level + 32u * (target - gl_cube_face_first + 1u) : level, bytes) ||
+    return books_->charge(Kind::texture, name, face ? level + 32u * (target - gl_cube_face_first + 1u) : level, bytes) ||
            refuse();
 }
 
@@ -196,19 +182,18 @@ bool GlVramGuard::storage(uint32_t texture, uint32_t target, uint64_t levels, ui
     if (!shape.valid()) return true;
     const uint32_t name = texture != 0u ? texture : bound(shape.binding());
     if (name == 0u) return true;
-    if (sparse(name)) {
+    if (books_->sparse(name)) {
         const GlTextureShape texel(target, format, 1, 1, 1, 1, 1);
         uint64_t             texel_bytes = texel.valid() ? texel.least_bytes() : UINT64_MAX;
         if (texel_bytes == UINT64_MAX || texel_bytes == 0u) texel_bytes = unknown_texel_bytes;
-        uint64_t *const row = sparse_.find(name);
-        if (row != nullptr) *row = texel_bytes;
-        return account(account_, Kind::texture, name, whole_storage, 0u) || refuse();
+        books_->size_texel(name, texel_bytes);
+        return books_->charge(Kind::texture, name, whole_storage, 0u) || refuse();
     }
     uint64_t bytes = shape.least_bytes();
     if (bytes == UINT64_MAX)
         bytes = saturating_product(saturating_product(saturating_product(width, height), saturating_product(depth, samples)),
                                    unknown_texel_bytes);
-    return account(account_, Kind::texture, name, whole_storage, bytes) || refuse();
+    return books_->charge(Kind::texture, name, whole_storage, bytes) || refuse();
 }
 
 // A named texture is charged by the target the driver holds for it, so a cube map or an array made through
@@ -229,7 +214,7 @@ bool GlVramGuard::compressed(uint32_t target, uint32_t level, int64_t bytes)
     if (bytes <= 0 || !shape.tracked() || level >= GlTextureShape::most_levels) return true;
     const uint32_t name = bound(shape.binding());
     if (name == 0u) return true;
-    return account(account_, Kind::texture, name, level, static_cast<uint64_t>(bytes)) || refuse();
+    return books_->charge(Kind::texture, name, level, static_cast<uint64_t>(bytes)) || refuse();
 }
 
 bool GlVramGuard::renderbuffer(uint32_t name, uint32_t format, uint64_t width, uint64_t height, uint64_t samples)
@@ -243,13 +228,7 @@ bool GlVramGuard::renderbuffer(uint32_t name, uint32_t format, uint64_t width, u
     uint64_t bytes = shape.least_bytes();
     if (bytes == UINT64_MAX)
         bytes = saturating_product(saturating_product(width, height), saturating_product(samples != 0u ? samples : 1u, unknown_texel_bytes));
-    return account(account_, Kind::renderbuffer, target, 0u, bytes) || refuse();
-}
-
-bool GlVramGuard::sparse(uint32_t name) const
-{
-    AV_SCOPE("GlVramGuard::sparse");
-    return sparse_.find(name) != nullptr;
+    return books_->charge(Kind::renderbuffer, target, 0u, bytes) || refuse();
 }
 
 void GlVramGuard::sparse_parameter(uint32_t texture, uint32_t target, uint32_t pname, int64_t value)
@@ -259,14 +238,8 @@ void GlVramGuard::sparse_parameter(uint32_t texture, uint32_t target, uint32_t p
     const GlTextureShape shape(target, 0u, 1, 1, 1, 1, 1);
     const uint32_t       name = texture != 0u ? texture : (shape.tracked() ? bound(shape.binding()) : 0u);
     if (name == 0u) return;
-    if (value == 0) {
-        uint64_t unused = 0u;
-        static_cast<void>(sparse_.take(name, unused));
-        return;
-    }
-    if (sparse_.find(name) != nullptr) return;
-    uint32_t position = 0u;
-    static_cast<void>(sparse_.insert(name, unknown_texel_bytes, position));
+    if (value == 0) books_->make_dense(name);
+    else books_->make_sparse(name, unknown_texel_bytes);
 }
 
 bool GlVramGuard::commitment(uint32_t texture, uint32_t target, uint32_t level, uint64_t width, uint64_t height,
@@ -276,49 +249,24 @@ bool GlVramGuard::commitment(uint32_t texture, uint32_t target, uint32_t level, 
     const GlTextureShape shape(target, 0u, 1, 1, 1, 1, 1);
     const uint32_t       name = texture != 0u ? texture : (shape.tracked() ? bound(shape.binding()) : 0u);
     if (name == 0u || level >= GlTextureShape::most_levels) return true;
-    const uint64_t *const texel = sparse_.find(name);
-    if (texel == nullptr) return true;
+    uint64_t texel = 0u;
+    if (!books_->texel_of(name, texel)) return true;
     if (static_cast<int64_t>(width) < 0 || static_cast<int64_t>(height) < 0 || static_cast<int64_t>(depth) < 0 ||
         static_cast<int64_t>(width) >= largest_region || static_cast<int64_t>(height) >= largest_region ||
         static_cast<int64_t>(depth) >= largest_region)
         return true;
-    const uint64_t region = saturating_product(saturating_product(width, height), saturating_product(depth, *texel));
-    const uint64_t before = row_bytes(Kind::commitment, name, level);
+    const uint64_t region = saturating_product(saturating_product(width, height), saturating_product(depth, texel));
+    const uint64_t before = books_->row(Kind::commitment, name, level);
     uint64_t       after = 0u;
     if (commit) after = region > UINT64_MAX - before ? UINT64_MAX : before + region;
     else after = before > region ? before - region : 0u;
-    return account(account_, Kind::commitment, name, level, after) || refuse();
-}
-
-void GlVramGuard::forget(Kind kind, uint64_t count, const uint32_t *names)
-{
-    AV_SCOPE("GlVramGuard::forget");
-    if (names == nullptr) return;
-    const uint32_t slots = kind == Kind::texture ? whole_storage + 1u : 1u;
-    for (uint64_t at = 0u; at < count && at < most_names; at++) {
-        for (uint32_t slot = 0u; slot < slots; slot++) {
-            uint64_t freed = 0u;
-            if (sizes_.take(key_of(static_cast<uint64_t>(kind), names[at], slot), freed)) account_.give(freed);
-        }
-        if (kind == Kind::texture) {
-            uint64_t unused = 0u;
-            static_cast<void>(sparse_.take(names[at], unused));
-            for (uint32_t level = 0u; level < GlTextureShape::most_levels; level++) {
-                uint64_t freed = 0u;
-                if (sizes_.take(key_of(static_cast<uint64_t>(Kind::commitment), names[at], level), freed))
-                    account_.give(freed);
-            }
-        }
-        uint64_t resident = 0u;
-        if (kind == Kind::buffer && sizes_.take(key_of(static_cast<uint64_t>(Kind::host_buffer), names[at], 0u), resident))
-            host_.give(resident);
-    }
+    return books_->charge(Kind::commitment, name, level, after) || refuse();
 }
 
 bool GlVramGuard::admit(uint32_t command, const uint64_t *a)
 {
     AV_SCOPE("GlVramGuard::admit");
-    if (!account_.bound()) return true;
+    if (vram_ == nullptr) return true;
     switch (command) {
     case glproto::kVram_glBufferData: return buffer_target(u32(a[0]), a[1], resident_usage(u32(a[0]), a[3]));
     case glproto::kVram_glBufferStorage: return buffer_target(u32(a[0]), a[1], resident_storage(u32(a[0]), a[3]));
@@ -370,13 +318,13 @@ bool GlVramGuard::admit(uint32_t command, const uint64_t *a)
     case glproto::kVram_glTexturePageCommitmentEXT:
         return commitment(u32(a[0]), 0x0DE1u, u32(a[1]), a[5], a[6], a[7], a[8] != 0u);
     case glproto::kVram_glDeleteBuffers:
-        forget(Kind::buffer, a[0], reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(a[1])));
+        books_->forget(Kind::buffer, a[0], reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(a[1])));
         return true;
     case glproto::kVram_glDeleteTextures:
-        forget(Kind::texture, a[0], reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(a[1])));
+        books_->forget(Kind::texture, a[0], reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(a[1])));
         return true;
     case glproto::kVram_glDeleteRenderbuffers:
-        forget(Kind::renderbuffer, a[0], reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(a[1])));
+        books_->forget(Kind::renderbuffer, a[0], reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(a[1])));
         return true;
     default: return true;
     }
@@ -385,31 +333,25 @@ bool GlVramGuard::admit(uint32_t command, const uint64_t *a)
 uint64_t GlVramGuard::held() const
 {
     AV_SCOPE("GlVramGuard::held");
-    return account_.held();
+    return books_->held();
 }
 
 uint64_t GlVramGuard::host_held() const
 {
     AV_SCOPE("GlVramGuard::host_held");
-    return host_.held();
+    return books_->host_held();
 }
 
-uint32_t GlVramGuard::objects() const
+uint32_t GlVramGuard::objects()
 {
     AV_SCOPE("GlVramGuard::objects");
-    return sizes_.count();
+    return books_->objects();
 }
 
-bool GlVramGuard::invariants_hold() const
+bool GlVramGuard::invariants_hold()
 {
     AV_SCOPE("GlVramGuard::invariants_hold");
-    uint64_t total = 0u;
-    uint64_t resident = 0u;
-    sizes_.for_each([&total, &resident](uint64_t key, const uint64_t &bytes) {
-        if ((key >> 56u) == static_cast<uint64_t>(Kind::host_buffer)) resident += bytes;
-        else total += bytes;
-    });
-    return total == account_.held() && resident == host_.held() && sizes_.invariants_hold();
+    return (books_ == &own_ || own_.objects() == 0u) && books_->invariants_hold();
 }
 
 }

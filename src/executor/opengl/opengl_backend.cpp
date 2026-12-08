@@ -160,6 +160,7 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
         return false;
     }
     if (group != nullptr) privates_.join(group->reserved_buffers());
+    if (group != nullptr) vram_guard_.join(group->vram_books());
     shared_fences_ = group != nullptr ? &group->fences() : nullptr;
     loans_.join(shared_fences_);
     resolved_ = static_cast<uint32_t>(load_real_gl(gl_, resolve_through, &context_));
@@ -246,7 +247,7 @@ void OpenGlBackend::lease_from(SessionLease *)
 void OpenGlBackend::shut_down()
 {
     AV_SCOPE("OpenGlBackend::shut_down");
-    vram_guard_.clear();
+    vram_guard_.part();
     deferral_.clear();
     fence_owed_ = false;
     if (context_.make_current()) {
@@ -290,6 +291,7 @@ void OpenGlBackend::leave_device()
 {
     AV_SCOPE("OpenGlBackend::leave_device");
     heap_.bind(nullptr, UINT64_MAX);
+    vram_guard_.abandon();
     // A leaked session is forgotten, never shut down, and its slot holds the next session's backend: the sessions it
     // shares names with must stop reaching into its memory tables and waiting on its fences now.
     leave_group();

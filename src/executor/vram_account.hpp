@@ -24,6 +24,7 @@ public:
     [[nodiscard]] bool take_session(uint64_t bytes);
     void               give(uint64_t bytes);
     uint64_t           close();
+    uint64_t           write_off();
 
     uint64_t held() const;
     uint64_t cap() const;

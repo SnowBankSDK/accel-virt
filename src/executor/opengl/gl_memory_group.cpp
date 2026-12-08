@@ -4,7 +4,7 @@
 
 namespace av {
 
-GlMemoryGroup::GlMemoryGroup() : lock_(), members_{}, count_(0u), fences_(), reserved_()
+GlMemoryGroup::GlMemoryGroup() : lock_(), members_{}, count_(0u), fences_(), reserved_(), heap_(), vram_(heap_)
 {
     AV_SCOPE("GlMemoryGroup::GlMemoryGroup");
 }
@@ -58,6 +58,12 @@ GlReservedBuffers &GlMemoryGroup::reserved_buffers()
 {
     AV_SCOPE("GlMemoryGroup::reserved_buffers");
     return reserved_;
+}
+
+GlVramBooks &GlMemoryGroup::vram_books()
+{
+    AV_SCOPE("GlMemoryGroup::vram_books");
+    return vram_;
 }
 
 uint32_t GlMemoryGroup::members() const

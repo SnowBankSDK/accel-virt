@@ -54,6 +54,19 @@ TEST(vram_account, closing_returns_what_a_dead_device_leaked_and_says_how_much)
   CHECK_EQ(ledger.used(), 0u);
   CHECK_EQ(account.close(), 0u); }
 
+TEST(vram_account, writing_off_keeps_the_ledger_charged_and_leaves_nothing_to_close)
+{ VramLedger ledger;
+  ledger.learn(16 * gib);
+  VramAccount account(ledger);
+  CHECK(account.take(3 * gib));
+  CHECK_EQ(account.write_off(), 3 * gib);
+  CHECK_EQ(account.held(), 0u);
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(account.close(), 0u);
+  account.give(gib);
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(account.write_off(), 0u); }
+
 TEST(vram_account, rebinding_closes_the_old_ledgers_share_first)
 { VramLedger old_ledger;
   VramLedger new_ledger;

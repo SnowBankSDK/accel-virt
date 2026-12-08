@@ -2,8 +2,10 @@
 #define AV_GL_MEMORY_GROUP_HPP
 
 #include "device/shim/posix_lock.hpp"
+#include "executor/budgeted_heap.hpp"
 #include "executor/opengl/gl_reserved_buffers.hpp"
 #include "executor/opengl/gl_shared_fences.hpp"
+#include "executor/opengl/gl_vram_books.hpp"
 
 #include <stdint.h>
 
@@ -27,6 +29,7 @@ public:
 
     GlSharedFences    &fences();
     GlReservedBuffers &reserved_buffers();
+    GlVramBooks       &vram_books();
     uint32_t         members() const;
     GlMemoryObjects *at(uint32_t index) const;
 
@@ -36,6 +39,8 @@ private:
     uint32_t         count_;
     GlSharedFences   fences_;
     GlReservedBuffers reserved_;
+    BudgetedHeap      heap_;
+    GlVramBooks       vram_;
 };
 
 }

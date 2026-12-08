@@ -103,6 +103,13 @@ uint64_t VramAccount::close()
     return left;
 }
 
+// Drops what the account holds without giving it back, for objects that outlive every owner who could free them.
+uint64_t VramAccount::write_off()
+{
+    AV_SCOPE("VramAccount::write_off");
+    return __atomic_exchange_n(&held_, 0u, __ATOMIC_ACQ_REL);
+}
+
 uint64_t VramAccount::held() const
 {
     AV_SCOPE("VramAccount::held");

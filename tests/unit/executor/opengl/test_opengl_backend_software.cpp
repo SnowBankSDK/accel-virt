@@ -871,6 +871,38 @@ TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_ever
   maker.shut_down();
   CHECK_EQ(ledger.used(), 0u); }
 
+TEST(opengl_backend_software, a_texture_stays_charged_while_any_context_of_its_share_group_lives_and_a_leak_never_refunds_it)
+{ if (skipped()) return;
+  constexpr std::uint64_t mib = 1ull << 20;
+  av::GlMemoryGroup                group;
+  av::VramLedger                   ledger;
+  ledger.learn(64u * mib);
+  OpenGlBackend                    maker(executor_log.opengl());
+  OpenGlBackend                    kept(executor_log.opengl());
+  maker.use_vram(&ledger, nullptr);
+  kept.use_vram(&ledger, nullptr);
+  CHECK(maker.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(kept.initialize(software().display(), nullptr, &maker, &group));
+  const unsigned texture = make_texture_of(maker, gl_texture_2d);
+  CHECK(Command(av::glproto::kCmd_glTextureStorage2D).varint(texture).varint(1u).varint(gl_rgba8).varint(512u).varint(512u).run(maker));
+  CHECK_EQ(ledger.used(), mib);
+  maker.shut_down();
+  CHECK_EQ(ledger.used(), mib);
+  CHECK_EQ(group.vram_books().members(), 1u);
+  CHECK(Command(av::glproto::kCmd_glDeleteTextures).varint(1u).pod8(1u).varint(sizeof texture).pod32(texture).run(kept));
+  CHECK_EQ(ledger.used(), 0u);
+  av::ObjectStorage<OpenGlBackend> leaked;
+  CHECK_EQ(leaked.construct(executor_log.opengl()), av::Status::ok);
+  leaked.object().use_vram(&ledger, nullptr);
+  CHECK(leaked.object().initialize(software().display(), nullptr, &kept, &group));
+  const unsigned held = make_texture_of(leaked.object(), gl_texture_2d);
+  CHECK(Command(av::glproto::kCmd_glTextureStorage2D).varint(held).varint(1u).varint(gl_rgba8).varint(512u).varint(512u).run(leaked.object()));
+  leaked.object().leave_device();
+  leaked.forget();
+  kept.shut_down();
+  CHECK_EQ(group.vram_books().members(), 0u);
+  CHECK_EQ(ledger.used(), mib); }
+
 TEST(opengl_backend_software, a_sync_a_sibling_is_waiting_on_outlives_its_owner_s_delete_and_the_sibling_deletes_it_after_its_command)
 { if (skipped()) return;
   constexpr unsigned gpu_commands_complete = 0x9117u;
