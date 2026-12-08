@@ -75,6 +75,28 @@ bool ClDeviceMemory::keep(cl_mem memory, uint64_t claimed)
     return false;
 }
 
+// The copy out of a staging buffer may wait on a user event the guest never sets, and the driver keeps the buffer until
+// then: uncharged, each queued write would hold device memory past the session's budget.
+cl_mem ClDeviceMemory::staged_copy(cl_context context, size_t bytes, const void *source, cl_int &status)
+{
+    AV_SCOPE("ClDeviceMemory::staged_copy");
+    uint64_t claimed = 0u;
+    status = claim(CL_MEM_READ_ONLY, bytes, claimed);
+    if (status != CL_SUCCESS) return nullptr;
+    cl_mem const staged =
+        ::clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, const_cast<void *>(source), &status);
+    if (staged == nullptr) {
+        unclaim(claimed);
+        if (status == CL_SUCCESS) status = CL_OUT_OF_HOST_MEMORY;
+        return nullptr;
+    }
+    status = CL_SUCCESS;
+    if (keep(staged, claimed)) return staged;
+    static_cast<void>(::clReleaseMemObject(staged));
+    status = CL_OUT_OF_HOST_MEMORY;
+    return nullptr;
+}
+
 ClMemoryClaim *ClDeviceMemory::lend(uint64_t claimed)
 {
     AV_SCOPE("ClDeviceMemory::lend");

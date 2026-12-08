@@ -19,7 +19,9 @@ class SessionLease;
 // What the guest's memory objects hold against the card's and the VM's host RAM budgets. A memory object's claim is
 // given back when the host driver frees it (its destructor callback), not when the guest lets go of it: the driver
 // may keep it alive for queued commands, sub-buffers or kernel arguments, and how many references it reports is
-// its own business. SVM has no such callback and is given back at clSVMFree.
+// its own business. SVM has no such callback and is given back at clSVMFree. A staging buffer the executor makes to
+// carry a guest's bytes behind the guest's waits is the guest's memory too: it is claimed the same way, and given back
+// when the driver frees it after the copy has run.
 
 class ClDeviceMemory {
 public:
@@ -34,6 +36,7 @@ public:
 
     [[nodiscard]] cl_int claim(cl_mem_flags flags, uint64_t bytes, uint64_t &claimed);
     [[nodiscard]] bool   keep(cl_mem memory, uint64_t claimed);
+    [[nodiscard]] cl_mem staged_copy(cl_context context, size_t bytes, const void *source, cl_int &status);
     [[nodiscard]] bool   keep_svm(const void *address, uint64_t claimed);
     void                 unclaim(uint64_t claimed);
     uint64_t             forget_svm(const void *address);

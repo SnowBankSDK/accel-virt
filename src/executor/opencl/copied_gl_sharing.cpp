@@ -215,8 +215,8 @@ cl_int CopiedGlSharing::copy_in(cl_command_queue queue, GlMirror &mirror)
     static_cast<void>(::clGetCommandQueueInfo(queue, CL_QUEUE_CONTEXT, sizeof context, &context, nullptr));
     const size_t whole = static_cast<size_t>(mirror.bytes());
     cl_int       made = CL_SUCCESS;
-    cl_mem const staged = ::clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, whole, bytes, &made);
-    if (made != CL_SUCCESS) return made;
+    cl_mem const staged = memory_.staged_copy(context, whole, bytes, made);
+    if (staged == nullptr) return made;
     const size_t origin[3] = {0u, 0u, 0u};
     const size_t region[3] = {level.width(), level.height(), level.depth()};
     const cl_int copied =

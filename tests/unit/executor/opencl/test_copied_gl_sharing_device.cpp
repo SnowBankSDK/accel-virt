@@ -287,6 +287,40 @@ TEST(copied_gl_sharing_device, a_mirror_is_claimed_from_the_card_s_budget_before
   rig.delete_texture(texture);
   rig.delete_buffer(buffer); }
 
+TEST(copied_gl_sharing_device, the_staging_an_acquire_copies_through_is_claimed_and_refused_past_the_budget)
+{ HostGlRig rig;
+  Vehicle   vehicle(rig);
+  if (!rig.ready() || !vehicle.ready()) return;
+  av::MockPlatform   platform;
+  av::VramLedger     ledger;
+  ledger.learn(16ull << 30);
+  av::ClDeviceMemory memory(platform);
+  memory.bind(&ledger, nullptr);
+  GuestWaits waits(platform);
+  CopiedGlSharing    sharing(platform, vehicle.objects(), vehicle.textures(), memory, waits.guest);
+  static std::uint8_t bytes[buffer_bytes];
+  fill(bytes, sizeof bytes, 3u);
+  const std::uint32_t buffer = rig.buffer(bytes, sizeof bytes);
+  cl_int       error = CL_INVALID_VALUE;
+  cl_mem const mirrored = sharing.from_buffer(rig.context(), CL_MEM_READ_WRITE, buffer, &error);
+  CHECK(mirrored != nullptr);
+  CHECK_EQ(ledger.used(), buffer_bytes);
+  const std::uint64_t room = ledger.admissible();
+  CHECK(ledger.take(room - (buffer_bytes - 1u)));
+  CHECK_EQ(sharing.acquire(rig.queue(), 1u, &mirrored, 0u, nullptr, nullptr), CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  ledger.give(room - (buffer_bytes - 1u));
+  CHECK_EQ(sharing.acquire(rig.queue(), 1u, &mirrored, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(::clFinish(rig.queue()), CL_SUCCESS);
+  static std::uint8_t seen[buffer_bytes];
+  CHECK_EQ(::clEnqueueReadBuffer(rig.queue(), mirrored, CL_TRUE, 0u, sizeof seen, seen, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK(filled(seen, sizeof seen, 3u));
+  CHECK_EQ(sharing.release(rig.queue(), 1u, &mirrored, 0u, nullptr, nullptr), CL_SUCCESS);
+  sharing.forget_all();
+  ::clReleaseMemObject(mirrored);
+  CHECK_EQ(::clFinish(rig.queue()), CL_SUCCESS);
+  rig.delete_buffer(buffer); }
+
 TEST(copied_gl_sharing_device, a_table_holds_past_its_old_bound_and_one_that_cannot_grow_refuses_the_next_mirror)
 { HostGlRig rig;
   Vehicle   vehicle(rig);

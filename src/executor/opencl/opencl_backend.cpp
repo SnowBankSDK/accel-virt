@@ -1249,9 +1249,8 @@ cl_int OpenClBackend::on_clEnqueueWriteBuffer(cl_command_queue command_queue, cl
         if (::clGetCommandQueueInfo(command_queue, CL_QUEUE_CONTEXT, sizeof context, &context, nullptr) != CL_SUCCESS)
             return CL_INVALID_COMMAND_QUEUE;
         cl_int       made = CL_SUCCESS;
-        cl_mem const staged =
-            ::clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, size, const_cast<void *>(ptr), &made);
-        if (staged == nullptr) return made != CL_SUCCESS ? made : CL_OUT_OF_HOST_MEMORY;
+        cl_mem const staged = device_memory_.staged_copy(context, size, ptr, made);
+        if (staged == nullptr) return made;
         const cl_int copied = ::clEnqueueCopyBuffer(command_queue, staged, buffer, 0u, offset, size,
                                                   num_events_in_wait_list, event_wait_list, event);
         ::clReleaseMemObject(staged);

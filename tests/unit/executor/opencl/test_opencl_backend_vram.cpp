@@ -45,6 +45,8 @@ struct FakeCl {
     std::uintptr_t next = 0x1000u;
     std::uint64_t  free_kib = 20ull * 1024u * 1024u;
     FakeObject     objects[fake_objects] = {};
+    cl_mem         copied_from[fake_objects] = {};
+    std::uint32_t  copies = 0u;
 };
 
 FakeCl fake;
@@ -112,6 +114,19 @@ CL_API_ENTRY cl_int CL_API_CALL clReleaseContext(cl_context) { return CL_SUCCESS
 
 CL_API_ENTRY cl_mem CL_API_CALL clCreateBuffer(cl_context, cl_mem_flags, size_t, void *, cl_int *errcode_ret)
 { return fake_made(errcode_ret); }
+
+CL_API_ENTRY cl_int CL_API_CALL clGetCommandQueueInfo(cl_command_queue, cl_command_queue_info name, size_t size,
+                                                      void *value, size_t *)
+{ if (name != CL_QUEUE_CONTEXT || size < sizeof(cl_context)) return CL_INVALID_VALUE;
+  *static_cast<cl_context *>(value) = svm_context();
+  return CL_SUCCESS; }
+
+// A queued copy holds its source until it has run, as a driver does.
+CL_API_ENTRY cl_int CL_API_CALL clEnqueueCopyBuffer(cl_command_queue, cl_mem src, cl_mem, size_t, size_t, size_t,
+                                                    cl_uint, const cl_event *, cl_event *)
+{ fake_object(src).references++;
+  fake.copied_from[fake.copies++ % fake_objects] = src;
+  return CL_SUCCESS; }
 
 CL_API_ENTRY cl_mem CL_API_CALL clCreateImage(cl_context, cl_mem_flags, const cl_image_format *,
                                               const cl_image_desc *, void *, cl_int *errcode_ret)
@@ -536,3 +551,21 @@ TEST(opencl_backend_freed, a_buffer_the_guest_still_holds_a_reference_to_is_not_
   CHECK_EQ(shared.total(), 0u);
   CHECK_EQ(rig.backend().on_clReleaseMemObject(held), CL_SUCCESS);
   CHECK_EQ(shared.total(), 8192u); }
+
+TEST(opencl_backend_vram, writes_queued_behind_a_wait_are_charged_their_staging_until_the_copies_run)
+{ Rig rig;
+  static const unsigned char source[16] = {};
+  cl_command_queue const queue = reinterpret_cast<cl_command_queue>(std::uintptr_t{0x60});
+  cl_mem const target = reinterpret_cast<cl_mem>(std::uintptr_t{0x8000});
+  cl_event const gate = reinterpret_cast<cl_event>(std::uintptr_t{0x90});
+  for (std::uint32_t write = 0u; write < 3u; write++)
+      CHECK_EQ(rig.backend().on_clEnqueueWriteBuffer(queue, target, CL_FALSE, 0u, 4 * gib, source, 1u, &gate, nullptr),
+               CL_SUCCESS);
+  CHECK_EQ(fake.copies, 3u);
+  CHECK_EQ(rig.ledger().used(), 12 * gib);
+  CHECK_EQ(rig.backend().on_clEnqueueWriteBuffer(queue, target, CL_FALSE, 0u, 4 * gib, source, 1u, &gate, nullptr),
+           CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(fake.creates, 3u);
+  CHECK_EQ(fake.copies, 3u);
+  for (std::uint32_t copy = 0u; copy < 3u; copy++) static_cast<void>(::clReleaseMemObject(fake.copied_from[copy]));
+  CHECK_EQ(rig.ledger().used(), 0u); }
