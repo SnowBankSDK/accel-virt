@@ -30,6 +30,7 @@ public:
     void               abandon();
 
     [[nodiscard]] bool charge(Kind kind, uint32_t name, uint32_t slot, uint64_t bytes);
+    [[nodiscard]] bool raise(Kind kind, uint32_t name, uint32_t slot, uint64_t bytes, uint64_t &before);
     uint64_t           row(Kind kind, uint32_t name, uint32_t slot);
     void               forget(Kind kind, uint64_t count, const uint32_t *names);
 
@@ -45,8 +46,9 @@ public:
     bool invariants_hold();
 
 private:
-    VramAccount &account_for(Kind kind);
-    void         close_books();
+    VramAccount       &account_for(Kind kind);
+    [[nodiscard]] bool set_row(Kind kind, uint64_t key, uint64_t bytes);
+    void               close_books();
 
     PosixLock                      lock_;
     VramAccount                    vram_;

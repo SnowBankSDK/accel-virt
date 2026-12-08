@@ -697,6 +697,18 @@ def _vram_guarded(reg: Registry) -> list[Command]:
     return [cmd for cmd in reg.commands.values() if _vram_act(cmd) is not None]
 
 
+# A charge is booked before the driver runs the command and squared with its verdict after: a command GL refuses
+# changes nothing, so the driver keeps the storage the charge would have replaced. Nothing may stand between the
+# driver call and the settle, so a charged command never has a hook that can skip the driver.
+def _vram_settles(cmd: Command) -> bool:
+    act = _vram_act(cmd)
+    if act is None or act.startswith("forget"):
+        return False
+    if cmd.name in HOST_HOOKED:
+        raise ValueError(f"{cmd.name}: a hook could skip the driver call between its charge and its settle")
+    return True
+
+
 def _vram_layout(cmd: Command) -> str:
     positions = {p.name: at for at, p in enumerate(cmd.params)}
     slots = []
@@ -1930,6 +1942,8 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
             c.append(f"    av_gl.{cmd.name}({call_args});")
         else:
             c.append(f"    const auto av_ret = av_gl.{cmd.name}({call_args});")
+        if _vram_settles(cmd):
+            c.append("    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);")
         for p in cmd.params:
             if f"{cmd.name}.{p.name}" in MEASURED_ANSWERS:
                 c.extend(_measured_answer(cmd, p))
@@ -2069,8 +2083,12 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
            "",
            "    // Called with a command's scalar arguments before the host driver",
            "    // is asked to allocate; false refuses the command (the hook has",
-           "    // recorded the error).",
+           "    // recorded the error). What it admits is booked at the larger of",
+           "    // the old and the new size until av_vram_settle, called once the",
+           "    // driver has run the command, squares it with the driver's",
+           "    // verdict: a command the driver refused changes nothing.",
            "    bool (*av_vram_hook)(void*, uint32_t, const uint64_t*) = nullptr;",
+           "    void (*av_vram_settle)(void*) = nullptr;",
            "    void* av_vram_user = nullptr;",
            "",
            "    void (*av_record_error)(void*, uint32_t) = nullptr;",

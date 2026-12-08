@@ -1501,6 +1501,7 @@ static bool decode_glBufferData(const RealGl& av_gl, ::av::WireReader& av_r, ::a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glBufferData, av_vram_args)) return true;
     }
     av_gl.glBufferData(target, size, data, usage);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -1560,6 +1561,7 @@ static bool decode_glBufferStorage(const RealGl& av_gl, ::av::WireReader& av_r, 
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glBufferStorage, av_vram_args)) return true;
     }
     av_gl.glBufferStorage(target, size, data, flags);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -2813,6 +2815,7 @@ static bool decode_glCompressedTexImage1D(const RealGl& av_gl, ::av::WireReader&
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTexImage1D, av_vram_args)) return true;
     }
     av_gl.glCompressedTexImage1D(target, level, internalformat, width, border, imageSize, data);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -2899,6 +2902,7 @@ static bool decode_glCompressedTexImage2D(const RealGl& av_gl, ::av::WireReader&
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTexImage2D, av_vram_args)) return true;
     }
     av_gl.glCompressedTexImage2D(target, level, internalformat, width, height, border, imageSize, data);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -2989,6 +2993,7 @@ static bool decode_glCompressedTexImage3D(const RealGl& av_gl, ::av::WireReader&
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTexImage3D, av_vram_args)) return true;
     }
     av_gl.glCompressedTexImage3D(target, level, internalformat, width, height, depth, border, imageSize, data);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -3643,6 +3648,7 @@ static bool decode_glCopyTexImage1D(const RealGl& av_gl, ::av::WireReader& av_r,
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTexImage1D, av_vram_args)) return true;
     }
     av_gl.glCopyTexImage1D(target, level, internalformat, x, y, width, border);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -3679,6 +3685,7 @@ static bool decode_glCopyTexImage2D(const RealGl& av_gl, ::av::WireReader& av_r,
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTexImage2D, av_vram_args)) return true;
     }
     av_gl.glCopyTexImage2D(target, level, internalformat, x, y, width, height, border);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -14797,6 +14804,7 @@ static bool decode_glNamedBufferData(const RealGl& av_gl, ::av::WireReader& av_r
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedBufferData, av_vram_args)) return true;
     }
     av_gl.glNamedBufferData(buffer, size, data, usage);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -14856,6 +14864,7 @@ static bool decode_glNamedBufferStorage(const RealGl& av_gl, ::av::WireReader& a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedBufferStorage, av_vram_args)) return true;
     }
     av_gl.glNamedBufferStorage(buffer, size, data, flags);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -15128,6 +15137,7 @@ static bool decode_glNamedRenderbufferStorage(const RealGl& av_gl, ::av::WireRea
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorage, av_vram_args)) return true;
     }
     av_gl.glNamedRenderbufferStorage(renderbuffer, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -15155,6 +15165,7 @@ static bool decode_glNamedRenderbufferStorageMultisample(const RealGl& av_gl, ::
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageMultisample, av_vram_args)) return true;
     }
     av_gl.glNamedRenderbufferStorageMultisample(renderbuffer, samples, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -18221,6 +18232,7 @@ static bool decode_glRenderbufferStorage(const RealGl& av_gl, ::av::WireReader& 
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glRenderbufferStorage, av_vram_args)) return true;
     }
     av_gl.glRenderbufferStorage(target, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -18248,6 +18260,7 @@ static bool decode_glRenderbufferStorageMultisample(const RealGl& av_gl, ::av::W
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glRenderbufferStorageMultisample, av_vram_args)) return true;
     }
     av_gl.glRenderbufferStorageMultisample(target, samples, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19457,6 +19470,7 @@ static bool decode_glTexImage1D(const RealGl& av_gl, ::av::WireReader& av_r, ::a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexImage1D, av_vram_args)) return true;
     }
     av_gl.glTexImage1D(target, level, internalformat, width, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19544,6 +19558,7 @@ static bool decode_glTexImage2D(const RealGl& av_gl, ::av::WireReader& av_r, ::a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexImage2D, av_vram_args)) return true;
     }
     av_gl.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19574,6 +19589,7 @@ static bool decode_glTexImage2DMultisample(const RealGl& av_gl, ::av::WireReader
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexImage2DMultisample, av_vram_args)) return true;
     }
     av_gl.glTexImage2DMultisample(target, samples, internalformat, width, height, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19665,6 +19681,7 @@ static bool decode_glTexImage3D(const RealGl& av_gl, ::av::WireReader& av_r, ::a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexImage3D, av_vram_args)) return true;
     }
     av_gl.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19698,6 +19715,7 @@ static bool decode_glTexImage3DMultisample(const RealGl& av_gl, ::av::WireReader
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexImage3DMultisample, av_vram_args)) return true;
     }
     av_gl.glTexImage3DMultisample(target, samples, internalformat, width, height, depth, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19915,6 +19933,7 @@ static bool decode_glTexStorage1D(const RealGl& av_gl, ::av::WireReader& av_r, :
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexStorage1D, av_vram_args)) return true;
     }
     av_gl.glTexStorage1D(target, levels, internalformat, width);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19942,6 +19961,7 @@ static bool decode_glTexStorage2D(const RealGl& av_gl, ::av::WireReader& av_r, :
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexStorage2D, av_vram_args)) return true;
     }
     av_gl.glTexStorage2D(target, levels, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -19972,6 +19992,7 @@ static bool decode_glTexStorage2DMultisample(const RealGl& av_gl, ::av::WireRead
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexStorage2DMultisample, av_vram_args)) return true;
     }
     av_gl.glTexStorage2DMultisample(target, samples, internalformat, width, height, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20002,6 +20023,7 @@ static bool decode_glTexStorage3D(const RealGl& av_gl, ::av::WireReader& av_r, :
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexStorage3D, av_vram_args)) return true;
     }
     av_gl.glTexStorage3D(target, levels, internalformat, width, height, depth);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20035,6 +20057,7 @@ static bool decode_glTexStorage3DMultisample(const RealGl& av_gl, ::av::WireRead
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexStorage3DMultisample, av_vram_args)) return true;
     }
     av_gl.glTexStorage3DMultisample(target, samples, internalformat, width, height, depth, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20559,6 +20582,7 @@ static bool decode_glTextureStorage1D(const RealGl& av_gl, ::av::WireReader& av_
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage1D, av_vram_args)) return true;
     }
     av_gl.glTextureStorage1D(texture, levels, internalformat, width);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20586,6 +20610,7 @@ static bool decode_glTextureStorage2D(const RealGl& av_gl, ::av::WireReader& av_
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage2D, av_vram_args)) return true;
     }
     av_gl.glTextureStorage2D(texture, levels, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20616,6 +20641,7 @@ static bool decode_glTextureStorage2DMultisample(const RealGl& av_gl, ::av::Wire
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage2DMultisample, av_vram_args)) return true;
     }
     av_gl.glTextureStorage2DMultisample(texture, samples, internalformat, width, height, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20646,6 +20672,7 @@ static bool decode_glTextureStorage3D(const RealGl& av_gl, ::av::WireReader& av_
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage3D, av_vram_args)) return true;
     }
     av_gl.glTextureStorage3D(texture, levels, internalformat, width, height, depth);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -20679,6 +20706,7 @@ static bool decode_glTextureStorage3DMultisample(const RealGl& av_gl, ::av::Wire
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage3DMultisample, av_vram_args)) return true;
     }
     av_gl.glTextureStorage3DMultisample(texture, samples, internalformat, width, height, depth, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -39269,6 +39297,7 @@ static bool decode_glTexPageCommitmentARB(const RealGl& av_gl, ::av::WireReader&
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexPageCommitmentARB, av_vram_args)) return true;
     }
     av_gl.glTexPageCommitmentARB(target, level, xoffset, yoffset, zoffset, width, height, depth, commit);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -39378,6 +39407,7 @@ static bool decode_glTexturePageCommitmentEXT(const RealGl& av_gl, ::av::WireRea
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexturePageCommitmentEXT, av_vram_args)) return true;
     }
     av_gl.glTexturePageCommitmentEXT(texture, level, xoffset, yoffset, zoffset, width, height, depth, commit);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -42701,6 +42731,7 @@ static bool decode_glTextureImage1DEXT(const RealGl& av_gl, ::av::WireReader& av
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureImage1DEXT, av_vram_args)) return true;
     }
     av_gl.glTextureImage1DEXT(texture, target, level, internalformat, width, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -42791,6 +42822,7 @@ static bool decode_glTextureImage2DEXT(const RealGl& av_gl, ::av::WireReader& av
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureImage2DEXT, av_vram_args)) return true;
     }
     av_gl.glTextureImage2DEXT(texture, target, level, internalformat, width, height, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -42992,6 +43024,7 @@ static bool decode_glCopyTextureImage1DEXT(const RealGl& av_gl, ::av::WireReader
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTextureImage1DEXT, av_vram_args)) return true;
     }
     av_gl.glCopyTextureImage1DEXT(texture, target, level, internalformat, x, y, width, border);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -43031,6 +43064,7 @@ static bool decode_glCopyTextureImage2DEXT(const RealGl& av_gl, ::av::WireReader
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTextureImage2DEXT, av_vram_args)) return true;
     }
     av_gl.glCopyTextureImage2DEXT(texture, target, level, internalformat, x, y, width, height, border);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -43460,6 +43494,7 @@ static bool decode_glTextureImage3DEXT(const RealGl& av_gl, ::av::WireReader& av
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureImage3DEXT, av_vram_args)) return true;
     }
     av_gl.glTextureImage3DEXT(texture, target, level, internalformat, width, height, depth, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -44390,6 +44425,7 @@ static bool decode_glMultiTexImage1DEXT(const RealGl& av_gl, ::av::WireReader& a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glMultiTexImage1DEXT, av_vram_args)) return true;
     }
     av_gl.glMultiTexImage1DEXT(texunit, target, level, internalformat, width, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -44480,6 +44516,7 @@ static bool decode_glMultiTexImage2DEXT(const RealGl& av_gl, ::av::WireReader& a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glMultiTexImage2DEXT, av_vram_args)) return true;
     }
     av_gl.glMultiTexImage2DEXT(texunit, target, level, internalformat, width, height, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -44681,6 +44718,7 @@ static bool decode_glCopyMultiTexImage1DEXT(const RealGl& av_gl, ::av::WireReade
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyMultiTexImage1DEXT, av_vram_args)) return true;
     }
     av_gl.glCopyMultiTexImage1DEXT(texunit, target, level, internalformat, x, y, width, border);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -44720,6 +44758,7 @@ static bool decode_glCopyMultiTexImage2DEXT(const RealGl& av_gl, ::av::WireReade
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyMultiTexImage2DEXT, av_vram_args)) return true;
     }
     av_gl.glCopyMultiTexImage2DEXT(texunit, target, level, internalformat, x, y, width, height, border);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -45149,6 +45188,7 @@ static bool decode_glMultiTexImage3DEXT(const RealGl& av_gl, ::av::WireReader& a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glMultiTexImage3DEXT, av_vram_args)) return true;
     }
     av_gl.glMultiTexImage3DEXT(texunit, target, level, internalformat, width, height, depth, border, format, type, pixels);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -45605,6 +45645,7 @@ static bool decode_glCompressedTextureImage3DEXT(const RealGl& av_gl, ::av::Wire
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTextureImage3DEXT, av_vram_args)) return true;
     }
     av_gl.glCompressedTextureImage3DEXT(texture, target, level, internalformat, width, height, depth, border, imageSize, bits);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -45679,6 +45720,7 @@ static bool decode_glCompressedTextureImage2DEXT(const RealGl& av_gl, ::av::Wire
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTextureImage2DEXT, av_vram_args)) return true;
     }
     av_gl.glCompressedTextureImage2DEXT(texture, target, level, internalformat, width, height, border, imageSize, bits);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -45750,6 +45792,7 @@ static bool decode_glCompressedTextureImage1DEXT(const RealGl& av_gl, ::av::Wire
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTextureImage1DEXT, av_vram_args)) return true;
     }
     av_gl.glCompressedTextureImage1DEXT(texture, target, level, internalformat, width, border, imageSize, bits);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -46120,6 +46163,7 @@ static bool decode_glCompressedMultiTexImage3DEXT(const RealGl& av_gl, ::av::Wir
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedMultiTexImage3DEXT, av_vram_args)) return true;
     }
     av_gl.glCompressedMultiTexImage3DEXT(texunit, target, level, internalformat, width, height, depth, border, imageSize, bits);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -46194,6 +46238,7 @@ static bool decode_glCompressedMultiTexImage2DEXT(const RealGl& av_gl, ::av::Wir
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedMultiTexImage2DEXT, av_vram_args)) return true;
     }
     av_gl.glCompressedMultiTexImage2DEXT(texunit, target, level, internalformat, width, height, border, imageSize, bits);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -46265,6 +46310,7 @@ static bool decode_glCompressedMultiTexImage1DEXT(const RealGl& av_gl, ::av::Wir
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedMultiTexImage1DEXT, av_vram_args)) return true;
     }
     av_gl.glCompressedMultiTexImage1DEXT(texunit, target, level, internalformat, width, border, imageSize, bits);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -46801,6 +46847,7 @@ static bool decode_glNamedBufferDataEXT(const RealGl& av_gl, ::av::WireReader& a
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedBufferDataEXT, av_vram_args)) return true;
     }
     av_gl.glNamedBufferDataEXT(buffer, size, data, usage);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -49824,6 +49871,7 @@ static bool decode_glNamedRenderbufferStorageEXT(const RealGl& av_gl, ::av::Wire
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageEXT, av_vram_args)) return true;
     }
     av_gl.glNamedRenderbufferStorageEXT(renderbuffer, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -49895,6 +49943,7 @@ static bool decode_glNamedRenderbufferStorageMultisampleEXT(const RealGl& av_gl,
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageMultisampleEXT, av_vram_args)) return true;
     }
     av_gl.glNamedRenderbufferStorageMultisampleEXT(renderbuffer, samples, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -49925,6 +49974,7 @@ static bool decode_glNamedRenderbufferStorageMultisampleCoverageEXT(const RealGl
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageMultisampleCoverageEXT, av_vram_args)) return true;
     }
     av_gl.glNamedRenderbufferStorageMultisampleCoverageEXT(renderbuffer, coverageSamples, colorSamples, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -50971,6 +51021,7 @@ static bool decode_glNamedBufferStorageEXT(const RealGl& av_gl, ::av::WireReader
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedBufferStorageEXT, av_vram_args)) return true;
     }
     av_gl.glNamedBufferStorageEXT(buffer, size, data, flags);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -52089,6 +52140,7 @@ static bool decode_glTextureStorage1DEXT(const RealGl& av_gl, ::av::WireReader& 
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage1DEXT, av_vram_args)) return true;
     }
     av_gl.glTextureStorage1DEXT(texture, target, levels, internalformat, width);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -52119,6 +52171,7 @@ static bool decode_glTextureStorage2DEXT(const RealGl& av_gl, ::av::WireReader& 
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage2DEXT, av_vram_args)) return true;
     }
     av_gl.glTextureStorage2DEXT(texture, target, levels, internalformat, width, height);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -52152,6 +52205,7 @@ static bool decode_glTextureStorage3DEXT(const RealGl& av_gl, ::av::WireReader& 
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage3DEXT, av_vram_args)) return true;
     }
     av_gl.glTextureStorage3DEXT(texture, target, levels, internalformat, width, height, depth);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -52185,6 +52239,7 @@ static bool decode_glTextureStorage2DMultisampleEXT(const RealGl& av_gl, ::av::W
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage2DMultisampleEXT, av_vram_args)) return true;
     }
     av_gl.glTextureStorage2DMultisampleEXT(texture, target, samples, internalformat, width, height, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 
@@ -52221,6 +52276,7 @@ static bool decode_glTextureStorage3DMultisampleEXT(const RealGl& av_gl, ::av::W
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage3DMultisampleEXT, av_vram_args)) return true;
     }
     av_gl.glTextureStorage3DMultisampleEXT(texture, target, samples, internalformat, width, height, depth, fixedsamplelocations);
+    if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
 }
 

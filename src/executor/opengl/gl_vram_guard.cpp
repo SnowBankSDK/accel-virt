@@ -41,6 +41,12 @@ bool hook_vram(void *user, uint32_t command, const uint64_t *args)
     return static_cast<GlVramGuard *>(user)->admit(command, args);
 }
 
+void settle_vram(void *user)
+{
+    AV_SCOPE("settle_vram");
+    static_cast<GlVramGuard *>(user)->settle();
+}
+
 bool resident_usage(uint32_t target, uint64_t usage)
 {
     AV_SCOPE("resident_usage");
@@ -108,8 +114,8 @@ int64_t GlVramGuard::Call::signed_at(glproto::VramSlot slot, int64_t absent) con
 
 GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
                          GlTextureTargets &targets)
-    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), own_(blocks), books_(&own_), vram_(nullptr),
-      host_(nullptr)
+    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), own_(blocks), books_(&own_), pending_(),
+      vram_(nullptr), host_(nullptr)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
     static_cast<void>(own_.enter(nullptr, nullptr));
@@ -130,6 +136,7 @@ void GlVramGuard::install()
     AV_SCOPE("GlVramGuard::install");
     gl_.av_vram_user = this;
     gl_.av_vram_hook = hook_vram;
+    gl_.av_vram_settle = settle_vram;
 }
 
 // A context that cannot share its group's books, which draw on another GPU's ledgers, keeps its own.
@@ -217,11 +224,8 @@ bool GlVramGuard::sparse(const Call &call, uint32_t name, uint32_t target)
 bool GlVramGuard::buffer_bytes(uint32_t name, uint64_t size, bool resident)
 {
     AV_SCOPE("GlVramGuard::buffer_bytes");
-    const uint64_t before = books_->row(Kind::host_buffer, name, 0u);
-    if (!books_->charge(Kind::host_buffer, name, 0u, resident ? size : 0u)) return false;
-    if (books_->charge(Kind::buffer, name, 0u, size)) return true;
-    static_cast<void>(books_->charge(Kind::host_buffer, name, 0u, before));
-    return false;
+    return pending_.raise(Kind::host_buffer, name, 0u, resident ? size : 0u) &&
+           pending_.raise(Kind::buffer, name, 0u, size);
 }
 
 bool GlVramGuard::buffer(const Call &call, bool resident)
@@ -253,7 +257,7 @@ bool GlVramGuard::image(const Call &call)
     if (name == 0u || level >= GlTextureShape::most_levels) return true;
     uint64_t bytes = shape.least_bytes();
     if (bytes == UINT64_MAX) bytes = unshaped_bytes(width, height, depth, samples);
-    return books_->charge(Kind::texture, name, face ? level + 32u * (target - gl_cube_face_first + 1u) : level, bytes) ||
+    return pending_.raise(Kind::texture, name, face ? level + 32u * (target - gl_cube_face_first + 1u) : level, bytes) ||
            refuse();
 }
 
@@ -279,13 +283,13 @@ bool GlVramGuard::storage(const Call &call)
         const GlTextureShape texel(target, format, 1, 1, 1, 1, 1);
         uint64_t             texel_bytes = texel.valid() ? texel.least_bytes() : UINT64_MAX;
         if (texel_bytes == UINT64_MAX || texel_bytes == 0u) texel_bytes = unknown_texel_bytes;
-        books_->make_sparse(name, texel_bytes);
-        return books_->charge(Kind::texture, name, whole_storage, 0u) || refuse();
+        pending_.mark(name, true, texel_bytes);
+        return pending_.raise(Kind::texture, name, whole_storage, 0u) || refuse();
     }
-    books_->make_dense(name);
+    pending_.mark(name, false, 0u);
     uint64_t bytes = shape.least_bytes();
     if (bytes == UINT64_MAX) bytes = unshaped_bytes(width, height, depth, samples);
-    return books_->charge(Kind::texture, name, whole_storage, bytes) || refuse();
+    return pending_.raise(Kind::texture, name, whole_storage, bytes) || refuse();
 }
 
 bool GlVramGuard::compressed(const Call &call)
@@ -298,7 +302,7 @@ bool GlVramGuard::compressed(const Call &call)
     if (bytes <= 0 || !shape.tracked() || level >= GlTextureShape::most_levels) return true;
     const uint32_t name = texture(call, shape.binding());
     if (name == 0u) return true;
-    return books_->charge(Kind::texture, name, level, static_cast<uint64_t>(bytes)) || refuse();
+    return pending_.raise(Kind::texture, name, level, static_cast<uint64_t>(bytes)) || refuse();
 }
 
 bool GlVramGuard::renderbuffer(const Call &call)
@@ -315,7 +319,7 @@ bool GlVramGuard::renderbuffer(const Call &call)
     if (!shape.valid()) return true;
     uint64_t bytes = shape.least_bytes();
     if (bytes == UINT64_MAX) bytes = unshaped_bytes(width, height, 1u, samples);
-    return books_->charge(Kind::renderbuffer, name, 0u, bytes) || refuse();
+    return pending_.raise(Kind::renderbuffer, name, 0u, bytes) || refuse();
 }
 
 bool GlVramGuard::commitment(const Call &call)
@@ -339,7 +343,7 @@ bool GlVramGuard::commitment(const Call &call)
     uint64_t       after = 0u;
     if (call.at(glproto::kVramCommit, 0u) != 0u) after = region > UINT64_MAX - before ? UINT64_MAX : before + region;
     else after = before > region ? before - region : 0u;
-    return books_->charge(Kind::commitment, name, level, after) || refuse();
+    return pending_.raise(Kind::commitment, name, level, after) || refuse();
 }
 
 void GlVramGuard::forget(const Call &call, Kind kind)
@@ -349,12 +353,38 @@ void GlVramGuard::forget(const Call &call, Kind kind)
                    reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(call.at(glproto::kVramNames, 0u))));
 }
 
+// What a command is charged waits for the driver's verdict (settle), which must be its own: the errors the guest's
+// earlier commands left are moved to the guest's queue before the driver runs it.
 bool GlVramGuard::admit(uint32_t command, const uint64_t *args)
 {
     AV_SCOPE("GlVramGuard::admit");
+    pending_.begin(*books_);
     if (vram_ == nullptr) return true;
     if (command >= glproto::kVramCommands) return refuse();
-    const Call call(glproto::kVramLayouts[command], args);
+    if (!book(Call(glproto::kVramLayouts[command], args))) {
+        pending_.undo();
+        return false;
+    }
+    if (pending_.pending()) errors_.collect();
+    return true;
+}
+
+void GlVramGuard::settle()
+{
+    AV_SCOPE("GlVramGuard::settle");
+    if (!pending_.pending()) return;
+    const uint32_t verdict = errors_.take();
+    if (verdict == 0u) {
+        pending_.keep();
+        return;
+    }
+    errors_.record(verdict);
+    pending_.undo();
+}
+
+bool GlVramGuard::book(const Call &call)
+{
+    AV_SCOPE("GlVramGuard::book");
     switch (call.act()) {
     case VramAct::buffer_data:
         return buffer(call, resident_usage(call.word(glproto::kVramTarget), call.at(glproto::kVramUsage, 0u)));
@@ -393,7 +423,7 @@ uint32_t GlVramGuard::objects()
 bool GlVramGuard::invariants_hold()
 {
     AV_SCOPE("GlVramGuard::invariants_hold");
-    return (books_ == &own_ || own_.objects() == 0u) && books_->invariants_hold();
+    return (books_ == &own_ || own_.objects() == 0u) && books_->invariants_hold() && pending_.invariants_hold();
 }
 
 }

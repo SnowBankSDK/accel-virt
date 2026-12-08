@@ -1,6 +1,7 @@
 #ifndef AV_GL_VRAM_GUARD_HPP
 #define AV_GL_VRAM_GUARD_HPP
 
+#include "executor/opengl/gl_pending_charges.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 #include "proto/generated/opengl/gl_real_dispatch.h"
 
@@ -29,6 +30,7 @@ public:
     void abandon();
 
     bool admit(uint32_t command, const uint64_t *args);
+    void settle();
 
     uint64_t held() const;
     uint64_t host_held() const;
@@ -55,6 +57,7 @@ private:
         const uint64_t            *args_;
     };
 
+    [[nodiscard]] bool book(const Call &call);
     [[nodiscard]] bool buffer_bytes(uint32_t name, uint64_t size, bool resident);
     [[nodiscard]] bool refuse();
     uint32_t           bound(uint32_t binding);
@@ -75,6 +78,7 @@ private:
     GlTextureTargets &targets_;
     GlVramBooks      own_;
     GlVramBooks     *books_;
+    GlPendingCharges pending_;
     ByteLedger      *vram_;
     ByteLedger      *host_;
 };

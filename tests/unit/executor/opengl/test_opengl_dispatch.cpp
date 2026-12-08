@@ -1120,3 +1120,40 @@ TEST(opengl_dispatch, a_level_copied_from_the_framebuffer_is_put_to_the_vram_gua
   table.av_vram_hook = nullptr;
   CHECK(send_to(session, table, av::glproto::kCmd_glCopyTexImage2D, copy_image(64u)));
   CHECK_EQ(copied_images, 1u); }
+
+namespace {
+
+std::uint32_t buffer_data_calls = 0u;
+std::uint32_t settled_after = ~0u;
+
+bool admitting_vram(void *, std::uint32_t, const std::uint64_t *) { return true; }
+
+bool refusing_any_vram(void *, std::uint32_t, const std::uint64_t *) { return false; }
+
+void settling_vram(void *) { settled_after = buffer_data_calls; }
+
+void counted_buffer_data(GLenum, GLsizeiptr, const void *, GLenum) { buffer_data_calls++; }
+
+Frame buffer_data(std::uint64_t size)
+{
+    return Frame().varint(array_buffer).varint(size).none().varint(0x88E4u);
+}
+
+}
+
+TEST(opengl_dispatch, a_charged_command_is_settled_once_the_driver_has_run_it_and_never_when_refused_before_it)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.av_vram_hook = admitting_vram;
+  table.av_vram_settle = settling_vram;
+  table.glBufferData = counted_buffer_data;
+  buffer_data_calls = 0u;
+  settled_after = ~0u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glBufferData, buffer_data(64u)));
+  CHECK_EQ(buffer_data_calls, 1u);
+  CHECK_EQ(settled_after, 1u);
+  table.av_vram_hook = refusing_any_vram;
+  settled_after = ~0u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glBufferData, buffer_data(64u)));
+  CHECK_EQ(buffer_data_calls, 1u);
+  CHECK_EQ(settled_after, ~0u); }

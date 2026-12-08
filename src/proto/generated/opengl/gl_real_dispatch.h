@@ -203,8 +203,12 @@ struct RealGl {
 
     // Called with a command's scalar arguments before the host driver
     // is asked to allocate; false refuses the command (the hook has
-    // recorded the error).
+    // recorded the error). What it admits is booked at the larger of
+    // the old and the new size until av_vram_settle, called once the
+    // driver has run the command, squares it with the driver's
+    // verdict: a command the driver refused changes nothing.
     bool (*av_vram_hook)(void*, uint32_t, const uint64_t*) = nullptr;
+    void (*av_vram_settle)(void*) = nullptr;
     void* av_vram_user = nullptr;
 
     void (*av_record_error)(void*, uint32_t) = nullptr;

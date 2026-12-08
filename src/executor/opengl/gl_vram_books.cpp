@@ -85,25 +85,47 @@ VramAccount &GlVramBooks::account_for(Kind kind)
 bool GlVramBooks::charge(Kind kind, uint32_t name, uint32_t slot, uint64_t bytes)
 {
     AV_SCOPE("GlVramBooks::charge");
-    VramAccount   &against = account_for(kind);
-    const uint64_t key = key_of(kind, name, slot);
     lock_.acquire();
-    uint64_t *const row = sizes_.find(key);
-    const uint64_t  before = row != nullptr ? *row : 0u;
-    bool            charged = true;
-    if (row == nullptr && (bytes == 0u || sizes_.count() >= most_rows)) charged = bytes == 0u;
-    else if (bytes > before && !against.take(bytes - before)) charged = false;
-    else {
-        if (bytes < before) against.give(before - bytes);
-        uint32_t position = 0u;
-        if (row != nullptr) *row = bytes;
-        else if (sizes_.insert(key, bytes, position) != Status::ok) {
-            against.give(bytes);
-            charged = false;
-        }
-    }
+    const bool charged = set_row(kind, key_of(kind, name, slot), bytes);
     lock_.release();
     return charged;
+}
+
+// The row grows to the larger of what it holds and bytes, and answers what it held: a command not yet run by the
+// driver may be refused, which leaves the object its old storage, so nothing is given back before the verdict.
+bool GlVramBooks::raise(Kind kind, uint32_t name, uint32_t slot, uint64_t bytes, uint64_t &before)
+{
+    AV_SCOPE("GlVramBooks::raise");
+    const uint64_t key = key_of(kind, name, slot);
+    lock_.acquire();
+    const uint64_t *const row = sizes_.find(key);
+    before = row != nullptr ? *row : 0u;
+    const bool raised = bytes <= before || set_row(kind, key, bytes);
+    lock_.release();
+    return raised;
+}
+
+bool GlVramBooks::set_row(Kind kind, uint64_t key, uint64_t bytes)
+{
+    AV_SCOPE("GlVramBooks::set_row");
+    VramAccount &against = account_for(kind);
+    if (bytes == 0u) {
+        uint64_t freed = 0u;
+        if (sizes_.take(key, freed)) against.give(freed);
+        return true;
+    }
+    uint64_t *const row = sizes_.find(key);
+    const uint64_t  before = row != nullptr ? *row : 0u;
+    if (row == nullptr && sizes_.count() >= most_rows) return false;
+    if (bytes > before && !against.take(bytes - before)) return false;
+    if (bytes < before) against.give(before - bytes);
+    uint32_t position = 0u;
+    if (row != nullptr) *row = bytes;
+    else if (sizes_.insert(key, bytes, position) != Status::ok) {
+        against.give(bytes);
+        return false;
+    }
+    return true;
 }
 
 uint64_t GlVramBooks::row(Kind kind, uint32_t name, uint32_t slot)

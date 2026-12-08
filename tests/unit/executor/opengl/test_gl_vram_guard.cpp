@@ -90,7 +90,17 @@ public:
       guard_.bind(&ledger_, nullptr);
       guard_.install(); }
 
-    bool run(std::uint32_t command, std::initializer_list<std::uint64_t> args)
+    bool run(std::uint32_t command, std::initializer_list<std::uint64_t> args) { return judged(command, args, 0u); }
+
+    // What the generated decoder does: the guard admits the command, the driver runs it and may refuse it, and the
+    // guard settles it.
+    bool judged(std::uint32_t command, std::initializer_list<std::uint64_t> args, std::uint32_t verdict)
+    { if (!admit(command, args)) return false;
+      if (verdict != 0u) pending_error = verdict;
+      gl_.av_vram_settle(gl_.av_vram_user);
+      return true; }
+
+    bool admit(std::uint32_t command, std::initializer_list<std::uint64_t> args)
     { std::uint64_t padded[12] = {};
       std::uint32_t at = 0u;
       for (const std::uint64_t value : args) padded[at++] = value;
@@ -209,6 +219,87 @@ TEST(gl_vram_guard, respecifying_a_buffer_replaces_its_size_in_both_directions)
   CHECK_EQ(rig.ledger().used(), 1000 * mib);
   CHECK(!rig.run(kVram_glBufferData, {array_buffer, 1025 * mib}));
   CHECK_EQ(rig.ledger().used(), 1000 * mib); }
+
+TEST(gl_vram_guard, a_respecification_the_driver_refuses_leaves_the_storage_it_kept_charged)
+{ Rig rig;
+  constexpr std::uint32_t invalid_operation = 0x0502u, static_draw = 0x88E4u;
+  for (std::int32_t name = 3; name < 6; name++) {
+      bind(array_buffer_binding, name);
+      CHECK(rig.run(kVram_glBufferStorage, {array_buffer, 256 * mib, 0u, 0u}));
+      CHECK(rig.judged(kVram_glBufferData, {array_buffer, 1u, 0u, static_draw}, invalid_operation));
+  }
+  CHECK_EQ(rig.ledger().used(), 768 * mib);
+  CHECK_EQ(rig.word().count(2u), 3u);
+  bind(array_buffer_binding, 6);
+  CHECK(!rig.run(kVram_glBufferStorage, {array_buffer, 512 * mib, 0u, 0u}));
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_growth_the_driver_refuses_gives_back_what_it_took)
+{ Rig rig;
+  bind(array_buffer_binding, 3);
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
+  CHECK(rig.judged(kVram_glBufferData, {array_buffer, 900 * mib, 0u, 0xDEADu}, 0x0500u));
+  CHECK_EQ(rig.ledger().used(), 100 * mib);
+  CHECK(rig.judged(kVram_glBufferData, {array_buffer, 900 * mib, 0u, 0x88E4u}, 0x0505u));
+  CHECK_EQ(rig.ledger().used(), 100 * mib);
+  CHECK_EQ(rig.word().count(invalid_enum_kind), 1u);
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  bind(array_buffer_binding, 4);
+  CHECK(rig.judged(kVram_glBufferData, {array_buffer, 900 * mib, 0u, 0xDEADu}, 0x0500u));
+  CHECK_EQ(rig.ledger().used(), 100 * mib);
+  CHECK_EQ(rig.guard().objects(), 1u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_shrink_is_given_back_only_once_the_driver_has_kept_it)
+{ Rig rig;
+  bind(array_buffer_binding, 3);
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 800 * mib, 0u, 0x88E4u}));
+  CHECK(rig.admit(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
+  CHECK_EQ(rig.ledger().used(), 800 * mib);
+  rig.gl().av_vram_settle(rig.gl().av_vram_user);
+  CHECK_EQ(rig.ledger().used(), 100 * mib);
+  CHECK(rig.admit(kVram_glBufferData, {array_buffer, 10 * mib, 0u, 0x88E4u}));
+  CHECK(rig.admit(kVram_glBufferData, {array_buffer, 700 * mib, 0u, 0x88E4u}));
+  CHECK_EQ(rig.ledger().used(), 700 * mib);
+  CHECK(rig.guard().invariants_hold());
+  CHECK(rig.admit(kVram_glBufferData, {array_buffer, 50 * mib, 0u, 0x88E4u}));
+  CHECK_EQ(rig.ledger().used(), 100 * mib); }
+
+TEST(gl_vram_guard, an_error_an_earlier_command_left_is_the_guests_and_not_the_drivers_verdict)
+{ Rig rig;
+  bind(array_buffer_binding, 3);
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 800 * mib, 0u, 0x88E4u}));
+  pending_error = 0x0501u;
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
+  CHECK_EQ(rig.ledger().used(), 100 * mib);
+  CHECK_EQ(rig.word().count(1u), 1u);
+  CHECK_EQ(pending_error, 0u);
+  pending_error = 0x0501u;
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
+  CHECK_EQ(pending_error, 0x0501u);
+  CHECK_EQ(rig.word().count(1u), 1u); }
+
+TEST(gl_vram_guard, a_storage_the_driver_refuses_leaves_the_texture_s_storage_and_sparseness_as_they_were)
+{ Rig rig;
+  constexpr std::uint32_t r8 = 0x8229u, invalid_operation = 0x0502u;
+  bind(texture_2d_binding, 5);
+  CHECK(rig.run(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 8192u, 8192u}));
+  CHECK(rig.judged(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 1u, 1u}, invalid_operation));
+  CHECK(rig.judged(kVram_glTexImage2D, {texture_2d, 0u, rgba8, 1u, 1u, 0u, 0u, 0u, 0u}, invalid_operation));
+  CHECK_EQ(rig.ledger().used(), 256 * mib);
+  bind(texture_2d_binding, 6);
+  sparse_texture = 6u;
+  CHECK(rig.run(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 16384u, 16384u}));
+  CHECK(rig.judged(kVram_glTexStorage2D, {texture_2d, 1u, r8, 16384u, 16384u}, invalid_operation));
+  CHECK(rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 256u, 256u, 1u, 1u}));
+  CHECK_EQ(rig.ledger().used(), 256 * mib + 256u * 256u * 4u);
+  bind(texture_2d_binding, 7);
+  sparse_texture = 7u;
+  CHECK(rig.judged(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 16384u, 16384u}, 0x0500u));
+  CHECK(rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 256u, 256u, 1u, 1u}));
+  CHECK_EQ(rig.ledger().used(), 256 * mib + 256u * 256u * 4u);
+  CHECK_EQ(rig.word().count(2u), 3u);
+  CHECK(rig.guard().invariants_hold()); }
 
 TEST(gl_vram_guard, a_named_buffer_and_its_storage_variants_count_by_name)
 { Rig rig;

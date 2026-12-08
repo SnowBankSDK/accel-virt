@@ -156,3 +156,31 @@ TEST(gl_vram_books, a_group_past_its_row_limit_records_no_new_object)
   CHECK_EQ(rig.books.objects(), GlVramBooks::most_rows);
   rig.books.leave();
   CHECK_EQ(rig.books.objects(), 0u); }
+
+TEST(gl_vram_books, a_raise_grows_a_row_to_the_larger_size_and_answers_what_it_held)
+{ Rig rig;
+  CHECK(rig.books.enter(&rig.vram, nullptr));
+  std::uint64_t before = 7u;
+  CHECK(rig.books.raise(Kind::buffer, 1u, 0u, 100 * mib, before));
+  CHECK_EQ(before, 0u);
+  CHECK(rig.books.raise(Kind::buffer, 1u, 0u, 10 * mib, before));
+  CHECK_EQ(before, 100 * mib);
+  CHECK_EQ(rig.books.row(Kind::buffer, 1u, 0u), 100 * mib);
+  CHECK_EQ(rig.vram.used(), 100 * mib);
+  CHECK(!rig.books.raise(Kind::buffer, 1u, 0u, 2048 * mib, before));
+  CHECK_EQ(before, 100 * mib);
+  CHECK_EQ(rig.books.row(Kind::buffer, 1u, 0u), 100 * mib);
+  CHECK(rig.books.raise(Kind::buffer, 2u, 0u, 0u, before));
+  CHECK_EQ(before, 0u);
+  CHECK_EQ(rig.books.objects(), 1u);
+  CHECK(rig.books.invariants_hold()); }
+
+TEST(gl_vram_books, a_row_charged_nothing_leaves_the_books)
+{ Rig rig;
+  CHECK(rig.books.enter(&rig.vram, nullptr));
+  CHECK(rig.books.charge(Kind::texture, 1u, 3u, mib));
+  CHECK_EQ(rig.books.objects(), 1u);
+  CHECK(rig.books.charge(Kind::texture, 1u, 3u, 0u));
+  CHECK_EQ(rig.books.objects(), 0u);
+  CHECK_EQ(rig.vram.used(), 0u);
+  CHECK(rig.books.invariants_hold()); }
