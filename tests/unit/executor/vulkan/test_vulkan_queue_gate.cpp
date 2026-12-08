@@ -379,6 +379,26 @@ TEST(vulkan_queue_gate, a_queue_asked_for_with_flags_it_was_not_created_with_is_
   CHECK_EQ(queue_driver.queues_asked, 0u);
   CHECK(far.backend().lost()); }
 
+// The queue handed back is cleared before a refusal, so a caller never keeps a value it passed in as if it were a queue.
+TEST(vulkan_queue_gate, on_vkGetDeviceQueue2_clears_the_queue_it_refuses_and_fills_the_one_it_admits)
+{ VkDeviceQueueInfo2 info = {};
+  info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2;
+  info.queueFamilyIndex = far_family;
+  const auto stale = reinterpret_cast<VkQueue>(std::uintptr_t{0x5eed});
+  Rig refused;
+  VkQueue queue = stale;
+  refused.backend().on_vkGetDeviceQueue2(reinterpret_cast<VkDevice>(av::VulkanWireRig::device), &info, &queue);
+  CHECK(queue == VK_NULL_HANDLE);
+  CHECK_EQ(queue_driver.queues_asked, 0u);
+  CHECK(refused.backend().lost());
+  Rig admitted;
+  info.queueFamilyIndex = graphics_family;
+  queue = stale;
+  admitted.backend().on_vkGetDeviceQueue2(reinterpret_cast<VkDevice>(av::VulkanWireRig::device), &info, &queue);
+  CHECK(queue != VK_NULL_HANDLE && queue != stale);
+  CHECK_EQ(queue_driver.queues_asked, 1u);
+  CHECK(!admitted.backend().lost()); }
+
 TEST(vulkan_queue_gate, a_graphics_command_buffer_submitted_to_a_compute_queue_never_reaches_the_driver)
 { Rig rig;
   const std::uint64_t compute = rig.device_queue(compute_family, 0u);
