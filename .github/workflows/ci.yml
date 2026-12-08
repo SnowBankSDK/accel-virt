@@ -12,18 +12,23 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 3G
+  CCACHE_BASEDIR: ${{ github.workspace }}
+
 jobs:
   build:
-    name: host libraries, Windows drivers, checks
+    name: host libraries, executor, Windows drivers, unit tests, checks
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 300
     container:
       image: archlinux:latest
     steps:
       - name: Install the build dependencies
         run: >
-          pacman -Syu --noconfirm --needed base-devel git cmake ninja python clang lld llvm
-          curl unzip xz vulkan-headers vulkan-icd-loader ocl-icd libglvnd glslang
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja python clang lld llvm compiler-rt ccache
+          curl unzip xz vulkan-headers vulkan-icd-loader spirv-tools ocl-icd opencl-headers libglvnd glslang
 
       - uses: actions/checkout@v7
         with:
@@ -38,19 +43,88 @@ jobs:
           key: downloads-${{ hashFiles('tools/*pins.txt', 'tools/fetch_*.sh') }}
           restore-keys: downloads-
 
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-build-${{ github.sha }}
+          restore-keys: ccache-build-
+
       - name: Fetch the Windows kit and the Khronos registries
         run: |
           tools/fetch_windows_kit.sh
           tools/fetch_khronos_registries.py
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
-      - name: Build the host libraries and the Windows drivers
-        run: cmake --build build --target av_core drivers
+      # Everything the default configuration builds: the executor, the device, every unit and loopback test and the
+      # drivers, so a change that breaks any of them fails here and not on the next developer's machine.
+      - name: Build
+        run: cmake --build build
 
-      - name: Checks
+      # No GPU here: the *_device and test_fullstack_* tests and the QEMU and coverage gates run on the test machines.
+      - name: Unit tests and checks
         run: >
           ctest --test-dir build --output-on-failure -j4
-          -R "^(tools_test_|generated_|extension_policy|check_spirv)"
-          -E "^(tools_test_check_design|tools_test_check_symbol_tests|tools_test_cl_lent_bytes|tools_test_kernel_build|tools_test_run_guest_suite_2|tools_test_run_guest_suite_4|tools_test_run_guest_suite_14|tools_test_scope_marks)$"
+          -LE fuzz
+          -E "^(test_fullstack_.*|.*_device|qemu_.*|coverage_.*|tools_test_check_design|tools_test_check_symbol_tests|tools_test_cl_lent_bytes|tools_test_kernel_build|tools_test_run_guest_suite_2|tools_test_run_guest_suite_4|tools_test_run_guest_suite_14|tools_test_scope_marks)$"
+
+      - run: ccache --show-stats
+
+  fuzz:
+    name: fuzz targets build and smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install the build dependencies
+        run: >
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja python clang lld llvm compiler-rt ccache
+          curl unzip xz vulkan-headers vulkan-icd-loader spirv-tools ocl-icd opencl-headers libglvnd glslang
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Mark the workspace safe for git
+        run: git config --global --add safe.directory '*'
+
+      - uses: actions/cache@v6
+        with:
+          path: third_party/.cache
+          key: downloads-${{ hashFiles('tools/*pins.txt', 'tools/fetch_*.sh') }}
+          restore-keys: downloads-
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-fuzz-${{ github.sha }}
+          restore-keys: ccache-fuzz-
+
+      - name: Fetch the Windows kit and the Khronos registries
+        run: |
+          tools/fetch_windows_kit.sh
+          tools/fetch_khronos_registries.py
+
+      # AV_FUZZ_SECONDS is read when the smoke tests are configured.
+      - name: Configure
+        env:
+          AV_FUZZ_SECONDS: 10
+        run: >
+          cmake -S . -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DAV_FUZZ=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build the fuzz targets
+        run: >
+          cmake --build build-fuzz --target
+          $(ninja -C build-fuzz -t targets all | sed -n 's/^\(fuzz_[A-Za-z0-9_]*\): CXX_EXECUTABLE_LINKER.*/\1/p')
+
+      # A short run per target replays its stored corpus and catches a target that no longer builds or traps at once;
+      # the long runs stay in tools/gate.sh.
+      - name: Fuzz smoke
+        run: ctest --test-dir build-fuzz --output-on-failure -j4 -L fuzz
+
+      - run: ccache --show-stats
