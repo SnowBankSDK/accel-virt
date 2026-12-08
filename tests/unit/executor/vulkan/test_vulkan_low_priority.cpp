@@ -41,8 +41,13 @@ private:
     av::VulkanBackend backend_;
 };
 
-VkDeviceCreateInfo device_with(const VkDeviceQueueCreateInfo *queues, std::uint32_t count)
-{ VkDeviceCreateInfo info = {};
+// Each queue info names a family of its own with one queue, as a device the host would create.
+VkDeviceCreateInfo device_with(VkDeviceQueueCreateInfo *queues, std::uint32_t count)
+{ for (std::uint32_t at = 0u; queues != nullptr && at < count; at++) {
+      queues[at].queueFamilyIndex = at;
+      queues[at].queueCount = 1u;
+  }
+  VkDeviceCreateInfo info = {};
   info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   info.queueCreateInfoCount = count;
   info.pQueueCreateInfos = queues;
@@ -51,6 +56,17 @@ VkDeviceCreateInfo device_with(const VkDeviceQueueCreateInfo *queues, std::uint3
 }
 
 extern "C" {
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice, uint32_t *count,
+                                                                    VkQueueFamilyProperties *properties)
+{ constexpr uint32_t offered = 32u;
+  if (properties == nullptr) {
+      *count = offered;
+      return;
+  }
+  if (*count > offered) *count = offered;
+  for (uint32_t family = 0u; family < *count; family++)
+      properties[family] = VkQueueFamilyProperties{VK_QUEUE_GRAPHICS_BIT, 1u, 0u, {1u, 1u, 1u}}; }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures(VkPhysicalDevice, VkPhysicalDeviceFeatures *features)
 {

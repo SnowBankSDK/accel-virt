@@ -118,4 +118,34 @@ const BoundDescriptorBuffers &VulkanBackendProbe::bound_buffers() const { return
 
 void VulkanBackendProbe::use_clock(const PollClock &clock) { backend.parked_.clock_from(clock); }
 
+// A device a rig names without vkCreateDevice, created with every queue each family its physical device offers has.
+Status VulkanBackendProbe::open_device(uint64_t physical, uint64_t device, const VkQueueFamilyProperties *offered,
+                                       uint32_t count)
+{
+    const Status learnt = backend.families_.learn(physical, offered, count);
+    if (learnt != Status::ok) return learnt;
+    VkDeviceQueueCreateInfo queues[VulkanQueueFamilies::most_families] = {};
+    VkDeviceCreateInfo      create = {};
+    create.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    create.pQueueCreateInfos = queues;
+    for (uint32_t family = 0u; family < count && family < VulkanQueueFamilies::most_families; family++) {
+        if (offered[family].queueCount == 0u) continue;
+        VkDeviceQueueCreateInfo &named = queues[create.queueCreateInfoCount++];
+        named.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        named.queueFamilyIndex = family;
+        named.queueCount = offered[family].queueCount;
+    }
+    return backend.families_.open(device, physical, create);
+}
+
+Status VulkanBackendProbe::queue_on(uint64_t queue, uint64_t device, uint32_t family)
+{
+    return backend.families_.queue_made(queue, device, family);
+}
+
+Status VulkanBackendProbe::pool_on(uint64_t pool, uint64_t device, uint32_t family)
+{
+    return backend.families_.record(pool, device, family);
+}
+
 }

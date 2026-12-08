@@ -17,6 +17,9 @@ uint64_t number(const void *handle)
     return reinterpret_cast<uint64_t>(handle);
 }
 
+constexpr const char *submitted_elsewhere = "a command buffer was submitted to a queue of another family than its pool's";
+constexpr const char *transfer_unoffered = "a barrier names a queue family its physical device does not offer";
+
 }
 
 bool VulkanBackend::event_unset(uint64_t device, uint64_t event)
@@ -148,6 +151,27 @@ bool VulkanBackend::stamp(VkQueue queue, uint64_t device, const Submit *submits,
     return out.sent_ != nullptr;
 }
 
+bool VulkanBackend::runs_on(VkQueue queue, const VkSubmitInfo *submits, uint32_t count)
+{
+    AV_SCOPE("VulkanBackend::runs_on");
+    for (uint32_t at = 0u; at < count; at++)
+        for (uint32_t index = 0u; index < submits[at].commandBufferCount; index++)
+            if (!families_.runs_on(handles_.parent_of(number(submits[at].pCommandBuffers[index])), number(queue)))
+                return refuse_families(submitted_elsewhere);
+    return true;
+}
+
+bool VulkanBackend::runs_on(VkQueue queue, const VkSubmitInfo2 *submits, uint32_t count)
+{
+    AV_SCOPE("VulkanBackend::runs_on");
+    for (uint32_t at = 0u; at < count; at++)
+        for (uint32_t index = 0u; index < submits[at].commandBufferInfoCount; index++)
+            if (!families_.runs_on(handles_.parent_of(number(submits[at].pCommandBufferInfos[index].commandBuffer)),
+                                   number(queue)))
+                return refuse_families(submitted_elsewhere);
+    return true;
+}
+
 void VulkanBackend::note_fence(VkFence fence, VkSemaphore semaphore, uint64_t value)
 {
     AV_SCOPE("VulkanBackend::note_fence");
@@ -158,6 +182,7 @@ VkResult VulkanBackend::on_vkQueueSubmit(VkQueue queue, uint32_t submitCount, co
                                          VkFence fence)
 {
     AV_SCOPE("VulkanBackend::on_vkQueueSubmit");
+    if (!runs_on(queue, pSubmits, submitCount)) return VK_ERROR_DEVICE_LOST;
     const uint64_t device = handles_.parent_of(number(queue));
     const uint64_t mark = guard_.reserve(device);
     if (mark == 0u) return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -190,6 +215,7 @@ VkResult VulkanBackend::on_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, c
                                           VkFence fence)
 {
     AV_SCOPE("VulkanBackend::on_vkQueueSubmit2");
+    if (!runs_on(queue, pSubmits, submitCount)) return VK_ERROR_DEVICE_LOST;
     const uint64_t device = handles_.parent_of(number(queue));
     const uint64_t mark = guard_.reserve(device);
     if (mark == 0u) return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -221,6 +247,7 @@ VkResult VulkanBackend::on_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount
                                              VkFence fence)
 {
     AV_SCOPE("VulkanBackend::on_vkQueueSubmit2KHR");
+    if (!runs_on(queue, pSubmits, submitCount)) return VK_ERROR_DEVICE_LOST;
     const uint64_t device = handles_.parent_of(number(queue));
     const uint64_t mark = guard_.reserve(device);
     if (mark == 0u) return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -311,9 +338,71 @@ void VulkanBackend::on_vkCmdWaitEvents(VkCommandBuffer commandBuffer, uint32_t e
     // orders after everything a set earlier in submission order could have covered, so it is a stronger dependency
     // than the wait and never stalls. A set the host makes after submitting is the one case a barrier cannot stand
     // for; those waits name the host stage and their submission parks until the host has set the event.
-    RealVulkanDispatch::on_vkCmdPipelineBarrier(commandBuffer, srcStageMask, dstStageMask, 0u, memoryBarrierCount,
-                                                pMemoryBarriers, bufferMemoryBarrierCount, pBufferMemoryBarriers,
-                                                imageMemoryBarrierCount, pImageMemoryBarriers);
+    VulkanBackend::on_vkCmdPipelineBarrier(commandBuffer, srcStageMask, dstStageMask, 0u, memoryBarrierCount,
+                                           pMemoryBarriers, bufferMemoryBarrierCount, pBufferMemoryBarriers,
+                                           imageMemoryBarrierCount, pImageMemoryBarriers);
+}
+
+bool VulkanBackend::transfers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count,
+                                       const VkBufferMemoryBarrier *buffers, uint32_t image_count,
+                                       const VkImageMemoryBarrier *images)
+{
+    AV_SCOPE("VulkanBackend::transfers_admitted");
+    if (families_.orders(owning_device(number(commandBuffer)), buffer_count, buffers, image_count, images)) return true;
+    return refuse_families(transfer_unoffered);
+}
+
+bool VulkanBackend::transfers_admitted(VkCommandBuffer commandBuffer, const VkDependencyInfo &dependency)
+{
+    AV_SCOPE("VulkanBackend::transfers_admitted");
+    if (families_.orders(owning_device(number(commandBuffer)), dependency)) return true;
+    return refuse_families(transfer_unoffered);
+}
+
+void VulkanBackend::on_vkCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPipelineStageFlags srcStageMask,
+                                            VkPipelineStageFlags dstStageMask, VkDependencyFlags dependencyFlags,
+                                            uint32_t memoryBarrierCount, const VkMemoryBarrier *pMemoryBarriers,
+                                            uint32_t bufferMemoryBarrierCount,
+                                            const VkBufferMemoryBarrier *pBufferMemoryBarriers,
+                                            uint32_t imageMemoryBarrierCount,
+                                            const VkImageMemoryBarrier *pImageMemoryBarriers)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdPipelineBarrier");
+    if (!transfers_admitted(commandBuffer, bufferMemoryBarrierCount, pBufferMemoryBarriers, imageMemoryBarrierCount,
+                            pImageMemoryBarriers))
+        return;
+    RealVulkanDispatch::on_vkCmdPipelineBarrier(commandBuffer, srcStageMask, dstStageMask, dependencyFlags,
+                                                memoryBarrierCount, pMemoryBarriers, bufferMemoryBarrierCount,
+                                                pBufferMemoryBarriers, imageMemoryBarrierCount, pImageMemoryBarriers);
+}
+
+void VulkanBackend::on_vkCmdPipelineBarrier2(VkCommandBuffer commandBuffer, const VkDependencyInfo *pDependencyInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdPipelineBarrier2");
+    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+        RealVulkanDispatch::on_vkCmdPipelineBarrier2(commandBuffer, pDependencyInfo);
+}
+
+void VulkanBackend::on_vkCmdPipelineBarrier2KHR(VkCommandBuffer commandBuffer, const VkDependencyInfo *pDependencyInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdPipelineBarrier2KHR");
+    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+        RealVulkanDispatch::on_vkCmdPipelineBarrier2KHR(commandBuffer, pDependencyInfo);
+}
+
+void VulkanBackend::on_vkCmdSetEvent2(VkCommandBuffer commandBuffer, VkEvent event, const VkDependencyInfo *pDependencyInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetEvent2");
+    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+        RealVulkanDispatch::on_vkCmdSetEvent2(commandBuffer, event, pDependencyInfo);
+}
+
+void VulkanBackend::on_vkCmdSetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event,
+                                         const VkDependencyInfo *pDependencyInfo)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdSetEvent2KHR");
+    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+        RealVulkanDispatch::on_vkCmdSetEvent2KHR(commandBuffer, event, pDependencyInfo);
 }
 
 // A set on the device never names the host stage (VUID-vkCmdSetEvent2-srcStageMask-09391) and a wait must repeat
@@ -347,7 +436,7 @@ void VulkanBackend::on_vkCmdWaitEvents2(VkCommandBuffer commandBuffer, uint32_t 
     wait_events2(commandBuffer, eventCount, pEvents, pDependencyInfos);
     // As in on_vkCmdWaitEvents: each event's dependency becomes a barrier of its own, and the GPU never waits.
     for (uint32_t index = 0u; index < eventCount; index++)
-        RealVulkanDispatch::on_vkCmdPipelineBarrier2(commandBuffer, &pDependencyInfos[index]);
+        VulkanBackend::on_vkCmdPipelineBarrier2(commandBuffer, &pDependencyInfos[index]);
 }
 
 void VulkanBackend::on_vkCmdWaitEvents2KHR(VkCommandBuffer commandBuffer, uint32_t eventCount, const VkEvent *pEvents,
@@ -356,13 +445,19 @@ void VulkanBackend::on_vkCmdWaitEvents2KHR(VkCommandBuffer commandBuffer, uint32
     AV_SCOPE("VulkanBackend::on_vkCmdWaitEvents2KHR");
     wait_events2(commandBuffer, eventCount, pEvents, pDependencyInfos);
     for (uint32_t index = 0u; index < eventCount; index++)
-        RealVulkanDispatch::on_vkCmdPipelineBarrier2KHR(commandBuffer, &pDependencyInfos[index]);
+        VulkanBackend::on_vkCmdPipelineBarrier2KHR(commandBuffer, &pDependencyInfos[index]);
 }
 
 void VulkanBackend::on_vkCmdExecuteCommands(VkCommandBuffer commandBuffer, uint32_t commandBufferCount,
                                             const VkCommandBuffer *pCommandBuffers)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdExecuteCommands");
+    const uint64_t pool = handles_.parent_of(number(commandBuffer));
+    for (uint32_t index = 0u; index < commandBufferCount; index++)
+        if (!families_.same_family(pool, handles_.parent_of(number(pCommandBuffers[index])))) {
+            refuse_families("a secondary command buffer of another queue family than its primary's was executed");
+            return;
+        }
     if (host_waits_.any())
         for (uint32_t index = 0u; index < commandBufferCount; index++)
             if (host_waits_.inherit(number(commandBuffer), number(pCommandBuffers[index])) != Status::ok) lost_ = true;

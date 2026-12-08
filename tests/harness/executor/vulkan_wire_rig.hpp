@@ -2,7 +2,9 @@
 #define AV_VULKAN_WIRE_RIG_HPP
 
 #include "core/log/driver_log.hpp"
+#include "core/support/status.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
+#include "harness/executor/vulkan_backend_probe.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "proto/generated/vulkan/vk_handle_translation.h"
 #include "proto/generated/vulkan/vk_protocol_ids.h"
@@ -25,15 +27,27 @@ public:
     static constexpr std::uint64_t queue = 0x1400u;
     static constexpr std::uint64_t other_queue = 0x1500u;
     static constexpr std::size_t   frame_bytes = 4096u;
+    static constexpr VkQueueFamilyProperties every_kind = {
+        VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, 2u, 0u, {1u, 1u, 1u}};
 
-    VulkanWireRig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_), made_(0x7000u), block_{}, frame_{}, reply_{}
+    VulkanWireRig() : VulkanWireRig(&every_kind, 1u) {}
+
+    // The device is created with every queue its physical device offers; its two queues are of the first family.
+    VulkanWireRig(const VkQueueFamilyProperties *offered, std::uint32_t offered_count)
+        : sink_(), lines_(sink_, "vulkan: "), backend_(lines_), made_(0x7000u), block_{}, frame_{}, reply_{}
     {
         known(0u, vkproto::HandleKind::instance, instance);
         known(instance, vkproto::HandleKind::physical_device, physical);
         known(physical, vkproto::HandleKind::device, device);
         known(device, vkproto::HandleKind::queue, queue);
         known(device, vkproto::HandleKind::queue, other_queue);
+        VulkanBackendProbe probe(backend_);
+        families_known_ = probe.open_device(physical, device, offered, offered_count) == Status::ok &&
+                          probe.queue_on(queue, device, 0u) == Status::ok &&
+                          probe.queue_on(other_queue, device, 0u) == Status::ok;
     }
+
+    bool families_known() const { return families_known_; }
 
     VulkanBackend &backend() { return backend_; }
     RecordingLog  &sink() { return sink_; }
@@ -88,6 +102,28 @@ public:
         vkproto::serialize_VkCommandPoolCreateInfo(writer, identity_, create);
         if (!send(vkproto::kCmd_vkCreateCommandPool, writer) || result() != VK_SUCCESS) return 0u;
         return answered_handle();
+    }
+
+    std::uint64_t device_queue(std::uint32_t family, std::uint32_t index)
+    {
+        WireWriter writer = frame();
+        writer.write_pod(device);
+        writer.write_pod(family);
+        writer.write_pod(index);
+        return send(vkproto::kCmd_vkGetDeviceQueue, writer) ? answered_handle() : 0u;
+    }
+
+    std::uint64_t device_queue2(std::uint32_t family, std::uint32_t index, VkDeviceQueueCreateFlags flags)
+    {
+        WireWriter writer = frame();
+        writer.write_pod(device);
+        VkDeviceQueueInfo2 info = {};
+        info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2;
+        info.flags = flags;
+        info.queueFamilyIndex = family;
+        info.queueIndex = index;
+        vkproto::serialize_VkDeviceQueueInfo2(writer, identity_, info);
+        return send(vkproto::kCmd_vkGetDeviceQueue2, writer) ? answered_handle() : 0u;
     }
 
     std::uint64_t command_buffer(std::uint64_t pool_handle)
@@ -240,6 +276,7 @@ private:
     VulkanBackend           backend_;
     vkproto::HandleIdentity identity_;
     std::uint64_t           made_;
+    bool                    families_known_ = false;
     std::size_t             answered_ = 0u;
     std::uint8_t            block_[1u << 16];
     std::uint8_t            frame_[frame_bytes];

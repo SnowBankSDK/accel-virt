@@ -1,6 +1,7 @@
 #include "executor/vulkan/format_usages.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
 
+#include "core/log/driver_log.hpp"
 #include "core/trace/function_scope.hpp"
 
 namespace av {
@@ -30,6 +31,24 @@ bool VulkanBackend::format_admits(VkPhysicalDevice physical, VkFormat format, Vk
     if (!usages.judges(tiling)) return true;
     agree_features(physical, format, usages);
     return usages.admits(tiling, usage);
+}
+
+// A modifier query names queue families as a concurrent image would, and the driver reads them the same way.
+bool VulkanBackend::modifier_shared(VkPhysicalDevice physical, const void *next)
+{
+    AV_SCOPE("VulkanBackend::modifier_shared");
+    for (auto *node = static_cast<const VkBaseInStructure *>(next); node != nullptr; node = node->pNext) {
+        if (node->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT) continue;
+        const auto *modifier = reinterpret_cast<const VkPhysicalDeviceImageDrmFormatModifierInfoEXT *>(node);
+        if (modifier->sharingMode == VK_SHARING_MODE_EXCLUSIVE) continue;
+        if (!learn_families(physical) || !families_.shares_on(reinterpret_cast<uint64_t>(physical), modifier->sharingMode,
+                                                              modifier->queueFamilyIndexCount,
+                                                              modifier->pQueueFamilyIndices)) {
+            lines_.write("an image format query shared a modifier between queue families the device does not offer");
+            return false;
+        }
+    }
+    return true;
 }
 
 void VulkanBackend::on_vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice physicalDevice, VkFormat format,
@@ -85,6 +104,10 @@ VkResult VulkanBackend::on_vkGetPhysicalDeviceImageFormatProperties2(VkPhysicalD
                                                                      VkImageFormatProperties2 *pImageFormatProperties)
 {
     AV_SCOPE("VulkanBackend::on_vkGetPhysicalDeviceImageFormatProperties2");
+    if (pImageFormatInfo != nullptr && !modifier_shared(physicalDevice, pImageFormatInfo->pNext)) {
+        if (pImageFormatProperties != nullptr) pImageFormatProperties->imageFormatProperties = VkImageFormatProperties{};
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
     const VkResult answered =
         RealVulkanDispatch::on_vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, pImageFormatInfo, pImageFormatProperties);
     if (answered != VK_SUCCESS || pImageFormatInfo == nullptr ||

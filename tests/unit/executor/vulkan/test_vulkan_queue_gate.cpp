@@ -6,21 +6,146 @@
 namespace {
 
 constexpr VkQueueFlags universal = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+constexpr std::uint32_t offered_families = 5u;
+constexpr std::uint32_t compute_family = 3u;
+constexpr std::uint32_t graphics_family = 4u;
+constexpr std::uint32_t far_family = 0x40000000u;
+
+constexpr VkQueueFamilyProperties offered[offered_families] = {
+    {universal, 1u, 0u, {1u, 1u, 1u}},
+    {VK_QUEUE_VIDEO_DECODE_BIT_KHR, 1u, 0u, {1u, 1u, 1u}},
+    {VK_QUEUE_TRANSFER_BIT, 1u, 0u, {1u, 1u, 1u}},
+    {VK_QUEUE_COMPUTE_BIT, 1u, 0u, {1u, 1u, 1u}},
+    {VK_QUEUE_GRAPHICS_BIT, 1u, 0u, {1u, 1u, 1u}},
+};
+
+struct QueueDriver {
+    std::uint32_t queues_asked = 0u;
+    std::uint32_t buffers_made = 0u;
+    std::uint32_t images_made = 0u;
+    std::uint32_t executes = 0u;
+    std::uint32_t events_set = 0u;
+};
+
+QueueDriver queue_driver;
 
 struct Rig : av::VulkanWireRig {
-    Rig()
+    Rig() : av::VulkanWireRig(offered, offered_families)
     {
         av::fake_vulkan = av::FakeVulkanDriver{};
-        av::fake_vulkan.families = 5u;
-        av::fake_vulkan.family_flags[0] = universal;
-        av::fake_vulkan.family_flags[1] = VK_QUEUE_VIDEO_DECODE_BIT_KHR;
-        av::fake_vulkan.family_flags[2] = VK_QUEUE_TRANSFER_BIT;
-        av::fake_vulkan.family_flags[3] = VK_QUEUE_COMPUTE_BIT;
-        av::fake_vulkan.family_flags[4] = VK_QUEUE_GRAPHICS_BIT;
+        queue_driver = QueueDriver{};
+        av::fake_vulkan.families = offered_families;
+        for (std::uint32_t family = 0u; family < offered_families; family++)
+            av::fake_vulkan.family_flags[family] = offered[family].queueFlags;
     }
 
     std::uint64_t recorder(std::uint32_t family) { return command_buffer(pool(family)); }
+
+    bool barrier(std::uint64_t recording, std::uint32_t source, std::uint32_t destination)
+    { av::WireWriter writer = frame();
+      writer.write_pod(recording);
+      writer.write_pod<VkPipelineStageFlags>(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+      writer.write_pod<VkPipelineStageFlags>(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+      writer.write_pod<VkDependencyFlags>(0u);
+      writer.write_pod<std::uint32_t>(0u);
+      writer.write_pod<std::uint32_t>(0u);
+      writer.write_pod<std::uint32_t>(1u);
+      VkImageMemoryBarrier image = {};
+      image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+      image.srcQueueFamilyIndex = source;
+      image.dstQueueFamilyIndex = destination;
+      image.image = reinterpret_cast<VkImage>(make(device, av::vkproto::HandleKind::image));
+      image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+      av::vkproto::serialize_VkImageMemoryBarrier(writer, identity(), image);
+      return send(av::vkproto::kCmd_vkCmdPipelineBarrier, writer); }
+
+    bool dependency(std::uint32_t command, std::uint64_t recording, std::uint32_t source, std::uint32_t destination)
+    { av::WireWriter writer = frame();
+      writer.write_pod(recording);
+      if (command == av::vkproto::kCmd_vkCmdSetEvent2) writer.write_pod(event());
+      if (command == av::vkproto::kCmd_vkCmdWaitEvents2) {
+          writer.write_pod<std::uint32_t>(1u);
+          writer.write_pod(event());
+      }
+      VkBufferMemoryBarrier2 transfer = {};
+      transfer.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+      transfer.srcQueueFamilyIndex = source;
+      transfer.dstQueueFamilyIndex = destination;
+      transfer.buffer = reinterpret_cast<VkBuffer>(buffer());
+      transfer.size = VK_WHOLE_SIZE;
+      VkDependencyInfo info = {};
+      info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+      info.bufferMemoryBarrierCount = 1u;
+      info.pBufferMemoryBarriers = &transfer;
+      av::vkproto::serialize_VkDependencyInfo(writer, identity(), info);
+      return send(command, writer); }
+
+    bool execute(std::uint64_t primary, std::uint64_t secondary)
+    { av::WireWriter writer = frame();
+      writer.write_pod(primary);
+      writer.write_pod<std::uint32_t>(1u);
+      writer.write_pod(secondary);
+      return send(av::vkproto::kCmd_vkCmdExecuteCommands, writer); }
+
+    std::int32_t shared(std::uint32_t command, const std::uint32_t *families, std::uint32_t count)
+    { av::WireWriter writer = frame();
+      writer.write_pod(device);
+      if (command == av::vkproto::kCmd_vkCreateBuffer) {
+          VkBufferCreateInfo create = {};
+          create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+          create.size = 256u;
+          create.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+          create.sharingMode = VK_SHARING_MODE_CONCURRENT;
+          create.queueFamilyIndexCount = count;
+          create.pQueueFamilyIndices = families;
+          av::vkproto::serialize_VkBufferCreateInfo(writer, identity(), create);
+      } else {
+          VkImageCreateInfo create = {};
+          create.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+          create.imageType = VK_IMAGE_TYPE_2D;
+          create.format = VK_FORMAT_R8G8B8A8_UNORM;
+          create.extent = {16u, 16u, 1u};
+          create.mipLevels = 1u;
+          create.arrayLayers = 1u;
+          create.samples = VK_SAMPLE_COUNT_1_BIT;
+          create.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+          create.sharingMode = VK_SHARING_MODE_CONCURRENT;
+          create.queueFamilyIndexCount = count;
+          create.pQueueFamilyIndices = families;
+          av::vkproto::serialize_VkImageCreateInfo(writer, identity(), create);
+      }
+      return send(command, writer) ? result() : static_cast<std::int32_t>(VK_ERROR_UNKNOWN); }
 };
+
+}
+
+extern "C" {
+
+VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue(VkDevice, uint32_t family, uint32_t index, VkQueue *queue)
+{ queue_driver.queues_asked++;
+  *queue = reinterpret_cast<VkQueue>(std::uintptr_t{0x9000u} + family * 0x100u + index * 0x10u); }
+
+VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(VkDevice, const VkDeviceQueueInfo2 *info, VkQueue *queue)
+{ queue_driver.queues_asked++;
+  *queue = reinterpret_cast<VkQueue>(std::uintptr_t{0xA000u} + info->queueFamilyIndex * 0x100u + info->queueIndex * 0x10u); }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice, const VkBufferCreateInfo *, const VkAllocationCallbacks *,
+                                              VkBuffer *buffer)
+{ queue_driver.buffers_made++;
+  *buffer = reinterpret_cast<VkBuffer>(av::fake_handle());
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice, const VkImageCreateInfo *, const VkAllocationCallbacks *,
+                                             VkImage *image)
+{ queue_driver.images_made++;
+  *image = reinterpret_cast<VkImage>(av::fake_handle());
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(VkCommandBuffer, uint32_t count, const VkCommandBuffer *)
+{ queue_driver.executes += count; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent2(VkCommandBuffer, VkEvent, const VkDependencyInfo *)
+{ queue_driver.events_set++; }
 
 }
 
@@ -112,3 +237,122 @@ TEST(vulkan_queue_gate, a_pool_on_a_device_with_no_physical_device_is_refused_be
   const std::uint64_t orphan = rig.make(0u, av::vkproto::HandleKind::device);
   CHECK_EQ(rig.pool(0u, orphan), 0u);
   CHECK_EQ(av::fake_vulkan.pools_made, 0u); }
+
+TEST(vulkan_queue_gate, the_rig_s_device_knows_its_families)
+{ Rig rig;
+  CHECK(rig.families_known()); }
+
+TEST(vulkan_queue_gate, a_queue_is_handed_out_only_for_a_family_and_index_the_device_was_created_with)
+{ Rig rig;
+  CHECK(rig.device_queue(compute_family, 0u) != 0u);
+  CHECK_EQ(queue_driver.queues_asked, 1u);
+  CHECK(!rig.backend().lost());
+  const std::uint32_t refused[][2] = {{offered_families, 0u}, {9u, 0u}, {far_family, 0u}, {compute_family, 1u}};
+  for (const auto &asked : refused) {
+      Rig other;
+      CHECK_EQ(other.device_queue(asked[0], asked[1]), 0u);
+      CHECK_EQ(queue_driver.queues_asked, 0u);
+      CHECK(other.backend().lost());
+  } }
+
+TEST(vulkan_queue_gate, a_queue_asked_for_with_flags_it_was_not_created_with_is_refused)
+{ Rig rig;
+  CHECK(rig.device_queue2(graphics_family, 0u, 0u) != 0u);
+  CHECK_EQ(queue_driver.queues_asked, 1u);
+  CHECK(!rig.backend().lost());
+  Rig protected_queue;
+  CHECK_EQ(protected_queue.device_queue2(graphics_family, 0u, VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT), 0u);
+  CHECK_EQ(queue_driver.queues_asked, 0u);
+  CHECK(protected_queue.backend().lost());
+  Rig far;
+  CHECK_EQ(far.device_queue2(far_family, 0u, 0u), 0u);
+  CHECK_EQ(queue_driver.queues_asked, 0u);
+  CHECK(far.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_graphics_command_buffer_submitted_to_a_compute_queue_never_reaches_the_driver)
+{ Rig rig;
+  const std::uint64_t compute = rig.device_queue(compute_family, 0u);
+  CHECK(compute != 0u);
+  CHECK(!rig.submit(compute, rig.recorder(graphics_family), rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 0u);
+  CHECK(rig.backend().lost());
+  Rig fine;
+  const std::uint64_t own = fine.device_queue(compute_family, 0u);
+  CHECK(fine.submit(own, fine.recorder(compute_family), fine.fence()));
+  CHECK(fine.submit(fine.queue, fine.recorder(0u), fine.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 2u);
+  CHECK(!fine.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_command_buffer_of_a_pool_the_backend_never_saw_made_is_never_submitted)
+{ Rig rig;
+  const std::uint64_t stranger = rig.make(rig.device, av::vkproto::HandleKind::command_pool);
+  CHECK(!rig.submit(rig.queue, rig.command_buffer(stranger), rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_secondary_of_another_family_than_its_primary_is_never_executed)
+{ Rig rig;
+  CHECK(rig.execute(rig.recorder(graphics_family), rig.recorder(compute_family)));
+  CHECK_EQ(queue_driver.executes, 0u);
+  CHECK(rig.backend().lost());
+  Rig fine;
+  CHECK(fine.execute(fine.recorder(graphics_family), fine.recorder(graphics_family)));
+  CHECK_EQ(queue_driver.executes, 1u);
+  CHECK(!fine.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_barrier_transferring_to_or_from_a_family_the_device_does_not_offer_never_reaches_the_driver)
+{ const std::uint32_t refused[][2] = {{5u, 0u}, {0u, offered_families}, {far_family, far_family}};
+  for (const auto &transfer : refused) {
+      Rig rig;
+      CHECK(rig.barrier(rig.recorder(0u), transfer[0], transfer[1]));
+      CHECK_EQ(av::fake_vulkan.barriers_recorded, 0u);
+      CHECK(rig.backend().lost());
+  }
+  Rig fine;
+  const std::uint64_t kept = fine.recorder(0u);
+  CHECK(fine.barrier(kept, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED));
+  CHECK(fine.barrier(kept, compute_family, 0u));
+  CHECK(fine.barrier(kept, 0u, VK_QUEUE_FAMILY_EXTERNAL));
+  CHECK(fine.barrier(kept, VK_QUEUE_FAMILY_FOREIGN_EXT, 0u));
+  CHECK_EQ(av::fake_vulkan.barriers_recorded, 4u);
+  CHECK(!fine.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_sync2_dependency_naming_a_family_the_device_does_not_offer_never_reaches_the_driver)
+{ const std::uint32_t commands[] = {av::vkproto::kCmd_vkCmdPipelineBarrier2, av::vkproto::kCmd_vkCmdSetEvent2,
+                                    av::vkproto::kCmd_vkCmdWaitEvents2};
+  for (const std::uint32_t command : commands) {
+      Rig rig;
+      CHECK(rig.dependency(command, rig.recorder(0u), 0u, far_family));
+      CHECK_EQ(av::fake_vulkan.barriers2_recorded, 0u);
+      CHECK_EQ(queue_driver.events_set, 0u);
+      CHECK(rig.backend().lost());
+  }
+  Rig fine;
+  const std::uint64_t kept = fine.recorder(0u);
+  CHECK(fine.dependency(av::vkproto::kCmd_vkCmdPipelineBarrier2, kept, compute_family, 0u));
+  CHECK(fine.dependency(av::vkproto::kCmd_vkCmdSetEvent2, kept, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED));
+  CHECK(fine.dependency(av::vkproto::kCmd_vkCmdWaitEvents2, kept, 0u, compute_family));
+  CHECK_EQ(av::fake_vulkan.barriers2_recorded, 2u);
+  CHECK_EQ(queue_driver.events_set, 1u);
+  CHECK(!fine.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_buffer_or_image_shared_with_a_family_the_device_does_not_offer_is_never_made)
+{ const std::uint32_t far[2] = {0u, far_family};
+  const std::uint32_t twice[2] = {compute_family, compute_family};
+  const std::uint32_t lone[1] = {0u};
+  const std::uint32_t commands[] = {av::vkproto::kCmd_vkCreateBuffer, av::vkproto::kCmd_vkCreateImage};
+  for (const std::uint32_t command : commands) {
+      Rig rig;
+      CHECK(rig.shared(command, far, 2u) != VK_SUCCESS);
+      CHECK(rig.backend().lost());
+      Rig again;
+      CHECK(again.shared(command, twice, 2u) != VK_SUCCESS);
+      Rig single;
+      CHECK(single.shared(command, lone, 1u) != VK_SUCCESS);
+      CHECK_EQ(queue_driver.buffers_made + queue_driver.images_made, 0u);
+  }
+  Rig fine;
+  const std::uint32_t pair[2] = {0u, compute_family};
+  CHECK_EQ(fine.shared(av::vkproto::kCmd_vkCreateBuffer, pair, 2u), static_cast<std::int32_t>(VK_SUCCESS));
+  CHECK_EQ(queue_driver.buffers_made, 1u);
+  CHECK(!fine.backend().lost()); }

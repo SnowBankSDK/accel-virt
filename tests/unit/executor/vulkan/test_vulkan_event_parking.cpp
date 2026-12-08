@@ -397,6 +397,9 @@ TEST(vulkan_event_parking, a_later_device_s_buffer_that_reuses_a_destroyed_buffe
   CHECK(rig.destroy_device());
   rig.known(av::VulkanWireRig::physical, av::vkproto::HandleKind::device, av::VulkanWireRig::device);
   rig.known(av::VulkanWireRig::device, av::vkproto::HandleKind::queue, av::VulkanWireRig::queue);
+  CHECK(rig.probe.open_device(av::VulkanWireRig::physical, av::VulkanWireRig::device, &av::VulkanWireRig::every_kind,
+                              1u) == av::Status::ok);
+  CHECK(rig.probe.queue_on(av::VulkanWireRig::queue, av::VulkanWireRig::device, 0u) == av::Status::ok);
   rig.known(rig.pool(0u), av::vkproto::HandleKind::command_buffer, buffer);
   CHECK(rig.submit(rig.queue, buffer, rig.fence()));
   CHECK_EQ(av::fake_vulkan.event_polls, 0u);

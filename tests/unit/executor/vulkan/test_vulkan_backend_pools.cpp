@@ -111,8 +111,12 @@ public:
         backend_.made_through(instance);
         backend_.made(HandleKind::physical_device, physical);
         backend_.made_through(0u);
+        const float             priority = 1.0f;
+        VkDeviceQueueCreateInfo queues = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0u, 0u, 1u, &priority};
         VkDeviceCreateInfo create = {};
         create.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+        create.queueCreateInfoCount = 1u;
+        create.pQueueCreateInfos = &queues;
         VkDevice made = VK_NULL_HANDLE;
         CHECK_EQ(static_cast<int>(backend_.on_vkCreateDevice(as_handle<VkPhysicalDevice>(physical), &create, nullptr, &made)),
                  static_cast<int>(VK_SUCCESS));
@@ -132,6 +136,9 @@ public:
         backend_.made_through(other_descriptor_pool);
         backend_.made(HandleKind::descriptor_set, other_set);
         backend_.made_through(0u);
+        CHECK(probe_.queue_on(queue, device, 0u) == av::Status::ok);
+        CHECK(probe_.pool_on(command_pool, device, 0u) == av::Status::ok);
+        CHECK(probe_.pool_on(other_command_pool, device, 0u) == av::Status::ok);
     }
     ~Rig() { backend_.shut_down(); }
 
@@ -193,6 +200,17 @@ private:
 }
 
 extern "C" {
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice, uint32_t *count,
+                                                                    VkQueueFamilyProperties *properties)
+{ constexpr uint32_t offered = 1u;
+  if (properties == nullptr) {
+      *count = offered;
+      return;
+  }
+  if (*count > offered) *count = offered;
+  for (uint32_t family = 0u; family < *count; family++)
+      properties[family] = VkQueueFamilyProperties{VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, 1u, 0u, {1u, 1u, 1u}}; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice, const VkFenceCreateInfo *, const VkAllocationCallbacks *, VkFence *fence)
 { if (driver.made == most_fences) return VK_ERROR_OUT_OF_HOST_MEMORY;

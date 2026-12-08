@@ -45,6 +45,17 @@ VkResult create_device(VulkanBackend &backend)
 
 extern "C" {
 
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice, uint32_t *count,
+                                                                    VkQueueFamilyProperties *properties)
+{ constexpr uint32_t offered = 1u;
+  if (properties == nullptr) {
+      *count = offered;
+      return;
+  }
+  if (*count > offered) *count = offered;
+  for (uint32_t family = 0u; family < *count; family++)
+      properties[family] = VkQueueFamilyProperties{VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, 1u, 0u, {1u, 1u, 1u}}; }
+
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures(VkPhysicalDevice, VkPhysicalDeviceFeatures *features)
 { *features = {}; }
 

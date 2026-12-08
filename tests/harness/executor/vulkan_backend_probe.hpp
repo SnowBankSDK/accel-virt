@@ -45,6 +45,10 @@ struct VulkanBackendProbe {
     VulkanAddresses        &addresses();
     const BoundDescriptorBuffers &bound_buffers() const;
     void                    use_clock(const PollClock &clock);
+    [[nodiscard]] Status    open_device(uint64_t physical, uint64_t device, const VkQueueFamilyProperties *offered,
+                                        uint32_t count);
+    [[nodiscard]] Status    queue_on(uint64_t queue, uint64_t device, uint32_t family);
+    [[nodiscard]] Status    pool_on(uint64_t pool, uint64_t device, uint32_t family);
 
     VulkanBackend &backend;
 };

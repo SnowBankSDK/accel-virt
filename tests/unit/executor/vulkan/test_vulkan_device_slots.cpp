@@ -452,3 +452,32 @@ TEST(vulkan_device_slots, a_binary_semaphore_is_never_signalled_by_the_host)
   CHECK_EQ(static_cast<int>(rig.wait_on(binary, 5u)), static_cast<int>(VK_SUCCESS));
   rig.destroy(made);
   CHECK_EQ(driver.signals, 0u); }
+
+TEST(vulkan_device_slots, a_device_naming_a_family_count_or_flag_its_physical_device_does_not_offer_never_reaches_the_driver)
+{ PooledGate pooled;
+  Rig        rig(&pooled.gate);
+  Shape far(1u);
+  far.queues[0].queueFamilyIndex = 9u;
+  Shape huge(1u);
+  huge.queues[0].queueFamilyIndex = 0x40000000u;
+  Shape past(1u);
+  past.queues[0].queueFamilyIndex = driver.families;
+  Shape crowded(1u, 17u);
+  Shape twice(2u);
+  twice.queues[1].queueFamilyIndex = 0u;
+  Shape none(1u, 0u);
+  Shape guarded(1u);
+  guarded.queues[0].flags = VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT;
+  const Shape *const refused[] = {&far, &huge, &past, &crowded, &twice, &none, &guarded};
+  for (const Shape *shape : refused) {
+      VkDevice made = VK_NULL_HANDLE;
+      CHECK_EQ(static_cast<int>(rig.create(*shape, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+      CHECK(made == VK_NULL_HANDLE);
+  }
+  CHECK_EQ(driver.device_creates, 0u);
+  CHECK_EQ(pooled.gate.devices().held(), 0u);
+  CHECK_EQ(pooled.gate.devices().refusals(), 0u);
+  VkDevice made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.create(Shape(3u, 16u), made)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.device_creates, 1u);
+  rig.destroy(made); }

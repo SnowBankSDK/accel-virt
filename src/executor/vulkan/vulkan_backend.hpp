@@ -148,6 +148,7 @@ public:
     VkResult on_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence *pFences) override;
     void     on_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
                                  VkQueue *pQueue) override;
+    void     on_vkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2 *pQueueInfo, VkQueue *pQueue) override;
     VkResult on_vkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo *pSubmits,
                               VkFence fence) override;
     VkResult on_vkSetEvent(VkDevice device, VkEvent event) override;
@@ -173,6 +174,18 @@ public:
                                  const VkDependencyInfo *pDependencyInfos) override;
     void     on_vkCmdWaitEvents2KHR(VkCommandBuffer commandBuffer, uint32_t eventCount, const VkEvent *pEvents,
                                     const VkDependencyInfo *pDependencyInfos) override;
+    void     on_vkCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPipelineStageFlags srcStageMask,
+                                     VkPipelineStageFlags dstStageMask, VkDependencyFlags dependencyFlags,
+                                     uint32_t memoryBarrierCount, const VkMemoryBarrier *pMemoryBarriers,
+                                     uint32_t bufferMemoryBarrierCount, const VkBufferMemoryBarrier *pBufferMemoryBarriers,
+                                     uint32_t imageMemoryBarrierCount,
+                                     const VkImageMemoryBarrier *pImageMemoryBarriers) override;
+    void     on_vkCmdPipelineBarrier2(VkCommandBuffer commandBuffer, const VkDependencyInfo *pDependencyInfo) override;
+    void     on_vkCmdPipelineBarrier2KHR(VkCommandBuffer commandBuffer, const VkDependencyInfo *pDependencyInfo) override;
+    void     on_vkCmdSetEvent2(VkCommandBuffer commandBuffer, VkEvent event,
+                               const VkDependencyInfo *pDependencyInfo) override;
+    void     on_vkCmdSetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event,
+                                  const VkDependencyInfo *pDependencyInfo) override;
     void     on_vkCmdExecuteCommands(VkCommandBuffer commandBuffer, uint32_t commandBufferCount,
                                      const VkCommandBuffer *pCommandBuffers) override;
     VkResult on_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *pCreateInfo,
@@ -570,7 +583,6 @@ private:
 
     void keep(uint64_t raw, VulkanObjectKind kind, uint64_t bytes);
     static constexpr uint32_t max_child_marks = 128u;
-    static constexpr uint32_t max_queue_families = 64u;
 
     void     release_children(uint64_t parent, uint64_t device);
     bool     children_marks(uint64_t parent, uint64_t device, uint64_t *marks, uint32_t &count);
@@ -581,7 +593,17 @@ private:
     bool     queue_admits(uint32_t command_id, const WireReader &payload) const;
     bool     extension_admits(uint32_t command_id, const WireReader &payload) const;
     bool     command_refused(uint32_t command_id) const;
-    bool     family_flags(VkDevice device, uint32_t family, uint32_t &flags);
+    [[nodiscard]] bool learn_families(VkPhysicalDevice physical);
+    bool     refuse_families(const char *what);
+    void     took_queue(VkDevice device, uint32_t family, VkQueue *pQueue);
+    bool     runs_on(VkQueue queue, const VkSubmitInfo *submits, uint32_t count);
+    bool     runs_on(VkQueue queue, const VkSubmitInfo2 *submits, uint32_t count);
+    bool     transfers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count, const VkBufferMemoryBarrier *buffers,
+                                uint32_t image_count, const VkImageMemoryBarrier *images);
+    bool     transfers_admitted(VkCommandBuffer commandBuffer, const VkDependencyInfo &dependency);
+    bool     shared_within(VkDevice device, const VkBufferCreateInfo &create);
+    bool     shared_within(VkDevice device, const VkImageCreateInfo &create);
+    bool     modifier_shared(VkPhysicalDevice physical, const void *next);
     bool     names(vkproto::HandleKind kind, uint64_t wire) const;
     bool     holds_as(uint64_t wire, vkproto::HandleKind kind) const;
     void     begin_command();

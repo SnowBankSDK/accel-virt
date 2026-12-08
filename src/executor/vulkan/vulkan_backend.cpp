@@ -577,28 +577,36 @@ bool VulkanBackend::extension_admits(uint32_t command_id, const WireReader &payl
     return (*handles_.find(at, owner) & wanted) != 0u;
 }
 
-bool VulkanBackend::family_flags(VkDevice device, uint32_t family, uint32_t &flags)
+bool VulkanBackend::learn_families(VkPhysicalDevice physical)
 {
-    AV_SCOPE("VulkanBackend::family_flags");
-    const auto physical = reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(reinterpret_cast<uint64_t>(device)));
-    if (physical == VK_NULL_HANDLE) return false;
-    VkQueueFamilyProperties families[max_queue_families] = {};
-    uint32_t                count = max_queue_families;
-    RealVulkanDispatch::on_vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families);
-    if (family >= count) return false;
-    flags = families[family].queueFlags;
-    return true;
+    AV_SCOPE("VulkanBackend::learn_families");
+    VkQueueFamilyProperties offered[VulkanQueueFamilies::most_families] = {};
+    uint32_t                count = VulkanQueueFamilies::most_families;
+    RealVulkanDispatch::on_vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, offered);
+    return families_.learn(reinterpret_cast<uint64_t>(physical), offered, count) == Status::ok;
+}
+
+bool VulkanBackend::refuse_families(const char *what)
+{
+    AV_SCOPE("VulkanBackend::refuse_families");
+    lines_.write(what);
+    lost_ = true;
+    return false;
 }
 
 VkResult VulkanBackend::on_vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo *pCreateInfo,
                                                const VkAllocationCallbacks *, VkCommandPool *pCommandPool)
 {
     AV_SCOPE("VulkanBackend::on_vkCreateCommandPool");
-    uint32_t flags = 0u;
-    if (!family_flags(device, pCreateInfo->queueFamilyIndex, flags)) return VK_ERROR_INITIALIZATION_FAILED;
+    const uint64_t owner = reinterpret_cast<uint64_t>(device);
+    if (!families_.holds_family(owner, pCreateInfo->queueFamilyIndex)) {
+        lines_.write("a command pool named a queue family its device was not created with; refused");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult made = RealVulkanDispatch::on_vkCreateCommandPool(device, pCreateInfo, nullptr, pCommandPool);
     if (made != VK_SUCCESS) return made;
-    if (families_.record(reinterpret_cast<uint64_t>(*pCommandPool), flags) == Status::ok) return made;
+    if (families_.record(reinterpret_cast<uint64_t>(*pCommandPool), owner, pCreateInfo->queueFamilyIndex) == Status::ok)
+        return made;
     RealVulkanDispatch::on_vkDestroyCommandPool(device, *pCommandPool, nullptr);
     *pCommandPool = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -658,6 +666,11 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
         lines_.write("a device named an extension that hands the host driver guest-supplied addresses or binaries; refused");
         return VK_ERROR_EXTENSION_NOT_PRESENT;
     }
+    if (!learn_families(physicalDevice)) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (!families_.admits(reinterpret_cast<uint64_t>(physicalDevice), *pCreateInfo)) {
+        lines_.write("a device named a queue family, queue count or queue flag its physical device does not offer; refused");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     created_extensions_ = extension_mask(pCreateInfo->ppEnabledExtensionNames, pCreateInfo->enabledExtensionCount,
                                          [](const char *name) { return vkproto::device_extension_slot(name); });
     VkDeviceCreateInfo    guarded = *pCreateInfo;
@@ -689,7 +702,10 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
     }
     if (timelines && !progress_.enable_timelines(*pDevice)) timelines = false;
     GuestDevice *made = nullptr;
-    if (devices_.create(made) != Status::ok) {
+    if (families_.open(reinterpret_cast<uint64_t>(*pDevice), reinterpret_cast<uint64_t>(physicalDevice), *pCreateInfo) !=
+            Status::ok ||
+        devices_.create(made) != Status::ok) {
+        families_.close(reinterpret_cast<uint64_t>(*pDevice));
         RealVulkanDispatch::on_vkDestroyDevice(*pDevice, nullptr);
         if (pool != nullptr) pool->give(slots);
         *pDevice = VK_NULL_HANDLE;
@@ -865,6 +881,7 @@ VkResult VulkanBackend::on_vkCreateBuffer(VkDevice device, const VkBufferCreateI
         lines_.write("a buffer asked to be placed at a captured address; refused");
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
+    if (!shared_within(device, *pCreateInfo)) return VK_ERROR_INITIALIZATION_FAILED;
     VkBufferCreateInfo               create = *pCreateInfo;
     VkExternalMemoryBufferCreateInfo external;
     for_source(device, create, external);
@@ -887,6 +904,7 @@ VkResult VulkanBackend::on_vkCreateImage(VkDevice device, const VkImageCreateInf
                                          const VkAllocationCallbacks *, VkImage *pImage)
 {
     AV_SCOPE("VulkanBackend::on_vkCreateImage");
+    if (!shared_within(device, *pCreateInfo)) return VK_ERROR_INITIALIZATION_FAILED;
     VkImageCreateInfo               create = *pCreateInfo;
     VkExternalMemoryImageCreateInfo external;
     bool                            bindable = for_source(device, create, external);
@@ -990,6 +1008,10 @@ void VulkanBackend::on_vkGetDeviceBufferMemoryRequirements(VkDevice device,
                                                            VkMemoryRequirements2 *pMemoryRequirements)
 {
     AV_SCOPE("VulkanBackend::on_vkGetDeviceBufferMemoryRequirements");
+    if (!shared_within(device, *pInfo->pCreateInfo)) {
+        pMemoryRequirements->memoryRequirements = VkMemoryRequirements{};
+        return;
+    }
     VkDeviceBufferMemoryRequirements asked = *pInfo;
     VkBufferCreateInfo               create = *pInfo->pCreateInfo;
     VkExternalMemoryBufferCreateInfo external;
@@ -1013,6 +1035,10 @@ void VulkanBackend::on_vkGetDeviceImageMemoryRequirements(VkDevice device,
                                                           VkMemoryRequirements2 *pMemoryRequirements)
 {
     AV_SCOPE("VulkanBackend::on_vkGetDeviceImageMemoryRequirements");
+    if (!shared_within(device, *pInfo->pCreateInfo)) {
+        pMemoryRequirements->memoryRequirements = VkMemoryRequirements{};
+        return;
+    }
     VkDeviceImageMemoryRequirements asked = *pInfo;
     VkImageCreateInfo               create = *pInfo->pCreateInfo;
     VkExternalMemoryImageCreateInfo external;
@@ -1028,6 +1054,10 @@ void VulkanBackend::on_vkGetDeviceImageSparseMemoryRequirements(
     VkSparseImageMemoryRequirements2 *pSparseMemoryRequirements)
 {
     AV_SCOPE("VulkanBackend::on_vkGetDeviceImageSparseMemoryRequirements");
+    if (!shared_within(device, *pInfo->pCreateInfo)) {
+        *pSparseMemoryRequirementCount = 0u;
+        return;
+    }
     VkDeviceImageMemoryRequirements asked = *pInfo;
     VkImageCreateInfo               create = *pInfo->pCreateInfo;
     VkExternalMemoryImageCreateInfo external;
@@ -1055,6 +1085,7 @@ void VulkanBackend::on_vkGetDeviceImageSubresourceLayoutKHR(VkDevice device, con
         refuse_addresses("a device subresource layout names a mip level, layer or aspect its image would not have");
         return;
     }
+    if (!shared_within(device, *pInfo->pCreateInfo)) return;
     VkDeviceImageSubresourceInfo    asked = *pInfo;
     VkImageCreateInfo               create = *pInfo->pCreateInfo;
     VkExternalMemoryImageCreateInfo external;
@@ -1071,12 +1102,61 @@ void VulkanBackend::on_vkGetDeviceImageMemoryRequirementsKHR(VkDevice device,
     on_vkGetDeviceImageMemoryRequirements(device, pInfo, pMemoryRequirements);
 }
 
+bool VulkanBackend::shared_within(VkDevice device, const VkBufferCreateInfo &create)
+{
+    AV_SCOPE("VulkanBackend::shared_within");
+    if (families_.shares(reinterpret_cast<uint64_t>(device), create.sharingMode, create.queueFamilyIndexCount,
+                         create.pQueueFamilyIndices))
+        return true;
+    return refuse_families("a buffer is shared between queue families its device does not offer");
+}
+
+bool VulkanBackend::shared_within(VkDevice device, const VkImageCreateInfo &create)
+{
+    AV_SCOPE("VulkanBackend::shared_within");
+    if (families_.shares(reinterpret_cast<uint64_t>(device), create.sharingMode, create.queueFamilyIndexCount,
+                         create.pQueueFamilyIndices))
+        return true;
+    return refuse_families("an image is shared between queue families its device does not offer");
+}
+
 void VulkanBackend::on_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
                                         VkQueue *pQueue)
 {
     AV_SCOPE("VulkanBackend::on_vkGetDeviceQueue");
+    *pQueue = VK_NULL_HANDLE;
+    if (!families_.admits_queue(reinterpret_cast<uint64_t>(device), queueFamilyIndex, queueIndex, 0u)) {
+        refuse_families("a queue was asked for by a family or index its device was not created with");
+        return;
+    }
     RealVulkanDispatch::on_vkGetDeviceQueue(device, queueFamilyIndex, queueIndex, pQueue);
-    if (timing_.enabled() && pQueue != nullptr) timing_.queue_made(physical_, device, queueFamilyIndex, *pQueue);
+    took_queue(device, queueFamilyIndex, pQueue);
+}
+
+void VulkanBackend::on_vkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2 *pQueueInfo, VkQueue *pQueue)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetDeviceQueue2");
+    *pQueue = VK_NULL_HANDLE;
+    if (!families_.admits_queue(reinterpret_cast<uint64_t>(device), pQueueInfo->queueFamilyIndex, pQueueInfo->queueIndex,
+                                pQueueInfo->flags)) {
+        refuse_families("a queue was asked for by a family, index or flags its device was not created with");
+        return;
+    }
+    RealVulkanDispatch::on_vkGetDeviceQueue2(device, pQueueInfo, pQueue);
+    took_queue(device, pQueueInfo->queueFamilyIndex, pQueue);
+}
+
+void VulkanBackend::took_queue(VkDevice device, uint32_t family, VkQueue *pQueue)
+{
+    AV_SCOPE("VulkanBackend::took_queue");
+    if (*pQueue == VK_NULL_HANDLE) return;
+    if (families_.queue_made(reinterpret_cast<uint64_t>(*pQueue), reinterpret_cast<uint64_t>(device), family) !=
+        Status::ok) {
+        *pQueue = VK_NULL_HANDLE;
+        refuse_families("a queue was not handed out: its family could not be recorded");
+        return;
+    }
+    if (timing_.enabled()) timing_.queue_made(physical_, device, family, *pQueue);
 }
 
 void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *)
@@ -1098,6 +1178,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     query_pools_.forget_device(reinterpret_cast<uint64_t>(device));
     groups_.forget_device(reinterpret_cast<uint64_t>(device));
     subresources_.forget_device(reinterpret_cast<uint64_t>(device));
+    families_.close(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
     progress_.forget(device);
     timing_.forget(device, idle);

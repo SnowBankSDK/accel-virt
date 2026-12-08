@@ -151,6 +151,11 @@ struct Rig {
         backend_.made(HandleKind::device, device);
         backend_.made_through(device);
         backend_.made(HandleKind::queue, queue);
+        const VkQueueFamilyProperties universal = {VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,
+                                                   1u, 0u, {1u, 1u, 1u}};
+        if (probe_.open_device(physical, device, &universal, 1u) != av::Status::ok ||
+            probe_.queue_on(queue, device, 0u) != av::Status::ok)
+            std::exit(1);
         VkCommandPoolCreateInfo pool_info = {};
         pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         VkCommandPool           made_pool = VK_NULL_HANDLE;
