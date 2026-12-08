@@ -43,6 +43,14 @@ void SliceBindings::take_all_of(const SliceImporter &importer)
     bound_.erase_if([&importer](uint32_t, const Binding &binding) { return binding.importer_ == &importer; });
 }
 
+bool SliceBindings::names(const SourceMemory &store) const
+{
+    AV_SCOPE("SliceBindings::names");
+    bool named = false;
+    bound_.for_each([&store, &named](uint32_t, const Binding &binding) { named = named || binding.store_ == &store; });
+    return named;
+}
+
 void SliceBindings::clear()
 {
     AV_SCOPE("SliceBindings::clear");

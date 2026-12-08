@@ -281,3 +281,23 @@ TEST(slice_storages_bind, an_allocation_failure_answers_nothing_and_leaves_no_st
   CHECK_EQ(rig.storages_.count(), 0u);
   CHECK(rig.storages_.invariants_hold());
   CHECK(rig.storages_.bind(rig.importer_, rig.progress_, store) != nullptr); }
+
+TEST(slice_storages_holds, a_store_only_a_binding_copied_at_each_draw_points_into_is_held_until_that_binding_is_taken)
+{ Rig rig;
+  SourceMemory &copied = *rig.stores_.store(1u);
+  SourceMemory &other = *rig.stores_.store(2u);
+  const std::uint32_t before = copied.references();
+  CHECK_STATUS(rig.storages_.attach(binding(4u, &copied, nullptr)), Status::ok);
+  CHECK_EQ(rig.storages_.count(), 0u);
+  CHECK_EQ(copied.references(), before);
+  CHECK(rig.storages_.holds(copied));
+  CHECK(!rig.storages_.holds(other));
+  std::uint32_t visited = 0u;
+  rig.storages_.take_all_bound_to(copied, [&](const SliceBindings::Binding &was) {
+      CHECK_EQ(was.resource_, 4u);
+      CHECK(was.importer_ == nullptr);
+      visited++;
+  });
+  CHECK_EQ(visited, 1u);
+  CHECK(!rig.storages_.holds(copied));
+  CHECK(rig.storages_.invariants_hold()); }

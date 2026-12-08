@@ -226,3 +226,17 @@ TEST(slice_bindings_clear, forgets_everything_and_the_table_is_usable_again)
   rig.bindings_.clear();
   rig.bindings_.clear();
   CHECK_EQ(rig.bindings_.count(), 0u); }
+
+TEST(slice_bindings_names, answers_whether_any_binding_points_into_a_store_whoever_imported_it)
+{ Rig rig;
+  CHECK(!rig.bindings_.names(rig.first_));
+  CHECK_STATUS(rig.bindings_.bind(rig.make(4u, &rig.first_, nullptr)), Status::ok);
+  CHECK_STATUS(rig.bindings_.bind(rig.make(9u, &rig.first_, &rig.importer_a_)), Status::ok);
+  CHECK(rig.bindings_.names(rig.first_));
+  CHECK(!rig.bindings_.names(rig.second_));
+  SliceBindings::Binding was = {};
+  CHECK(rig.bindings_.take(9u, was));
+  CHECK(rig.bindings_.names(rig.first_));
+  CHECK(rig.bindings_.take(4u, was));
+  CHECK(!rig.bindings_.names(rig.first_));
+  CHECK(rig.bindings_.invariants_hold()); }

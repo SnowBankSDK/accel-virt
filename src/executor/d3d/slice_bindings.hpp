@@ -33,6 +33,7 @@ public:
     template <typename Visitor>
     void                 take_all_bound_to(const SourceMemory &store, Visitor visit);
     void                 take_all_of(const SliceImporter &importer);
+    bool                 names(const SourceMemory &store) const;
     void                 clear();
     uint32_t             count() const;
 

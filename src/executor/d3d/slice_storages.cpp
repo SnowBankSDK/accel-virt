@@ -74,7 +74,9 @@ void SliceStorages::destroy_for(const SliceImporter &importer)
 bool SliceStorages::holds(const SourceMemory &store)
 {
     AV_SCOPE("SliceStorages::holds");
-    return storages_.find_if([&store](const SliceStorage &held) { return held.holds_memory(store); }) != nullptr;
+    // A Direct3D 9 slice copied at each draw has a binding and no storage: it points into the memory all the same.
+    return storages_.find_if([&store](const SliceStorage &held) { return held.holds_memory(store); }) != nullptr ||
+           bindings_.names(store);
 }
 
 void SliceStorages::reclaim()

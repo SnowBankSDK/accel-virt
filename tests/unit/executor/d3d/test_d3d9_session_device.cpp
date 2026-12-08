@@ -1441,6 +1441,39 @@ TEST(d3d9_session_device, a_device_that_can_draw_from_a_slice_in_place_is_probed
     backend.shut_down();
 }
 
+TEST(d3d9_session_device, a_buffer_copied_from_a_slice_whose_memory_the_guest_released_is_never_copied_from_it_again)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice  *device11 = nullptr;
+    av::D3d9HostDevice   *device9 = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!slice_host(apis, device11, device9, source)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports, source, 16u << 20u, 8u << 20u);
+    const std::uint64_t memory = wire.open_memory(av::HostMemoryRequest(av::HostMemoryRequest::Kind::upload, 0u),
+                                                  4096u);
+    CHECK(memory != 0u);
+    constexpr std::uint32_t vertices = 30u;
+    constexpr std::uint32_t stride = 20u;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateVertexBuffer9(wire, vertices, slice_bytes, slice_usage, fvf_xyzrhw_diffuse, pool_default));
+    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    CHECK(av_d3d9_BindBufferSlice9(wire, vertices, memory, 0u, slice_bytes));
+    CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, stride));
+    CHECK(av_d3d9_DrawPrimitive9(wire, triangle_list, 0u, 1u));
+    wire.close_memory(memory);
+    CHECK(av_d3d9_DrawPrimitive9(wire, triangle_list, 0u, 1u));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+}
+
 namespace {
 
 constexpr std::uint32_t fvf_xyzrhw_diffuse_tex1 = 0x004u | 0x040u | 0x100u;
