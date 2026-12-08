@@ -12,12 +12,14 @@ namespace av {
 class BlockSource;
 class GlBufferBindings;
 class GlErrorQueue;
+class GlTextureTargets;
 class ByteLedger;
 class SessionLease;
 
 class GlVramGuard {
 public:
-    GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors);
+    GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
+                GlTextureTargets &targets);
     GlVramGuard(const GlVramGuard &) = delete;
     GlVramGuard &operator=(const GlVramGuard &) = delete;
 
@@ -47,6 +49,8 @@ private:
                              uint64_t depth, uint64_t samples);
     bool               storage(uint32_t texture, uint32_t target, uint64_t levels, uint32_t format, uint64_t width,
                                uint64_t height, uint64_t depth, uint64_t samples);
+    bool               named_storage(uint32_t texture, uint64_t levels, uint32_t format, uint64_t width,
+                                     uint64_t height, uint64_t depth, uint64_t samples);
     bool               compressed(uint32_t target, uint32_t level, int64_t bytes);
     bool               renderbuffer(uint32_t name, uint32_t format, uint64_t width, uint64_t height,
                                     uint64_t samples);
@@ -59,6 +63,7 @@ private:
     glproto::RealGl &gl_;
     const GlBufferBindings &bindings_;
     GlErrorQueue    &errors_;
+    GlTextureTargets &targets_;
     VramAccount      account_;
     VramAccount      host_;
     KeyedSlots<uint64_t, uint64_t> sizes_;

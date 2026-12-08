@@ -19,6 +19,7 @@
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/opengl/gl_texture_slices.hpp"
+#include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/opengl/gl_transfer_pacer.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
 #include "executor/shim/gl_dma_buf_images.hpp"
@@ -121,6 +122,7 @@ private:
     GlSharedFences *shared_fences_;
     GlBatchProgress progress_;
     GlErrorQueue    pending_;
+    GlTextureTargets texture_targets_;
     GlVramGuard     vram_guard_;
     GlMemoryObjects memories_;
     GlDmaBufImages  images_;

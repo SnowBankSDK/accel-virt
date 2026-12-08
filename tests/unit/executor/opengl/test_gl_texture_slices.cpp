@@ -4,6 +4,7 @@
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/opengl/gl_texture_slices.hpp"
+#include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/shim/gl_dma_buf_images.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/shim/gl_native_fences.hpp"
@@ -45,6 +46,7 @@ GLint          bound_texture = 0;
 GLenum         asked_binding = 0u;
 std::uint32_t  viewed = 0u;
 GLuint         viewed_original = 0u;
+std::uint32_t  texture_target_of[16] = {};
 
 GLsync make_sync(GLenum, GLbitfield)
 {
@@ -108,6 +110,15 @@ void integer(GLenum pname, GLint *value)
     *value = bound_texture;
 }
 
+void texture_parameter(GLuint texture, GLenum, GLint *value)
+{
+    if (texture >= 16u || texture_target_of[texture] == 0u) {
+        driver_error = invalid_operation;
+        return;
+    }
+    *value = static_cast<GLint>(texture_target_of[texture]);
+}
+
 void texture_view(GLuint, GLenum, GLuint original, GLenum, GLuint, GLuint, GLuint, GLuint)
 {
     viewed++;
@@ -126,7 +137,8 @@ struct Rig {
     GlBatchProgress        progress{gl, natives, wake};
     GlMemoryObjects        memories{platform, progress};
     GlDmaBufImages         images{platform};
-    GlTextureSlices        slices{platform, gl, memories, images, errors};
+    av::GlTextureTargets   targets{gl, errors};
+    GlTextureSlices        slices{gl, memories, images, errors, targets};
 
     Rig()
     {
@@ -138,6 +150,9 @@ struct Rig {
         bound_texture = 0;
         asked_binding = 0u;
         viewed = 0u;
+        for (std::uint32_t &target : texture_target_of) target = 0u;
+        texture_target_of[5] = texture_2d;
+        gl.glGetTextureParameteriv = texture_parameter;
         gl.glFenceSync = make_sync;
         gl.glClientWaitSync = wait_sync;
         gl.glDeleteSync = delete_sync;
@@ -278,106 +293,55 @@ TEST(gl_texture_slices, a_target_that_is_not_storage_or_has_no_texture_bound_is_
   CHECK_EQ(stored, 0u);
   CHECK_EQ(rig.memories.textured(), 0u); }
 
-TEST(gl_texture_slices, a_named_texture_is_bounded_by_the_target_it_was_made_with)
+TEST(gl_texture_slices, a_named_texture_is_bounded_by_the_target_the_driver_holds_for_it)
 { Rig rig;
   CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
   const GLuint flat = 3u, cube = 4u;
-  rig.slices.on_textures_created(texture_2d, 1, &flat);
-  rig.slices.on_textures_created(texture_cube_map, 1, &cube);
+  texture_target_of[flat] = texture_2d;
+  texture_target_of[cube] = texture_cube_map;
   CHECK(!rig.slices.on_texture_storage_mem_2d(flat, 1, rgba8, 32, 32, 7u, 0u));
   CHECK_EQ(stored, 1u);
   CHECK_EQ(rig.memories.textured(), 1u);
   CHECK(!rig.slices.on_texture_storage_mem_2d(cube, 1, rgba8, 32, 32, 7u, 0u));
   CHECK_EQ(stored, 1u);
-  CHECK_EQ(rig.word.count(1u), 1u); }
-
-TEST(gl_texture_slices, a_named_texture_whose_target_is_unknown_is_bounded_by_the_least_target_the_entry_admits)
-{ Rig rig;
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 1u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 1, rgba8, 64, 64, 7u, 0u));
-  CHECK_EQ(stored, 2u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 1, rgba8, 64, 65, 7u, 0u));
-  CHECK_EQ(stored, 2u);
-  CHECK(!rig.slices.on_texture_storage_mem_3d(6u, 1, rgba8, 16, 16, 16, 7u, 0u));
-  CHECK_EQ(stored, 3u);
-  CHECK(!rig.slices.on_texture_storage_mem_3d(7u, 1, rgba8, 16, 16, 32, 7u, 0u));
-  CHECK_EQ(stored, 3u);
-  CHECK(!rig.slices.on_texture_storage_mem_3d_multisample(8u, 2, rgba8, 16, 16, 16, 1u, 7u, 0u));
-  CHECK_EQ(stored, 3u);
-  CHECK_EQ(rig.word.count(1u), 3u); }
-
-TEST(gl_texture_slices, a_texture_bound_through_the_direct_state_access_extension_is_known_by_that_target)
-{ Rig rig;
-  rig.slices.install();
-  CHECK(rig.gl.av_after_glBindMultiTextureEXT != nullptr);
-  CHECK(rig.gl.av_after_glTextureImage1DEXT != nullptr);
-  CHECK(rig.gl.av_after_glTextureImage2DEXT != nullptr);
-  CHECK(rig.gl.av_after_glTextureImage3DEXT != nullptr);
-  CHECK(rig.gl.av_after_glGenTextures != nullptr);
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  rig.gl.av_after_glBindMultiTextureEXT(&rig.slices, 0x84C1u, texture_cube_map, 12u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(12u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 0u);
   CHECK_EQ(rig.word.count(1u), 1u);
-  rig.gl.av_after_glBindMultiTextureEXT(&rig.slices, 0x84C1u, texture_2d, 13u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(13u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 1u); }
+  CHECK_EQ(rig.word.count(2u), 0u); }
 
-TEST(gl_texture_slices, a_texture_imaged_through_the_direct_state_access_extension_is_known_by_its_target_and_a_cube_face_by_the_cube_map)
+TEST(gl_texture_slices, a_name_a_sibling_context_made_again_as_a_cube_map_is_bounded_by_all_six_faces)
 { Rig rig;
-  rig.slices.install();
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  rig.gl.av_after_glTextureImage2DEXT(&rig.slices, 14u, 0x8516u, 0, 0x8058, 32, 32, 0, 0x1908u, 0x1401u, nullptr);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(14u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 0u);
-  rig.gl.av_after_glTextureImage3DEXT(&rig.slices, 15u, texture_3d, 0, 0x8058, 16, 16, 16, 0, 0x1908u, 0x1401u, nullptr);
-  CHECK(!rig.slices.on_texture_storage_mem_3d(15u, 1, rgba8, 16, 16, 16, 7u, 0u));
+  CHECK_EQ(rig.memories.add(7u, 4u << 20), av::Status::ok);
+  texture_target_of[3] = texture_2d;
+  CHECK(!rig.slices.on_texture_storage_mem_2d(3u, 1, rgba8, 1024, 1024, 7u, 0u));
   CHECK_EQ(stored, 1u);
-  rig.gl.av_after_glTextureImage1DEXT(&rig.slices, 16u, 0x0DE0u, 0, 0x8058, 64, 0, 0x1908u, 0x1401u, nullptr);
-  CHECK(!rig.slices.on_texture_storage_mem_1d(16u, 1, rgba8, 4096, 7u, 0u));
-  CHECK_EQ(stored, 2u);
+  texture_target_of[3] = texture_cube_map;
+  CHECK(!rig.slices.on_texture_storage_mem_2d(3u, 1, rgba8, 1024, 1024, 7u, 0u));
+  CHECK_EQ(stored, 1u);
   CHECK_EQ(rig.word.count(1u), 1u); }
 
-TEST(gl_texture_slices, a_generated_name_forgets_the_target_an_earlier_texture_of_that_name_had)
+TEST(gl_texture_slices, an_array_stored_through_the_3d_entry_is_bounded_by_its_layers_on_every_level)
 { Rig rig;
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  const GLuint reused = 3u;
-  rig.slices.on_texture_bound(texture_cube_map, reused);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(reused, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 0u);
-  rig.slices.on_textures_generated(1, &reused);
-  rig.slices.on_texture_bound(texture_2d, reused);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(reused, 1, rgba8, 32, 32, 7u, 0u));
+  constexpr GLenum texture_2d_array = 0x8C1Au;
+  CHECK_EQ(rig.memories.add(7u, 0x5000u), av::Status::ok);
+  texture_target_of[6] = texture_3d;
+  texture_target_of[7] = texture_2d_array;
+  CHECK(!rig.slices.on_texture_storage_mem_3d(6u, 5, rgba8, 16, 16, 16, 7u, 0u));
   CHECK_EQ(stored, 1u);
-  rig.slices.on_textures_created(texture_cube_map, 1, &reused);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(reused, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 1u); }
-
-TEST(gl_texture_slices, a_texture_is_known_by_the_target_it_was_created_or_first_bound_with_until_it_is_deleted)
-{ Rig rig;
-  const GLuint made[] = {3u, 4u, 0u};
-  rig.slices.on_textures_created(texture_2d, 3, made);
-  rig.slices.on_textures_created(0x8064u, 1, made);
-  rig.slices.on_textures_created(texture_cube_map, 1, nullptr);
-  rig.slices.on_texture_bound(texture_cube_map, 3u);
-  rig.slices.on_texture_bound(texture_3d, 9u);
-  rig.slices.on_texture_bound(0x8515u, 10u);
-  CHECK(rig.memories.add(7u, 0x4000u) == av::Status::ok);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(3u, 1, rgba8, 32, 32, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_3d(7u, 5, rgba8, 16, 16, 16, 7u, 0u));
   CHECK_EQ(stored, 1u);
-  CHECK(!rig.slices.on_texture_storage_mem_3d(9u, 1, rgba8, 16, 16, 16, 7u, 0u));
-  CHECK_EQ(stored, 2u);
-  rig.slices.on_texture_bound(texture_2d, 11u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(11u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 3u);
-  const GLuint gone[] = {3u};
-  CHECK(rig.slices.on_delete_textures(1, gone));
-  rig.slices.on_texture_bound(texture_cube_map, 3u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(3u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 3u);
   CHECK_EQ(rig.word.count(1u), 1u); }
+
+TEST(gl_texture_slices, a_named_texture_the_driver_knows_no_target_for_is_an_invalid_operation_and_never_reaches_the_driver)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add(7u, 0x100000u), av::Status::ok);
+  CHECK(!rig.slices.on_texture_storage_mem_1d(9u, 1, rgba8, 16, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d(9u, 1, rgba8, 16, 16, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d_multisample(9u, 4, rgba8, 16, 16, 1u, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_3d(9u, 1, rgba8, 16, 16, 4, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_3d_multisample(9u, 4, rgba8, 8, 8, 8, 1u, 7u, 0u));
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.word.count(2u), 5u);
+  CHECK_EQ(rig.word.count(1u), 0u);
+  CHECK_EQ(rig.memories.textured(), 0u); }
 
 TEST(gl_texture_slices, an_error_the_driver_raises_storing_a_texture_is_recorded_and_places_nothing)
 { Rig rig;
@@ -451,24 +415,3 @@ TEST(gl_texture_slices, a_view_of_a_placed_texture_keeps_the_memory_after_the_or
   rig.memories.reclaim(rig.import);
   CHECK(!rig.memories.holds(7u));
   CHECK(rig.memories.invariants_hold()); }
-
-
-TEST(gl_texture_slices, a_texture_imaged_on_any_of_the_six_cube_faces_is_known_as_a_cube_map_and_a_flat_one_by_its_own_target)
-{ Rig rig;
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  for (GLuint face = 0u; face < 6u; face++) {
-      const GLuint texture = 20u + face;
-      rig.slices.on_texture_imaged(texture, 0x8515u + face);
-      CHECK(!rig.slices.on_texture_storage_mem_2d(texture, 1, rgba8, 32, 32, 7u, 0u));
-  }
-  CHECK_EQ(stored, 0u);
-  CHECK_EQ(rig.word.count(1u), 6u);
-  rig.slices.on_texture_imaged(30u, texture_2d);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(30u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 1u);
-  rig.slices.on_texture_imaged(31u, 0x851Bu);
-  rig.slices.on_texture_imaged(32u, 0x8514u);
-  CHECK(!rig.slices.on_texture_storage_mem_2d(31u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK(!rig.slices.on_texture_storage_mem_2d(32u, 1, rgba8, 32, 32, 7u, 0u));
-  CHECK_EQ(stored, 3u);
-  CHECK_EQ(rig.word.count(1u), 6u); }

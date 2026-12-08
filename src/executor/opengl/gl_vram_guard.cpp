@@ -4,6 +4,7 @@
 #include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_texture_shape.hpp"
+#include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/byte_ledger.hpp"
 
 namespace av {
@@ -67,8 +68,9 @@ uint32_t u32(uint64_t value)
 
 }
 
-GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors)
-    : gl_(gl), bindings_(bindings), errors_(errors), account_(), host_(), sizes_(blocks, Pool::paged), sparse_(blocks, Pool::paged)
+GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
+                         GlTextureTargets &targets)
+    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), account_(), host_(), sizes_(blocks, Pool::paged), sparse_(blocks, Pool::paged)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
 }
@@ -209,6 +211,16 @@ bool GlVramGuard::storage(uint32_t texture, uint32_t target, uint64_t levels, ui
     return account(account_, Kind::texture, name, whole_storage, bytes) || refuse();
 }
 
+// A named texture is charged by the target the driver holds for it, so a cube map or an array made through
+// glTextureStorage2D or glTextureStorage3D costs its faces and layers, not one flat image or a shrinking volume.
+bool GlVramGuard::named_storage(uint32_t texture, uint64_t levels, uint32_t format, uint64_t width, uint64_t height,
+                                uint64_t depth, uint64_t samples)
+{
+    AV_SCOPE("GlVramGuard::named_storage");
+    if (texture == 0u) return true;
+    return storage(texture, targets_.target_of(texture), levels, format, width, height, depth, samples);
+}
+
 bool GlVramGuard::compressed(uint32_t target, uint32_t level, int64_t bytes)
 {
     AV_SCOPE("GlVramGuard::compressed");
@@ -327,13 +339,13 @@ bool GlVramGuard::admit(uint32_t command, const uint64_t *a)
     case glproto::kVram_glTexStorage3D: return storage(0u, u32(a[0]), a[1], u32(a[2]), a[3], a[4], a[5], 1u);
     case glproto::kVram_glTexStorage2DMultisample: return storage(0u, u32(a[0]), 1u, u32(a[2]), a[3], a[4], 1u, a[1]);
     case glproto::kVram_glTexStorage3DMultisample: return storage(0u, u32(a[0]), 1u, u32(a[2]), a[3], a[4], a[5], a[1]);
-    case glproto::kVram_glTextureStorage1D: return storage(u32(a[0]), gl_texture_2d, a[1], u32(a[2]), a[3], 1u, 1u, 1u);
-    case glproto::kVram_glTextureStorage2D: return storage(u32(a[0]), gl_texture_2d, a[1], u32(a[2]), a[3], a[4], 1u, 1u);
-    case glproto::kVram_glTextureStorage3D: return storage(u32(a[0]), 0x806Fu, a[1], u32(a[2]), a[3], a[4], a[5], 1u);
+    case glproto::kVram_glTextureStorage1D: return named_storage(u32(a[0]), a[1], u32(a[2]), a[3], 1u, 1u, 1u);
+    case glproto::kVram_glTextureStorage2D: return named_storage(u32(a[0]), a[1], u32(a[2]), a[3], a[4], 1u, 1u);
+    case glproto::kVram_glTextureStorage3D: return named_storage(u32(a[0]), a[1], u32(a[2]), a[3], a[4], a[5], 1u);
     case glproto::kVram_glTextureStorage2DMultisample:
-        return storage(u32(a[0]), 0x9100u, 1u, u32(a[2]), a[3], a[4], 1u, a[1]);
+        return named_storage(u32(a[0]), 1u, u32(a[2]), a[3], a[4], 1u, a[1]);
     case glproto::kVram_glTextureStorage3DMultisample:
-        return storage(u32(a[0]), 0x9102u, 1u, u32(a[2]), a[3], a[4], a[5], a[1]);
+        return named_storage(u32(a[0]), 1u, u32(a[2]), a[3], a[4], a[5], a[1]);
     case glproto::kVram_glRenderbufferStorage: return renderbuffer(0u, u32(a[1]), a[2], a[3], 1u);
     case glproto::kVram_glRenderbufferStorageMultisample: return renderbuffer(0u, u32(a[2]), a[3], a[4], a[1]);
     case glproto::kVram_glNamedRenderbufferStorage: return renderbuffer(u32(a[0]), u32(a[1]), a[2], a[3], 1u);

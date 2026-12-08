@@ -1,22 +1,22 @@
 #ifndef AV_GL_TEXTURE_SLICES_HPP
 #define AV_GL_TEXTURE_SLICES_HPP
 
-#include "executor/opengl/gl_texture_targets.hpp"
 #include "proto/generated/opengl/gl_real_dispatch.h"
 
 #include <stdint.h>
 
 namespace av {
 
-class BlockSource;
 class GlDmaBufImages;
 class GlErrorQueue;
 class GlMemoryObjects;
 class GlTextureShape;
+class GlTextureTargets;
 
 class GlTextureSlices {
 public:
-    GlTextureSlices(BlockSource &blocks, glproto::RealGl &gl, GlMemoryObjects &memories, GlDmaBufImages &images, GlErrorQueue &errors);
+    GlTextureSlices(glproto::RealGl &gl, GlMemoryObjects &memories, GlDmaBufImages &images, GlErrorQueue &errors,
+                    GlTextureTargets &targets);
     GlTextureSlices(const GlTextureSlices &) = delete;
     GlTextureSlices &operator=(const GlTextureSlices &) = delete;
 
@@ -45,19 +45,13 @@ public:
                                                GLsizei height, GLsizei depth, GLboolean fixed, GLuint memory,
                                                GLuint64 offset);
     bool on_delete_textures(GLsizei count, const GLuint *textures);
-    void on_textures_created(GLenum target, GLsizei count, const GLuint *textures);
-    void on_textures_generated(GLsizei count, const GLuint *textures);
-    void on_texture_bound(GLenum target, GLuint texture);
-    void on_texture_imaged(GLuint texture, GLenum target);
     bool on_texture_view(GLuint texture, GLenum target, GLuint original, GLenum format, GLuint min_level,
                          GLuint levels, GLuint min_layer, GLuint layers);
 
 private:
-    enum class Entry { one_d, two_d, two_d_multisample, three_d, three_d_multisample };
-
     uint32_t bound_to(uint32_t binding);
-    GlTextureShape shape_of(uint32_t texture, Entry entry, GLenum format, int64_t levels, int64_t samples,
-                            int64_t width, int64_t height, int64_t depth) const;
+    GlTextureShape shape_of(uint32_t texture, GLenum format, int64_t levels, int64_t samples, int64_t width,
+                            int64_t height, int64_t depth);
     uint32_t vet(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset);
     uint32_t vet_backed(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset);
     bool     settle(uint32_t texture, const GlTextureShape &shape, uint32_t memory, uint64_t offset);
@@ -69,7 +63,7 @@ private:
     GlMemoryObjects &memories_;
     GlDmaBufImages  &images_;
     GlErrorQueue    &errors_;
-    GlTextureTargets targets_;
+    GlTextureTargets &targets_;
 };
 
 }

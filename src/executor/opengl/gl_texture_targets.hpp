@@ -1,31 +1,32 @@
 #ifndef AV_GL_TEXTURE_TARGETS_HPP
 #define AV_GL_TEXTURE_TARGETS_HPP
 
-#include "core/support/keyed_slots.hpp"
-#include "core/support/status.hpp"
+#include "proto/generated/opengl/gl_real_dispatch.h"
 
 #include <stdint.h>
 
 namespace av {
 
-class BlockSource;
+class GlErrorQueue;
 
+// Answers which target a texture name has from the driver, when it is asked: texture names belong to the share
+// group, so whatever one context remembered of a name goes stale when a sibling deletes and remakes it.
 class GlTextureTargets {
 public:
-    explicit GlTextureTargets(BlockSource &blocks);
+    GlTextureTargets(const glproto::RealGl &gl, GlErrorQueue &errors);
     GlTextureTargets(const GlTextureTargets &) = delete;
     GlTextureTargets &operator=(const GlTextureTargets &) = delete;
 
-    [[nodiscard]] Status note(uint32_t texture, uint32_t target);
-    uint32_t             target_of(uint32_t texture) const;
-    void                 forget(uint32_t texture);
-
-    uint32_t count() const;
-
-    bool invariants_hold() const;
+    uint32_t target_of(uint32_t texture);
 
 private:
-    KeyedSlots<uint32_t, uint32_t> targets_;
+    bool     asked(uint32_t texture, uint32_t &target);
+    uint32_t probed(uint32_t texture);
+    bool     binds_to(uint32_t texture, uint32_t target);
+    uint32_t drained();
+
+    const glproto::RealGl &gl_;
+    GlErrorQueue          &errors_;
 };
 
 }

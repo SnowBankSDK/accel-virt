@@ -1,5 +1,6 @@
 #include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
+#include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
@@ -32,6 +33,18 @@ struct Bindings {
 
 Bindings bindings;
 
+std::uint32_t texture_target_of[16] = {};
+std::uint32_t pending_error = 0u;
+
+void fake_texture_parameter(GLuint texture, GLenum, GLint *value)
+{ if (texture >= 16u || texture_target_of[texture] == 0u) { pending_error = 0x0502u; return; }
+  *value = static_cast<GLint>(texture_target_of[texture]); }
+
+GLenum fake_get_error()
+{ const std::uint32_t error = pending_error;
+  pending_error = 0u;
+  return error; }
+
 void bind(std::uint32_t binding, std::int32_t name)
 { for (std::uint32_t i = 0u; i < bindings.used; i++)
       if (bindings.binding[i] == binding) { bindings.name[i] = name; return; }
@@ -45,9 +58,14 @@ void fake_get_integerv(GLenum pname, GLint *data)
 
 class Rig {
 public:
-    Rig() : blocks_(), gl_(), bindings_(gl_), word_(), queue_(gl_, word_), ledger_(), guard_(blocks_, gl_, bindings_, queue_)
+    Rig() : blocks_(), gl_(), bindings_(gl_), word_(), queue_(gl_, word_), targets_(gl_, queue_), ledger_(),
+            guard_(blocks_, gl_, bindings_, queue_, targets_)
     { bindings = Bindings{};
+      for (std::uint32_t &target : texture_target_of) target = 0u;
+      pending_error = 0u;
       gl_.glGetIntegerv = fake_get_integerv;
+      gl_.glGetTextureParameteriv = fake_texture_parameter;
+      gl_.glGetError = fake_get_error;
       ledger_.learn(2048 * mib);
       guard_.bind(&ledger_, nullptr);
       guard_.install(); }
@@ -70,6 +88,7 @@ private:
     av::GlBufferBindings bindings_;
     av::GlErrorWord   word_;
     av::GlErrorQueue  queue_;
+    av::GlTextureTargets targets_;
     av::VramLedger    ledger_;
     GlVramGuard       guard_;
 };
@@ -177,17 +196,54 @@ TEST(gl_vram_guard, immutable_storage_counts_the_whole_mip_chain_once)
   CHECK(rig.run(kVram_glTexStorage2D, {texture_2d, 11, rgba8, 1024, 1024}));
   const std::uint64_t chain = rig.ledger().used();
   CHECK(chain > 4 * mib && chain < 6 * mib);
+  texture_target_of[9] = texture_2d;
   CHECK(rig.run(kVram_glTextureStorage2D, {9, 1, rgba8, 1024, 1024}));
   CHECK_EQ(rig.ledger().used(), chain + 4 * mib); }
 
 TEST(gl_vram_guard, a_multisampled_texture_costs_its_samples)
 { Rig rig;
-  bind(0x8069u, 6);
+  texture_target_of[3] = 0x9100u;
   CHECK(rig.run(kVram_glTextureStorage2DMultisample, {3, 4, rgba8, 512, 512, 1}));
   CHECK_EQ(rig.ledger().used(), 4 * mib);
   bind(0x9104u, 7);
   CHECK(rig.run(kVram_glTexStorage2DMultisample, {0x9100u, 2, rgba8, 512, 512, 1}));
   CHECK_EQ(rig.ledger().used(), 6 * mib); }
+
+TEST(gl_vram_guard, a_named_cube_map_or_array_costs_every_face_and_layer_the_driver_holds_for_its_name)
+{ Rig rig;
+  constexpr std::uint32_t cube_map = 0x8513u, array_2d = 0x8C1Au, cube_map_array = 0x9009u, volume = 0x806Fu;
+  texture_target_of[3] = cube_map;
+  CHECK(rig.run(kVram_glTextureStorage2D, {3, 1, rgba8, 512, 512}));
+  CHECK_EQ(rig.ledger().used(), 6 * mib);
+  texture_target_of[4] = array_2d;
+  CHECK(rig.run(kVram_glTextureStorage3D, {4, 2, rgba8, 512, 512, 4}));
+  CHECK_EQ(rig.ledger().used(), 6 * mib + 4 * mib + mib);
+  texture_target_of[5] = volume;
+  CHECK(rig.run(kVram_glTextureStorage3D, {5, 2, rgba8, 256, 256, 16}));
+  CHECK_EQ(rig.ledger().used(), 11 * mib + 4 * mib + mib / 2);
+  texture_target_of[6] = cube_map_array;
+  CHECK(rig.run(kVram_glTextureStorage3D, {6, 1, rgba8, 512, 512, 12}));
+  CHECK_EQ(rig.ledger().used(), 15 * mib + mib / 2 + 12 * mib);
+  CHECK_EQ(rig.word().count(2u), 0u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_cube_map_past_the_cap_is_out_of_memory_where_one_face_alone_would_fit)
+{ Rig rig;
+  texture_target_of[3] = 0x8513u;
+  CHECK(!rig.run(kVram_glTextureStorage2D, {3, 1, 0x8814u, 8192, 8192}));
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  CHECK_EQ(rig.ledger().used(), 0u);
+  texture_target_of[4] = texture_2d;
+  CHECK(rig.run(kVram_glTextureStorage2D, {4, 1, 0x8814u, 8192, 8192}));
+  CHECK_EQ(rig.ledger().used(), 1024 * mib); }
+
+TEST(gl_vram_guard, a_named_texture_the_driver_knows_no_target_for_is_the_drivers_to_refuse_and_costs_nothing)
+{ Rig rig;
+  CHECK(rig.run(kVram_glTextureStorage2D, {9, 1, rgba8, 1024, 1024}));
+  CHECK(rig.run(kVram_glTextureStorage3D, {0, 1, rgba8, 16, 16, 16}));
+  CHECK_EQ(rig.ledger().used(), 0u);
+  CHECK_EQ(rig.guard().objects(), 0u);
+  CHECK_EQ(rig.word().count(2u), 0u); }
 
 TEST(gl_vram_guard, a_compressed_image_costs_the_size_the_guest_gave)
 { Rig rig;

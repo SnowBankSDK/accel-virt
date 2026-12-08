@@ -3,6 +3,7 @@
 #include "harness/executor/software_gl.hpp"
 #include "executor/opengl/gl_memory_group.hpp"
 #include "executor/teardown_budget.hpp"
+#include "executor/vram_ledger.hpp"
 #include "harness/executor/generous_budget.hpp"
 #include "core/log/driver_log.hpp"
 #include "device/abi/av_executor.h"
@@ -819,6 +820,45 @@ TEST(opengl_backend_software, a_leaked_backend_gives_up_its_own_buffer_names_and
   slot.object().shut_down();
   kept.shut_down();
   CHECK_EQ(group.reserved_buffers().count(), 0u); }
+
+namespace {
+
+unsigned make_texture_of(OpenGlBackend &backend, unsigned target)
+{
+    std::uint8_t reply[32];
+    std::size_t  replied = 0u;
+    if (!Command(av::glproto::kCmd_glCreateTextures).varint(target).varint(1u).pod8(1u).varint(sizeof(unsigned)).run(backend, reply, sizeof reply, replied))
+        return 0u;
+    av::WireReader answer(reply, replied);
+    std::uint64_t  bytes = 0u;
+    unsigned       texture = 0u;
+    return answer.read_varint(bytes) && bytes == sizeof texture && answer.read(&texture, sizeof texture) ? texture : 0u;
+}
+
+}
+
+TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)
+{ if (skipped()) return;
+  constexpr std::uint64_t mib = 1ull << 20;
+  constexpr unsigned      cube_map = 0x8513u, array_2d = 0x8C1Au;
+  av::GlMemoryGroup group;
+  av::VramLedger    ledger;
+  ledger.learn(64u * mib);
+  OpenGlBackend maker(executor_log.opengl());
+  OpenGlBackend storer(executor_log.opengl());
+  storer.use_vram(&ledger, nullptr);
+  CHECK(maker.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(storer.initialize(software().display(), nullptr, &maker, &group));
+  const unsigned cube = make_texture_of(maker, cube_map);
+  const unsigned layers = make_texture_of(maker, array_2d);
+  CHECK(cube != 0u && layers != 0u);
+  CHECK(Command(av::glproto::kCmd_glTextureStorage2D).varint(cube).varint(1u).varint(gl_rgba8).varint(512u).varint(512u).run(storer));
+  CHECK_EQ(ledger.used(), 6u * mib);
+  CHECK(Command(av::glproto::kCmd_glTextureStorage3D).varint(layers).varint(2u).varint(gl_rgba8).varint(512u).varint(512u).varint(4u).run(storer));
+  CHECK_EQ(ledger.used(), 11u * mib);
+  storer.shut_down();
+  maker.shut_down();
+  CHECK_EQ(ledger.used(), 0u); }
 
 TEST(opengl_backend_software, a_row_pitch_shorter_than_a_row_makes_no_image_and_the_memory_is_still_imported)
 { if (skipped() || foreign_memory_refused()) return;
