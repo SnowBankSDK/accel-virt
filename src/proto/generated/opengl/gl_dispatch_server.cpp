@@ -265,6 +265,22 @@ static bool map_values(const RealGl& av_gl, GLenum target, GLenum query, uint64_
     return true;
 }
 
+// What glGetProgramResourceiv writes: one value for each property it answers, and for a property that lists
+// (GL_ACTIVE_VARIABLES, GL_COMPATIBLE_SUBROUTINES) one for each entry its count property gives, which the
+// driver writes whatever count says.
+static bool resource_values(const RealGl& av_gl, GLuint program, GLenum program_interface, GLuint index,
+                            GLsizei prop_count, const GLenum* props, GLsizei count, uint64_t& values) noexcept {
+    values = 0;
+    if (av_gl.glGetProgramResourceiv == nullptr) return false;
+    for (GLsizei at = 0; at < prop_count && at < count; ++at) {
+        const GLenum counter = props[at] == 0x9305 ? 0x9304 : (props[at] == 0x8E4B ? 0x8E4A : 0);
+        GLint listed = 1;
+        if (counter != 0) av_gl.glGetProgramResourceiv(program, program_interface, index, 1, &counter, 1, nullptr, &listed);
+        if (__builtin_add_overflow(values, listed > 1 ? static_cast<uint64_t>(listed) : 1, &values)) return false;
+    }
+    return true;
+}
+
 // A pixel map's size is state: GL_PIXEL_MAP_x_TO_y_SIZE sits 0x40 above
 // the map it counts.
 static bool pixel_map_values(const RealGl& av_gl, GLenum map, uint64_t& values) noexcept {
@@ -8700,6 +8716,7 @@ static bool decode_glGetInternalformati64v(const RealGl& av_gl, ::av::WireReader
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLint64>(params_storage_count);
         if (params_storage == nullptr) return false;
+        if (count > 0 && static_cast<uint64_t>(count) > av_room) count = static_cast<GLsizei>(av_room);
         for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
         params = params_storage;
     }
@@ -8756,6 +8773,7 @@ static bool decode_glGetInternalformativ(const RealGl& av_gl, ::av::WireReader& 
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLint>(params_storage_count);
         if (params_storage == nullptr) return false;
+        if (count > 0 && static_cast<uint64_t>(count) > av_room) count = static_cast<GLsizei>(av_room);
         for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
         params = params_storage;
     }
@@ -9926,7 +9944,8 @@ static bool decode_glGetProgramResourceiv(const RealGl& av_gl, ::av::WireReader&
         length = length_storage;
     }
     if (count < 0) return av_refuse(0x0501);
-    const uint64_t params_elements = static_cast<uint64_t>(count);
+    uint64_t params_elements = 0;
+    if (!resource_values(av_gl, program, programInterface, index, propCount, props, count, params_elements)) return false;
     if (true) {
         uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLint));
         if (av_room < params_elements) av_room = params_elements;
@@ -9934,6 +9953,7 @@ static bool decode_glGetProgramResourceiv(const RealGl& av_gl, ::av::WireReader&
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLint>(params_storage_count);
         if (params_storage == nullptr) return false;
+        if (count > 0 && static_cast<uint64_t>(count) > av_room) count = static_cast<GLsizei>(av_room);
         for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
         params = params_storage;
     }
@@ -11122,6 +11142,7 @@ static bool decode_glGetSynciv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
         values_storage_count = static_cast<size_t>(av_room) + 1;
         values_storage = av_arena.allocate<GLint>(values_storage_count);
         if (values_storage == nullptr) return false;
+        if (count > 0 && static_cast<uint64_t>(count) > av_room) count = static_cast<GLsizei>(av_room);
         for (size_t av_z = 0; av_z < values_storage_count; ++av_z) { values_storage[av_z] = {}; }
         values = values_storage;
     }

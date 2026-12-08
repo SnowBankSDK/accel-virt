@@ -83,6 +83,8 @@ public:
     }
 
     RecordingGl &gl() { return gl_; }
+    const std::uint8_t *block() const { return block_; }
+    std::size_t         arena_used() const { return arena_.used(); }
 
 private:
     alignas(16) std::uint8_t block_[block_bytes];
@@ -911,3 +913,101 @@ TEST(opengl_dispatch, a_leased_input_array_is_read_once_so_its_checks_hooks_and_
   CHECK(!send_to(session, table, av::glproto::kCmd_glDeleteTextures,
                  Frame().varint(name_count).tag(via_blob).varint(4u * name_count).varint(sizeof guest_memory))); }
 
+namespace {
+
+constexpr std::uint64_t rgba8 = 0x8058u;
+constexpr std::uint64_t internalformat_preferred = 0x8270u;
+constexpr std::uint64_t samples = 0x80A9u;
+constexpr std::uint64_t uniform_block = 0x92E2u;
+constexpr GLenum        num_active_variables = 0x9304u;
+constexpr GLenum        active_variables = 0x9305u;
+constexpr GLint         block_members = 1000;
+constexpr GLsizei       mesa_internalformat_values = 16;
+
+struct RoomDriver {
+    const GlSession *session = nullptr;
+    GLsizei          bound = -1;
+    std::uint32_t    calls = 0u;
+    bool             held = false;
+};
+
+RoomDriver room_driver;
+
+bool in_given_room(const void *start, std::size_t bytes)
+{
+    const std::uint8_t *first = room_driver.session->block();
+    const auto         *byte = static_cast<const std::uint8_t *>(start);
+    return byte >= first && byte + bytes <= first + room_driver.session->arena_used();
+}
+
+// Mesa's glGetInternalformativ reads and writes min(bufSize, 16) values whatever the query answers.
+void mesa_internalformat(GLenum, GLenum, GLenum, GLsizei count, GLint *params)
+{
+    room_driver.calls++;
+    room_driver.bound = count;
+    const GLsizei copied = count < mesa_internalformat_values ? count : mesa_internalformat_values;
+    room_driver.held = in_given_room(params, sizeof(GLint) * static_cast<std::size_t>(copied));
+    for (GLsizei at = 0; at < copied; at++) params[at] = at + 1;
+}
+
+// A listing property writes every entry of its list from its own slot, whatever count says.
+void listing_resources(GLuint, GLenum, GLuint, GLsizei prop_count, const GLenum *props, GLsizei count, GLsizei *,
+                       GLint *params)
+{
+    room_driver.calls++;
+    room_driver.bound = count;
+    std::size_t reach = 0u;
+    for (GLsizei at = 0; at < prop_count && at < count; at++) {
+        const GLint written = props[at] == active_variables ? block_members : 1;
+        for (GLint entry = 0; entry < written; entry++)
+            params[at + entry] = props[at] == num_active_variables ? block_members : entry;
+        const std::size_t end = static_cast<std::size_t>(at) + static_cast<std::size_t>(written);
+        if (end > reach) reach = end;
+    }
+    room_driver.held = in_given_room(params, sizeof(GLint) * reach);
+}
+
+Frame internalformat_query(std::uint64_t pname, std::uint64_t count, std::uint64_t room)
+{
+    return Frame().varint(texture_2d).varint(rgba8).varint(pname).varint(count).room(room);
+}
+
+Frame resource_query(GLenum prop, std::uint64_t count, std::uint64_t room)
+{
+    Frame frame;
+    frame.varint(1u).varint(uniform_block).varint(0u).varint(1u).tag(inline_bytes).varint(sizeof prop);
+    for (std::uint32_t at = 0u; at < sizeof prop; at++) frame.tag(static_cast<std::uint8_t>(prop >> (8u * at)));
+    frame.varint(count).none().room(room);
+    return frame;
+}
+
+}
+
+TEST(opengl_dispatch, the_room_an_output_is_given_is_the_room_the_driver_is_told_and_a_listing_property_gets_its_list)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glGetInternalformativ = mesa_internalformat;
+  table.glGetProgramResourceiv = listing_resources;
+  room_driver = RoomDriver{};
+  room_driver.session = &session;
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetInternalformativ,
+                internalformat_query(internalformat_preferred, 16u, 4u)));
+  CHECK_EQ(room_driver.bound, 1);
+  CHECK(room_driver.held);
+  CHECK_EQ(session.answered(), 1u + 4u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetInternalformativ, internalformat_query(samples, 16u, 64u)));
+  CHECK_EQ(room_driver.bound, 16);
+  CHECK(room_driver.held);
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetInternalformativ,
+                internalformat_query(internalformat_preferred, 0u, 0u)));
+  CHECK_EQ(room_driver.bound, 0);
+  room_driver.calls = 0u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetProgramResourceiv, resource_query(active_variables, 1u, 0u)));
+  CHECK(room_driver.held);
+  CHECK_EQ(room_driver.calls, 2u);
+  CHECK_EQ(room_driver.bound, 1);
+  room_driver.calls = 0u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetProgramResourceiv, resource_query(num_active_variables, 4u, 4u)));
+  CHECK(room_driver.held);
+  CHECK_EQ(room_driver.calls, 1u);
+  CHECK_EQ(room_driver.bound, 1); }

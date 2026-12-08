@@ -1190,6 +1190,22 @@ PACK_HELPERS = [
     "    return true;",
     "}",
     "",
+    "// What glGetProgramResourceiv writes: one value for each property it answers, and for a property that lists",
+    "// (GL_ACTIVE_VARIABLES, GL_COMPATIBLE_SUBROUTINES) one for each entry its count property gives, which the",
+    "// driver writes whatever count says.",
+    "static bool resource_values(const RealGl& av_gl, GLuint program, GLenum program_interface, GLuint index,",
+    "                            GLsizei prop_count, const GLenum* props, GLsizei count, uint64_t& values) noexcept {",
+    "    values = 0;",
+    "    if (av_gl.glGetProgramResourceiv == nullptr) return false;",
+    "    for (GLsizei at = 0; at < prop_count && at < count; ++at) {",
+    "        const GLenum counter = props[at] == 0x9305 ? 0x9304 : (props[at] == 0x8E4B ? 0x8E4A : 0);",
+    "        GLint listed = 1;",
+    "        if (counter != 0) av_gl.glGetProgramResourceiv(program, program_interface, index, 1, &counter, 1, nullptr, &listed);",
+    "        if (__builtin_add_overflow(values, listed > 1 ? static_cast<uint64_t>(listed) : 1, &values)) return false;",
+    "    }",
+    "    return true;",
+    "}",
+    "",
     "// A pixel map's size is state: GL_PIXEL_MAP_x_TO_y_SIZE sits 0x40 above",
     "// the map it counts.",
     "static bool pixel_map_values(const RealGl& av_gl, GLenum map, uint64_t& values) noexcept {",
@@ -1374,7 +1390,6 @@ NULLABLE_OUTPUTS = {
 }
 
 SERVER_BOUNDS = {
-    "glGetProgramResourceiv.params": "count",
     "glGetSynciv.values": "kQuerySlack",
     **{answer: "kQuerySlack" for answer in MEASURED_ANSWERS},
 }
@@ -1487,9 +1502,19 @@ def _helper_elements(cmd: Command, p: Param, text: str) -> list[str]:
     raise ValueError(f"{cmd.name}.{n}: no server-side length for {text}")
 
 
+# A property that lists (GL_ACTIVE_VARIABLES, GL_COMPATIBLE_SUBROUTINES) is answered with every entry of its list,
+# whatever room the query gives: the room is what each property the driver answers writes.
+RESOURCE_LISTS = {"glGetProgramResourceiv.params": "resource_values(av_gl, program, programInterface, index, "
+                                                   "propCount, props, count, params_elements)"}
+
+
 def _server_elements(cmd: Command, p: Param) -> list[str]:
     n = p.name
     length = p.length
+    listed = RESOURCE_LISTS.get(f"{cmd.name}.{n}")
+    if listed is not None:
+        return (_not_negative(cmd, ["count"]) +
+                [f"    uint64_t {n}_elements = 0;", f"    if (!{listed}) return false;"])
     bound = SERVER_BOUNDS.get(f"{cmd.name}.{n}")
     if bound == "kQuerySlack":
         return [f"    const uint64_t {n}_elements = kQuerySlack;"]
@@ -1657,6 +1682,14 @@ def _measured_answer(cmd: Command, p: Param) -> list[str]:
             "    }"]
 
 
+def _held_capacity(cmd: Command, p: Param) -> list[str]:
+    cap = p.capacity
+    if cap is None or (p.length is not None and p.length.kind is LengthKind.PARAM and p.length.text == cap):
+        return []
+    base = _scalar(cmd, cap).type.base
+    return [f"        if ({cap} > 0 && static_cast<uint64_t>({cap}) > av_room) {cap} = static_cast<{base}>(av_room);"]
+
+
 def _output_room(cmd: Command, p: Param) -> list[str]:
     n = p.name
     storage = _storage_type(p)
@@ -1672,6 +1705,7 @@ def _output_room(cmd: Command, p: Param) -> list[str]:
             f"        {n}_storage_count = static_cast<size_t>(av_room) + 1;",
             f"        {n}_storage = av_arena.allocate<{storage}>({n}_storage_count);",
             f"        if ({n}_storage == nullptr) return false;"]
+    out += _held_capacity(cmd, p)
     if f"{cmd.name}.{n}" in MEASURED_ANSWERS:
         out.append(f"        __builtin_memset({n}_storage, 0xA5, {n}_storage_count * sizeof({storage}));")
     else:

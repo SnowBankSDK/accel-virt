@@ -54,6 +54,7 @@ class Param:
     has_lengths: bool = False
     object_class: str = ""
     group: str = ""
+    capacity: str | None = None
 
     @property
     def is_out(self) -> bool:

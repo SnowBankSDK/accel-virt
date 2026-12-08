@@ -110,6 +110,15 @@ def _role_of(cmd: RawCommand, param: RawParam, override: dict,
     return Role.ARRAY_IN if param.type.is_const else Role.ARRAY_OUT
 
 
+# The registry's length of an output names the argument that tells the driver how much room the output has, whatever
+# shorter length the profile gives the answer: the server holds that argument to the room it gives.
+def _capacity_of(raw: RawCommand, raw_param) -> str | None:
+    for other in raw.params:
+        if other.name == raw_param.len_text and other.type.pointer_depth == 0:
+            return other.name
+    return None
+
+
 def _lower_command(raw: RawCommand, prof: Profile, tier: str) -> Command:
     ret = raw.return_type
     if (ret.pointer_depth > 0 and
@@ -146,6 +155,8 @@ def _lower_command(raw: RawCommand, prof: Profile, tier: str) -> Command:
         if role is Role.STRING_ARRAY_IN:
             param.has_lengths = any(other.name == "length"
                                     for other in raw.params)
+        if role in (Role.ARRAY_OUT, Role.STRING_OUT):
+            param.capacity = _capacity_of(raw, raw_param)
         if role is Role.STRING_OUT and length is not None:
             param.size_param = length.text if length.kind is LengthKind.PARAM else None
             names = {p.name for p in raw.params}
