@@ -38,6 +38,7 @@ public:
     void               forget_device(uint64_t device);
 
     bool covers(uint64_t device, uint64_t address, uint64_t bytes) const;
+    uint64_t room_after(uint64_t device, uint64_t address) const;
     bool trace_admitted(uint64_t device, const VkStridedDeviceAddressRegionKHR *regions, uint32_t width,
                         uint32_t height, uint32_t depth) const;
     bool geometry_admitted(uint64_t device, const VkAccelerationStructureGeometryKHR &geometry,

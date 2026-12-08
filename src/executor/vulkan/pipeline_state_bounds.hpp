@@ -40,7 +40,7 @@ public:
     bool feedback_buffers(uint32_t first, uint32_t count) const;
     bool pipeline_layout(uint32_t sets, uint64_t dynamic_uniforms, uint64_t dynamic_storage) const;
     bool descriptor_buffers(uint32_t count) const;
-    bool buffer_indices(const uint32_t *indices, uint32_t count) const;
+    bool descriptor_placement(uint64_t offset, uint64_t footprint, uint64_t room, VkBufferUsageFlags2 usage) const;
 
     bool invariants_hold() const;
 
@@ -66,6 +66,9 @@ private:
     uint32_t           dynamic_storage_;
     uint32_t           feedback_buffers_;
     uint32_t           descriptor_buffers_;
+    VkDeviceSize       descriptor_alignment_;
+    VkDeviceSize       sampler_range_;
+    VkDeviceSize       resource_range_;
     VkExtent2D         location_grid_;
     VkSampleCountFlags location_counts_;
 };

@@ -1,4 +1,5 @@
 #include "harness/executor/fake_vulkan_driver.hpp"
+#include "harness/executor/vulkan_backend_probe.hpp"
 #include "harness/executor/vulkan_wire_rig.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -19,6 +20,12 @@ struct BindDriver {
 BindDriver binds;
 
 constexpr VkQueueFlags universal = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+constexpr VkDeviceSize layout_bytes = 128u;
+constexpr VkDeviceSize variable_offset = 32u;
+constexpr std::uint64_t buffer_bytes = 4096u;
+constexpr std::uint64_t first_address = 0x100000u;
+constexpr VkDescriptorSetLayoutCreateFlags in_buffers = VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
+constexpr VkBufferUsageFlags resources = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT;
 
 template <typename H>
 H as_handle(std::uint64_t raw)
@@ -45,7 +52,11 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPh
     properties->properties.limits.maxVertexInputBindings = 32u;
     for (auto *link = static_cast<VkBaseOutStructure *>(properties->pNext); link != nullptr; link = link->pNext) {
         if (link->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT) continue;
-        reinterpret_cast<VkPhysicalDeviceDescriptorBufferPropertiesEXT *>(link)->maxDescriptorBufferBindings = 3u;
+        auto *const buffers = reinterpret_cast<VkPhysicalDeviceDescriptorBufferPropertiesEXT *>(link);
+        buffers->maxDescriptorBufferBindings = 3u;
+        buffers->descriptorBufferOffsetAlignment = 64u;
+        buffers->maxSamplerDescriptorBufferRange = 4096u;
+        buffers->maxResourceDescriptorBufferRange = 1u << 20u;
     }
 }
 
@@ -107,6 +118,16 @@ static VKAPI_ATTR void VKAPI_CALL fake_samplers2(VkCommandBuffer, const VkBindDe
     binds.samplers++;
 }
 
+static VKAPI_ATTR void VKAPI_CALL fake_layout_size(VkDevice, VkDescriptorSetLayout, VkDeviceSize *bytes)
+{
+    *bytes = layout_bytes;
+}
+
+static VKAPI_ATTR void VKAPI_CALL fake_binding_offset(VkDevice, VkDescriptorSetLayout, uint32_t, VkDeviceSize *offset)
+{
+    *offset = variable_offset;
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
 {
     struct Entry {
@@ -119,6 +140,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
         {"vkCmdSetDescriptorBufferOffsets2EXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_offsets2)},
         {"vkCmdBindDescriptorBufferEmbeddedSamplersEXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_samplers)},
         {"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_samplers2)},
+        {"vkGetDescriptorSetLayoutSizeEXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_layout_size)},
+        {"vkGetDescriptorSetLayoutBindingOffsetEXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_binding_offset)},
     };
     for (const Entry &entry : entries)
         if (std::strcmp(name, entry.name) == 0) return entry.function;
@@ -130,7 +153,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
 namespace {
 
 struct Rig : av::VulkanWireRig {
-    Rig()
+    Rig() : probe(backend())
     {
         av::fake_vulkan = av::FakeVulkanDriver{};
         av::fake_vulkan.families = 1u;
@@ -142,7 +165,8 @@ struct Rig : av::VulkanWireRig {
 
     VkDevice host() const { return as_handle<VkDevice>(device); }
 
-    VkDescriptorSetLayout layout_of(VkDescriptorType type, std::uint32_t count)
+    VkDescriptorSetLayout layout_of(VkDescriptorType type, std::uint32_t count,
+                                    VkDescriptorSetLayoutCreateFlags flags = in_buffers, const void *next = nullptr)
     {
         VkDescriptorSetLayoutBinding named = {};
         named.descriptorType = type;
@@ -150,6 +174,8 @@ struct Rig : av::VulkanWireRig {
         named.stageFlags = VK_SHADER_STAGE_ALL;
         VkDescriptorSetLayoutCreateInfo create = {};
         create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        create.pNext = next;
+        create.flags = flags;
         create.bindingCount = 1u;
         create.pBindings = &named;
         VkDescriptorSetLayout made = VK_NULL_HANDLE;
@@ -190,8 +216,26 @@ struct Rig : av::VulkanWireRig {
         return made;
     }
 
-    VkCommandBuffer recorder = VK_NULL_HANDLE;
-    std::uint64_t   descriptors = 0u;
+    // Binds count descriptor buffers of buffer_bytes each, the first at first_address and each next one 1 MiB on.
+    void bind_buffers(VkCommandBuffer on, std::uint32_t count, VkBufferUsageFlags usage = resources,
+                      std::uint64_t bytes = buffer_bytes)
+    {
+        VkDescriptorBufferBindingInfoEXT infos[3] = {};
+        for (std::uint32_t at = 0u; at < count; at++) {
+            const std::uint64_t made = buffer();
+            const std::uint64_t address = first_address + at * 0x100000u;
+            CHECK(probe.addresses().note_buffer(device, made, bytes));
+            CHECK(probe.addresses().note_address(device, made, address));
+            infos[at].sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT;
+            infos[at].address = address;
+            infos[at].usage = usage;
+        }
+        backend().on_vkCmdBindDescriptorBuffersEXT(on, count, infos);
+    }
+
+    av::VulkanBackendProbe probe;
+    VkCommandBuffer        recorder = VK_NULL_HANDLE;
+    std::uint64_t          descriptors = 0u;
 };
 
 }
@@ -202,6 +246,10 @@ void offsets(Rig &rig, VkPipelineLayout layout, std::uint32_t first, std::uint32
 { const VkDeviceSize at[4] = {};
   rig.backend().on_vkCmdSetDescriptorBufferOffsetsEXT(rig.recorder, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, first, count,
                                                       indices, at); }
+
+void offset(Rig &rig, VkPipelineLayout layout, std::uint32_t index, VkDeviceSize at)
+{ rig.backend().on_vkCmdSetDescriptorBufferOffsetsEXT(rig.recorder, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0u, 1u,
+                                                      &index, &at); }
 
 }
 
@@ -220,6 +268,7 @@ TEST(vulkan_descriptor_buffer_bounds, more_descriptor_buffers_than_the_device_bi
 
 TEST(vulkan_descriptor_buffer_bounds, offsets_for_sets_of_the_layout_from_bound_buffers_reach_the_driver)
 { Rig rig;
+  rig.bind_buffers(rig.recorder, 3u);
   const VkDescriptorSetLayout plain = rig.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u);
   const VkDescriptorSetLayout layouts[2] = {plain, plain};
   const VkPipelineLayout layout = rig.pipeline_of(layouts, 2u);
@@ -245,6 +294,96 @@ TEST(vulkan_descriptor_buffer_bounds, offsets_for_sets_of_the_layout_from_bound_
   rig.backend().on_vkCmdSetDescriptorBufferOffsets2EXT(rig.recorder, &info);
   CHECK_EQ(binds.offsets, 3u);
   CHECK(rig.backend().lost()); }
+
+TEST(vulkan_descriptor_buffer_bounds, an_index_the_device_has_but_this_command_buffer_has_not_bound_never_reaches_the_driver)
+{ Rig rig;
+  const VkDescriptorSetLayout plain = rig.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u);
+  const VkPipelineLayout layout = rig.pipeline_of(&plain, 1u);
+  const VkCommandBuffer other = as_handle<VkCommandBuffer>(rig.command_buffer(rig.pool(0u)));
+  rig.bind_buffers(other, 3u);
+  rig.bind_buffers(rig.recorder, 1u);
+  offset(rig, layout, 0u, 0u);
+  CHECK_EQ(binds.offsets, 1u);
+  offset(rig, layout, 1u, 0u);
+  CHECK_EQ(binds.offsets, 1u);
+  CHECK(rig.backend().lost());
+  Rig begun;
+  const VkDescriptorSetLayout again = begun.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u);
+  begun.bind_buffers(begun.recorder, 1u);
+  VkCommandBufferBeginInfo begin = {};
+  begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  CHECK_EQ(static_cast<int>(begun.backend().on_vkBeginCommandBuffer(begun.recorder, &begin)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(begun.probe.bound_buffers().count(), 0u);
+  offset(begun, begun.pipeline_of(&again, 1u), 0u, 0u);
+  CHECK_EQ(binds.offsets, 0u);
+  CHECK(begun.backend().lost()); }
+
+TEST(vulkan_descriptor_buffer_bounds, a_set_must_lie_aligned_inside_the_buffer_bound_at_its_index)
+{ Rig rig;
+  const VkDescriptorSetLayout plain = rig.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u);
+  const VkPipelineLayout layout = rig.pipeline_of(&plain, 1u);
+  rig.bind_buffers(rig.recorder, 2u);
+  offset(rig, layout, 1u, buffer_bytes - layout_bytes);
+  CHECK_EQ(binds.offsets, 1u);
+  CHECK(!rig.backend().lost());
+  offset(rig, layout, 1u, buffer_bytes - layout_bytes + 64u);
+  CHECK_EQ(binds.offsets, 1u);
+  CHECK(rig.backend().lost());
+  Rig misaligned;
+  const VkDescriptorSetLayout one = misaligned.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u);
+  misaligned.bind_buffers(misaligned.recorder, 1u);
+  offset(misaligned, misaligned.pipeline_of(&one, 1u), 0u, 32u);
+  CHECK(misaligned.backend().lost());
+  Rig wrapping;
+  const VkDescriptorSetLayout two = wrapping.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u);
+  wrapping.bind_buffers(wrapping.recorder, 1u);
+  offset(wrapping, wrapping.pipeline_of(&two, 1u), 0u, ~VkDeviceSize{63});
+  CHECK(wrapping.backend().lost());
+  CHECK_EQ(binds.offsets, 0u); }
+
+TEST(vulkan_descriptor_buffer_bounds, a_variable_count_binding_is_not_counted_against_the_buffer)
+{ Rig rig;
+  const VkDescriptorBindingFlags varies[1] = {VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
+  VkDescriptorSetLayoutBindingFlagsCreateInfo flags = {};
+  flags.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+  flags.bindingCount = 1u;
+  flags.pBindingFlags = varies;
+  const VkDescriptorSetLayout bindless = rig.layout_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1000u, in_buffers, &flags);
+  const VkPipelineLayout layout = rig.pipeline_of(&bindless, 1u);
+  rig.bind_buffers(rig.recorder, 1u);
+  offset(rig, layout, 0u, buffer_bytes - 64u);
+  CHECK_EQ(binds.offsets, 1u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_descriptor_buffer_bounds, a_set_of_a_layout_made_without_descriptor_buffers_is_refused)
+{ Rig rig;
+  const VkDescriptorSetLayout pooled = rig.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, 0u);
+  rig.bind_buffers(rig.recorder, 1u);
+  offset(rig, rig.pipeline_of(&pooled, 1u), 0u, 0u);
+  CHECK_EQ(binds.offsets, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_descriptor_buffer_bounds, a_set_in_a_sampler_buffer_stays_within_the_device_s_sampler_range)
+{ Rig rig;
+  const VkDescriptorSetLayout sampled = rig.layout_of(VK_DESCRIPTOR_TYPE_SAMPLER, 1u);
+  const VkPipelineLayout layout = rig.pipeline_of(&sampled, 1u);
+  rig.bind_buffers(rig.recorder, 1u, VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT, 1u << 20u);
+  offset(rig, layout, 0u, 4096u - layout_bytes);
+  CHECK_EQ(binds.offsets, 1u);
+  offset(rig, layout, 0u, 4096u);
+  CHECK_EQ(binds.offsets, 1u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_descriptor_buffer_bounds, a_destroyed_pool_or_device_forgets_what_its_command_buffers_bound)
+{ Rig rig;
+  const std::uint64_t pool = rig.pool(0u);
+  rig.bind_buffers(as_handle<VkCommandBuffer>(rig.command_buffer(pool)), 1u);
+  rig.bind_buffers(rig.recorder, 1u);
+  CHECK_EQ(rig.probe.bound_buffers().count(), 2u);
+  rig.backend().on_vkDestroyCommandPool(rig.host(), as_handle<VkCommandPool>(pool), nullptr);
+  CHECK_EQ(rig.probe.bound_buffers().count(), 1u);
+  CHECK(rig.destroy_device());
+  CHECK_EQ(rig.probe.bound_buffers().count(), 0u); }
 
 TEST(vulkan_descriptor_buffer_bounds, offsets_past_the_layout_sets_or_from_a_buffer_index_past_the_bindings_never_reach_the_driver)
 { Rig rig;

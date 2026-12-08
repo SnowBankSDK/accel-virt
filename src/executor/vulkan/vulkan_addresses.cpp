@@ -154,6 +154,12 @@ bool VulkanAddresses::covers(uint64_t device, uint64_t address, uint64_t bytes) 
     return registry_.covers(device, address, bytes);
 }
 
+uint64_t VulkanAddresses::room_after(uint64_t device, uint64_t address) const
+{
+    AV_SCOPE("VulkanAddresses::room_after");
+    return registry_.room_after(device, address);
+}
+
 bool VulkanAddresses::region_admitted(uint64_t device, const VkStridedDeviceAddressRegionKHR &region) const
 {
     AV_SCOPE("VulkanAddresses::region_admitted");

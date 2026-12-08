@@ -424,10 +424,24 @@ VkResult VulkanBackend::on_vkCreateDescriptorSetLayout(VkDevice device, const Vk
         layouts_.discard(layout);
         return made;
     }
+    if ((pCreateInfo->flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT) != 0u)
+        layout->occupy(descriptor_footprint(device, *pSetLayout, *layout));
     if (layouts_.take_layout(reinterpret_cast<uint64_t>(*pSetLayout), layout) == Status::ok) return made;
     RealVulkanDispatch::on_vkDestroyDescriptorSetLayout(device, *pSetLayout, nullptr);
     *pSetLayout = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+uint64_t VulkanBackend::descriptor_footprint(VkDevice device, VkDescriptorSetLayout made, const VulkanSetLayout &layout)
+{
+    AV_SCOPE("VulkanBackend::descriptor_footprint");
+    VkDeviceSize bytes = 0u;
+    uint32_t     variable = 0u;
+    if (layout.variable_binding(variable))
+        RealVulkanDispatch::on_vkGetDescriptorSetLayoutBindingOffsetEXT(device, made, variable, &bytes);
+    else
+        RealVulkanDispatch::on_vkGetDescriptorSetLayoutSizeEXT(device, made, &bytes);
+    return bytes;
 }
 
 VkResult VulkanBackend::on_vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *pCreateInfo,
@@ -1071,7 +1085,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     fence_watch_.settle();
     fence_targets_.clear();
     parked_.drop_device(reinterpret_cast<uint64_t>(device));
-    forget_waits_of(reinterpret_cast<uint64_t>(device));
+    forget_recordings_of(reinterpret_cast<uint64_t>(device));
     unstall(device);
     const bool idle = guard_.release_all(reinterpret_cast<uint64_t>(device));
     timeline_waits_.forget_device(reinterpret_cast<uint64_t>(device));
@@ -1616,6 +1630,7 @@ void VulkanBackend::shut_down()
     fence_watch_.unbind();
     parked_.drop_all();
     host_waits_.clear();
+    bound_buffers_.clear();
     buffer_device_ = BufferDevice{};
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });

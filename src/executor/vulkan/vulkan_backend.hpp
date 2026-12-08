@@ -12,6 +12,7 @@
 #include "executor/vulkan/spirv_validator.hpp"
 #include "executor/vulkan/allocation_refusals.hpp"
 #include "executor/vulkan/bindable_memory.hpp"
+#include "executor/vulkan/bound_descriptor_buffers.hpp"
 #include "executor/vulkan/dedicated_imports.hpp"
 #include "executor/vulkan/vram_budget.hpp"
 #include "executor/vulkan/vulkan_fence_targets.hpp"
@@ -553,8 +554,9 @@ private:
     void pace_window(uint64_t mark, uint64_t device);
     void wait_events2(VkCommandBuffer commandBuffer, uint32_t count, const VkEvent *events,
                       const VkDependencyInfo *dependencies);
-    void forget_waits_under(uint64_t pool);
-    void forget_waits_of(uint64_t device);
+    void forget_recording(uint64_t buffer);
+    void forget_recordings_under(uint64_t pool);
+    void forget_recordings_of(uint64_t device);
     uint64_t bounded(uint64_t timeout) const;
     VkResult idle_within(uint64_t device);
     void     unstall(VkDevice device);
@@ -653,8 +655,11 @@ private:
     bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,
                                    uint32_t count, uint32_t offsets, const uint32_t *values);
     uint32_t         sets_in(VkPipelineLayout layout, const void *next) const;
+    const VulkanSetLayout *set_layout_in(VkPipelineLayout layout, const void *next, uint32_t set) const;
     bool             offsets_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, const void *next,
-                                      uint32_t first, uint32_t count, const uint32_t *indices);
+                                      uint32_t first, uint32_t count, const uint32_t *indices, const VkDeviceSize *offsets);
+    bool             placed(VkCommandBuffer commandBuffer, const VulkanSetLayout *set, uint32_t index, VkDeviceSize offset);
+    uint64_t         descriptor_footprint(VkDevice device, VkDescriptorSetLayout made, const VulkanSetLayout &layout);
     bool             samplers_admitted(VkPipelineLayout layout, const void *next, uint32_t set);
     bool             push_admitted(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stages,
                                    uint32_t offset, uint32_t size);
@@ -735,6 +740,7 @@ private:
     bool                limits_learnt_ = false;
     size_t              descriptor_bytes_ = 0u;
     PipelineStateBounds state_bounds_;
+    BoundDescriptorBuffers bound_buffers_{blocks_};
 };
 
 }

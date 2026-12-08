@@ -332,6 +332,34 @@ TEST(vulkan_set_layout, layouts_defined_alike_match_and_any_difference_does_not)
   CHECK(!first.layout.matches(pushed.layout));
   CHECK(pushed.layout.pushed()); }
 
+TEST(vulkan_set_layout, a_set_s_descriptor_buffer_footprint_is_known_once_measured_and_its_variable_binding_is_its_last)
+{ const VkDescriptorSetLayoutBinding bindings[2] = {binding_of(0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 8u),
+                                                    binding_of(4u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64u)};
+  const VkDescriptorBindingFlags last_varies[2] = {0u, VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
+  VkDescriptorSetLayoutBindingFlagsCreateInfo flags = {};
+  flags.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+  flags.bindingCount = 2u;
+  flags.pBindingFlags = last_varies;
+  Layout varied;
+  CHECK_STATUS(varied.take(bindings, 2u, &flags), av::Status::ok);
+  std::uint32_t binding = 0u;
+  CHECK(varied.layout.variable_binding(binding));
+  CHECK_EQ(binding, 4u);
+  std::uint64_t bytes = 1u;
+  CHECK(!varied.layout.footprint(bytes));
+  CHECK_EQ(bytes, 0u);
+  varied.layout.occupy(256u);
+  CHECK(varied.layout.footprint(bytes));
+  CHECK_EQ(bytes, 256u);
+  Layout fixed;
+  CHECK_STATUS(fixed.take(bindings, 2u), av::Status::ok);
+  binding = 9u;
+  CHECK(!fixed.layout.variable_binding(binding));
+  CHECK_EQ(binding, 9u);
+  fixed.layout.occupy(0u);
+  CHECK(fixed.layout.footprint(bytes));
+  CHECK_EQ(bytes, 0u); }
+
 TEST(vulkan_set_layout, users_are_counted_until_the_last_lets_go)
 { Layout made(7u);
   CHECK_EQ(made.layout.device(), 7u);

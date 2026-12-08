@@ -506,7 +506,36 @@ TEST(pipeline_state_bounds, a_pipeline_layout_holds_no_more_sets_or_dynamic_buff
   CHECK(!bounds.pipeline_layout(33u, 0u, 0u));
   CHECK(bounds.invariants_hold()); }
 
-TEST(pipeline_state_bounds, descriptor_buffer_bindings_and_indices_stay_inside_the_device_bindings)
+TEST(pipeline_state_bounds, a_set_in_a_descriptor_buffer_is_aligned_inside_its_buffer_and_within_the_binding_s_range)
+{ VkPhysicalDeviceDescriptorBufferPropertiesEXT buffers = {};
+  buffers.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
+  buffers.descriptorBufferOffsetAlignment = 64u;
+  buffers.maxSamplerDescriptorBufferRange = 4096u;
+  buffers.maxResourceDescriptorBufferRange = 65536u;
+  VkPhysicalDeviceProperties2 properties = {};
+  properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  properties.pNext = &buffers;
+  constexpr VkBufferUsageFlags2 resources = VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT;
+  constexpr VkBufferUsageFlags2 samplers = VK_BUFFER_USAGE_2_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
+  PipelineStateBounds bounds;
+  CHECK(!bounds.descriptor_placement(0u, 64u, 1u << 20u, resources));
+  bounds.learn(properties);
+  CHECK(bounds.descriptor_placement(0u, 64u, 1u << 20u, resources));
+  CHECK(bounds.descriptor_placement(960u, 64u, 1024u, resources));
+  CHECK(!bounds.descriptor_placement(1024u, 64u, 1024u, resources));
+  CHECK(bounds.descriptor_placement(1024u, 0u, 1024u, resources));
+  CHECK(!bounds.descriptor_placement(1088u, 0u, 1024u, resources));
+  CHECK(!bounds.descriptor_placement(32u, 64u, 1024u, resources));
+  CHECK(!bounds.descriptor_placement(~std::uint64_t{63}, 128u, 1024u, resources));
+  CHECK(bounds.descriptor_placement(65472u, 64u, 1u << 20u, resources));
+  CHECK(!bounds.descriptor_placement(65536u, 64u, 1u << 20u, resources));
+  CHECK(bounds.descriptor_placement(4032u, 64u, 1u << 20u, samplers));
+  CHECK(!bounds.descriptor_placement(4096u, 64u, 1u << 20u, samplers));
+  CHECK(!bounds.descriptor_placement(4096u, 64u, 1u << 20u, samplers | resources));
+  CHECK(bounds.descriptor_placement(1u << 19u, 64u, 1u << 20u, 0u));
+  CHECK(bounds.invariants_hold()); }
+
+TEST(pipeline_state_bounds, descriptor_buffer_bindings_stay_inside_the_device_bindings)
 { VkPhysicalDeviceDescriptorBufferPropertiesEXT buffers = {};
   buffers.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
   buffers.maxDescriptorBufferBindings = 3u;
@@ -519,14 +548,6 @@ TEST(pipeline_state_bounds, descriptor_buffer_bindings_and_indices_stay_inside_t
   CHECK(bounds.descriptor_buffers(3u));
   CHECK(!bounds.descriptor_buffers(4u));
   CHECK(!bounds.descriptor_buffers(200u));
-  std::uint32_t indices[2] = {0u, 2u};
-  CHECK(bounds.buffer_indices(indices, 2u));
-  indices[1] = 3u;
-  CHECK(!bounds.buffer_indices(indices, 2u));
-  indices[1] = 0x7fffffffu;
-  CHECK(!bounds.buffer_indices(indices, 2u));
-  CHECK(!bounds.buffer_indices(nullptr, 1u));
-  CHECK(bounds.buffer_indices(nullptr, 0u));
   buffers.maxDescriptorBufferBindings = 1000u;
   bounds.learn(properties);
   CHECK(bounds.descriptor_buffers(32u));

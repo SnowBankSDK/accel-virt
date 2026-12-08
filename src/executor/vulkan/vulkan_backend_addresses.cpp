@@ -184,6 +184,10 @@ void VulkanBackend::on_vkCmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuff
             return;
         }
     }
+    if (bound_buffers_.bind(number(commandBuffer), pBindingInfos, bufferCount) != Status::ok) {
+        refuse_addresses("a descriptor buffer binding could not be recorded, so no offset into it could be judged");
+        return;
+    }
     RealVulkanDispatch::on_vkCmdBindDescriptorBuffersEXT(commandBuffer, bufferCount, pBindingInfos);
 }
 

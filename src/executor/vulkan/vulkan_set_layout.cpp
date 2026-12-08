@@ -66,7 +66,7 @@ bool infos_present(const VkWriteDescriptorSet &write)
 }
 
 VulkanSetLayout::VulkanSetLayout(BlockSource &blocks, uint64_t device)
-    : bindings_(blocks, Pool::paged), device_(device), users_(0u), pushed_(false)
+    : bindings_(blocks, Pool::paged), device_(device), footprint_(0u), users_(0u), pushed_(false), buffered_(false)
 {
     AV_SCOPE("VulkanSetLayout::VulkanSetLayout");
 }
@@ -322,6 +322,30 @@ uint32_t VulkanSetLayout::most_variable() const
 {
     AV_SCOPE("VulkanSetLayout::most_variable");
     return varies() ? bindings_.at(bindings_.size() - 1u).count_ : 0u;
+}
+
+bool VulkanSetLayout::variable_binding(uint32_t &binding) const
+{
+    AV_SCOPE("VulkanSetLayout::variable_binding");
+    if (!varies()) return false;
+    binding = bindings_.at(bindings_.size() - 1u).binding_;
+    return true;
+}
+
+// The bytes a set of this layout takes in a descriptor buffer, not counting a variable-count binding: the spec bounds
+// only the bindings without a variable count by the buffer, and such a binding always comes last.
+void VulkanSetLayout::occupy(uint64_t bytes)
+{
+    AV_SCOPE("VulkanSetLayout::occupy");
+    footprint_ = bytes;
+    buffered_ = true;
+}
+
+bool VulkanSetLayout::footprint(uint64_t &bytes) const
+{
+    AV_SCOPE("VulkanSetLayout::footprint");
+    bytes = footprint_;
+    return buffered_;
 }
 
 uint64_t VulkanSetLayout::descriptors_of(VkDescriptorType type) const

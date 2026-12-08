@@ -120,7 +120,7 @@ bool discards(const VkGraphicsPipelineCreateInfo &create, VkGraphicsPipelineLibr
 PipelineStateBounds::PipelineStateBounds()
     : viewports_(0u), vertex_bindings_(0u), vertex_attributes_(0u), color_attachments_(0u), sets_(0u),
       dynamic_uniforms_(0u), dynamic_storage_(0u), feedback_buffers_(0u), descriptor_buffers_(0u),
-      location_grid_{0u, 0u}, location_counts_(0u)
+      descriptor_alignment_(0u), sampler_range_(0u), resource_range_(0u), location_grid_{0u, 0u}, location_counts_(0u)
 {
     AV_SCOPE("PipelineStateBounds::PipelineStateBounds");
 }
@@ -147,6 +147,9 @@ void PipelineStateBounds::learn(const VkPhysicalDeviceProperties2 &properties)
         } else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT) {
             const auto *const buffers = reinterpret_cast<const VkPhysicalDeviceDescriptorBufferPropertiesEXT *>(link);
             descriptor_buffers_ = capped(buffers->maxDescriptorBufferBindings, most_descriptor_buffers);
+            descriptor_alignment_ = buffers->descriptorBufferOffsetAlignment;
+            sampler_range_ = buffers->maxSamplerDescriptorBufferRange;
+            resource_range_ = buffers->maxResourceDescriptorBufferRange;
         }
     }
 }
@@ -416,13 +419,18 @@ bool PipelineStateBounds::descriptor_buffers(uint32_t count) const
     return count <= descriptor_buffers_;
 }
 
-bool PipelineStateBounds::buffer_indices(const uint32_t *indices, uint32_t count) const
+// A set placed at offset in a bound descriptor buffer with room bytes from the binding's address to the buffer's end
+// occupies footprint bytes from there; every one of them must lie inside that buffer and within the range the device
+// addresses from a binding of the kind the buffer was bound as.
+bool PipelineStateBounds::descriptor_placement(uint64_t offset, uint64_t footprint, uint64_t room,
+                                               VkBufferUsageFlags2 usage) const
 {
-    AV_SCOPE("PipelineStateBounds::buffer_indices");
-    if (count != 0u && indices == nullptr) return false;
-    for (uint32_t at = 0u; at < count; at++)
-        if (indices[at] >= descriptor_buffers_) return false;
-    return true;
+    AV_SCOPE("PipelineStateBounds::descriptor_placement");
+    if (descriptor_alignment_ == 0u || offset % descriptor_alignment_ != 0u || offset > room || footprint > room - offset)
+        return false;
+    const uint64_t reach = offset + footprint;
+    if ((usage & VK_BUFFER_USAGE_2_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT) != 0u && reach > sampler_range_) return false;
+    return (usage & VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT) == 0u || reach <= resource_range_;
 }
 
 bool PipelineStateBounds::invariants_hold() const

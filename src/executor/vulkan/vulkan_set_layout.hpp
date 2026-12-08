@@ -37,6 +37,9 @@ public:
     bool                 pushed() const;
     bool                 varies() const;
     uint32_t             most_variable() const;
+    bool                 variable_binding(uint32_t &binding) const;
+    void                 occupy(uint64_t bytes);
+    bool                 footprint(uint64_t &bytes) const;
     uint64_t             descriptors_of(VkDescriptorType type) const;
     uint64_t             device() const;
     void                 retain();
@@ -69,8 +72,10 @@ private:
 
     GrowableArray<Binding> bindings_;
     uint64_t               device_;
+    uint64_t               footprint_;
     uint32_t               users_;
     bool                   pushed_;
+    bool                   buffered_;
 };
 
 }

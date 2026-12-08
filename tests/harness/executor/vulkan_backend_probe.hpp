@@ -42,6 +42,8 @@ struct VulkanBackendProbe {
     VulkanGuard            &guard();
     VulkanParkedSubmits    &parked();
     VulkanHostWaits        &host_waits();
+    VulkanAddresses        &addresses();
+    const BoundDescriptorBuffers &bound_buffers() const;
     void                    use_clock(const PollClock &clock);
 
     VulkanBackend &backend;

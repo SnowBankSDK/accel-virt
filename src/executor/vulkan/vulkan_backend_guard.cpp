@@ -283,7 +283,7 @@ void VulkanBackend::on_vkDestroyDescriptorPool(VkDevice device, VkDescriptorPool
 void VulkanBackend::on_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool, const VkAllocationCallbacks *)
 {
     AV_SCOPE("VulkanBackend::on_vkDestroyCommandPool");
-    forget_waits_under(number(commandPool));
+    forget_recordings_under(number(commandPool));
     release_children(number(commandPool), number(device));
     guard_.orphan_children(number(commandPool), number(device));
     families_.forget(number(commandPool));
@@ -295,7 +295,7 @@ void VulkanBackend::on_vkFreeCommandBuffers(VkDevice device, VkCommandPool comma
 {
     AV_SCOPE("VulkanBackend::on_vkFreeCommandBuffers");
     for (uint32_t index = 0u; index < commandBufferCount; index++) {
-        host_waits_.forget_buffer(number(pCommandBuffers[index]));
+        forget_recording(number(pCommandBuffers[index]));
         static_cast<void>(guard_.release(number(pCommandBuffers[index]), number(device)));
         guard_.destroy(VulkanDestroyKind::command_buffer, number(device), number(commandPool),
                        number(pCommandBuffers[index]));
@@ -396,7 +396,7 @@ VkResult VulkanBackend::on_vkResetCommandPool(VkDevice device, VkCommandPool com
         refuse_reuse();
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
-    forget_waits_under(number(commandPool));
+    forget_recordings_under(number(commandPool));
     release_children(number(commandPool), owner);
     return RealVulkanDispatch::on_vkResetCommandPool(device, commandPool, flags);
 }
@@ -436,7 +436,7 @@ bool VulkanBackend::reusable(VkCommandBuffer commandBuffer)
     const uint64_t buffer = number(commandBuffer);
     const uint64_t device = owning_device(buffer);
     if (!guard_.await_reset(buffer, device) || !guard_.release(buffer, device)) return false;
-    host_waits_.forget_buffer(buffer);
+    forget_recording(buffer);
     return true;
 }
 

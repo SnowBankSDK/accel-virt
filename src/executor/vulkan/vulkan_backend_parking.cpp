@@ -367,20 +367,27 @@ void VulkanBackend::on_vkCmdExecuteCommands(VkCommandBuffer commandBuffer, uint3
     RealVulkanDispatch::on_vkCmdExecuteCommands(commandBuffer, commandBufferCount, pCommandBuffers);
 }
 
-void VulkanBackend::forget_waits_under(uint64_t pool)
+void VulkanBackend::forget_recording(uint64_t buffer)
 {
-    AV_SCOPE("VulkanBackend::forget_waits_under");
-    if (!host_waits_.any()) return;
-    handles_.for_each_child(pool, [this](uint64_t child) { host_waits_.forget_buffer(child); });
+    AV_SCOPE("VulkanBackend::forget_recording");
+    host_waits_.forget_buffer(buffer);
+    bound_buffers_.forget(buffer);
 }
 
-void VulkanBackend::forget_waits_of(uint64_t device)
+void VulkanBackend::forget_recordings_under(uint64_t pool)
 {
-    AV_SCOPE("VulkanBackend::forget_waits_of");
-    if (!host_waits_.any()) return;
+    AV_SCOPE("VulkanBackend::forget_recordings_under");
+    if (!host_waits_.any() && bound_buffers_.count() == 0u) return;
+    handles_.for_each_child(pool, [this](uint64_t child) { forget_recording(child); });
+}
+
+void VulkanBackend::forget_recordings_of(uint64_t device)
+{
+    AV_SCOPE("VulkanBackend::forget_recordings_of");
+    if (!host_waits_.any() && bound_buffers_.count() == 0u) return;
     handles_.for_each_child(device, [this](uint64_t child) {
         host_waits_.forget_event(child);
-        forget_waits_under(child);
+        forget_recordings_under(child);
     });
 }
 

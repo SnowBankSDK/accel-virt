@@ -145,8 +145,10 @@ TEST(vulkan_addresses, a_buffer_aliasing_another_keeps_its_range_after_the_other
   const VkAccelerationStructureBuildRangeInfoKHR range = {2u, 0u, 0u, 0u};
   CHECK(rig.addresses().geometry_admitted(device, triangles(vertices_base, indices_base), range, 2u));
   CHECK(rig.addresses().covers(device, vertices_base, 8192u));
+  CHECK_EQ(rig.addresses().room_after(device, vertices_base + 4096u), 4096u);
   rig.addresses().forget_buffer(5u);
-  CHECK(!rig.addresses().covers(device, vertices_base, 1u)); }
+  CHECK(!rig.addresses().covers(device, vertices_base, 1u));
+  CHECK_EQ(rig.addresses().room_after(device, vertices_base), 0u); }
 
 TEST(vulkan_addresses, a_build_whose_vertices_and_indices_lie_inside_the_device_s_buffers_is_admitted)
 { Rig rig;
