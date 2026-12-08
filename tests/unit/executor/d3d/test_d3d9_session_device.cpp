@@ -390,6 +390,59 @@ TEST(d3d9_session_device, the_last_pixel_of_a_line_is_drawn_only_while_last_pixe
     CHECK_EQ(wire.refused(), 0u);
 }
 
+TEST(d3d9_session_device, a_device_draws_line_ends_by_its_own_last_pixel_state_not_another_devices)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice    *device11 = nullptr;
+    av::D3d9HostDevice     *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    make_target(wire);
+    constexpr std::uint32_t line_list = 2u;
+    constexpr std::uint32_t render_state_last_pixel = 16u;
+    constexpr std::uint32_t other_vertices = 40u;
+    const std::uint32_t off[] = {render_state_last_pixel, 0u};
+    CHECK(av_d3d9_SetRenderStates9(wire, 2u, off));
+
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, other_device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_SelectDevice9(wire, other_device));
+    CHECK(av_d3d9_CreateSurface9(wire, other_target, kind_render_target, size, size, format_a8r8g8b8, 0u, 0u, 0u));
+    CHECK(av_d3d9_SetRenderTarget9(wire, 0u, other_target, 0u));
+    CHECK(av_d3d9_Clear9(wire, 0u, nullptr, clear_target, black, 1.0f, 0u));
+    const std::uint32_t states[] = {render_state_cull, cull_none, render_state_lighting, 0u};
+    CHECK(av_d3d9_SetRenderStates9(wire, 4u, states));
+    const ScreenVertex line[2] = {{10.0f, 10.0f, 0.5f, 1.0f, green}, {30.0f, 10.0f, 0.5f, 1.0f, green}};
+    CHECK(av_d3d9_CreateVertexBuffer9(wire, other_vertices, sizeof(line), usage_write_only, fvf_xyzrhw_diffuse,
+                                      pool_managed));
+    CHECK(av_d3d9_WriteBuffer9(wire, other_vertices, 0u, 0u, reinterpret_cast<const std::uint8_t *>(line),
+                               sizeof(line)));
+    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    CHECK(av_d3d9_SetStreamSource9(wire, 0u, other_vertices, 0u, sizeof(ScreenVertex)));
+    CHECK(av_d3d9_DrawPrimitive9(wire, line_list, 0u, 1u));
+    Pixels pixels;
+    CHECK(read(wire, other_target, pixels));
+    CHECK_EQ(pixels.at(20u, 10u), green);
+    CHECK_EQ(pixels.at(30u, 10u), green);
+
+    CHECK(av_d3d9_SelectDevice9(wire, draw_device));
+    CHECK(av_d3d9_CreateVertexBuffer9(wire, vertices, sizeof(line), usage_write_only, fvf_xyzrhw_diffuse,
+                                      pool_managed));
+    CHECK(av_d3d9_WriteBuffer9(wire, vertices, 0u, 0u, reinterpret_cast<const std::uint8_t *>(line), sizeof(line)));
+    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, sizeof(ScreenVertex)));
+    CHECK(av_d3d9_DrawPrimitive9(wire, line_list, 0u, 1u));
+    CHECK(read(wire, draw_target, pixels));
+    CHECK_EQ(pixels.at(20u, 10u), green);
+    CHECK_EQ(pixels.at(30u, 10u), black);
+    CHECK_EQ(wire.refused(), 0u);
+}
+
 TEST(d3d9_session_device, a_texture_write_reads_back_where_it_was_written)
 {
     av::ExecutorLogRig rig;

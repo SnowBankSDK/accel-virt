@@ -1,5 +1,6 @@
 #include "core/support/scope_exit.hpp"
 #include "core/trace/function_scope.hpp"
+#include "executor/d3d/d3d9_line_ends.hpp"
 #include "executor/d3d/d3d9_session.hpp"
 #include "executor/d3d/d3d9_shader_tokens.hpp"
 #include "executor/shim/d3d_headers.hpp"
@@ -189,10 +190,8 @@ bool D3d9Session::on_SetRenderStates9(uint32_t value_count, const uint32_t *valu
     if (device() == nullptr || value_count % pair != 0u) return false;
     for (uint32_t index = 0u; index < value_count; index += pair)
         if (values[index] > max_render_state) return false;
-    for (uint32_t index = 0u; index < value_count; index += pair) {
+    for (uint32_t index = 0u; index < value_count; index += pair)
         device()->SetRenderState(static_cast<D3DRENDERSTATETYPE>(values[index]), values[index + 1u]);
-        line_ends_.render_state(values[index], values[index + 1u]);
-    }
     return true;
 }
 
@@ -322,7 +321,7 @@ bool D3d9Session::on_DrawPrimitive9(uint32_t type, uint32_t start_vertex, uint32
     slices_.copy_in_use(device());
     if (FAILED(device()->DrawPrimitive(static_cast<D3DPRIMITIVETYPE>(type), start_vertex, primitive_count)))
         return false;
-    line_ends_.draw(*device(), type, start_vertex, primitive_count);
+    D3d9LineEnds(*device()).draw(type, start_vertex, primitive_count);
     return true;
 }
 
@@ -336,7 +335,7 @@ bool D3d9Session::on_DrawIndexedPrimitive9(uint32_t type, int32_t base_vertex, u
     if (FAILED(device()->DrawIndexedPrimitive(static_cast<D3DPRIMITIVETYPE>(type), base_vertex, min_index,
                                               vertex_count, start_index, primitive_count)))
         return false;
-    line_ends_.draw_indexed(*device(), type, base_vertex, min_index, vertex_count, start_index, primitive_count);
+    D3d9LineEnds(*device()).draw_indexed(type, base_vertex, min_index, vertex_count, start_index, primitive_count);
     return true;
 }
 
