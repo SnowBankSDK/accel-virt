@@ -131,6 +131,7 @@ bool OpenClBackend::copy_gl_objects()
 {
     AV_SCOPE("OpenClBackend::copy_gl_objects");
     if (!object_bytes_.moves_bytes()) return false;
+    object_bytes_.report(lines_);
     gl_ = &copied_;
     imports_ = false;
     return true;

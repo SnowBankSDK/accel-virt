@@ -11,9 +11,7 @@ namespace av {
 namespace {
 constexpr GLenum handle_type_opaque_fd = 0x9586u;
 constexpr GLenum dedicated_memory_object = 0x9581u;
-constexpr GLenum major_version = 0x821Bu;
-constexpr GLenum minor_version = 0x821Cu;
-constexpr GLint  first_version_with_named_storage = 45;
+constexpr uint32_t first_version_with_named_storage = 45u;
 constexpr GLenum device_uuid_count = 0x9596u;
 constexpr GLenum device_uuid = 0x9597u;
 constexpr GLenum driver_uuid = 0x9598u;
@@ -138,11 +136,7 @@ bool GlHostImport::names_buffers() const
 {
     AV_SCOPE("GlHostImport::names_buffers");
     if (lists("GL_ARB_direct_state_access") || lists("GL_EXT_direct_state_access")) return true;
-    if (get_integerv_ == nullptr) return false;
-    GLint major = 0, minor = 0;
-    get_integerv_(major_version, &major);
-    get_integerv_(minor_version, &minor);
-    return major * 10 + minor >= first_version_with_named_storage;
+    return extensions_.version() >= first_version_with_named_storage;
 }
 
 bool GlHostImport::places_buffers() const

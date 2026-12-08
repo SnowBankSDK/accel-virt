@@ -2,6 +2,7 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/shim/gl_context.hpp"
+#include "executor/shim/gl_extensions.hpp"
 #include "executor/shim/gl_level.hpp"
 
 namespace av {
@@ -24,7 +25,7 @@ GlObjectBytes::GlObjectBytes()
     : is_buffer_(nullptr), bind_buffer_(nullptr), get_buffer_parameter_(nullptr), get_buffer_sub_data_(nullptr),
       buffer_sub_data_(nullptr), is_texture_(nullptr), bind_texture_(nullptr), get_level_parameter_(nullptr),
       get_tex_image_(nullptr), tex_sub_image_1d_(nullptr), tex_sub_image_2d_(nullptr), tex_sub_image_3d_(nullptr),
-      pixel_store_(nullptr), errors_(), finish_(nullptr), context_(nullptr)
+      pixel_store_(nullptr), errors_(), finish_(nullptr), level_read_(), context_(nullptr)
 {
     AV_SCOPE("GlObjectBytes::GlObjectBytes");
 }
@@ -45,15 +46,24 @@ void GlObjectBytes::configure(GlContext &context)
     get_level_parameter_ =
         reinterpret_cast<decltype(get_level_parameter_)>(context.resolve("glGetTexLevelParameteriv"));
     // The level may have been redefined since its size was read, so the read is bounded by what it lands in.
-    get_tex_image_ = reinterpret_cast<decltype(get_tex_image_)>(context.resolve("glGetnTexImage"));
-    if (get_tex_image_ == nullptr)
-        get_tex_image_ = reinterpret_cast<decltype(get_tex_image_)>(context.resolve("glGetnTexImageARB"));
+    GlExtensions extensions;
+    extensions.configure(context);
+    level_read_.choose(extensions);
+    get_tex_image_ = level_read_.name() != nullptr
+                         ? reinterpret_cast<decltype(get_tex_image_)>(context.resolve(level_read_.name()))
+                         : nullptr;
     tex_sub_image_1d_ = reinterpret_cast<decltype(tex_sub_image_1d_)>(context.resolve("glTexSubImage1D"));
     tex_sub_image_2d_ = reinterpret_cast<decltype(tex_sub_image_2d_)>(context.resolve("glTexSubImage2D"));
     tex_sub_image_3d_ = reinterpret_cast<decltype(tex_sub_image_3d_)>(context.resolve("glTexSubImage3D"));
     pixel_store_ = reinterpret_cast<decltype(pixel_store_)>(context.resolve("glPixelStorei"));
     errors_.resolve(context);
     finish_ = reinterpret_cast<decltype(finish_)>(context.resolve("glFinish"));
+}
+
+void GlObjectBytes::report(DriverLog &lines) const
+{
+    AV_SCOPE("GlObjectBytes::report");
+    level_read_.report(lines);
 }
 
 void GlObjectBytes::give_back()
@@ -67,9 +77,9 @@ bool GlObjectBytes::moves_bytes() const
     AV_SCOPE("GlObjectBytes::moves_bytes");
     return is_buffer_ != nullptr && bind_buffer_ != nullptr && get_buffer_parameter_ != nullptr &&
            get_buffer_sub_data_ != nullptr && buffer_sub_data_ != nullptr && is_texture_ != nullptr &&
-           bind_texture_ != nullptr && get_level_parameter_ != nullptr && get_tex_image_ != nullptr &&
-           tex_sub_image_1d_ != nullptr && tex_sub_image_2d_ != nullptr && tex_sub_image_3d_ != nullptr &&
-           pixel_store_ != nullptr && errors_.resolved() && finish_ != nullptr;
+           bind_texture_ != nullptr && get_level_parameter_ != nullptr && tex_sub_image_1d_ != nullptr &&
+           tex_sub_image_2d_ != nullptr && tex_sub_image_3d_ != nullptr && pixel_store_ != nullptr &&
+           errors_.resolved() && finish_ != nullptr;
 }
 
 GlContext *GlObjectBytes::current()
@@ -152,7 +162,7 @@ bool GlObjectBytes::level_shape(const GlLevel &level, uint32_t &internal_format,
 bool GlObjectBytes::read_level(const GlLevel &level, uint64_t bytes, void *into)
 {
     AV_SCOPE("GlObjectBytes::read_level");
-    if (current() == nullptr || !bound(level.bind_target(), level.texture())) return false;
+    if (get_tex_image_ == nullptr || current() == nullptr || !bound(level.bind_target(), level.texture())) return false;
     pixel_store_(pack_alignment, 1);
     const auto room = static_cast<GLsizei>(bytes < most_read_bytes ? bytes : most_read_bytes);
     get_tex_image_(level.image_target(), level.level(), level.format(), level.type(), room, into);
