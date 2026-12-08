@@ -608,6 +608,56 @@ TEST(opencl_dispatch, an_image_read_whose_element_size_is_unknown_is_refused)
 
 namespace {
 
+bool read_image(ClSession &session, std::uint64_t queue, std::uint64_t image, const std::uint64_t *region,
+                std::uint64_t row_pitch, std::uint64_t slice_pitch, std::uint64_t capacity)
+{
+    std::uint8_t bytes[frame_bytes];
+    WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(queue);
+    frame.write_pod<std::uint64_t>(image);
+    frame.write_varint(CL_TRUE);
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write_varint(3u);
+    for (std::uint32_t axis = 0u; axis < 3u; ++axis) frame.write_varint(0u);
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write_varint(3u);
+    for (std::uint32_t axis = 0u; axis < 3u; ++axis) frame.write_varint(region[axis]);
+    frame.write_varint(row_pitch);
+    frame.write_varint(slice_pitch);
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write_varint(capacity);
+    frame.write_varint(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    return session.run(av::clproto::kCmd_clEnqueueReadImage, frame, bytes);
+}
+
+}
+
+TEST(opencl_dispatch, a_1d_image_array_read_is_held_to_its_layers_a_slice_pitch_apart)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint64_t image = session.make_buffer(context, 64u);
+  session.dispatch().answer_images_as(4u, CL_MEM_OBJECT_IMAGE1D_ARRAY);
+  const std::uint64_t layers[3] = {1u, 2u, 1u};
+  const std::uint32_t before = session.dispatch().calls();
+  CHECK(!read_image(session, queue, image, layers, 0u, 64u, 8u));
+  CHECK(!read_image(session, queue, image, layers, 0u, 64u, 67u));
+  CHECK(!read_image(session, queue, image, layers, 64u, 0u, 67u));
+  CHECK_EQ(session.dispatch().calls(), before + 6u);
+  CHECK(read_image(session, queue, image, layers, 0u, 64u, 68u));
+  CHECK_EQ(session.dispatch().last_called(), av::clproto::kCmd_clEnqueueReadImage);
+  CHECK(read_image(session, queue, image, layers, 64u, 0u, 68u));
+  CHECK(read_image(session, queue, image, layers, 0u, 0u, 8u));
+  const std::uint64_t deep[3] = {1u, 2u, 2u};
+  CHECK(!read_image(session, queue, image, deep, 0u, 0u, 4096u));
+  session.dispatch().answer_images_as(4u, CL_MEM_OBJECT_IMAGE2D);
+  CHECK(read_image(session, queue, image, layers, 0u, 64u, 8u));
+  CHECK_EQ(session.dispatch().strays(), 0u); }
+
+namespace {
+
 using Declared = RecordingClDispatch::Declared;
 
 std::uint64_t make_program(ClSession &session, std::uint64_t context, const char *options)

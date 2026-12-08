@@ -47,7 +47,8 @@ cl_int answer_info(const void *answer, std::size_t bytes, std::size_t room, void
 RecordingClDispatch::RecordingClDispatch(const std::uint8_t *block, const WireArena &arena)
     : clproto::DefaultDispatch(guest_), platform_(), block_(block), arena_(arena), guest_(), bound_(nullptr), lent_(nullptr), lent_bytes_(0u), handles_(platform_), svm_(platform_), shared_(), shared_used_(0u), objects_{}, produced_(0u), calls_(0u),
       last_called_(0u), strangers_(0u), arguments_set_(0u), strays_(0u), refused_(0u), builds_without_argument_info_(0u),
-      answer_pending_(false), answer_result_(CL_SUCCESS), answer_reported_(0u), logged_{}
+      answer_pending_(false), answer_result_(CL_SUCCESS), answer_reported_(0u), logged_{}, image_element_(0u),
+      image_type_(0u)
 {}
 
 void RecordingClDispatch::answer_next_with(cl_int result, std::size_t reported)
@@ -55,6 +56,34 @@ void RecordingClDispatch::answer_next_with(cl_int result, std::size_t reported)
     answer_pending_ = true;
     answer_result_ = result;
     answer_reported_ = reported;
+}
+
+void RecordingClDispatch::answer_images_as(std::size_t element_bytes, cl_mem_object_type type)
+{
+    image_element_ = element_bytes;
+    image_type_ = type;
+}
+
+cl_int RecordingClDispatch::on_clGetMemObjectInfo(cl_mem memobj, cl_mem_info param_name, std::size_t param_value_size,
+                                                  void *param_value, std::size_t *param_value_size_ret)
+{
+    const cl_int described =
+        DefaultDispatch::on_clGetMemObjectInfo(memobj, param_name, param_value_size, param_value, param_value_size_ret);
+    if (param_name == CL_MEM_TYPE && image_type_ != 0u && param_value != nullptr &&
+        param_value_size >= sizeof image_type_)
+        std::memcpy(param_value, &image_type_, sizeof image_type_);
+    return described;
+}
+
+cl_int RecordingClDispatch::on_clGetImageInfo(cl_mem image, cl_image_info param_name, std::size_t param_value_size,
+                                              void *param_value, std::size_t *param_value_size_ret)
+{
+    const cl_int described =
+        DefaultDispatch::on_clGetImageInfo(image, param_name, param_value_size, param_value, param_value_size_ret);
+    if (param_name == CL_IMAGE_ELEMENT_SIZE && image_element_ != 0u && param_value != nullptr &&
+        param_value_size >= sizeof image_element_)
+        std::memcpy(param_value, &image_element_, sizeof image_element_);
+    return described;
 }
 
 bool RecordingClDispatch::take_answer()

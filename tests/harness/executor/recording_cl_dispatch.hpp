@@ -32,6 +32,7 @@ public:
     static constexpr std::uint8_t answered = 0x6Bu;
 
     void answer_next_with(cl_int result, std::size_t reported);
+    void answer_images_as(std::size_t element_bytes, cl_mem_object_type type);
 
     void *handle_for(clproto::HandleKind kind, std::uint64_t wire) const override;
     bool  declared_argument(cl_kernel kernel, cl_uint index, clproto::KernelArgument &argument) override;
@@ -44,6 +45,10 @@ public:
                              cl_device_id *devices, cl_uint *num_devices) override;
     cl_int on_clGetDeviceInfo(cl_device_id device, cl_device_info param_name, std::size_t param_value_size,
                               void *param_value, std::size_t *param_value_size_ret) override;
+    cl_int on_clGetMemObjectInfo(cl_mem memobj, cl_mem_info param_name, std::size_t param_value_size,
+                                 void *param_value, std::size_t *param_value_size_ret) override;
+    cl_int on_clGetImageInfo(cl_mem image, cl_image_info param_name, std::size_t param_value_size, void *param_value,
+                             std::size_t *param_value_size_ret) override;
     cl_int on_clEnqueueReadBuffer(cl_command_queue command_queue, cl_mem buffer, cl_bool blocking_read,
                                   std::size_t offset, std::size_t size, void *ptr, cl_uint num_events_in_wait_list,
                                   const cl_event *event_wait_list, cl_event *event) override;
@@ -139,6 +144,8 @@ private:
 
     static constexpr std::size_t max_logged = 64u;
     std::uint32_t                logged_[max_logged];
+    std::size_t                  image_element_;
+    cl_mem_object_type           image_type_;
 };
 
 }
