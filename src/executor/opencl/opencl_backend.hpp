@@ -250,6 +250,7 @@ private:
     [[nodiscard]] Status hold(clproto::HandleKind kind, void *object);
     [[nodiscard]] Status hold_for_share(cl_mem named, uint64_t detail);
     [[nodiscard]] bool   held_by_share(cl_mem memobj);
+    void                 forget_memory(cl_mem memobj);
     void                 let_go(clproto::HandleKind kind, void *object, uint32_t times);
 
     cl_uint program_binary_sizes(cl_program program, size_t *sizes);

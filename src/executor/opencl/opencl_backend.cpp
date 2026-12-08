@@ -1059,12 +1059,21 @@ cl_int OpenClBackend::on_clReleaseMemObject(cl_mem memobj)
 {
     AV_SCOPE("OpenClBackend::on_clReleaseMemObject");
     if (held_by_share(memobj)) return CL_INVALID_MEM_OBJECT;
+    forget_memory(memobj);
+    return RealDispatch::on_clReleaseMemObject(memobj);
+}
+
+// Whichever owner lets a memory object go - the guest, or the share holding an import - drops what the backend
+// keeps for it: the ledger's claim once no other reference holds the memory, and at once the host addresses its maps
+// answered, which SVM commands would otherwise still resolve into the memory behind them.
+void OpenClBackend::forget_memory(cl_mem memobj)
+{
+    AV_SCOPE("OpenClBackend::forget_memory");
     cl_uint references = 0u;
     if (::clGetMemObjectInfo(memobj, CL_MEM_REFERENCE_COUNT, sizeof references, &references, nullptr) == CL_SUCCESS &&
         references == 1u)
         fresh_.freed(device_memory_.forget(memobj));
-    static_cast<void>(mapped_.forget_owned(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(memobj))));
-    return RealDispatch::on_clReleaseMemObject(memobj);
+    static_cast<void>(mapped_.forget_owned(number_of(memobj)));
 }
 
 void *OpenClBackend::on_clEnqueueMapBuffer(cl_command_queue command_queue, cl_mem buffer,
@@ -1482,6 +1491,7 @@ void OpenClBackend::release_object(uint32_t, uint64_t wire_handle, uint64_t deta
     if (held == nullptr || *held != detail) return;
     static_cast<void>(shares_.erase(number_of(named)));
     static_cast<void>(handles_.release(number_of(named), clproto::HandleKind::mem));
+    forget_memory(named);
     cl_mem shared = named;
     cl_mem under = nullptr;
     if (::clGetMemObjectInfo(named, CL_MEM_ASSOCIATED_MEMOBJECT, sizeof under, &under, nullptr) == CL_SUCCESS &&
