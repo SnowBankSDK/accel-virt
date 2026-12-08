@@ -465,6 +465,7 @@ VkResult VulkanBackend::on_vkBeginCommandBuffer(VkCommandBuffer commandBuffer, c
     }
     // Begin is sent without waiting for its result, so a secondary that continues a subpass its render pass does
     // not have can only lose the device.
+    bound_.forget(number(commandBuffer));
     if (passes_.inherit(number(commandBuffer), *pBeginInfo) != Status::ok) {
         lines_.write("a command buffer continues a subpass its render pass does not have; the device is lost");
         lost_ = true;

@@ -495,19 +495,22 @@ void VulkanBackend::forget_recording(uint64_t buffer)
     host_waits_.forget_buffer(buffer);
     bound_buffers_.forget(buffer);
     passes_.forget_recording(buffer);
+    bound_.forget(buffer);
 }
 
 void VulkanBackend::forget_recordings_under(uint64_t pool)
 {
     AV_SCOPE("VulkanBackend::forget_recordings_under");
-    if (!host_waits_.any() && bound_buffers_.count() == 0u && passes_.recordings() == 0u) return;
+    if (!host_waits_.any() && bound_buffers_.count() == 0u && passes_.recordings() == 0u && bound_.recordings() == 0u)
+        return;
     handles_.for_each_child(pool, [this](uint64_t child) { forget_recording(child); });
 }
 
 void VulkanBackend::forget_recordings_of(uint64_t device)
 {
     AV_SCOPE("VulkanBackend::forget_recordings_of");
-    if (!host_waits_.any() && bound_buffers_.count() == 0u && passes_.recordings() == 0u) return;
+    if (!host_waits_.any() && bound_buffers_.count() == 0u && passes_.recordings() == 0u && bound_.recordings() == 0u)
+        return;
     handles_.for_each_child(device, [this](uint64_t child) {
         host_waits_.forget_event(child);
         forget_recordings_under(child);

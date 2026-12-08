@@ -125,6 +125,7 @@ void VulkanBackend::on_vkCmdTraceRaysKHR(VkCommandBuffer commandBuffer,
                                          uint32_t width, uint32_t height, uint32_t depth)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdTraceRaysKHR");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::trace)) return;
     learn_ray_limits(physical_);
     const uint64_t device = owning_device(number(commandBuffer));
     const VkStridedDeviceAddressRegionKHR regions[4] = {*pRaygenShaderBindingTable, *pMissShaderBindingTable,
@@ -145,6 +146,7 @@ void VulkanBackend::on_vkCmdTraceRaysIndirectKHR(VkCommandBuffer commandBuffer,
                                                   VkDeviceAddress indirectDeviceAddress)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdTraceRaysIndirectKHR");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::trace)) return;
     learn_ray_limits(physical_);
     const uint64_t device = owning_device(number(commandBuffer));
     const VkStridedDeviceAddressRegionKHR regions[4] = {*pRaygenShaderBindingTable, *pMissShaderBindingTable,
@@ -162,6 +164,7 @@ void VulkanBackend::on_vkCmdTraceRaysIndirectKHR(VkCommandBuffer commandBuffer,
 void VulkanBackend::on_vkCmdTraceRaysIndirect2KHR(VkCommandBuffer commandBuffer, VkDeviceAddress indirectDeviceAddress)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdTraceRaysIndirect2KHR");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::trace)) return;
     if (!addresses_.covers(owning_device(number(commandBuffer)), indirectDeviceAddress, sizeof(VkTraceRaysIndirectCommand2KHR))) {
         refuse_addresses("an indirect trace names an address outside every buffer of this device");
         return;
@@ -356,6 +359,7 @@ void VulkanBackend::on_vkCmdPreprocessGeneratedCommandsEXT(VkCommandBuffer comma
                                                            VkCommandBuffer stateCommandBuffer)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdPreprocessGeneratedCommandsEXT");
+    if (!generated_bound(stateCommandBuffer, *pGeneratedCommandsInfo)) return;
     if (!addresses_.generated_admitted(owning_device(number(commandBuffer)), *pGeneratedCommandsInfo)) {
         refuse_addresses("generated commands name an address outside every buffer of this device");
         return;
@@ -367,6 +371,7 @@ void VulkanBackend::on_vkCmdExecuteGeneratedCommandsEXT(VkCommandBuffer commandB
                                                         const VkGeneratedCommandsInfoEXT *pGeneratedCommandsInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdExecuteGeneratedCommandsEXT");
+    if (!generated_bound(commandBuffer, *pGeneratedCommandsInfo)) return;
     if (!addresses_.generated_admitted(owning_device(number(commandBuffer)), *pGeneratedCommandsInfo)) {
         refuse_addresses("generated commands name an address outside every buffer of this device");
         return;

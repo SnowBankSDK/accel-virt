@@ -105,6 +105,13 @@ void VulkanBackend::on_vkCmdBindShadersEXT(VkCommandBuffer commandBuffer, uint32
         refuse_addresses("a shader object was bound at another stage than the one it was made for; the device is lost");
         return;
     }
+    for (uint32_t at = 0u; at < stageCount; at++) {
+        const uint64_t shader = pShaders != nullptr ? number(pShaders[at]) : 0u;
+        if (bound_.bind_shader(number(commandBuffer), pStages[at], shader) == Status::ok) continue;
+        refuse_addresses("a shader object was bound at a stage no bind point has, or the bind could not be kept; the "
+                         "device is lost");
+        return;
+    }
     RealVulkanDispatch::on_vkCmdBindShadersEXT(commandBuffer, stageCount, pStages, pShaders);
 }
 
@@ -122,6 +129,29 @@ void VulkanBackend::on_vkDestroyShaderEXT(VkDevice device, VkShaderEXT shader, c
     guard_.destroy(VulkanDestroyKind::shader, number(device), 0u, number(shader));
 }
 
+// A binary runs the stages of what it was made from: a pipeline, a pipeline's create info, or data this host handed
+// out for a binary.
+VkShaderStageFlags VulkanBackend::binary_stages(const VkPipelineBinaryCreateInfoKHR &create, uint32_t at) const
+{
+    AV_SCOPE("VulkanBackend::binary_stages");
+    const VkPipelineBinaryKeysAndDataKHR *const given = create.pKeysAndDataInfo;
+    if (given != nullptr) {
+        if (at >= given->binaryCount) return 0u;
+        const VkPipelineBinaryDataKHR &data = given->pPipelineBinaryData[at];
+        return static_cast<VkShaderStageFlags>(issued_.mark(IssuedBinaries::Kind::pipeline, data.pData, data.dataSize,
+                                                            &given->pPipelineBinaryKeys[at],
+                                                            sizeof given->pPipelineBinaryKeys[at]));
+    }
+    if (create.pPipelineCreateInfo == nullptr) return stages_of(vkproto::HandleKind::pipeline, number(create.pipeline));
+    for (auto *link = static_cast<const VkBaseInStructure *>(create.pPipelineCreateInfo->pNext); link != nullptr;
+         link = link->pNext) {
+        if (link->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO)
+            return graphics_stages(*reinterpret_cast<const VkGraphicsPipelineCreateInfo *>(link));
+        if (link->sType == VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO) return VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    return 0u;
+}
+
 VkResult VulkanBackend::on_vkCreatePipelineBinariesKHR(VkDevice device, const VkPipelineBinaryCreateInfoKHR *pCreateInfo,
                                                        const VkAllocationCallbacks *,
                                                        VkPipelineBinaryHandlesInfoKHR *pBinaries)
@@ -137,7 +167,15 @@ VkResult VulkanBackend::on_vkCreatePipelineBinariesKHR(VkDevice device, const Vk
             verdict = VK_ERROR_INITIALIZATION_FAILED;
         }
     }
-    if (verdict == VK_SUCCESS) return RealVulkanDispatch::on_vkCreatePipelineBinariesKHR(device, pCreateInfo, nullptr, pBinaries);
+    if (verdict == VK_SUCCESS) {
+        const VkResult made = RealVulkanDispatch::on_vkCreatePipelineBinariesKHR(device, pCreateInfo, nullptr, pBinaries);
+        if (made < 0 || pBinaries->pPipelineBinaries == nullptr) return made;
+        made_through(number(device));
+        for (uint32_t at = 0u; at < pBinaries->pipelineBinaryCount; at++)
+            keep_with(vkproto::HandleKind::pipeline_binary_khr, number(pBinaries->pPipelineBinaries[at]),
+                      uint64_t{binary_stages(*pCreateInfo, at)} << pipeline_stages_shift);
+        return made;
+    }
     for (uint32_t clear = 0u; pBinaries->pPipelineBinaries != nullptr && clear < pBinaries->pipelineBinaryCount; clear++)
         pBinaries->pPipelineBinaries[clear] = VK_NULL_HANDLE;
     return verdict;
@@ -152,7 +190,8 @@ VkResult VulkanBackend::on_vkGetPipelineBinaryDataKHR(VkDevice device, const VkP
                                                                               pPipelineBinaryDataSize, pPipelineBinaryData);
     if (result == VK_SUCCESS && pPipelineBinaryData != nullptr)
         issued_.issue(IssuedBinaries::Kind::pipeline, pPipelineBinaryData, *pPipelineBinaryDataSize, pPipelineBinaryKey,
-                      sizeof *pPipelineBinaryKey);
+                      sizeof *pPipelineBinaryKey,
+                      stages_of(vkproto::HandleKind::pipeline_binary_khr, number(pInfo->pipelineBinary)));
     return result;
 }
 

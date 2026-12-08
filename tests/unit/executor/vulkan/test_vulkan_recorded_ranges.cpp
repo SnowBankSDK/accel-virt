@@ -90,6 +90,24 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice, const VkFramebuffer
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyFramebuffer(VkDevice, VkFramebuffer, const VkAllocationCallbacks *) {}
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                         const VkGraphicsPipelineCreateInfo *,
+                                                         const VkAllocationCallbacks *, VkPipeline *pipelines)
+{
+    for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateComputePipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                        const VkComputePipelineCreateInfo *,
+                                                        const VkAllocationCallbacks *, VkPipeline *pipelines)
+{
+    for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer, VkPipelineBindPoint, VkPipeline) {}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t,
                                                   const VkBufferImageCopy *)
 {
@@ -194,6 +212,35 @@ struct Rig : av::VulkanWireRig {
 
     VkDevice host() const { return reinterpret_cast<VkDevice>(device); }
     VkCommandBuffer recording() const { return reinterpret_cast<VkCommandBuffer>(recorder); }
+
+    // An indirect draw or dispatch reaches the driver only with a pipeline of its kind bound.
+    void bind_made(VkPipelineBindPoint point)
+    {
+        VkPipelineShaderStageCreateInfo stage = {};
+        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stage.module = reinterpret_cast<VkShaderModule>(std::uintptr_t{0x77});
+        stage.pName = "main";
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        if (point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+            stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+            VkGraphicsPipelineCreateInfo create = {};
+            create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+            create.stageCount = 1u;
+            create.pStages = &stage;
+            CHECK_EQ(static_cast<int>(backend().on_vkCreateGraphicsPipelines(host(), VK_NULL_HANDLE, 1u, &create, nullptr,
+                                                                              &pipeline)),
+                     static_cast<int>(VK_SUCCESS));
+        } else {
+            stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            VkComputePipelineCreateInfo create = {};
+            create.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            create.stage = stage;
+            CHECK_EQ(static_cast<int>(backend().on_vkCreateComputePipelines(host(), VK_NULL_HANDLE, 1u, &create, nullptr,
+                                                                             &pipeline)),
+                     static_cast<int>(VK_SUCCESS));
+        }
+        backend().on_vkCmdBindPipeline(recording(), point, pipeline);
+    }
 
     VkBuffer buffer_of(VkDeviceSize size)
     {
@@ -327,6 +374,7 @@ TEST(vulkan_recorded_ranges, a_copy_or_indirect_draw_past_its_buffer_never_reach
   CHECK(rig.backend().lost());
   Rig draws;
   const VkBuffer arguments = draws.buffer_of(4096u);
+  draws.bind_made(VK_PIPELINE_BIND_POINT_GRAPHICS);
   draws.backend().on_vkCmdDrawIndirect(draws.recording(), arguments, 4096u - 16u, 1u, 0u);
   CHECK_EQ(driven.indirect_draws, 1u);
   draws.backend().on_vkCmdDrawIndirect(draws.recording(), arguments, std::uint64_t{1} << 40, 1u, 0u);
@@ -501,6 +549,7 @@ TEST(vulkan_recorded_ranges, a_barrier_over_layers_its_image_does_not_have_never
 TEST(vulkan_recorded_ranges, an_indirect_dispatch_reads_its_arguments_only_from_inside_its_buffer)
 { Rig rig;
   const VkBuffer arguments = rig.buffer_of(4096u);
+  rig.bind_made(VK_PIPELINE_BIND_POINT_COMPUTE);
   rig.backend().on_vkCmdDispatchIndirect(rig.recording(), arguments, 4096u - sizeof(VkDispatchIndirectCommand));
   CHECK_EQ(driven.dispatches, 1u);
   rig.backend().on_vkCmdDispatchIndirect(rig.recording(), arguments, 4096u - 4u);

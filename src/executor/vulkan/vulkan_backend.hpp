@@ -3,6 +3,7 @@
 
 #include "core/support/extension_names.hpp"
 #include "core/support/object_pool.hpp"
+#include "executor/vulkan/bound_pipelines.hpp"
 #include "executor/vulkan/guest_device.hpp"
 #include "executor/vulkan/vulkan_destroyer.hpp"
 #include "executor/monotonic_clock.hpp"
@@ -194,6 +195,24 @@ public:
                                              VkBuffer countBuffer, VkDeviceSize countBufferOffset,
                                              uint32_t maxDrawCount, uint32_t stride) override;
     void on_vkCmdDispatchIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset) override;
+    void on_vkCmdDraw(VkCommandBuffer commandBuffer, uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex,
+                      uint32_t firstInstance) override;
+    void on_vkCmdDrawIndexed(VkCommandBuffer commandBuffer, uint32_t indexCount, uint32_t instanceCount,
+                             uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
+    void on_vkCmdDrawMultiEXT(VkCommandBuffer commandBuffer, uint32_t drawCount, const VkMultiDrawInfoEXT *pVertexInfo,
+                              uint32_t instanceCount, uint32_t firstInstance, uint32_t stride) override;
+    void on_vkCmdDrawMultiIndexedEXT(VkCommandBuffer commandBuffer, uint32_t drawCount,
+                                     const VkMultiDrawIndexedInfoEXT *pIndexInfo, uint32_t instanceCount,
+                                     uint32_t firstInstance, uint32_t stride, const int32_t *pVertexOffset) override;
+    void on_vkCmdDrawMeshTasksEXT(VkCommandBuffer commandBuffer, uint32_t groupCountX, uint32_t groupCountY,
+                                  uint32_t groupCountZ) override;
+    void on_vkCmdDispatch(VkCommandBuffer commandBuffer, uint32_t groupCountX, uint32_t groupCountY,
+                          uint32_t groupCountZ) override;
+    void on_vkCmdDispatchBase(VkCommandBuffer commandBuffer, uint32_t baseGroupX, uint32_t baseGroupY, uint32_t baseGroupZ,
+                              uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
+    void on_vkCmdDispatchBaseKHR(VkCommandBuffer commandBuffer, uint32_t baseGroupX, uint32_t baseGroupY,
+                                 uint32_t baseGroupZ, uint32_t groupCountX, uint32_t groupCountY,
+                                 uint32_t groupCountZ) override;
     void on_vkCmdDrawMeshTasksIndirectEXT(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
                                           uint32_t drawCount, uint32_t stride) override;
     void on_vkCmdDrawMeshTasksIndirectCountEXT(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
@@ -805,6 +824,11 @@ private:
     VkResult         execution_layouts_verdict(VkDevice device, const VkIndirectExecutionSetShaderInfoEXT &info);
     VkResult         pass_kept(VkDevice device, Status kept, VkRenderPass *pRenderPass);
     bool             pass_begun(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo &begin);
+    bool             bound_for(VkCommandBuffer commandBuffer, BoundPipelines::Action action);
+    bool             generated_bound(VkCommandBuffer commandBuffer, const VkGeneratedCommandsInfoEXT &info);
+    VkShaderStageFlags stages_of(vkproto::HandleKind kind, uint64_t raw) const;
+    VkShaderStageFlags graphics_stages(const VkGraphicsPipelineCreateInfo &create) const;
+    VkShaderStageFlags binary_stages(const VkPipelineBinaryCreateInfoKHR &create, uint32_t at) const;
     bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,
                                    uint32_t count, uint32_t offsets, const uint32_t *values);
     uint32_t         sets_in(VkPipelineLayout layout, const void *next) const;
@@ -895,6 +919,7 @@ private:
     PipelineStateBounds state_bounds_;
     BoundDescriptorBuffers bound_buffers_{blocks_};
     RecordedPasses         passes_{blocks_};
+    BoundPipelines         bound_{blocks_};
     CommandRanges          ranges_{addresses_, subresources_, query_pools_};
     DynamicBufferRanges    dynamic_ranges_{blocks_, addresses_, layouts_};
 };

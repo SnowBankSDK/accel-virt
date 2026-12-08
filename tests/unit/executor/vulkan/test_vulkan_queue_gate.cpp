@@ -43,6 +43,38 @@ struct Rig : av::VulkanWireRig {
 
     std::uint64_t recorder(std::uint32_t family) { return command_buffer(pool(family)); }
 
+    // A draw or dispatch reaches the driver only with a pipeline of its kind bound.
+    void bind_made(std::uint64_t recording, VkPipelineBindPoint point)
+    { const auto host = reinterpret_cast<VkDevice>(device);
+      VkPipelineShaderStageCreateInfo stage = {};
+      stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+      stage.module = reinterpret_cast<VkShaderModule>(std::uintptr_t{0x77});
+      stage.pName = "main";
+      VkPipeline pipeline = VK_NULL_HANDLE;
+      if (point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+          stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+          VkGraphicsPipelineCreateInfo create = {};
+          create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+          create.stageCount = 1u;
+          create.pStages = &stage;
+          CHECK_EQ(static_cast<int>(backend().on_vkCreateGraphicsPipelines(host, VK_NULL_HANDLE, 1u, &create, nullptr,
+                                                                            &pipeline)),
+                   static_cast<int>(VK_SUCCESS));
+      } else {
+          stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+          VkComputePipelineCreateInfo create = {};
+          create.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+          create.stage = stage;
+          CHECK_EQ(static_cast<int>(backend().on_vkCreateComputePipelines(host, VK_NULL_HANDLE, 1u, &create, nullptr,
+                                                                           &pipeline)),
+                   static_cast<int>(VK_SUCCESS));
+      }
+      av::WireWriter writer = frame();
+      writer.write_pod(recording);
+      writer.write_pod(static_cast<std::uint32_t>(point));
+      writer.write_pod(reinterpret_cast<std::uint64_t>(pipeline));
+      CHECK(send(av::vkproto::kCmd_vkCmdBindPipeline, writer)); }
+
     bool barrier(std::uint64_t recording, std::uint32_t source, std::uint32_t destination)
     { av::WireWriter writer = frame();
       writer.write_pod(recording);
@@ -201,6 +233,23 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice, const VkComman
       buffers[at] = reinterpret_cast<VkCommandBuffer>(av::fake_handle());
   return VK_SUCCESS; }
 
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2 *properties)
+{ properties->properties = {}; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                         const VkGraphicsPipelineCreateInfo *,
+                                                         const VkAllocationCallbacks *, VkPipeline *pipelines)
+{ for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateComputePipelines(VkDevice, VkPipelineCache, uint32_t count,
+                                                        const VkComputePipelineCreateInfo *,
+                                                        const VkAllocationCallbacks *, VkPipeline *pipelines)
+{ for (uint32_t at = 0u; at < count; at++) pipelines[at] = reinterpret_cast<VkPipeline>(av::fake_handle());
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer, VkPipelineBindPoint, VkPipeline) {}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent2(VkCommandBuffer, VkEvent, const VkDependencyInfo *)
 { queue_driver.events_set++; }
 
@@ -244,8 +293,12 @@ TEST(vulkan_queue_gate, a_draw_needs_a_graphics_family_and_a_dispatch_a_compute_
   CHECK_EQ(av::fake_vulkan.dispatches, 0u);
   CHECK(again.backend().lost());
   Rig fine;
-  CHECK(fine.draw(fine.recorder(4u)));
-  CHECK(fine.dispatch(fine.recorder(3u)));
+  const std::uint64_t drawing = fine.recorder(4u);
+  const std::uint64_t dispatching = fine.recorder(3u);
+  fine.bind_made(drawing, VK_PIPELINE_BIND_POINT_GRAPHICS);
+  fine.bind_made(dispatching, VK_PIPELINE_BIND_POINT_COMPUTE);
+  CHECK(fine.draw(drawing));
+  CHECK(fine.dispatch(dispatching));
   CHECK_EQ(av::fake_vulkan.draws, 1u);
   CHECK_EQ(av::fake_vulkan.dispatches, 1u);
   CHECK(!fine.backend().lost());

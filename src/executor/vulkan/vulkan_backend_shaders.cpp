@@ -107,6 +107,27 @@ VkResult VulkanBackend::library_verdict(const VkPipelineLibraryCreateInfoKHR *li
     return VK_SUCCESS;
 }
 
+// A graphics pipeline runs the stages it names and those of the libraries it links; one made from binaries runs the
+// stages of its binaries, and the driver then ignores what its stages name.
+VkShaderStageFlags VulkanBackend::graphics_stages(const VkGraphicsPipelineCreateInfo &create) const
+{
+    AV_SCOPE("VulkanBackend::graphics_stages");
+    VkShaderStageFlags stages = 0u;
+    const VkPipelineLibraryCreateInfoKHR *const linked = libraries_chained(create.pNext);
+    for (uint32_t at = 0u; linked != nullptr && at < linked->libraryCount; at++)
+        stages |= stages_of(vkproto::HandleKind::pipeline, number(linked->pLibraries[at]));
+    for (auto *link = static_cast<const VkBaseInStructure *>(create.pNext); link != nullptr; link = link->pNext) {
+        if (link->sType != VK_STRUCTURE_TYPE_PIPELINE_BINARY_INFO_KHR) continue;
+        const auto *const binaries = reinterpret_cast<const VkPipelineBinaryInfoKHR *>(link);
+        if (binaries->binaryCount == 0u) continue;
+        for (uint32_t at = 0u; binaries->pPipelineBinaries != nullptr && at < binaries->binaryCount; at++)
+            stages |= stages_of(vkproto::HandleKind::pipeline_binary_khr, number(binaries->pPipelineBinaries[at]));
+        return stages;
+    }
+    for (uint32_t at = 0u; create.pStages != nullptr && at < create.stageCount; at++) stages |= create.pStages[at].stage;
+    return stages;
+}
+
 VkResult VulkanBackend::on_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *pCreateInfo,
                                                 const VkAllocationCallbacks *, VkShaderModule *pShaderModule)
 {
@@ -136,7 +157,8 @@ VkResult VulkanBackend::on_vkCreateGraphicsPipelines(VkDevice device, VkPipeline
     for (uint32_t at = 0u; at < createInfoCount; at++)
         keep_with(vkproto::HandleKind::pipeline, number(pPipelines[at]),
                   static_cast<uint64_t>(
-                      made_as(pCreateInfos[at], VulkanPipelineKind::graphics_library, VulkanPipelineKind::graphics)));
+                      made_as(pCreateInfos[at], VulkanPipelineKind::graphics_library, VulkanPipelineKind::graphics)) |
+                      uint64_t{graphics_stages(pCreateInfos[at])} << pipeline_stages_shift);
     return made;
 }
 
@@ -158,7 +180,8 @@ VkResult VulkanBackend::on_vkCreateComputePipelines(VkDevice device, VkPipelineC
     made_through(number(device));
     for (uint32_t at = 0u; at < createInfoCount; at++)
         keep_with(vkproto::HandleKind::pipeline, number(pPipelines[at]),
-                  static_cast<uint64_t>(VulkanPipelineKind::compute));
+                  static_cast<uint64_t>(VulkanPipelineKind::compute) |
+                      uint64_t{VK_SHADER_STAGE_COMPUTE_BIT} << pipeline_stages_shift);
     return made;
 }
 

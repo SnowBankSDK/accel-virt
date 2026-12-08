@@ -274,3 +274,21 @@ TEST(vulkan_binaries, a_pipeline_cache_seeded_with_whole_data_the_host_handed_ou
   CHECK_EQ(static_cast<int>(create_cache(rig.backend(), rig.device(), blob, blob_bytes)), static_cast<int>(VK_SUCCESS));
   CHECK_EQ(driver.cache_bytes, 0u);
   CHECK_EQ(driver.cache_creates, 3u); }
+
+TEST(vulkan_binaries, a_handed_out_binary_gives_back_the_mark_it_was_handed_out_with)
+{ av::IssuedBinaries issued(1u, 2u);
+  std::uint8_t blob[blob_bytes];
+  fill_blob(blob);
+  const std::uint8_t key[4] = {'k', 'e', 'y', '!'};
+  CHECK_EQ(issued.mark(av::IssuedBinaries::Kind::pipeline, blob, blob_bytes, key, sizeof key), 0u);
+  issued.issue(av::IssuedBinaries::Kind::pipeline, blob, blob_bytes, key, sizeof key, VK_SHADER_STAGE_VERTEX_BIT);
+  CHECK_EQ(issued.mark(av::IssuedBinaries::Kind::pipeline, blob, blob_bytes, key, sizeof key),
+           std::uint64_t{VK_SHADER_STAGE_VERTEX_BIT});
+  CHECK_EQ(issued.mark(av::IssuedBinaries::Kind::shader, blob, blob_bytes, key, sizeof key), 0u);
+  CHECK_EQ(issued.mark(av::IssuedBinaries::Kind::pipeline, blob, blob_bytes, nullptr, 0u), 0u);
+  CHECK_EQ(issued.mark(av::IssuedBinaries::Kind::pipeline, nullptr, blob_bytes, key, sizeof key), 0u);
+  issued.issue(av::IssuedBinaries::Kind::pipeline, blob, blob_bytes, key, sizeof key, VK_SHADER_STAGE_MESH_BIT_EXT);
+  CHECK_EQ(issued.mark(av::IssuedBinaries::Kind::pipeline, blob, blob_bytes, key, sizeof key),
+           std::uint64_t{VK_SHADER_STAGE_MESH_BIT_EXT});
+  CHECK_EQ(issued.count(), 1u);
+  CHECK(issued.invariants_hold()); }

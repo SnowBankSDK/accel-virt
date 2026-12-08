@@ -143,13 +143,17 @@ uint32_t IssuedBinaries::find(const Pair &pair, size_t bytes) const
     return capacity;
 }
 
-void IssuedBinaries::issue(Kind kind, const void *data, size_t bytes, const void *tag, size_t tag_bytes)
+void IssuedBinaries::issue(Kind kind, const void *data, size_t bytes, const void *tag, size_t tag_bytes, uint64_t mark)
 {
     AV_SCOPE("IssuedBinaries::issue");
     if (data == nullptr || bytes == 0u) return;
-    const Pair pair = digest(kind, data, bytes, tag, tag_bytes);
-    if (find(pair, bytes) != capacity) return;
-    entries_[next_] = Entry{pair.first_, pair.second_, bytes, true};
+    const Pair     pair = digest(kind, data, bytes, tag, tag_bytes);
+    const uint32_t known = find(pair, bytes);
+    if (known != capacity) {
+        entries_[known].mark_ = mark;
+        return;
+    }
+    entries_[next_] = Entry{pair.first_, pair.second_, bytes, mark, true};
     next_ = (next_ + 1u) % capacity;
     if (used_ < capacity) used_++;
 }
@@ -160,6 +164,14 @@ bool IssuedBinaries::issued(Kind kind, const void *data, size_t bytes, const voi
     if (data != nullptr && bytes != 0u && find(digest(kind, data, bytes, tag, tag_bytes), bytes) != capacity) return true;
     refused_++;
     return false;
+}
+
+uint64_t IssuedBinaries::mark(Kind kind, const void *data, size_t bytes, const void *tag, size_t tag_bytes) const
+{
+    AV_SCOPE("IssuedBinaries::mark");
+    if (data == nullptr || bytes == 0u) return 0u;
+    const uint32_t known = find(digest(kind, data, bytes, tag, tag_bytes), bytes);
+    return known != capacity ? entries_[known].mark_ : 0u;
 }
 
 uint32_t IssuedBinaries::count() const

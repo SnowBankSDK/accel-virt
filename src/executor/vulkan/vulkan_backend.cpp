@@ -263,8 +263,17 @@ bool VulkanBackend::held_with(vkproto::HandleKind kind, uint64_t raw, uint64_t d
 bool VulkanBackend::pipeline_is(VkPipeline pipeline, VulkanPipelineKind kind) const
 {
     AV_SCOPE("VulkanBackend::pipeline_is");
-    return kind != VulkanPipelineKind::none &&
-           held_with(vkproto::HandleKind::pipeline, reinterpret_cast<uint64_t>(pipeline), static_cast<uint64_t>(kind));
+    const uint64_t *const held =
+        handles_.find(reinterpret_cast<uint64_t>(pipeline), object_kind(vkproto::HandleKind::pipeline));
+    return kind != VulkanPipelineKind::none && held != nullptr &&
+           (*held & pipeline_kind_mask) == static_cast<uint64_t>(kind);
+}
+
+VkShaderStageFlags VulkanBackend::stages_of(vkproto::HandleKind kind, uint64_t raw) const
+{
+    AV_SCOPE("VulkanBackend::stages_of");
+    const uint64_t *const held = handles_.find(raw, object_kind(kind));
+    return held != nullptr ? static_cast<VkShaderStageFlags>(*held >> pipeline_stages_shift) : 0u;
 }
 
 void VulkanBackend::made_through(uint64_t parent)
@@ -1762,6 +1771,7 @@ void VulkanBackend::shut_down()
     host_waits_.clear();
     bound_buffers_.clear();
     passes_.clear();
+    bound_.clear();
     dynamic_ranges_.clear();
     buffer_device_ = BufferDevice{};
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],

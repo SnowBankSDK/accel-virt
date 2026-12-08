@@ -13,6 +13,8 @@ struct KindDriver {
     std::uint32_t shader_binds = 0u;
     std::uint32_t stack_reads = 0u;
     std::uint32_t keys = 0u;
+    std::uint32_t mesh_draws = 0u;
+    std::uint32_t traces = 0u;
 };
 
 KindDriver kinds;
@@ -75,6 +77,12 @@ static VKAPI_ATTR void VKAPI_CALL fake_bind_shaders(VkCommandBuffer, uint32_t, c
                                                     const VkShaderEXT *)
 { kinds.shader_binds++; }
 
+static VKAPI_ATTR void VKAPI_CALL fake_mesh_draw(VkCommandBuffer, uint32_t, uint32_t, uint32_t)
+{ kinds.mesh_draws++; }
+
+static VKAPI_ATTR void VKAPI_CALL fake_trace(VkCommandBuffer, VkDeviceAddress)
+{ kinds.traces++; }
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_key(VkDevice, const VkPipelineCreateInfoKHR *, VkPipelineBinaryKeyKHR *)
 { kinds.keys++;
   return VK_SUCCESS; }
@@ -90,6 +98,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
       {"vkCreateShadersEXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_shaders)},
       {"vkCmdBindShadersEXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_bind_shaders)},
       {"vkGetPipelineKeyKHR", reinterpret_cast<PFN_vkVoidFunction>(&fake_key)},
+      {"vkCmdDrawMeshTasksEXT", reinterpret_cast<PFN_vkVoidFunction>(&fake_mesh_draw)},
+      {"vkCmdTraceRaysIndirect2KHR", reinterpret_cast<PFN_vkVoidFunction>(&fake_trace)},
   };
   for (const Entry &entry : entries)
       if (std::strcmp(name, entry.name) == 0) return entry.function;
@@ -181,6 +191,44 @@ struct Rig : av::VulkanWireRig {
       VkShaderEXT shader = VK_NULL_HANDLE;
       return backend().on_vkCreateShadersEXT(dev(), 1u, &create, nullptr, &shader) == VK_SUCCESS ? shader
                                                                                              : VK_NULL_HANDLE; }
+
+    VkPipeline staged(VkShaderStageFlags stages, VkPipelineCreateFlags flags = 0u, const void *next = nullptr)
+    { VkPipelineShaderStageCreateInfo named[4] = {};
+      std::uint32_t                   count = 0u;
+      for (std::uint32_t bit = 0u; bit < 32u && count < 4u; bit++) {
+          if ((stages & (1u << bit)) == 0u) continue;
+          named[count].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+          named[count].stage = static_cast<VkShaderStageFlagBits>(1u << bit);
+          named[count].module = reinterpret_cast<VkShaderModule>(std::uintptr_t{0x77});
+          named[count].pName = "main";
+          count++;
+      }
+      VkGraphicsPipelineCreateInfo create = {};
+      create.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+      create.pNext = next;
+      create.flags = flags;
+      create.stageCount = count;
+      create.pStages = named;
+      VkPipeline pipeline = VK_NULL_HANDLE;
+      return backend().on_vkCreateGraphicsPipelines(dev(), VK_NULL_HANDLE, 1u, &create, nullptr, &pipeline) == VK_SUCCESS
+                 ? pipeline
+                 : VK_NULL_HANDLE; }
+
+    VkShaderEXT shader_at(VkShaderStageFlagBits stage)
+    { VkShaderCreateInfoEXT create = {};
+      create.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT;
+      create.stage = stage;
+      create.codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT;
+      create.codeSize = sizeof compute_nop;
+      create.pCode = compute_nop;
+      create.pName = "main";
+      VkShaderEXT shader = VK_NULL_HANDLE;
+      return backend().on_vkCreateShadersEXT(dev(), 1u, &create, nullptr, &shader) == VK_SUCCESS ? shader
+                                                                                             : VK_NULL_HANDLE; }
+
+    VkCommandBuffer recorder() const { return reinterpret_cast<VkCommandBuffer>(recording); }
+
+    void mesh_draw() { backend().on_vkCmdDrawMeshTasksEXT(recorder(), 1u, 1u, 1u); }
 
     void bind_shader(VkShaderStageFlagBits stage, VkShaderEXT shader)
     { backend().on_vkCmdBindShadersEXT(reinterpret_cast<VkCommandBuffer>(recording), 1u, &stage, &shader); }
@@ -336,4 +384,100 @@ TEST(vulkan_pipeline_kinds, a_pipeline_the_backend_never_saw_made_binds_nowhere)
   const std::uint64_t stranger = rig.make(av::VulkanWireRig::device, av::vkproto::HandleKind::pipeline);
   CHECK(rig.bind(VK_PIPELINE_BIND_POINT_GRAPHICS, reinterpret_cast<VkPipeline>(stranger)));
   CHECK_EQ(kinds.pipeline_binds, 0u);
+  CHECK(rig.backend().lost()); }
+
+TEST(vulkan_pipeline_kinds, an_action_with_nothing_of_its_kind_bound_never_reaches_the_driver)
+{ Rig dispatching;
+  CHECK(dispatching.dispatch(dispatching.recording));
+  CHECK_EQ(av::fake_vulkan.dispatches, 0u);
+  CHECK(dispatching.backend().lost());
+  CHECK(dispatching.sink().holding("an action was recorded with no pipeline or shaders bound of the kind it runs"));
+  Rig drawing;
+  CHECK(drawing.bind(VK_PIPELINE_BIND_POINT_COMPUTE, drawing.compute()));
+  CHECK(drawing.draw(drawing.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 0u);
+  CHECK(drawing.backend().lost());
+  Rig meshing;
+  meshing.mesh_draw();
+  CHECK_EQ(kinds.mesh_draws, 0u);
+  CHECK(meshing.backend().lost());
+  Rig tracing;
+  CHECK(tracing.bind(VK_PIPELINE_BIND_POINT_COMPUTE, tracing.compute()));
+  tracing.backend().on_vkCmdTraceRaysIndirect2KHR(tracing.recorder(), 0x1000u);
+  CHECK_EQ(kinds.traces, 0u);
+  CHECK(tracing.backend().lost()); }
+
+TEST(vulkan_pipeline_kinds, a_dispatch_runs_after_a_compute_pipeline_or_a_compute_shader_object_is_bound)
+{ Rig rig;
+  CHECK(rig.bind(VK_PIPELINE_BIND_POINT_COMPUTE, rig.compute()));
+  CHECK(rig.dispatch(rig.recording));
+  CHECK_EQ(av::fake_vulkan.dispatches, 1u);
+  CHECK(!rig.backend().lost());
+  Rig shaded;
+  shaded.bind_shader(VK_SHADER_STAGE_COMPUTE_BIT, shaded.compute_shader());
+  CHECK(shaded.dispatch(shaded.recording));
+  CHECK_EQ(av::fake_vulkan.dispatches, 1u);
+  CHECK(!shaded.backend().lost());
+  shaded.bind_shader(VK_SHADER_STAGE_COMPUTE_BIT, VK_NULL_HANDLE);
+  CHECK(shaded.dispatch(shaded.recording));
+  CHECK_EQ(av::fake_vulkan.dispatches, 1u);
+  CHECK(shaded.backend().lost()); }
+
+TEST(vulkan_pipeline_kinds, a_draw_runs_a_vertex_stage_and_a_mesh_draw_a_mesh_stage)
+{ Rig rig;
+  CHECK(rig.bind(VK_PIPELINE_BIND_POINT_GRAPHICS, rig.staged(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)));
+  CHECK(rig.draw(rig.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 1u);
+  CHECK(!rig.backend().lost());
+  rig.mesh_draw();
+  CHECK_EQ(kinds.mesh_draws, 0u);
+  CHECK(rig.backend().lost());
+  Rig meshed;
+  CHECK(meshed.bind(VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    meshed.staged(VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT)));
+  meshed.mesh_draw();
+  CHECK_EQ(kinds.mesh_draws, 1u);
+  CHECK(!meshed.backend().lost());
+  CHECK(meshed.draw(meshed.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 0u);
+  CHECK(meshed.backend().lost());
+  Rig fragment;
+  CHECK(fragment.bind(VK_PIPELINE_BIND_POINT_GRAPHICS, fragment.staged(VK_SHADER_STAGE_FRAGMENT_BIT)));
+  CHECK(fragment.draw(fragment.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 0u);
+  CHECK(fragment.backend().lost()); }
+
+TEST(vulkan_pipeline_kinds, a_linked_pipeline_runs_the_stages_of_its_libraries)
+{ Rig rig;
+  const VkPipeline library = rig.staged(VK_SHADER_STAGE_VERTEX_BIT, VK_PIPELINE_CREATE_LIBRARY_BIT_KHR);
+  CHECK(library != VK_NULL_HANDLE);
+  VkPipelineLibraryCreateInfoKHR linked = {};
+  linked.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
+  linked.libraryCount = 1u;
+  linked.pLibraries = &library;
+  CHECK(rig.bind(VK_PIPELINE_BIND_POINT_GRAPHICS, rig.staged(VK_SHADER_STAGE_FRAGMENT_BIT, 0u, &linked)));
+  CHECK(rig.draw(rig.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 1u);
+  CHECK(!rig.backend().lost()); }
+
+TEST(vulkan_pipeline_kinds, a_graphics_shader_object_unbinds_the_graphics_pipeline)
+{ Rig rig;
+  CHECK(rig.bind(VK_PIPELINE_BIND_POINT_GRAPHICS, rig.staged(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)));
+  rig.bind_shader(VK_SHADER_STAGE_FRAGMENT_BIT, rig.shader_at(VK_SHADER_STAGE_FRAGMENT_BIT));
+  CHECK(rig.draw(rig.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 0u);
+  CHECK(rig.backend().lost());
+  Rig shaded;
+  shaded.bind_shader(VK_SHADER_STAGE_VERTEX_BIT, shaded.shader_at(VK_SHADER_STAGE_VERTEX_BIT));
+  CHECK(shaded.draw(shaded.recording));
+  CHECK_EQ(av::fake_vulkan.draws, 1u);
+  CHECK(!shaded.backend().lost()); }
+
+TEST(vulkan_pipeline_kinds, a_recording_begun_again_has_nothing_bound)
+{ Rig rig;
+  CHECK(rig.bind(VK_PIPELINE_BIND_POINT_COMPUTE, rig.compute()));
+  CHECK(rig.begin(rig.recording));
+  CHECK(!rig.backend().lost());
+  CHECK(rig.dispatch(rig.recording));
+  CHECK_EQ(av::fake_vulkan.dispatches, 0u);
   CHECK(rig.backend().lost()); }

@@ -392,8 +392,18 @@ VKAPI_ATTR VkResult VKAPI_CALL vkDeferredOperationJoinKHR(VkDevice, VkDeferredOp
 { driver.joins++;
   return VK_THREAD_DONE_KHR; }
 
+static VKAPI_ATTR VkResult VKAPI_CALL fake_ray_tracing(VkDevice, VkDeferredOperationKHR, VkPipelineCache, uint32_t count,
+                                                       const VkRayTracingPipelineCreateInfoKHR *,
+                                                       const VkAllocationCallbacks *, VkPipeline *pipelines)
+{ for (uint32_t at = 0u; at < count; at++) pipelines[at] = as_handle<VkPipeline>(0x9A0u + at);
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer, VkPipelineBindPoint, VkPipeline) {}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
-{ if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
+{ if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_ray_tracing);
+  if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
   if (std::strcmp(name, "vkDestroyShaderEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkDestroyShaderEXT);
   if (std::strcmp(name, "vkCmdTraceRaysIndirect2KHR") == 0)
@@ -701,8 +711,23 @@ TEST(vulkan_backend_objects, a_descriptor_update_reaches_the_driver_and_the_set_
   CHECK(rig.probe().guard().described(set, 2u, 1u, 0xD01u));
   CHECK(!rig.probe().guard().described(set, 2u, 0u, 0xD01u)); }
 
+namespace {
+
+// A trace reaches the driver only with a ray tracing pipeline bound.
+void bind_tracing(Rig &rig)
+{ VkRayTracingPipelineCreateInfoKHR create = {};
+  create.sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateRayTracingPipelinesKHR(rig.host_device(), VK_NULL_HANDLE,
+                                                                            VK_NULL_HANDLE, 1u, &create, nullptr, &pipeline)),
+           static_cast<int>(VK_SUCCESS));
+  rig.backend().on_vkCmdBindPipeline(as_handle<VkCommandBuffer>(cb), VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline); }
+
+}
+
 TEST(vulkan_backend_objects, an_indirect_trace_reads_its_arguments_only_from_inside_a_buffer_whose_address_was_asked_for)
 { Rig rig;
+  bind_tracing(rig);
   VkBufferCreateInfo create = {};
   create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   create.size = 4096u;
@@ -728,6 +753,7 @@ TEST(vulkan_backend_objects, an_indirect_trace_reads_its_arguments_only_from_ins
 
 TEST(vulkan_backend_objects, the_extension_spelling_of_the_address_query_admits_the_buffer_too)
 { Rig rig;
+  bind_tracing(rig);
   VkBufferCreateInfo create = {};
   create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   create.size = 4096u;
@@ -745,6 +771,7 @@ TEST(vulkan_backend_objects, the_extension_spelling_of_the_address_query_admits_
 
 TEST(vulkan_backend_objects, two_buffers_bound_at_one_address_both_admit_it_and_the_second_keeps_it_after_the_first_ends)
 { Rig rig;
+  bind_tracing(rig);
   VkBufferCreateInfo create = {};
   create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   create.size = 4096u;
@@ -770,6 +797,7 @@ TEST(vulkan_backend_objects, two_buffers_bound_at_one_address_both_admit_it_and_
 
 TEST(vulkan_backend_objects, an_address_asked_for_a_buffer_made_without_address_use_is_logged_as_unrecorded)
 { Rig rig;
+  bind_tracing(rig);
   VkBufferCreateInfo create = {};
   create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   create.size = 4096u;

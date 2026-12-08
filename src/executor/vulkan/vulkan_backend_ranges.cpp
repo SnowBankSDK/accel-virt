@@ -86,6 +86,7 @@ void VulkanBackend::on_vkCmdDrawIndirect(VkCommandBuffer commandBuffer, VkBuffer
                                          uint32_t drawCount, uint32_t stride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawIndirect");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::draw)) return;
     if (!ranges_.records(buffer, offset, drawCount, stride, draw_bytes)) {
         refuse_addresses(buffer_refused);
         return;
@@ -97,6 +98,7 @@ void VulkanBackend::on_vkCmdDrawIndexedIndirect(VkCommandBuffer commandBuffer, V
                                                 uint32_t drawCount, uint32_t stride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawIndexedIndirect");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::draw)) return;
     if (!ranges_.records(buffer, offset, drawCount, stride, indexed_bytes)) {
         refuse_addresses(buffer_refused);
         return;
@@ -109,6 +111,7 @@ void VulkanBackend::on_vkCmdDrawIndirectCount(VkCommandBuffer commandBuffer, VkB
                                               uint32_t maxDrawCount, uint32_t stride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawIndirectCount");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::draw)) return;
     if (!(ranges_.records(buffer, offset, maxDrawCount, stride, draw_bytes) &&
           ranges_.word(countBuffer, countBufferOffset))) {
         refuse_addresses(buffer_refused);
@@ -132,6 +135,7 @@ void VulkanBackend::on_vkCmdDrawIndexedIndirectCount(VkCommandBuffer commandBuff
                                                      uint32_t stride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawIndexedIndirectCount");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::draw)) return;
     if (!(ranges_.records(buffer, offset, maxDrawCount, stride, indexed_bytes) &&
           ranges_.word(countBuffer, countBufferOffset))) {
         refuse_addresses(buffer_refused);
@@ -154,6 +158,7 @@ void VulkanBackend::on_vkCmdDrawIndexedIndirectCountKHR(VkCommandBuffer commandB
 void VulkanBackend::on_vkCmdDispatchIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDispatchIndirect");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::dispatch)) return;
     if (!ranges_.records(buffer, offset, 1u, 0u, dispatch_bytes)) {
         refuse_addresses(buffer_refused);
         return;
@@ -165,6 +170,7 @@ void VulkanBackend::on_vkCmdDrawMeshTasksIndirectEXT(VkCommandBuffer commandBuff
                                                      VkDeviceSize offset, uint32_t drawCount, uint32_t stride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawMeshTasksIndirectEXT");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::mesh_draw)) return;
     if (!ranges_.records(buffer, offset, drawCount, stride, mesh_bytes)) {
         refuse_addresses(buffer_refused);
         return;
@@ -178,6 +184,7 @@ void VulkanBackend::on_vkCmdDrawMeshTasksIndirectCountEXT(VkCommandBuffer comman
                                                           uint32_t stride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawMeshTasksIndirectCountEXT");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::mesh_draw)) return;
     if (!(ranges_.records(buffer, offset, maxDrawCount, stride, mesh_bytes) &&
           ranges_.word(countBuffer, countBufferOffset))) {
         refuse_addresses(buffer_refused);
@@ -193,6 +200,7 @@ void VulkanBackend::on_vkCmdDrawIndirectByteCountEXT(VkCommandBuffer commandBuff
                                                      uint32_t vertexStride)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdDrawIndirectByteCountEXT");
+    if (!bound_for(commandBuffer, BoundPipelines::Action::draw)) return;
     if (!ranges_.word(counterBuffer, counterBufferOffset)) {
         refuse_addresses(buffer_refused);
         return;

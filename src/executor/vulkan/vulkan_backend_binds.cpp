@@ -63,6 +63,11 @@ void VulkanBackend::on_vkCmdBindPipeline(VkCommandBuffer commandBuffer, VkPipeli
                          "library; the device is lost");
         return;
     }
+    if (bound_.bind(number(commandBuffer), pipelineBindPoint, stages_of(vkproto::HandleKind::pipeline, number(pipeline))) !=
+        Status::ok) {
+        refuse_addresses("a pipeline bind could not be kept; the device is lost");
+        return;
+    }
     RealVulkanDispatch::on_vkCmdBindPipeline(commandBuffer, pipelineBindPoint, pipeline);
 }
 
