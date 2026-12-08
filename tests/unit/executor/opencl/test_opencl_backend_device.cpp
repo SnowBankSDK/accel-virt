@@ -15,7 +15,11 @@
 #include "executor/sharing/shared_image_shape.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/submission/blob_role.hpp"
+#include "proto/generated/opencl/cl_protocol_ids.h"
 #include "proto/wire/guest_bytes.hpp"
+#include "proto/wire/wire_arena.hpp"
+#include "proto/wire/wire_reader.hpp"
+#include "proto/wire/wire_writer.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "harness/platform/mock_platform.hpp"
 
@@ -57,6 +61,9 @@ extern "C" const char *av_test_asan_options(void)
 }
 
 using av::OpenClBackend;
+using av::WireArena;
+using av::WireReader;
+using av::WireWriter;
 
 namespace {
 av::BlobRole arena_at(std::uint32_t slot)
@@ -489,6 +496,50 @@ TEST(opencl_backend_device, each_import_is_released_with_the_gl_objects_it_answe
   backend.release_object(AV_SHARED_MEMORY, first, first_detail);
   CHECK(backend.handle_for(av::clproto::HandleKind::mem, first) == nullptr);
   CHECK(backend.handle_for(av::clproto::HandleKind::mem, second) == nullptr);
+  backend.shut_down();
+  CHECK(::fcntl(written.handle(), F_GETFD) != -1); }
+
+TEST(opencl_backend_device, a_guest_release_of_an_import_is_refused_and_closing_the_share_frees_it_once)
+{ Hosts hosts;
+  if (hosts.count() == 0u) return;
+  Exported written;
+  if (!written.make(hosts.uuid(0u))) return;
+  Lines lines;
+  OpenClBackend backend(lines.log);
+  CHECK(backend.initialize(hosts.device(0u), hosts.display(0u), nullptr, lines.imports));
+  cl_context const context = guest_context(backend, *hosts.device(0u));
+  if (context == nullptr) { backend.shut_down(); return; }
+  std::uint64_t shared = 0u;
+  if (!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+                             0u, shared, detail)) {
+      backend.shut_down();
+      return;
+  }
+  const std::uint32_t commands[] = {av::clproto::kCmd_clRetainMemObject, av::clproto::kCmd_clReleaseMemObject};
+  for (const std::uint32_t command : commands) {
+      std::uint8_t sent[16];
+      WireWriter   frame(sent, sizeof sent);
+      frame.write_pod<std::uint64_t>(shared);
+      std::uint8_t block[4096];
+      WireArena    arena(block, sizeof block);
+      std::uint8_t reply[16] = {};
+      WireReader   payload(sent, frame.offset());
+      WireWriter   answer(reply, sizeof reply);
+      CHECK(backend.run(command, payload, answer, arena));
+      WireReader    answered(reply, answer.offset());
+      std::uint64_t result = 0u;
+      CHECK(answered.read_varint(result));
+      CHECK_EQ(static_cast<cl_int>(result), CL_INVALID_MEM_OBJECT);
+  }
+  CHECK(backend.handle_for(av::clproto::HandleKind::mem, shared) == reinterpret_cast<void *>(shared));
+  cl_uint references = 0u;
+  CHECK_EQ(::clGetMemObjectInfo(reinterpret_cast<cl_mem>(shared), CL_MEM_REFERENCE_COUNT, sizeof references,
+                                &references, nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(references, 1u);
+  backend.release_object(AV_SHARED_MEMORY, shared, detail);
+  CHECK(backend.handle_for(av::clproto::HandleKind::mem, shared) == nullptr);
+  backend.release_object(AV_SHARED_MEMORY, shared, detail);
   backend.shut_down();
   CHECK(::fcntl(written.handle(), F_GETFD) != -1); }
 

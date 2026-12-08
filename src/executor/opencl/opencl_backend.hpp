@@ -19,6 +19,7 @@
 #include "executor/guest_region.hpp"
 #include "proto/wire/guest_bytes.hpp"
 #include "executor/host_object_registry.hpp"
+#include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/host_svm_ranges.hpp"
 #include "executor/opencl/kernel_pacer.hpp"
@@ -115,6 +116,7 @@ public:
                                            cl_mem_flags flags, size_t size, void *host_ptr,
                                            cl_int *errcode_ret) override;
 
+    cl_int on_clRetainMemObject(cl_mem memobj) override;
     cl_int on_clReleaseMemObject(cl_mem memobj) override;
     cl_mem on_clCreateBuffer(cl_context context, cl_mem_flags flags, size_t size, void *host_ptr,
                              cl_int *errcode_ret) override;
@@ -243,6 +245,8 @@ private:
     friend struct OpenClBackendProbe;
 
     [[nodiscard]] Status hold(clproto::HandleKind kind, void *object);
+    [[nodiscard]] Status hold_for_share(cl_mem named, uint64_t detail);
+    [[nodiscard]] bool   held_by_share(cl_mem memobj);
     void                 let_go(clproto::HandleKind kind, void *object, uint32_t times);
 
     cl_uint program_binary_sizes(cl_program program, size_t *sizes);
@@ -290,6 +294,9 @@ private:
     void              *context_;
     void              *queue_;
     HostObjectRegistry<uint64_t, clproto::HandleKind, void *> handles_;
+    // The memory each open share holds, by its wire handle, with the GL objects under it: the share is its one
+    // owner, so the guest may neither release nor retain it and only release_object lets it go.
+    KeyedSlots<uint64_t, uint64_t> shares_;
     HostSvmRanges    svm_;
     HostSvmRanges    mapped_;
     ClDeviceMemory   device_memory_;

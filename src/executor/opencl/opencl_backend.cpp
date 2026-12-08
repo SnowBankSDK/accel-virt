@@ -88,6 +88,7 @@ OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
       vehicle_(), import_(), buffers_(), renderbuffer_textures_(), object_bytes_(),
       direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
+      shares_(blocks, Pool::paged),
        svm_(blocks), mapped_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), clock_(), queue_wait_(clock_), fresh_(queue_wait_), pacer_(), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
@@ -601,6 +602,23 @@ Status OpenClBackend::hold(clproto::HandleKind kind, void *object)
     return handles_.remember(number_of(object), kind, 0u, object);
 }
 
+Status OpenClBackend::hold_for_share(cl_mem named, uint64_t detail)
+{
+    AV_SCOPE("OpenClBackend::hold_for_share");
+    const Status held = hold(clproto::HandleKind::mem, named);
+    if (held != Status::ok) return held;
+    uint32_t slot = 0u;
+    return shares_.insert(number_of(named), detail, slot);
+}
+
+bool OpenClBackend::held_by_share(cl_mem memobj)
+{
+    AV_SCOPE("OpenClBackend::held_by_share");
+    if (shares_.find(number_of(memobj)) == nullptr) return false;
+    lines_.write("the guest released or retained memory a share holds; only closing the share lets it go");
+    return true;
+}
+
 void OpenClBackend::let_go(clproto::HandleKind kind, void *object, uint32_t times)
 {
     AV_SCOPE("OpenClBackend::let_go");
@@ -712,6 +730,7 @@ void OpenClBackend::shut_down()
     bounced_.release_staging();
     copied_.release_staging();
     binaries_.release();
+    shares_.clear();
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t, clproto::HandleKind kind, void *object, uint32_t times) {
                              let_go(kind, object, times);
@@ -1013,9 +1032,17 @@ cl_mem OpenClBackend::on_clCreateImage3D(cl_context context, cl_mem_flags flags,
                         errcode_ret);
 }
 
+cl_int OpenClBackend::on_clRetainMemObject(cl_mem memobj)
+{
+    AV_SCOPE("OpenClBackend::on_clRetainMemObject");
+    if (held_by_share(memobj)) return CL_INVALID_MEM_OBJECT;
+    return RealDispatch::on_clRetainMemObject(memobj);
+}
+
 cl_int OpenClBackend::on_clReleaseMemObject(cl_mem memobj)
 {
     AV_SCOPE("OpenClBackend::on_clReleaseMemObject");
+    if (held_by_share(memobj)) return CL_INVALID_MEM_OBJECT;
     cl_uint references = 0u;
     if (::clGetMemObjectInfo(memobj, CL_MEM_REFERENCE_COUNT, sizeof references, &references, nullptr) == CL_SUCCESS &&
         references == 1u)
@@ -1391,7 +1418,8 @@ bool OpenClBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, u
     const bool enqueued = ::clEnqueueAcquireGLObjects(static_cast<cl_command_queue>(queue_), 1u, &shared, 0u, nullptr, nullptr) == CL_SUCCESS;
     const bool taken = enqueued && queue_wait_.through(static_cast<cl_command_queue>(queue_), shared_object_nanoseconds);
     cl_mem const named = taken ? image_over(shared, shape) : nullptr;
-    if (!taken || hold(clproto::HandleKind::mem, named) != Status::ok) { AV_UNTESTABLE("the acquire above, and a table that cannot grow");
+    const uint64_t answered = (uint64_t{buffer} << 32u) | memory;
+    if (!taken || hold_for_share(named, answered) != Status::ok) { AV_UNTESTABLE("the acquire above, and a table that cannot grow");
         cl_mem const held = named != nullptr ? named : shared;
         static_cast<void>(handles_.release(number_of(held), clproto::HandleKind::mem));
         static_cast<void>(::clReleaseMemObject(held));
@@ -1399,7 +1427,7 @@ bool OpenClBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, u
         return false;
     }
     wire_handle = reinterpret_cast<uint64_t>(named);
-    detail = (uint64_t{buffer} << 32u) | memory;
+    detail = answered;
     return true;
 }
 
@@ -1434,6 +1462,9 @@ void OpenClBackend::release_object(uint32_t, uint64_t wire_handle, uint64_t deta
     const auto buffer = static_cast<uint32_t>(detail >> 32u);
     const auto memory = static_cast<uint32_t>(detail);
     cl_mem const named = reinterpret_cast<cl_mem>(wire_handle);
+    const uint64_t *const held = shares_.find(number_of(named));
+    if (held == nullptr || *held != detail) return;
+    static_cast<void>(shares_.erase(number_of(named)));
     static_cast<void>(handles_.release(number_of(named), clproto::HandleKind::mem));
     cl_mem shared = named;
     cl_mem under = nullptr;

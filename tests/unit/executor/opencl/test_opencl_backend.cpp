@@ -689,6 +689,43 @@ void kernel_arg_svm_frame(ClCommand &command, std::uint64_t address)
 
 }
 
+namespace av {
+struct OpenClBackendProbe {
+    OpenClBackend &backend;
+
+    Status share(void *object, std::uint64_t detail) const
+    { return backend.hold_for_share(static_cast<cl_mem>(object), detail); }
+};
+}
+
+TEST(opencl_backend, memory_a_share_holds_is_let_go_by_closing_the_share_and_by_nothing_the_guest_sends)
+{ Lines lines;
+  OpenClBackend backend(lines.log);
+  void *const shared = &host_objects[0];
+  void *const guest_s = &host_objects[1];
+  constexpr std::uint64_t gl_objects = 0x0000000500000007u;
+  CHECK_STATUS((av::OpenClBackendProbe{backend}.share(shared, gl_objects)), av::Status::ok);
+  backend.made(av::clproto::HandleKind::mem, guest_s);
+  const std::uint32_t commands[] = {av::clproto::kCmd_clReleaseMemObject, av::clproto::kCmd_clRetainMemObject,
+                                    av::clproto::kCmd_clReleaseMemObject};
+  for (const std::uint32_t command : commands) {
+      ClCommand sent(command);
+      sent.frame().write_pod<std::uint64_t>(wire_of(shared));
+      CHECK(sent.decodes(backend));
+      CHECK_EQ(sent.result(), CL_INVALID_MEM_OBJECT);
+      CHECK(backend.handle_for(av::clproto::HandleKind::mem, wire_of(shared)) == shared);
+  }
+  CHECK_EQ(backend.ran(), 3u);
+
+  backend.release_object(AV_SHARED_MEMORY, wire_of(shared), gl_objects + 1u);
+  CHECK(backend.handle_for(av::clproto::HandleKind::mem, wire_of(shared)) == shared);
+  backend.release_object(AV_SHARED_MEMORY, wire_of(guest_s), 0u);
+  CHECK(backend.handle_for(av::clproto::HandleKind::mem, wire_of(guest_s)) == guest_s);
+  CHECK_STATUS((av::OpenClBackendProbe{backend}.share(shared, gl_objects)), av::Status::conflict);
+  backend.released(av::clproto::HandleKind::mem, guest_s);
+  backend.released(av::clproto::HandleKind::mem, shared);
+  CHECK(!backend.lost()); }
+
 TEST(opencl_backend, clSVMAlloc_the_host_refuses_answers_a_null_address_and_remembers_nothing)
 { Lines lines;
   OpenClBackend backend(lines.log);
