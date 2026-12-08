@@ -238,3 +238,23 @@ TEST(vulkan_set_layouts, a_pipeline_binds_only_sets_of_its_own_layouts_inside_it
   create.pSetLayouts = nullptr;
   CHECK(!layouts.dynamic_totals(create, uniforms, storage));
   CHECK(layouts.invariants_hold()); }
+
+TEST(vulkan_set_layouts, dynamic_descriptors_take_slots_in_binding_then_element_order)
+{ av::MockPlatform platform;
+  VulkanSetLayouts layouts(platform);
+  const VkDescriptorSetLayoutBinding bindings[4] = {binding_of(5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 2u),
+                                                    binding_of(0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 3u),
+                                                    binding_of(2u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4u),
+                                                    binding_of(7u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)};
+  CHECK_STATUS(make(layouts, 10u, 1u, create_of(bindings, 4u)), av::Status::ok);
+  const VulkanSetLayout *const layout = layouts.layout(10u);
+  CHECK_EQ(layout->dynamics(), 5u);
+  std::uint32_t slot = 99u;
+  CHECK(layout->dynamic_slot(VulkanSetLayout::Place{0u, 2u}, slot));
+  CHECK_EQ(slot, 2u);
+  CHECK(layout->dynamic_slot(VulkanSetLayout::Place{5u, 1u}, slot));
+  CHECK_EQ(slot, 4u);
+  CHECK(!layout->dynamic_slot(VulkanSetLayout::Place{5u, 2u}, slot));
+  CHECK(!layout->dynamic_slot(VulkanSetLayout::Place{2u, 0u}, slot));
+  CHECK(!layout->dynamic_slot(VulkanSetLayout::Place{7u, 0u}, slot));
+  CHECK(!layout->dynamic_slot(VulkanSetLayout::Place{9u, 0u}, slot)); }

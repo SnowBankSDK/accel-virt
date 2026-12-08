@@ -41,6 +41,7 @@
 #include "executor/vulkan/specialization_entries.hpp"
 #include "executor/vulkan/image_subresources.hpp"
 #include "executor/vulkan/command_ranges.hpp"
+#include "executor/vulkan/dynamic_buffer_ranges.hpp"
 #include "executor/vulkan/pipeline_state_bounds.hpp"
 #include "executor/vulkan/recorded_passes.hpp"
 #include "executor/vulkan/vulkan_timeline_waits.hpp"
@@ -874,6 +875,7 @@ private:
     BoundDescriptorBuffers bound_buffers_{blocks_};
     RecordedPasses         passes_{blocks_};
     CommandRanges          ranges_{addresses_, subresources_, query_pools_};
+    DynamicBufferRanges    dynamic_ranges_{blocks_, addresses_, layouts_};
 };
 
 }

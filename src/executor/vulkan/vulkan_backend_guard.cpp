@@ -357,6 +357,9 @@ VkResult VulkanBackend::on_vkAllocateDescriptorSets(VkDevice device, const VkDes
                               *layouts_.layout(number(pAllocateInfo->pSetLayouts[index])), variable) != Status::ok)
             lines_.note("a descriptor set's layout was not kept; its updates will be refused, set",
                         number(pDescriptorSets[index]));
+        else if (dynamic_ranges_.take(number(pDescriptorSets[index]), number(device)) != Status::ok)
+            lines_.note("a descriptor set's dynamic buffers were not kept; binding it will be refused, set",
+                        number(pDescriptorSets[index]));
     }
     return made;
 }
@@ -717,6 +720,8 @@ void VulkanBackend::on_vkUpdateDescriptorSets(VkDevice device, uint32_t descript
     const bool held = guard_.written(pDescriptorWrites, descriptorWriteCount, number(device), layouts_) &&
                       guard_.copied(pDescriptorCopies, descriptorCopyCount, number(device), layouts_);
     if (!held && !guard_.quiesce(number(device))) return;
+    dynamic_ranges_.written(pDescriptorWrites, descriptorWriteCount);
+    dynamic_ranges_.copied(pDescriptorCopies, descriptorCopyCount);
     RealVulkanDispatch::on_vkUpdateDescriptorSets(device, descriptorWriteCount, pDescriptorWrites,
                                                   descriptorCopyCount, pDescriptorCopies);
 }
@@ -814,6 +819,7 @@ bool VulkanBackend::template_named(VkDescriptorUpdateTemplate made, const void *
         return false;
     }
     bool held = true;
+    dynamic_ranges_.drop();
     const bool named = templates_.each(number_of, *target, variable, data, template_bytes(made),
                                        [&](const VulkanTemplates::Descriptor &at) {
         uint64_t first = 0u;
@@ -824,11 +830,19 @@ bool VulkanBackend::template_named(VkDescriptorUpdateTemplate made, const void *
             lines_.write(described_refused);
             return false;
         }
+        if (set != 0u &&
+            dynamic_ranges_.stage(set, at.binding_, at.element_, first, at.offset_, at.range_) != Status::ok)
+            return false;
         if (set != 0u && !guard_.bound(set, at.binding_, at.element_, first, second, device)) held = false;
         return true;
     });
     if (!named) lines_.note("a descriptor update refused, a handle in its data is not known, template", number_of);
-    return named && (held || guard_.quiesce(device));
+    if (!named || !(held || guard_.quiesce(device))) {
+        dynamic_ranges_.drop();
+        return false;
+    }
+    dynamic_ranges_.commit();
+    return true;
 }
 
 void VulkanBackend::on_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptorSet,

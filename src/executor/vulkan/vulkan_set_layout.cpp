@@ -357,6 +357,33 @@ uint64_t VulkanSetLayout::descriptors_of(VkDescriptorType type) const
     return total;
 }
 
+uint32_t VulkanSetLayout::dynamics() const
+{
+    AV_SCOPE("VulkanSetLayout::dynamics");
+    uint32_t total = 0u;
+    for (uint32_t index = 0u; index < bindings_.size(); index++)
+        if ((type_bit(bindings_.at(index).type_) & dynamic_bits) != 0u) total += bindings_.at(index).count_;
+    return total;
+}
+
+// Dynamic offsets are consumed in binding order and then element order, so a dynamic descriptor's slot counts the
+// dynamic descriptors of every lower binding.
+bool VulkanSetLayout::dynamic_slot(const Place &at, uint32_t &slot) const
+{
+    AV_SCOPE("VulkanSetLayout::dynamic_slot");
+    slot = 0u;
+    for (uint32_t index = 0u; index < bindings_.size(); index++) {
+        const Binding &named = bindings_.at(index);
+        const bool     dynamic = (type_bit(named.type_) & dynamic_bits) != 0u;
+        if (named.binding_ == at.binding_) {
+            slot += at.element_;
+            return dynamic && at.element_ < named.count_;
+        }
+        if (dynamic) slot += named.count_;
+    }
+    return false;
+}
+
 uint64_t VulkanSetLayout::device() const
 {
     AV_SCOPE("VulkanSetLayout::device");

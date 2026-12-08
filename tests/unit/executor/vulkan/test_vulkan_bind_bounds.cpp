@@ -14,6 +14,7 @@ struct BindDriver {
     std::uint32_t set_binds = 0u;
     std::uint32_t vertex_binds = 0u;
     std::uint32_t feedback = 0u;
+    std::uint32_t updates = 0u;
 };
 
 BindDriver binds;
@@ -85,6 +86,12 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets(VkCommandBuffer, VkPipelineBi
                                                    uint32_t, const VkDescriptorSet *, uint32_t, const uint32_t *)
 {
     binds.set_binds++;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice, uint32_t, const VkWriteDescriptorSet *, uint32_t,
+                                                  const VkCopyDescriptorSet *)
+{
+    binds.updates++;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdBindVertexBuffers(VkCommandBuffer, uint32_t, uint32_t, const VkBuffer *,
@@ -391,3 +398,29 @@ TEST(vulkan_bind_bounds, a_vertex_feedback_or_counter_buffer_bound_past_its_end_
   counted.backend().on_vkCmdEndTransformFeedbackEXT(counted.recorder, 0u, 1u, &counter, past);
   CHECK(counted.backend().lost());
   CHECK_EQ(binds.feedback, 0u); }
+
+TEST(vulkan_bind_bounds, a_dynamic_offset_that_moves_a_written_range_past_its_buffer_never_reaches_the_driver)
+{ Rig rig;
+  const VkDescriptorSetLayout dynamic = rig.layout_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1u);
+  const VkPipelineLayout layout = rig.pipeline_of(&dynamic, 1u);
+  const VkDescriptorSet set = rig.set_of(dynamic);
+  const VkDescriptorBufferInfo info = {as_handle<VkBuffer>(rig.buffer()), 0u, 256u};
+  VkWriteDescriptorSet write = {};
+  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  write.dstSet = set;
+  write.descriptorCount = 1u;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+  write.pBufferInfo = &info;
+  rig.backend().on_vkUpdateDescriptorSets(rig.host(), 1u, &write, 0u, nullptr);
+  CHECK_EQ(binds.updates, 1u);
+  const std::uint32_t last = static_cast<std::uint32_t>(av::VulkanWireRig::buffer_bytes - 256u);
+  const std::uint32_t past = static_cast<std::uint32_t>(av::VulkanWireRig::buffer_bytes - 255u);
+  rig.backend().on_vkCmdBindDescriptorSets(rig.recorder, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0u, 1u, &set, 1u,
+                                           &last);
+  CHECK_EQ(binds.set_binds, 1u);
+  CHECK(!rig.backend().lost());
+  rig.backend().on_vkCmdBindDescriptorSets(rig.recorder, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0u, 1u, &set, 1u,
+                                           &past);
+  CHECK_EQ(binds.set_binds, 1u);
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("moves a dynamic buffer's range past the end of its buffer")); }

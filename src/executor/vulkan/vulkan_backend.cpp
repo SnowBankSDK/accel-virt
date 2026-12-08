@@ -252,7 +252,10 @@ void VulkanBackend::made_through(uint64_t parent)
 void VulkanBackend::forget_sets(uint64_t pool)
 {
     AV_SCOPE("VulkanBackend::forget_sets");
-    handles_.for_each_child(pool, [this](uint64_t child) { layouts_.forget(child); });
+    handles_.for_each_child(pool, [this](uint64_t child) {
+        dynamic_ranges_.forget(child);
+        layouts_.forget(child);
+    });
 }
 
 void VulkanBackend::ended(uint64_t raw)
@@ -271,6 +274,7 @@ void VulkanBackend::ended(uint64_t raw)
     groups_.forget(raw);
     subresources_.forget(raw);
     passes_.forget_pass(raw);
+    dynamic_ranges_.forget(raw);
     handles_.forget(raw);
     buffer_device_ = BufferDevice{};
 }
@@ -1184,6 +1188,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     groups_.forget_device(reinterpret_cast<uint64_t>(device));
     subresources_.forget_device(reinterpret_cast<uint64_t>(device));
     passes_.forget_device(reinterpret_cast<uint64_t>(device));
+    dynamic_ranges_.forget_device(reinterpret_cast<uint64_t>(device));
     families_.close(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
     progress_.forget(device);
@@ -1719,6 +1724,7 @@ void VulkanBackend::shut_down()
     host_waits_.clear();
     bound_buffers_.clear();
     passes_.clear();
+    dynamic_ranges_.clear();
     buffer_device_ = BufferDevice{};
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });

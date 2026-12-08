@@ -8,6 +8,8 @@ namespace {
 
 constexpr const char *sets_refused = "a descriptor set bind runs past its pipeline layout's sets, binds a set of another "
                                      "layout or gives another number of dynamic offsets than its sets hold; refused";
+constexpr const char *dynamic_refused = "a descriptor set bind moves a dynamic buffer's range past the end of its "
+                                        "buffer; refused and the device is lost";
 constexpr const char *vertex_refused = "a vertex buffer bind runs past the device's vertex input bindings; refused";
 constexpr const char *feedback_refused =
     "a transform feedback range runs past the device's transform feedback buffers; refused";
@@ -42,13 +44,13 @@ bool VulkanBackend::sets_admitted(VkPipelineLayout layout, const void *next, uin
 {
     AV_SCOPE("VulkanBackend::sets_admitted");
     if (offsets != 0u && values == nullptr) return refuse_addresses(sets_refused);
-    if (layout != VK_NULL_HANDLE) {
-        if (layouts_.binds(number(layout), first, sets, count, offsets)) return true;
-        return refuse_addresses(sets_refused);
-    }
-    const VkPipelineLayoutCreateInfo *const create = layout_chained(next);
-    if (create != nullptr && layouts_.binds(*create, first, sets, count, offsets)) return true;
-    return refuse_addresses(sets_refused);
+    const VkPipelineLayoutCreateInfo *const create = layout == VK_NULL_HANDLE ? layout_chained(next) : nullptr;
+    const bool fits = layout != VK_NULL_HANDLE
+                          ? layouts_.binds(number(layout), first, sets, count, offsets)
+                          : create != nullptr && layouts_.binds(*create, first, sets, count, offsets);
+    if (!fits) return refuse_addresses(sets_refused);
+    if (dynamic_ranges_.bound(sets, count, values, offsets)) return true;
+    return refuse_addresses(dynamic_refused);
 }
 
 uint32_t VulkanBackend::sets_in(VkPipelineLayout layout, const void *next) const

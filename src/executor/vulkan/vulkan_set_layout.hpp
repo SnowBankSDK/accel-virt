@@ -41,6 +41,8 @@ public:
     void                 occupy(uint64_t bytes);
     bool                 footprint(uint64_t &bytes) const;
     uint64_t             descriptors_of(VkDescriptorType type) const;
+    uint32_t             dynamics() const;
+    [[nodiscard]] bool   dynamic_slot(const Place &at, uint32_t &slot) const;
     uint64_t             device() const;
     void                 retain();
     [[nodiscard]] bool   release();
