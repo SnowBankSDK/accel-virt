@@ -23,6 +23,17 @@ extern "C" const char *__lsan_default_suppressions(void)
 namespace av {
 struct ClBinaryEnvelopeProbe {
     static void another_device(ClBinaryEnvelope &envelope) { envelope.device_uuid_[0] ^= 0x01u; }
+    static void know(ClBinaryEnvelope &envelope, std::uint64_t first_key)
+    {
+        for (std::uint32_t word = 0u; word < ClBinaryEnvelope::key_words; ++word) envelope.key_[word] = first_key + word;
+        for (std::uint32_t at = 0u; at < ClBinaryEnvelope::uuid_bytes; ++at) {
+            envelope.device_uuid_[at] = static_cast<std::uint8_t>(at);
+            envelope.driver_uuid_[at] = static_cast<std::uint8_t>(0x80u + at);
+        }
+        envelope.driver_digest_ = 0x5EEDu;
+        envelope.identified_ = true;
+    }
+    static void change_key(ClBinaryEnvelope &envelope, std::uint32_t word) { envelope.key_[word] ^= 0x100u; }
 };
 
 }
@@ -99,10 +110,54 @@ TEST(cl_binary_envelope, a_sealed_binary_opens_to_its_bytes_and_a_damaged_one_do
 
   ClBinaryEnvelope other;
   CHECK(other.identify(platform, device));
-  CHECK(other.open(sealed, sizeof sealed, opened, bytes));
-  av::ClBinaryEnvelopeProbe::another_device(other);
   CHECK(!other.open(sealed, sizeof sealed, opened, bytes));
+  CHECK(envelope.identify(platform, device));
+  CHECK(!envelope.open(sealed, sizeof sealed, opened, bytes));
   std::uint8_t untouched[4] = {1u, 2u, 3u, 4u};
   envelope.seal(nullptr, 4u, untouched);
   envelope.seal(host_binary, 0u, untouched);
   CHECK_EQ(untouched[0], 1u); }
+
+TEST(cl_binary_envelope, a_binary_opens_only_under_the_key_that_sealed_it)
+{ ClBinaryEnvelope sealing, same, keyed_otherwise;
+  av::ClBinaryEnvelopeProbe::know(sealing, 0x1234u);
+  av::ClBinaryEnvelopeProbe::know(same, 0x1234u);
+  std::uint8_t sealed[ClBinaryEnvelope::header_bytes + sizeof host_binary] = {};
+  sealing.seal(host_binary, sizeof host_binary, sealed);
+  const std::uint8_t *opened = nullptr;
+  std::size_t         bytes = 0u;
+  CHECK(sealing.open(sealed, sizeof sealed, opened, bytes));
+  CHECK(same.open(sealed, sizeof sealed, opened, bytes));
+  CHECK(opened == sealed + ClBinaryEnvelope::header_bytes);
+  CHECK_EQ(bytes, sizeof host_binary);
+  for (std::uint32_t word = 0u; word < ClBinaryEnvelope::key_words; ++word) {
+      av::ClBinaryEnvelopeProbe::know(keyed_otherwise, 0x1234u);
+      av::ClBinaryEnvelopeProbe::change_key(keyed_otherwise, word);
+      const std::uint8_t *refused = nullptr;
+      CHECK(!keyed_otherwise.open(sealed, sizeof sealed, refused, bytes));
+      CHECK(refused == nullptr);
+  }
+  av::ClBinaryEnvelopeProbe::another_device(same);
+  CHECK(!same.open(sealed, sizeof sealed, opened, bytes)); }
+
+TEST(cl_binary_envelope, bytes_this_envelope_did_not_seal_do_not_open_behind_a_header_it_wrote)
+{ ClBinaryEnvelope envelope;
+  av::ClBinaryEnvelopeProbe::know(envelope, 0x77u);
+  std::uint8_t sealed[ClBinaryEnvelope::header_bytes + sizeof host_binary] = {};
+  envelope.seal(host_binary, sizeof host_binary, sealed);
+  const std::uint8_t *opened = nullptr;
+  std::size_t         bytes = 0u;
+  CHECK(envelope.open(sealed, sizeof sealed, opened, bytes));
+  constexpr std::uint8_t forged[sizeof host_binary] = {'f', 'o', 'r', 'g', 'e', 'd', ' ', 'l', 'o', 'a', 'd', 'e', 'r', '!'};
+  std::uint8_t           grafted[sizeof sealed] = {};
+  std::memcpy(grafted, sealed, ClBinaryEnvelope::header_bytes);
+  std::memcpy(grafted + ClBinaryEnvelope::header_bytes, forged, sizeof forged);
+  opened = nullptr;
+  CHECK(!envelope.open(grafted, sizeof grafted, opened, bytes));
+  CHECK(opened == nullptr);
+  std::memset(grafted + ClBinaryEnvelope::header_bytes - ClBinaryEnvelope::mac_bytes, 0, ClBinaryEnvelope::mac_bytes);
+  CHECK(!envelope.open(grafted, sizeof grafted, opened, bytes));
+  std::uint8_t resealed[sizeof sealed] = {};
+  envelope.seal(forged, sizeof forged, resealed);
+  CHECK(envelope.open(resealed, sizeof resealed, opened, bytes));
+  CHECK(std::memcmp(opened, forged, sizeof forged) == 0); }
