@@ -9,6 +9,7 @@
 #include <CL/cl_gl.h>
 
 #include <cstdint>
+#include <cstring>
 
 using av::OpenClBackend;
 
@@ -22,11 +23,13 @@ namespace {
 
 constexpr std::uint64_t gl_objects = 0x0000000500000007u;
 constexpr std::size_t   map_bytes = 4096u;
+constexpr std::size_t   buffer_bytes = 1u << 20;
 
 alignas(64) unsigned char host_objects[4u];
 alignas(4096) std::uint8_t mapping[map_bytes];
 
 struct FakeCl {
+    std::uint32_t reads = 0u;
     std::uint32_t maps = 0u;
     std::uint32_t releases = 0u;
     std::uint32_t gl_releases = 0u;
@@ -85,7 +88,21 @@ CL_API_ENTRY cl_int CL_API_CALL clGetMemObjectInfo(cl_mem, cl_mem_info name, siz
       *static_cast<cl_mem *>(value) = nullptr;
       return CL_SUCCESS;
   }
+  if (name == CL_MEM_SIZE && size >= sizeof(size_t)) {
+      *static_cast<size_t *>(value) = buffer_bytes;
+      return CL_SUCCESS;
+  }
+  if (name == CL_MEM_FLAGS && size >= sizeof(cl_mem_flags)) {
+      *static_cast<cl_mem_flags *>(value) = CL_MEM_READ_WRITE;
+      return CL_SUCCESS;
+  }
   return CL_INVALID_VALUE; }
+
+CL_API_ENTRY cl_int CL_API_CALL clEnqueueReadBuffer(cl_command_queue, cl_mem, cl_bool, size_t, size_t size, void *ptr,
+                                                    cl_uint, const cl_event *, cl_event *)
+{ fake.reads++;
+  std::memset(ptr, static_cast<int>(fake.reads), size);
+  return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem)
 { fake.releases++;
@@ -150,5 +167,38 @@ TEST(opencl_backend_shares, the_guest_s_release_of_its_own_memory_forgets_its_ma
   CHECK(backend.svm_for(address_of(at), map_bytes) == at);
   CHECK_EQ(backend.on_clReleaseMemObject(guest_s()), CL_SUCCESS);
   CHECK(backend.svm_for(address_of(at), 1u) == nullptr);
+  backend.released(av::clproto::HandleKind::mem, guest_s());
+  backend.shut_down(); }
+
+TEST(opencl_backend_shares, each_read_of_memory_a_share_holds_reaches_the_driver_for_what_the_other_api_wrote_since)
+{ fake = FakeCl{};
+  Lines lines;
+  OpenClBackend backend(lines.log);
+  CHECK_STATUS((av::OpenClBackendProbe{backend}.share(imported(), gl_objects)), av::Status::ok);
+  std::uint8_t seen[64] = {};
+  CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), imported(), CL_TRUE, 0u, sizeof seen, seen, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(seen[0], 1u);
+  CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), imported(), CL_TRUE, sizeof seen, sizeof seen, seen, 0u, nullptr,
+                                          nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(fake.reads, 2u);
+  CHECK_EQ(seen[sizeof seen - 1u], 2u);
+  backend.release_object(AV_SHARED_MEMORY, address_of(imported()), gl_objects);
+  backend.shut_down(); }
+
+TEST(opencl_backend_shares, the_session_s_own_buffer_is_still_read_ahead_once_and_served_from_the_copy)
+{ fake = FakeCl{};
+  Lines lines;
+  OpenClBackend backend(lines.log);
+  backend.made(av::clproto::HandleKind::mem, guest_s());
+  std::uint8_t seen[64] = {};
+  CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), guest_s(), CL_TRUE, 0u, sizeof seen, seen, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(backend.on_clEnqueueReadBuffer(queue(), guest_s(), CL_TRUE, sizeof seen, sizeof seen, seen, 0u, nullptr,
+                                          nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(fake.reads, 1u);
+  CHECK_EQ(seen[0], 1u);
   backend.released(av::clproto::HandleKind::mem, guest_s());
   backend.shut_down(); }

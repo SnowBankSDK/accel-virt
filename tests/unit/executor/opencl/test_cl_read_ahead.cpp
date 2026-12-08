@@ -1,5 +1,7 @@
+#include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_read_ahead.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "harness/platform/mock_platform.hpp"
 
 #include <CL/cl.h>
 
@@ -25,7 +27,8 @@ constexpr std::size_t buffer_bytes = 3u * 65536u;
 
 class HostBuffer {
 public:
-    explicit HostBuffer(std::size_t bytes = buffer_bytes) : context_(nullptr), queue_(nullptr), buffer_(nullptr)
+    explicit HostBuffer(std::size_t bytes = buffer_bytes, cl_mem_flags filled = CL_MEM_COPY_HOST_PTR)
+        : context_(nullptr), queue_(nullptr), buffer_(nullptr)
     {
         cl_platform_id platforms[8] = {};
         cl_uint        count = 0u;
@@ -39,7 +42,7 @@ public:
             queue_ = clCreateCommandQueueWithProperties(context_, device, nullptr, &made);
             static std::uint8_t pattern[buffer_bytes];
             for (std::size_t i = 0u; i < buffer_bytes; i++) pattern[i] = static_cast<std::uint8_t>(i % 251u);
-            buffer_ = clCreateBuffer(context_, CL_MEM_READ_WRITE | CL_MEM_COPY_HOST_PTR, bytes, pattern, &made);
+            buffer_ = clCreateBuffer(context_, CL_MEM_READ_WRITE | filled, bytes, pattern, &made);
         }
     }
     ~HostBuffer()
@@ -65,6 +68,22 @@ private:
     cl_mem           buffer_;
 };
 
+class Shares {
+public:
+    Shares() : blocks_(), held_(blocks_, av::Pool::paged) {}
+
+    const av::KeyedSlots<std::uint64_t, std::uint64_t> &held() const { return held_; }
+    void hold(cl_mem memory)
+    { std::uint32_t slot = 0u;
+      CHECK_STATUS(held_.insert(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(memory)), 1u, slot),
+                   av::Status::ok); }
+    void close(cl_mem memory) { CHECK(held_.erase(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(memory)))); }
+
+private:
+    av::MockPlatform                             blocks_;
+    av::KeyedSlots<std::uint64_t, std::uint64_t> held_;
+};
+
 bool holds_pattern(const std::uint8_t *bytes, std::size_t offset, std::size_t size)
 {
     for (std::size_t i = 0u; i < size; i++)
@@ -75,7 +94,8 @@ bool holds_pattern(const std::uint8_t *bytes, std::size_t offset, std::size_t si
 }
 
 TEST(cl_read_ahead_read, declines_an_empty_or_oversized_read_and_one_with_nowhere_to_go)
-{ ClReadAhead ahead;
+{ Shares shares;
+ ClReadAhead ahead(shares.held());
   std::uint8_t into[16] = {};
   cl_int result = 7;
   CHECK(!ahead.read(nullptr, nullptr, 0u, 0u, into, result));
@@ -88,7 +108,8 @@ TEST(cl_read_ahead_read, declines_an_empty_or_oversized_read_and_one_with_nowher
 TEST(cl_read_ahead_read, serves_the_pieces_after_the_first_from_the_copy)
 { HostBuffer host;
   if (!host.made()) return;
-  ClReadAhead ahead;
+  Shares shares;
+  ClReadAhead ahead(shares.held());
   std::uint8_t piece[4096] = {};
   cl_int result = 1;
   CHECK(ahead.read(host.queue(), host.buffer(), 1000u, sizeof piece, piece, result));
@@ -110,7 +131,8 @@ TEST(cl_read_ahead_read, serves_the_pieces_after_the_first_from_the_copy)
 TEST(cl_read_ahead_read, a_read_that_is_the_rest_of_the_buffer_or_past_it_is_the_caller_s)
 { HostBuffer host;
   if (!host.made()) return;
-  ClReadAhead ahead;
+  Shares shares;
+  ClReadAhead ahead(shares.held());
   static std::uint8_t rest[buffer_bytes];
   cl_int result = 1;
   CHECK(!ahead.read(host.queue(), host.buffer(), 0u, buffer_bytes, rest, result));
@@ -121,7 +143,8 @@ TEST(cl_read_ahead_read, a_read_that_is_the_rest_of_the_buffer_or_past_it_is_the
 TEST(cl_read_ahead_forget, a_forgotten_copy_is_never_served)
 { HostBuffer host;
   if (!host.made()) return;
-  ClReadAhead ahead;
+  Shares shares;
+  ClReadAhead ahead(shares.held());
   std::uint8_t piece[64] = {};
   cl_int result = 1;
   CHECK(ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
@@ -135,7 +158,8 @@ TEST(cl_read_ahead_read, the_copy_grows_to_a_larger_buffer_s_read_ahead)
 { HostBuffer small(8192u);
   HostBuffer large;
   if (!small.made() || !large.made()) return;
-  ClReadAhead ahead;
+  Shares shares;
+  ClReadAhead ahead(shares.held());
   std::uint8_t piece[4096] = {};
   cl_int result = 1;
   CHECK(ahead.read(small.queue(), small.buffer(), 0u, 16u, piece, result));
@@ -146,3 +170,35 @@ TEST(cl_read_ahead_read, the_copy_grows_to_a_larger_buffer_s_read_ahead)
   CHECK(ahead.read(large.queue(), large.buffer(), buffer_bytes - sizeof piece, sizeof piece, piece, result));
   CHECK_EQ(result, CL_SUCCESS);
   CHECK(holds_pattern(piece, buffer_bytes - sizeof piece, sizeof piece)); }
+
+TEST(cl_read_ahead_read, memory_a_share_holds_and_every_sub_buffer_of_it_is_read_by_the_caller_each_time)
+{ HostBuffer host;
+  if (!host.made()) return;
+  Shares shares;
+  shares.hold(host.buffer());
+  ClReadAhead ahead(shares.held());
+  std::uint8_t piece[64] = {};
+  cl_int result = 1;
+  CHECK(!ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
+  const cl_buffer_region region = {65536u, 65536u};
+  cl_int made = CL_INVALID_VALUE;
+  cl_mem const part = clCreateSubBuffer(host.buffer(), CL_MEM_READ_WRITE, CL_BUFFER_CREATE_TYPE_REGION, &region, &made);
+  CHECK(part != nullptr);
+  CHECK(!ahead.read(host.queue(), part, 0u, sizeof piece, piece, result));
+  CHECK_EQ(result, 1);
+  shares.close(host.buffer());
+  CHECK(ahead.read(host.queue(), part, 0u, sizeof piece, piece, result));
+  CHECK_EQ(result, CL_SUCCESS);
+  CHECK(holds_pattern(piece, 65536u, sizeof piece));
+  if (part != nullptr) clReleaseMemObject(part); }
+
+TEST(cl_read_ahead_read, a_buffer_over_host_memory_in_place_is_read_by_the_caller_each_time)
+{ HostBuffer host(buffer_bytes, CL_MEM_USE_HOST_PTR);
+  if (!host.made()) return;
+  Shares shares;
+  ClReadAhead ahead(shares.held());
+  std::uint8_t piece[64] = {};
+  cl_int result = 1;
+  CHECK(!ahead.read(host.queue(), host.buffer(), 0u, sizeof piece, piece, result));
+  CHECK(!ahead.read(host.queue(), host.buffer(), sizeof piece, sizeof piece, piece, result));
+  CHECK_EQ(result, 1); }

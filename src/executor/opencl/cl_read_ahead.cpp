@@ -4,7 +4,18 @@
 
 namespace av {
 
-ClReadAhead::ClReadAhead() : bytes_(), queue_(nullptr), buffer_(nullptr), offset_(0u), held_(0u)
+namespace {
+
+uint64_t key_of(cl_mem memory)
+{
+    AV_SCOPE("key_of");
+    return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(memory));
+}
+
+}
+
+ClReadAhead::ClReadAhead(const KeyedSlots<uint64_t, uint64_t> &shares)
+    : shares_(shares), bytes_(), queue_(nullptr), buffer_(nullptr), offset_(0u), held_(0u)
 {
     AV_SCOPE("ClReadAhead::ClReadAhead");
 }
@@ -20,6 +31,7 @@ bool ClReadAhead::read(cl_command_queue queue, cl_mem buffer, size_t offset, siz
         return true;
     }
     forget();
+    if (written_elsewhere(buffer)) return false;
     size_t total = 0u;
     if (::clGetMemObjectInfo(buffer, CL_MEM_SIZE, sizeof total, &total, nullptr) != CL_SUCCESS || offset >= total)
         return false;
@@ -35,6 +47,21 @@ bool ClReadAhead::read(cl_command_queue queue, cl_mem buffer, size_t offset, siz
     __builtin_memcpy(into, bytes_.bytes(), size);
     result = CL_SUCCESS;
     return true;
+}
+
+// An import a share holds is rendered into by another API, and a buffer over host memory in place (the guest's arena
+// or another API's blob) is written by the guest with no command at all; a sub-buffer is the memory it is cut from.
+bool ClReadAhead::written_elsewhere(cl_mem buffer) const
+{
+    AV_SCOPE("ClReadAhead::written_elsewhere");
+    cl_mem parent = nullptr;
+    if (::clGetMemObjectInfo(buffer, CL_MEM_ASSOCIATED_MEMOBJECT, sizeof parent, &parent, nullptr) != CL_SUCCESS)
+        return true;
+    cl_mem const whole = parent != nullptr ? parent : buffer;
+    cl_mem_flags flags = 0u;
+    if (::clGetMemObjectInfo(whole, CL_MEM_FLAGS, sizeof flags, &flags, nullptr) != CL_SUCCESS) return true;
+    return (flags & CL_MEM_USE_HOST_PTR) != 0u || shares_.find(key_of(buffer)) != nullptr ||
+           shares_.find(key_of(whole)) != nullptr;
 }
 
 void ClReadAhead::forget()
