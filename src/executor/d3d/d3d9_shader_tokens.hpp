@@ -5,6 +5,7 @@
 
 namespace av {
 
+class D3d9OperandRules;
 class WireArena;
 
 class D3d9ShaderTokens {
@@ -20,9 +21,8 @@ private:
     uint32_t at(uint64_t index) const;
     bool     judge() const;
     bool     version_known(uint32_t version) const;
-    bool     walks_to_end() const;
+    bool     walks_to_end(D3d9OperandRules &rules) const;
     uint32_t operand_tokens(uint32_t token) const;
-    uint32_t sm1_operand_tokens(uint32_t opcode) const;
 
     const uint32_t *copy_;
     uint64_t        dwords_;

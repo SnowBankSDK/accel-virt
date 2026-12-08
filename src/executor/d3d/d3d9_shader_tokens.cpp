@@ -1,6 +1,8 @@
 #include "executor/d3d/d3d9_shader_tokens.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/d3d/d3d9_instruction_layout.hpp"
+#include "executor/d3d/d3d9_operand_rules.hpp"
 #include "proto/wire/wire_arena.hpp"
 
 #include <string.h>
@@ -27,28 +29,6 @@ constexpr uint32_t dword_bytes = 4u;
 constexpr uint32_t sized_from_major = 2u;
 // End tokens after the copy, so a walk that ever parted from DXVK's would read an end before the arena's next bytes.
 constexpr uint64_t end_padding = 16u;
-
-// DXVK parses with an unbounded reader (dxbc-spirv sm3_parser.cpp, Instruction and getOperandTokenCount): below
-// shader model 2 an instruction carries no length, and the parser reads the operand tokens of a fixed layout per
-// opcode, a vector immediate being four. These are those layouts' token counts in the order of its table,
-// g_instructionLayouts: opcodes 0 to 48, then 64 to 96, then phase, comment and end.
-constexpr uint8_t sm1_layout_tokens[] = {
-    0u, 2u, 3u, 3u, 4u, 3u, 2u, 2u, 3u, 3u, 3u, 3u, 3u, 3u, 2u, 2u, 2u, 3u, 4u, 2u, 3u, 3u, 3u, 3u, 3u,
-    1u, 2u, 2u, 0u, 0u, 1u, 2u, 3u, 3u, 4u, 2u, 2u, 2u, 1u, 0u, 1u, 2u, 0u, 0u, 0u, 2u, 2u, 2u, 5u,
-    2u, 1u, 3u, 2u, 2u, 2u, 2u, 2u, 2u, 2u, 2u, 0u, 3u, 2u, 2u, 2u, 4u, 5u, 2u, 2u, 2u, 2u, 2u, 1u,
-    4u, 3u, 4u, 2u, 2u, 5u, 3u, 3u, 1u, 0u, 0u, 0u,
-};
-constexpr uint32_t sm1_layouts = sizeof(sm1_layout_tokens);
-// getInstructionLayout folds opcode 0xfffd and up onto the table entry after BreakP (96), then every index from
-// 64 on onto the entry after DefI (48), so the opcodes 49 to 63 the enumeration skips read TexCrd's layouts on.
-constexpr uint32_t folded_phase_index = 97u;
-constexpr uint32_t folded_from = 64u;
-constexpr uint32_t folded_onto = 49u;
-constexpr uint32_t sincos_opcode = 37u;
-constexpr uint32_t texcoord_opcode = 64u;
-constexpr uint32_t tex_opcode = 66u;
-constexpr uint32_t sincos_constants = 2u;
-constexpr uint32_t tex_minor_with_source = 4u;
 
 }
 
@@ -102,7 +82,8 @@ bool D3d9ShaderTokens::judge() const
     AV_SCOPE("D3d9ShaderTokens::judge");
     constexpr uint64_t smallest = 2u;
     if (dwords_ < smallest || at(dwords_ - 1u) != end_token || !version_known(at(0u))) return false;
-    return walks_to_end();
+    D3d9OperandRules rules(at(0u));
+    return walks_to_end(rules);
 }
 
 bool D3d9ShaderTokens::version_known(uint32_t version) const
@@ -120,15 +101,18 @@ bool D3d9ShaderTokens::version_known(uint32_t version) const
     }
 }
 
-// The walk is DXVK's: it stops at the first end opcode, so that must be the last token, or DXVK reads past it.
-bool D3d9ShaderTokens::walks_to_end() const
+// The walk is DXVK's: it stops at the first end opcode, so that must be the last token, or DXVK reads past it. Each
+// instruction's operands lie before that end and keep the rules of the model, which DXVK assumes and never checks.
+bool D3d9ShaderTokens::walks_to_end(D3d9OperandRules &rules) const
 {
     AV_SCOPE("D3d9ShaderTokens::walks_to_end");
     uint64_t index = 1u;
     while (index < dwords_) {
         const uint32_t token = at(index);
         if ((token & opcode_mask) == end_opcode) return index + 1u == dwords_;
-        index += 1u + operand_tokens(token);
+        const uint32_t span = operand_tokens(token);
+        if (span >= dwords_ - index - 1u || !rules.admits(copy_ + index, span)) return false;
+        index += 1u + span;
     }
     return false;
 }
@@ -140,19 +124,7 @@ uint32_t D3d9ShaderTokens::operand_tokens(uint32_t token) const
     if (opcode == comment_opcode) return token >> comment_length_shift & comment_length_mask;
     if (opcode == phase_opcode) return 0u;
     if ((at(0u) >> major_shift & byte_mask) >= sized_from_major) return token >> length_shift & length_mask;
-    return sm1_operand_tokens(opcode);
-}
-
-uint32_t D3d9ShaderTokens::sm1_operand_tokens(uint32_t opcode) const
-{
-    AV_SCOPE("D3d9ShaderTokens::sm1_operand_tokens");
-    const uint32_t minor = at(0u) & byte_mask;
-    if (opcode == sincos_opcode) return sm1_layout_tokens[opcode] + sincos_constants;
-    if (opcode == tex_opcode) return minor < tex_minor_with_source ? 1u : 2u;
-    if (opcode == texcoord_opcode && minor < tex_minor_with_source) return 1u;
-    uint32_t index = opcode >= phase_opcode ? opcode - phase_opcode + folded_phase_index : opcode;
-    if (index >= folded_from) index = index - folded_from + folded_onto;
-    return index < sm1_layouts ? sm1_layout_tokens[index] : 0u;
+    return D3d9InstructionLayout(at(0u), token).tokens();
 }
 
 }
