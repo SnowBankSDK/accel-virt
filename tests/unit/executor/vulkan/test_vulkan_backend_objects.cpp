@@ -401,19 +401,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL fake_ray_tracing(VkDevice, VkDeferredOpera
 VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer, VkPipelineBindPoint, VkPipeline) {}
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
-{ if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
-      return reinterpret_cast<PFN_vkVoidFunction>(&fake_ray_tracing);
-  if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
+{ if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
+  return nullptr; }
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
+{ if (std::strcmp(name, "vkFreeMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkFreeMemory);
+  if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_ray_tracing);
   if (std::strcmp(name, "vkDestroyShaderEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkDestroyShaderEXT);
   if (std::strcmp(name, "vkCmdTraceRaysIndirect2KHR") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkCmdTraceRaysIndirect2KHR);
   if (std::strcmp(name, "vkDeferredOperationJoinKHR") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkDeferredOperationJoinKHR);
-  return nullptr; }
-
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
-{ if (std::strcmp(name, "vkFreeMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkFreeMemory);
   return nullptr; }
 
 }

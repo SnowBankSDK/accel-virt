@@ -153,12 +153,18 @@ uint64_t VulkanBackend::device_of_buffer(uint64_t handle) const
     return device;
 }
 
+uint64_t VulkanBackend::owning(uint64_t handle, VulkanObjectKind kind) const
+{
+    AV_SCOPE("VulkanBackend::owning");
+    for (uint64_t at = handle; at != 0u; at = handles_.parent_of(at))
+        if (handles_.find(at, kind) != nullptr) return at;
+    return 0u;
+}
+
 uint64_t VulkanBackend::owning_device(uint64_t handle) const
 {
     AV_SCOPE("VulkanBackend::owning_device");
-    for (uint64_t at = handle; at != 0u; at = handles_.parent_of(at))
-        if (handles_.find(at, VulkanObjectKind::device) != nullptr) return at;
-    return 0u;
+    return owning(handle, VulkanObjectKind::device);
 }
 
 void VulkanBackend::on_vkDestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *)

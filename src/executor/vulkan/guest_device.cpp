@@ -5,22 +5,39 @@
 
 namespace av {
 
-GuestDevice::GuestDevice() : table_(), memory_(table_), invalid_shader_extension_(false), placement_(false),
-      slots_(0u)
+GuestDevice::GuestDevice()
+    : device_(VK_NULL_HANDLE), entries_{}, table_(), memory_(table_), invalid_shader_extension_(false),
+      placement_(false), slots_(0u)
 {
     AV_SCOPE("GuestDevice::GuestDevice");
 }
 
-bool GuestDevice::load(VkInstance instance, VkPhysicalDevice physical, VkDevice device)
+// Every extension command the device answers is resolved through the device itself, once, as it is made: its
+// extensions are fixed then, and the entry points end with it.
+void GuestDevice::open(VkDevice device)
+{
+    AV_SCOPE("GuestDevice::open");
+    device_ = device;
+    for (uint32_t slot = 0u; slot < vkproto::kDeviceEntryCount; slot++)
+        entries_[slot] = vkGetDeviceProcAddr(device, vkproto::kDeviceEntryNames[slot]);
+}
+
+bool GuestDevice::load(VkInstance instance, VkPhysicalDevice physical)
 {
     AV_SCOPE("GuestDevice::load");
-    return table_.load(instance, physical, device);
+    return table_.load(instance, physical, device_);
 }
 
 VkDevice GuestDevice::device() const
 {
     AV_SCOPE("GuestDevice::device");
-    return table_.device();
+    return device_;
+}
+
+PFN_vkVoidFunction GuestDevice::entry(vkproto::DeviceEntry entry) const
+{
+    AV_SCOPE("GuestDevice::entry");
+    return entries_[static_cast<uint32_t>(entry)];
 }
 
 VulkanDeviceTable &GuestDevice::table()

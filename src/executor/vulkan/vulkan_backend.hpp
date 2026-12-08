@@ -724,7 +724,10 @@ private:
     void     release_children(uint64_t parent, uint64_t device);
     bool     take_pooled(uint64_t pool, uint64_t child);
     bool     children_marks(uint64_t parent, uint64_t device, uint64_t *marks, uint32_t &count);
+    uint64_t owning(uint64_t handle, VulkanObjectKind kind) const;
     uint64_t owning_device(uint64_t handle) const;
+    PFN_vkVoidFunction device_entry(uint64_t handle, vkproto::DeviceEntry entry) override;
+    PFN_vkVoidFunction instance_entry(uint64_t handle, const char *name) override;
     uint64_t device_of_buffer(uint64_t handle) const;
     bool     reusable(VkCommandBuffer commandBuffer);
     void     refuse_reuse();

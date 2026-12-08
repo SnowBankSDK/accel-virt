@@ -128,7 +128,7 @@ static VKAPI_ATTR void VKAPI_CALL fake_binding_offset(VkDevice, VkDescriptorSetL
     *offset = variable_offset;
 }
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
 {
     struct Entry {
         const char        *name;
@@ -159,6 +159,7 @@ struct Rig : av::VulkanWireRig {
         av::fake_vulkan.families = 1u;
         av::fake_vulkan.family_flags[0] = universal;
         binds = BindDriver{};
+        CHECK(serve_device());
         recorder = as_handle<VkCommandBuffer>(command_buffer(pool(0u)));
         descriptors = make(device, HandleKind::descriptor_pool);
     }

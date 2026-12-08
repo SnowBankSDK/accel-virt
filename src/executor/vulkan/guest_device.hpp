@@ -3,6 +3,7 @@
 
 #include "executor/shim/vulkan_device_table.hpp"
 #include "executor/shim/vulkan_memory_import.hpp"
+#include "proto/generated/vulkan/vk_device_entries.h"
 
 #include <stdint.h>
 #include <vulkan/vulkan_core.h>
@@ -17,8 +18,10 @@ public:
     GuestDevice(const GuestDevice &) = delete;
     GuestDevice &operator=(const GuestDevice &) = delete;
 
-    [[nodiscard]] bool  load(VkInstance instance, VkPhysicalDevice physical, VkDevice device);
+    void                open(VkDevice device);
+    [[nodiscard]] bool  load(VkInstance instance, VkPhysicalDevice physical);
     VkDevice            device() const;
+    PFN_vkVoidFunction  entry(vkproto::DeviceEntry entry) const;
     VulkanDeviceTable  &table();
     VulkanMemoryImport &memory();
     uint32_t            import_type(const SourceMemory &blob, int fd) const;
@@ -31,6 +34,8 @@ public:
     uint32_t            slots() const;
 
 private:
+    VkDevice           device_;
+    PFN_vkVoidFunction entries_[vkproto::kDeviceEntryCount];
     VulkanDeviceTable  table_;
     VulkanMemoryImport memory_;
     bool               invalid_shader_extension_;

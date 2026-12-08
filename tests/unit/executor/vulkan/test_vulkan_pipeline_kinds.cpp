@@ -87,7 +87,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL fake_key(VkDevice, const VkPipelineCreateI
 { kinds.keys++;
   return VK_SUCCESS; }
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
 { struct Entry {
       const char        *name;
       PFN_vkVoidFunction function;
@@ -115,6 +115,7 @@ struct Rig : av::VulkanWireRig {
       av::fake_vulkan.families = 1u;
       av::fake_vulkan.family_flags[0] = universal;
       kinds = KindDriver{};
+      CHECK(serve_device());
       recording = command_buffer(pool(0u)); }
 
     VkDevice dev() const { return reinterpret_cast<VkDevice>(device); }

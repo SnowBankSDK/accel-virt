@@ -51,6 +51,9 @@ struct VulkanBackendProbe {
                                         uint32_t count);
     [[nodiscard]] Status    queue_on(uint64_t queue, uint64_t device, uint32_t family);
     [[nodiscard]] Status    pool_on(uint64_t pool, uint64_t device, uint32_t family);
+    // The device served as vkCreateDevice serves one, its extension commands resolved through it; its memory table
+    // stays unloaded, as the rigs naming it make no physical device behind it.
+    [[nodiscard]] Status    serve_device(uint64_t device);
 
     VulkanBackend &backend;
 };

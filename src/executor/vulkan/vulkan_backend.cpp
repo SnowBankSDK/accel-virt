@@ -622,7 +622,7 @@ bool VulkanBackend::extension_admits(uint32_t command_id, const WireReader &payl
     if (!peek.read_pod(at)) return true;
     const VulkanObjectKind owner =
         needed.owner == vkproto::CommandOwner::device ? VulkanObjectKind::device : VulkanObjectKind::instance;
-    while (at != 0u && handles_.find(at, owner) == nullptr) at = handles_.parent_of(at);
+    at = owning(at, owner);
     if (at == 0u) return true;
     uint64_t wanted = 0u;
     for (uint16_t i = 0; i < needed.count; ++i) wanted |= uint64_t{1} << needed.slots[i];
@@ -765,8 +765,9 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     made->hold_slots(slots);
+    made->open(*pDevice);
     const auto instance = reinterpret_cast<VkInstance>(handles_.parent_of(reinterpret_cast<uint64_t>(physicalDevice)));
-    if (made->load(instance, physicalDevice, *pDevice)) {
+    if (made->load(instance, physicalDevice)) {
         made->note_invalid_shader_extension(enables(pCreateInfo, VK_NV_GLSL_SHADER_EXTENSION_NAME));
         made->enable_placement(enables(pCreateInfo, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME));
     } else {
@@ -1616,6 +1617,22 @@ GuestDevice *VulkanBackend::device_of(uint64_t device)
     if (device == 0u) return nullptr;
     return devices_.find_if(
         [device](const GuestDevice &made) { return reinterpret_cast<uint64_t>(made.device()) == device; });
+}
+
+PFN_vkVoidFunction VulkanBackend::device_entry(uint64_t handle, vkproto::DeviceEntry entry)
+{
+    AV_SCOPE("VulkanBackend::device_entry");
+    const GuestDevice *const owner = device_of(owning_device(handle));
+    return owner != nullptr ? owner->entry(entry) : nullptr;
+}
+
+// Asked on every call rather than kept: an instance's entry points are only ever wanted for its physical devices'
+// queries, and nothing kept can then outlive the instance.
+PFN_vkVoidFunction VulkanBackend::instance_entry(uint64_t handle, const char *name)
+{
+    AV_SCOPE("VulkanBackend::instance_entry");
+    const uint64_t instance = owning(handle, VulkanObjectKind::instance);
+    return instance != 0u ? ::vkGetInstanceProcAddr(reinterpret_cast<VkInstance>(instance), name) : nullptr;
 }
 
 GuestDevice *VulkanBackend::importer_of(uint64_t device)

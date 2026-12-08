@@ -50,6 +50,10 @@ public:
 
     bool families_known() const { return families_known_; }
 
+    // The rig's device served as vkCreateDevice serves one: its extension commands resolve through the test's
+    // vkGetDeviceProcAddr, which a test calling this defines.
+    bool serve_device() { return VulkanBackendProbe(backend_).serve_device(device) == Status::ok; }
+
     VulkanBackend &backend() { return backend_; }
     RecordingLog  &sink() { return sink_; }
 

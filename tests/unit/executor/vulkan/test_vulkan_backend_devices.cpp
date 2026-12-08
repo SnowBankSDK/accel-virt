@@ -24,7 +24,8 @@ constexpr std::uint32_t most_devices = 16u;
 constexpr std::uint32_t most_geometries = 16u;
 
 // One physical device of the fake driver: its own instance, ray limits and capabilities. A query naming a physical
-// device whose instance was destroyed is counted, as the loader reading the freed instance would be.
+// device whose instance was destroyed is counted, as the loader reading the freed instance would be. `extended` is
+// whether its instance and its devices answer the extension commands the entry point tests call.
 struct Physical {
     std::uint64_t handle;
     std::uint64_t instance;
@@ -32,14 +33,15 @@ struct Physical {
     std::uint32_t invocations;
     bool          imports;
     bool          losable;
+    bool          extended;
     bool          gone;
 };
 
 struct Driver {
-    Physical      physicals[most_physicals] = {{0x200u, 0x100u, 8u, 64u, true, true, false},
-                                               {0x210u, 0x110u, 64u, 1u << 20u, false, true, false},
-                                               {0x220u, 0x120u, 64u, 1u << 20u, true, false, false},
-                                               {0x230u, 0x130u, 8u, 64u, true, true, false}};
+    Physical      physicals[most_physicals] = {{0x200u, 0x100u, 8u, 64u, true, true, true, false},
+                                               {0x210u, 0x110u, 64u, 1u << 20u, false, true, false, false},
+                                               {0x220u, 0x120u, 64u, 1u << 20u, true, false, true, false},
+                                               {0x230u, 0x130u, 8u, 64u, true, true, false, false}};
     std::uint64_t devices[most_devices] = {};
     std::uint64_t made_on[most_devices] = {};
     std::uint32_t made = 0u;
@@ -52,6 +54,12 @@ struct Driver {
     std::uint64_t created_on = 0u;
     std::uint64_t created_with = 0u;
     std::uint64_t next_object = 0x7000u;
+    std::uint32_t creating = 0u;
+    std::uint64_t reused = 0u;
+    std::uint32_t answers = 0u;
+    std::uint64_t answered_on = 0u;
+    std::uint64_t resolved_through = 0u;
+    std::uint32_t device_entries_asked_of_instances = 0u;
 };
 
 Driver driver;
@@ -80,9 +88,15 @@ Physical &touched(VkPhysicalDevice named)
   if (physical->gone) driver.asked_of_gone++;
   return *physical; }
 
+Physical *instance_named(std::uint64_t instance)
+{ for (Physical &physical : driver.physicals)
+      if (physical.instance == instance) return &physical;
+  return nullptr; }
+
+// The newest device of that handle, as a handle the driver handed out again names its latest device.
 Physical *made_on(VkDevice device)
-{ for (std::uint32_t at = 0u; at < driver.made; at++)
-      if (driver.devices[at] == as_number(device)) return physical_named(driver.made_on[at]);
+{ for (std::uint32_t at = driver.made; at > 0u; at--)
+      if (driver.devices[at - 1u] == as_number(device)) return physical_named(driver.made_on[at - 1u]);
   return nullptr; }
 
 std::uint64_t external_types(const void *next, VkStructureType kind)
@@ -114,6 +128,25 @@ VKAPI_ATTR void VKAPI_CALL fake_build_sizes(VkDevice, VkAccelerationStructureBui
   sizes->buildScratchSize = 0u;
   sizes->updateScratchSize = 0u; }
 
+VKAPI_ATTR void VKAPI_CALL fake_sample_grid(VkPhysicalDevice physical, VkSampleCountFlagBits,
+                                            VkMultisamplePropertiesEXT *properties)
+{ touched(physical);
+  driver.answers++;
+  driver.answered_on = as_number(physical);
+  properties->maxSampleLocationGridSize = {2u, 2u}; }
+
+VKAPI_ATTR VkResult VKAPI_CALL fake_operation_result(VkDevice device, VkDeferredOperationKHR)
+{ driver.answers++;
+  driver.answered_on = as_number(device);
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL fake_logic_op(VkCommandBuffer recording, VkLogicOp)
+{ driver.answers++;
+  driver.answered_on = as_number(recording); }
+
+bool device_entry_named(const char *name)
+{ return std::strcmp(name, "vkGetDeferredOperationResultKHR") == 0 || std::strcmp(name, "vkCmdSetLogicOpEXT") == 0; }
+
 bool lost(std::uint64_t device)
 { for (std::uint32_t at = 0u; at < driver.losses && at < most_devices; at++)
       if (driver.lost[at] == device) return true;
@@ -127,12 +160,9 @@ public:
 
     // An instance, its physical device and a device on it, named as the generated server names what the driver made.
     VkDevice device_on(std::uint32_t index)
-    { Physical &physical = driver.physicals[index];
-      physical.gone = false;
-      backend_.made(HandleKind::instance, physical.instance);
-      backend_.made_through(physical.instance);
-      backend_.made(HandleKind::physical_device, physical.handle);
-      backend_.made_through(0u);
+    { driver.physicals[index].gone = false;
+      name_instance(index);
+      const Physical         &physical = driver.physicals[index];
       const float             priority = 1.0f;
       VkDeviceQueueCreateInfo queues = {};
       queues.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -151,6 +181,26 @@ public:
       backend_.made(HandleKind::device, as_number(made));
       backend_.made_through(0u);
       return made; }
+
+    // An instance the backend asks the driver for, then names with its physical device.
+    void create_instance(std::uint32_t index)
+    { driver.physicals[index].gone = false;
+      driver.creating = index;
+      VkInstanceCreateInfo create = {};
+      create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+      VkInstance made = VK_NULL_HANDLE;
+      CHECK_EQ(static_cast<int>(backend_.on_vkCreateInstance(&create, nullptr, &made)), static_cast<int>(VK_SUCCESS));
+      CHECK_EQ(as_number(made), driver.physicals[index].instance);
+      name_instance(index); }
+
+    void sample_grid(std::uint32_t index)
+    { VkMultisamplePropertiesEXT properties = {};
+      properties.sType = VK_STRUCTURE_TYPE_MULTISAMPLE_PROPERTIES_EXT;
+      backend_.on_vkGetPhysicalDeviceMultisamplePropertiesEXT(as_handle<VkPhysicalDevice>(driver.physicals[index].handle),
+                                                              VK_SAMPLE_COUNT_4_BIT, &properties); }
+
+    VkResult operation_result(VkDevice device)
+    { return backend_.on_vkGetDeferredOperationResultKHR(device, as_handle<VkDeferredOperationKHR>(0x5100u)); }
 
     void destroy_device(VkDevice device)
     { backend_.on_vkDestroyDevice(device, nullptr);
@@ -222,6 +272,7 @@ public:
       return made; }
 
     void serve(const av::HostGpu &gpu) { backend_.initialize(gpu, nullptr, imports_); }
+    void logic_op(VkCommandBuffer recording) { backend_.on_vkCmdSetLogicOpEXT(recording, VK_LOGIC_OP_COPY); }
     void end_session() { backend_.shut_down(); }
 
     VulkanBackend    &backend() { return backend_; }
@@ -229,6 +280,13 @@ public:
     const av::HostGpu &gpu() const { return gpu_; }
 
 private:
+    void name_instance(std::uint32_t index)
+    { const Physical &physical = driver.physicals[index];
+      backend_.made(HandleKind::instance, physical.instance);
+      backend_.made_through(physical.instance);
+      backend_.made(HandleKind::physical_device, physical.handle);
+      backend_.made_through(0u); }
+
     av::MockPlatform platform_;
     av::ImportTable  imports_;
     av::RecordingLog sink_;
@@ -320,7 +378,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical, const V
                                               const VkAllocationCallbacks *, VkDevice *out)
 { touched(physical);
   if (driver.made == most_devices) return VK_ERROR_OUT_OF_HOST_MEMORY;
-  const std::uint64_t made = 0x3000u + 0x100u * (driver.made + 1u);
+  const std::uint64_t made = driver.reused != 0u ? driver.reused : 0x3000u + 0x100u * (driver.made + 1u);
+  driver.reused = 0u;
   driver.devices[driver.made] = made;
   driver.made_on[driver.made] = as_number(physical);
   driver.made++;
@@ -336,6 +395,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice, const VkCommandPool
                                                    const VkAllocationCallbacks *, VkCommandPool *)
 { return VK_ERROR_OUT_OF_HOST_MEMORY; }
 VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice) { return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceVersion(uint32_t *version)
+{ *version = VK_API_VERSION_1_3;
+  return VK_SUCCESS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *, const VkAllocationCallbacks *,
+                                                VkInstance *out)
+{ *out = as_handle<VkInstance>(driver.physicals[driver.creating].instance);
+  return VK_SUCCESS; }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *)
 { for (Physical &physical : driver.physicals)
@@ -370,14 +438,15 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice, VkImage, const VkAllocationC
 VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice, VkImage, VkMemoryRequirements *needs)
 { *needs = {4096u, 4096u, 1u}; }
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
-{ if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
+{ const Physical *const physical = instance_named(as_number(instance));
+  if (physical != nullptr && physical->gone) driver.asked_of_gone++;
+  if (device_entry_named(name)) driver.device_entries_asked_of_instances++;
+  if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
-  if (std::strcmp(name, "vkCmdBuildAccelerationStructuresKHR") == 0)
-      return reinterpret_cast<PFN_vkVoidFunction>(&fake_build);
-  if (std::strcmp(name, "vkGetAccelerationStructureBuildSizesKHR") == 0)
-      return reinterpret_cast<PFN_vkVoidFunction>(&fake_build_sizes);
-  return nullptr; }
+  if (std::strcmp(name, "vkGetPhysicalDeviceMultisamplePropertiesEXT") != 0) return nullptr;
+  driver.resolved_through = as_number(instance);
+  return physical != nullptr && physical->extended ? reinterpret_cast<PFN_vkVoidFunction>(&fake_sample_grid) : nullptr; }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const char *name)
 { const Physical *const physical = made_on(device);
@@ -386,6 +455,14 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, co
       return reinterpret_cast<PFN_vkVoidFunction>(&fake_fd_properties);
   if (physical->losable && std::strcmp(name, "vkAvLoseDeviceAV") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&fake_lose);
+  if (std::strcmp(name, "vkCmdBuildAccelerationStructuresKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_build);
+  if (std::strcmp(name, "vkGetAccelerationStructureBuildSizesKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_build_sizes);
+  if (!physical->extended) return nullptr;
+  if (std::strcmp(name, "vkGetDeferredOperationResultKHR") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_operation_result);
+  if (std::strcmp(name, "vkCmdSetLogicOpEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_logic_op);
   return nullptr; }
 
 }
@@ -526,3 +603,99 @@ TEST(vulkan_backend_devices, a_session_with_no_device_has_none_to_lose)
 { Rig rig;
   CHECK(!rig.backend().lose_device());
   CHECK_EQ(driver.losses, 0u); }
+
+
+// The instance named last is the one that ends, so an entry point taken from "the instance made last" is the freed one.
+TEST(vulkan_backend_devices, an_instance_s_extension_command_resolves_through_it_after_the_instance_made_after_it_ended)
+{ Rig rig;
+  rig.create_instance(0u);
+  rig.create_instance(2u);
+  rig.destroy_instance(2u);
+  rig.sample_grid(0u);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.answered_on, driver.physicals[0].handle);
+  CHECK_EQ(driver.resolved_through, driver.physicals[0].instance);
+  CHECK_EQ(driver.asked_of_gone, 0u); }
+
+TEST(vulkan_backend_devices, an_instance_s_extension_command_resolves_through_it_after_the_instance_made_before_it_ended)
+{ Rig rig;
+  rig.create_instance(2u);
+  rig.create_instance(0u);
+  rig.destroy_instance(2u);
+  rig.sample_grid(0u);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.answered_on, driver.physicals[0].handle);
+  CHECK_EQ(driver.resolved_through, driver.physicals[0].instance);
+  CHECK_EQ(driver.asked_of_gone, 0u); }
+
+// Asked without the extension first, with it next and without it again: neither a missing entry point nor a found one
+// carries over to the other instance.
+TEST(vulkan_backend_devices, each_instance_answers_an_extension_command_by_its_own_extensions)
+{ Rig rig;
+  rig.create_instance(1u);
+  rig.create_instance(0u);
+  rig.sample_grid(1u);
+  CHECK_EQ(driver.answers, 0u);
+  CHECK_EQ(driver.resolved_through, driver.physicals[1].instance);
+  rig.sample_grid(0u);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.answered_on, driver.physicals[0].handle);
+  CHECK_EQ(driver.resolved_through, driver.physicals[0].instance);
+  rig.sample_grid(1u);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.resolved_through, driver.physicals[1].instance); }
+
+TEST(vulkan_backend_devices, an_ended_instance_leaves_no_entry_point_behind_for_its_handle)
+{ Rig rig;
+  rig.create_instance(0u);
+  rig.sample_grid(0u);
+  CHECK_EQ(driver.answers, 1u);
+  rig.destroy_instance(0u);
+  rig.sample_grid(0u);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.asked_of_gone, 0u);
+  driver.physicals[0].extended = false;
+  rig.create_instance(0u);
+  rig.sample_grid(0u);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.resolved_through, driver.physicals[0].instance); }
+
+TEST(vulkan_backend_devices, a_device_extension_command_resolves_through_its_own_device_and_never_an_instance)
+{ Rig rig;
+  const VkDevice plain = rig.device_on(1u);
+  const VkDevice extended = rig.device_on(0u);
+  CHECK_EQ(static_cast<int>(rig.operation_result(plain)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  CHECK_EQ(driver.answers, 0u);
+  CHECK_EQ(static_cast<int>(rig.operation_result(extended)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.answered_on, as_number(extended));
+  CHECK_EQ(static_cast<int>(rig.operation_result(plain)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.device_entries_asked_of_instances, 0u); }
+
+TEST(vulkan_backend_devices, a_command_buffer_s_extension_command_resolves_through_the_device_it_was_made_on)
+{ Rig rig;
+  const VkDevice plain = rig.device_on(1u);
+  const VkDevice extended = rig.device_on(0u);
+  const VkCommandBuffer refused = rig.recorder(plain, first_structure);
+  const VkCommandBuffer answered = rig.recorder(extended, second_structure);
+  rig.logic_op(refused);
+  CHECK_EQ(driver.answers, 0u);
+  rig.logic_op(answered);
+  CHECK_EQ(driver.answers, 1u);
+  CHECK_EQ(driver.answered_on, as_number(answered));
+  CHECK_EQ(driver.device_entries_asked_of_instances, 0u); }
+
+// The driver hands the ended device's handle to a device without the extension: it answers for itself.
+TEST(vulkan_backend_devices, an_ended_device_leaves_no_entry_point_behind_for_its_handle)
+{ Rig rig;
+  const VkDevice ended = rig.device_on(0u);
+  CHECK_EQ(static_cast<int>(rig.operation_result(ended)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.answers, 1u);
+  rig.destroy_device(ended);
+  CHECK_EQ(static_cast<int>(rig.operation_result(ended)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  driver.reused = as_number(ended);
+  const VkDevice successor = rig.device_on(1u);
+  CHECK_EQ(as_number(successor), as_number(ended));
+  CHECK_EQ(static_cast<int>(rig.operation_result(successor)), static_cast<int>(VK_ERROR_EXTENSION_NOT_PRESENT));
+  CHECK_EQ(driver.answers, 1u); }

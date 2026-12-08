@@ -203,7 +203,7 @@ static VKAPI_ATTR void VKAPI_CALL fake_push_constants2(VkCommandBuffer, const Vk
     bounds.pushes++;
 }
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
 {
     if (std::strcmp(name, "vkCmdPushConstants2KHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_push_constants2);
     if (std::strcmp(name, "vkCreateRayTracingPipelinesKHR") == 0)
@@ -233,6 +233,7 @@ struct Rig : av::VulkanWireRig {
         av::fake_vulkan.families = 1u;
         av::fake_vulkan.family_flags[0] = universal;
         bounds = BoundsDriver{};
+        CHECK(serve_device());
     }
 
     std::uint64_t recorder() { return command_buffer(pool(0u)); }

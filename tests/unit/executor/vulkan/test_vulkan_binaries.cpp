@@ -1,6 +1,7 @@
 #include "core/log/driver_log.hpp"
 #include "executor/vulkan/issued_binaries.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
+#include "harness/executor/vulkan_backend_probe.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
 
@@ -32,11 +33,14 @@ void fill_blob(void *out)
 
 class Rig {
 public:
-    Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_) { driver = BinaryDriver{}; }
+    Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_)
+    { driver = BinaryDriver{};
+      backend_.made(av::vkproto::HandleKind::device, served);
+      CHECK(av::VulkanBackendProbe(backend_).serve_device(served) == av::Status::ok); }
     ~Rig() { backend_.shut_down(); }
 
     av::VulkanBackend &backend() { return backend_; }
-    VkDevice           device() const { return reinterpret_cast<VkDevice>(std::uintptr_t{0x300}); }
+    VkDevice           device() const { return reinterpret_cast<VkDevice>(std::uintptr_t{served}); }
     VkShaderEXT        shader() const { return reinterpret_cast<VkShaderEXT>(std::uintptr_t{0x500}); }
 
     VkResult create(const void *code, std::size_t bytes, VkShaderEXT &made)
@@ -54,6 +58,8 @@ public:
                static_cast<int>(VK_SUCCESS)); }
 
 private:
+    static constexpr std::uint64_t served = 0x300u;
+
     av::RecordingLog  sink_;
     av::DriverLog     lines_;
     av::VulkanBackend backend_;
@@ -97,7 +103,9 @@ VkResult VKAPI_CALL stub_binary_data(VkDevice, const VkPipelineBinaryDataInfoKHR
 
 extern "C" {
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
+VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice, const VkAllocationCallbacks *) {}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
 {
     if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&stub_create_shaders);
     if (std::strcmp(name, "vkGetShaderBinaryDataEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&stub_shader_data);

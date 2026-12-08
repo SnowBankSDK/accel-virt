@@ -66,6 +66,7 @@ public:
         backend_.made(HandleKind::descriptor_pool, pool);
         backend_.made(HandleKind::image_view, view);
         backend_.made_through(0u);
+        CHECK(probe_.serve_device(device) == av::Status::ok);
     }
     ~Rig() { backend_.shut_down(); }
 
@@ -166,6 +167,17 @@ public:
     VulkanBackend    &backend() { return backend_; }
     VulkanBackendProbe &probe() { return probe_; }
 
+    // A command buffer of the device, from a pool of it, so what it records reaches the device's own entry points.
+    VkCommandBuffer recorder()
+    { constexpr std::uint64_t command_pool = 0xC00u;
+      constexpr std::uint64_t command_buffer = 0xB00u;
+      backend_.made_through(device);
+      backend_.made(HandleKind::command_pool, command_pool);
+      backend_.made_through(command_pool);
+      backend_.made(HandleKind::command_buffer, command_buffer);
+      backend_.made_through(0u);
+      return as_handle<VkCommandBuffer>(command_buffer); }
+
 private:
     av::RecordingLog   sink_;
     av::DriverLog      lines_;
@@ -251,7 +263,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL create_execution_set(VkDevice, const VkInd
 static VKAPI_ATTR void VKAPI_CALL destroy_execution_set(VkDevice, VkIndirectExecutionSetEXT, const VkAllocationCallbacks *)
 {}
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
 { if (std::strcmp(name, "vkCmdPushDescriptorSetKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&push_descriptors);
   if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&create_shaders);
   if (std::strcmp(name, "vkCreateIndirectExecutionSetEXT") == 0)
@@ -462,7 +474,7 @@ TEST(vulkan_backend_layouts, a_push_of_descriptors_its_push_layout_does_not_hold
   const VkDescriptorSetLayout plain = rig.layout_of(bindings, 1u);
   const VkPipelineLayout through = rig.pipeline(pushed);
   const VkPipelineLayout plain_through = rig.pipeline(plain);
-  const VkCommandBuffer  recording = as_handle<VkCommandBuffer>(0xB00u);
+  const VkCommandBuffer  recording = rig.recorder();
   pushes_sent = 0u;
   VkWriteDescriptorSet write = write_of(VK_NULL_HANDLE, 0u, 1u, 2u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
   rig.backend().on_vkCmdPushDescriptorSetKHR(recording, VK_PIPELINE_BIND_POINT_GRAPHICS, through, 0u, 1u, &write);

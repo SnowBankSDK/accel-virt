@@ -150,4 +150,13 @@ Status VulkanBackendProbe::pool_on(uint64_t pool, uint64_t device, uint32_t fami
     return backend.families_.record(pool, device, family);
 }
 
+Status VulkanBackendProbe::serve_device(uint64_t device)
+{
+    GuestDevice *made = nullptr;
+    const Status created = backend.devices_.create(made);
+    if (created != Status::ok) return created;
+    made->open(reinterpret_cast<VkDevice>(device));
+    return Status::ok;
+}
+
 }
