@@ -130,7 +130,17 @@ def _len_bytes_array(cmd: Command, scalar: Param) -> Param | None:
 
 CONTEXT_PROPERTY_SCALARS = ("CL_CONTEXT_INTEROP_USER_SYNC",)
 
-MEM_PROPERTY_REFUSED = (("0x2051", "CL_MEM_DEVICE_HANDLE_LIST_KHR"),)
+# The only keys a property list may hand the ICD: each one's value is a number the ICD reads as data.
+# Any other key may be one whose value names something of this process - an external memory handle's
+# file descriptor, a list of device handles - so it is refused, whatever the registry adds later. The
+# context's list is judged on its own (CONTEXT_PROPERTY_SCALARS), with its platform translated.
+PROPERTY_KEYS = {
+    "cl_mem_properties": ("::av::ClBlobBacking::property", "::av::ClBlobBacking::import_property"),
+    "cl_queue_properties": ("CL_QUEUE_PROPERTIES", "CL_QUEUE_SIZE"),
+    "cl_sampler_properties": ("CL_SAMPLER_NORMALIZED_COORDS", "CL_SAMPLER_ADDRESSING_MODE",
+                              "CL_SAMPLER_FILTER_MODE"),
+    "cl_pipe_properties": (),
+}
 
 CALLBACK_COMMANDS = ("clSetEventCallback",)
 
@@ -179,10 +189,16 @@ def _decode_property_keys(p: Param, out: list[str]) -> None:
         out.append("                    return false;")
         out.append("                }")
         out.append("            }")
-    elif p.type.base == "cl_mem_properties":
+    elif p.role == Role.PROPERTIES:
+        if p.type.base not in PROPERTY_KEYS:
+            raise ValueError(f"{p.type.base}: a property list with no keys the server may hand the ICD")
+        keys = PROPERTY_KEYS[p.type.base]
+        if not keys:
+            out.append("            if (wire_items[0] != 0) return false;")
+            return
+        known = " &&\n                    ".join(f"static_cast<uint64_t>(wire_items[i]) != {key}" for key in keys)
         out.append("            for (uint64_t i = 0; wire_items[i] != 0; i += 2) {")
-        for value, name in MEM_PROPERTY_REFUSED:
-            out.append(f"                if (wire_items[i] == {value}) return false;  // {name}")
+        out.append(f"                if ({known}) return false;")
         out.append("            }")
 
 
@@ -1375,7 +1391,8 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
     c = [HEADER, '#include "cl_dispatch_server.h"', "",
          "#include <stddef.h>", "#include <stdint.h>", "",
          '#include "cl_protocol_ids.h"',
-         '#include "core/trace/function_scope.hpp"', "",
+         '#include "core/trace/function_scope.hpp"',
+         '#include "proto/resources/cl_blob_backing.hpp"', "",
          "namespace av::clproto {", ""] + SIZE_HELPERS + [
          "ServerDispatch::ServerDispatch(const ::av::GuestBytes& guest) : guest_(guest) {}", "",
          "uint8_t* ServerDispatch::guest_bytes(uint64_t offset, uint64_t bytes) const {",

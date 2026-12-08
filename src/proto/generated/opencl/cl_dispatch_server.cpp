@@ -8,6 +8,7 @@
 
 #include "cl_protocol_ids.h"
 #include "core/trace/function_scope.hpp"
+#include "proto/resources/cl_blob_backing.hpp"
 
 namespace av::clproto {
 
@@ -832,6 +833,10 @@ static bool decode_clCreateCommandQueueWithProperties(ServerDispatch& s, ::av::W
             }
             wire_items[wire_count] = 0;
             wire_items[wire_count + 1] = 0;
+            for (uint64_t i = 0; wire_items[i] != 0; i += 2) {
+                if (static_cast<uint64_t>(wire_items[i]) != CL_QUEUE_PROPERTIES &&
+                    static_cast<uint64_t>(wire_items[i]) != CL_QUEUE_SIZE) return false;
+            }
             properties = wire_items;
         }
     }
@@ -6386,7 +6391,8 @@ static bool decode_clCreateBufferWithProperties(ServerDispatch& s, ::av::WireRea
             wire_items[wire_count] = 0;
             wire_items[wire_count + 1] = 0;
             for (uint64_t i = 0; wire_items[i] != 0; i += 2) {
-                if (wire_items[i] == 0x2051) return false;  // CL_MEM_DEVICE_HANDLE_LIST_KHR
+                if (static_cast<uint64_t>(wire_items[i]) != ::av::ClBlobBacking::property &&
+                    static_cast<uint64_t>(wire_items[i]) != ::av::ClBlobBacking::import_property) return false;
             }
             properties = wire_items;
         }
@@ -6472,7 +6478,8 @@ static bool decode_clCreateImageWithProperties(ServerDispatch& s, ::av::WireRead
             wire_items[wire_count] = 0;
             wire_items[wire_count + 1] = 0;
             for (uint64_t i = 0; wire_items[i] != 0; i += 2) {
-                if (wire_items[i] == 0x2051) return false;  // CL_MEM_DEVICE_HANDLE_LIST_KHR
+                if (static_cast<uint64_t>(wire_items[i]) != ::av::ClBlobBacking::property &&
+                    static_cast<uint64_t>(wire_items[i]) != ::av::ClBlobBacking::import_property) return false;
             }
             properties = wire_items;
         }
@@ -6614,6 +6621,11 @@ static bool decode_clCreateSamplerWithProperties(ServerDispatch& s, ::av::WireRe
             }
             wire_items[wire_count] = 0;
             wire_items[wire_count + 1] = 0;
+            for (uint64_t i = 0; wire_items[i] != 0; i += 2) {
+                if (static_cast<uint64_t>(wire_items[i]) != CL_SAMPLER_NORMALIZED_COORDS &&
+                    static_cast<uint64_t>(wire_items[i]) != CL_SAMPLER_ADDRESSING_MODE &&
+                    static_cast<uint64_t>(wire_items[i]) != CL_SAMPLER_FILTER_MODE) return false;
+            }
             sampler_properties = wire_items;
         }
     }
@@ -6863,6 +6875,7 @@ static bool decode_clCreatePipe(ServerDispatch& s, ::av::WireReader& r,
             }
             wire_items[wire_count] = 0;
             wire_items[wire_count + 1] = 0;
+            if (wire_items[0] != 0) return false;
             properties = wire_items;
         }
     }

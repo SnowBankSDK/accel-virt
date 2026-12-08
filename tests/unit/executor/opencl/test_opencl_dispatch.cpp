@@ -2,6 +2,7 @@
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/opencl/cl_dispatch_server.h"
 #include "proto/generated/opencl/cl_protocol_ids.h"
+#include "proto/resources/cl_blob_backing.hpp"
 #include "proto/wire/wire_arena.hpp"
 #include "proto/wire/wire_reader.hpp"
 #include "proto/wire/wire_writer.hpp"
@@ -284,6 +285,129 @@ TEST(opencl_dispatch, context_properties_holding_a_host_pointer_or_an_unknown_pl
       CHECK(!session.run(av::clproto::kCmd_clCreateContext, frame, bytes));
   }
   CHECK_EQ(session.dispatch().calls(), before); }
+
+namespace {
+
+void write_properties(WireWriter &frame, const std::uint64_t *pairs, std::uint64_t values)
+{
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write_varint(values);
+    for (std::uint64_t at = 0u; at < values; ++at) frame.write_pod<std::uint64_t>(pairs[at]);
+}
+
+bool buffer_with_properties(ClSession &session, std::uint64_t context, const std::uint64_t *pairs,
+                            std::uint64_t values)
+{
+    std::uint8_t bytes[frame_bytes];
+    WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(context);
+    write_properties(frame, pairs, values);
+    frame.write_varint(CL_MEM_READ_WRITE);
+    frame.write_varint(1u << 20);
+    frame.write_pod<std::uint8_t>(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    return session.run(av::clproto::kCmd_clCreateBufferWithProperties, frame, bytes);
+}
+
+bool image_with_properties(ClSession &session, std::uint64_t context, const std::uint64_t *pairs,
+                           std::uint64_t values)
+{
+    cl_image_desc description = {};
+    description.image_type = CL_MEM_OBJECT_IMAGE2D;
+    description.image_width = 16u;
+    description.image_height = 16u;
+    const cl_image_format format = {CL_RGBA, CL_UNORM_INT8};
+    std::uint8_t bytes[frame_bytes];
+    WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(context);
+    write_properties(frame, pairs, values);
+    frame.write_varint(CL_MEM_READ_WRITE);
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write(&format, sizeof format);
+    frame.write_pod<std::uint8_t>(1u);
+    write_description(frame, description, 0u);
+    frame.write_pod<std::uint8_t>(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    return session.run(av::clproto::kCmd_clCreateImageWithProperties, frame, bytes);
+}
+
+}
+
+TEST(opencl_dispatch, a_memory_property_whose_value_may_name_a_host_resource_never_reaches_the_icd)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint32_t before = session.dispatch().calls();
+  constexpr std::uint64_t open_descriptor = 17u;
+  constexpr std::uint64_t device_handle_list = 0x2051u;
+  constexpr std::uint64_t opaque_fd = 0x2060u;
+  constexpr std::uint64_t opaque_win32 = 0x2061u;
+  constexpr std::uint64_t dma_buf = 0x2067u;
+  constexpr std::uint64_t alloc_flags_intel = 0x4195u;
+  constexpr std::uint64_t keys[] = {device_handle_list, opaque_fd, opaque_win32, dma_buf, alloc_flags_intel,
+                                    std::uint64_t{CL_QUEUE_PROPERTIES}, av::ClBlobBacking::property + 2u};
+  for (const std::uint64_t key : keys) {
+      const std::uint64_t alone[] = {key, open_descriptor};
+      CHECK(!buffer_with_properties(session, context, alone, 2u));
+      CHECK(!image_with_properties(session, context, alone, 2u));
+      const std::uint64_t behind_a_known_key[] = {av::ClBlobBacking::property, 0u, key, open_descriptor};
+      CHECK(!buffer_with_properties(session, context, behind_a_known_key, 4u));
+      CHECK(!image_with_properties(session, context, behind_a_known_key, 4u));
+  }
+  CHECK_EQ(session.dispatch().calls(), before);
+
+  const std::uint64_t backed[] = {av::ClBlobBacking::property, 0x1000u, av::ClBlobBacking::import_property, 5u};
+  CHECK(buffer_with_properties(session, context, backed, 4u));
+  CHECK_EQ(session.dispatch().last_called(), av::clproto::kCmd_clCreateBufferWithProperties);
+  CHECK(buffer_with_properties(session, context, backed, 0u));
+  CHECK(image_with_properties(session, context, backed, 0u));
+  CHECK_EQ(session.dispatch().last_called(), av::clproto::kCmd_clCreateImageWithProperties);
+  CHECK_EQ(session.dispatch().calls(), before + 3u);
+  CHECK_EQ(session.dispatch().strangers(), 0u); }
+
+TEST(opencl_dispatch, queue_sampler_and_pipe_properties_reach_the_icd_only_with_keys_that_hold_numbers)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  constexpr std::uint64_t unknown_key = 0x4242u;
+  struct Case { std::uint32_t command; std::uint64_t key; std::uint64_t value; bool runs; };
+  const Case cases[] = {
+      {av::clproto::kCmd_clCreateCommandQueueWithProperties, CL_QUEUE_PROPERTIES, CL_QUEUE_PROFILING_ENABLE, true},
+      {av::clproto::kCmd_clCreateCommandQueueWithProperties, CL_QUEUE_SIZE, 4096u, true},
+      {av::clproto::kCmd_clCreateCommandQueueWithProperties, unknown_key, 17u, false},
+      {av::clproto::kCmd_clCreateSamplerWithProperties, CL_SAMPLER_FILTER_MODE, CL_FILTER_LINEAR, true},
+      {av::clproto::kCmd_clCreateSamplerWithProperties, CL_SAMPLER_NORMALIZED_COORDS, CL_TRUE, true},
+      {av::clproto::kCmd_clCreateSamplerWithProperties, unknown_key, 17u, false},
+      {av::clproto::kCmd_clCreatePipe, unknown_key, 17u, false},
+      {av::clproto::kCmd_clCreatePipe, CL_QUEUE_SIZE, 17u, false},
+  };
+  for (const Case &item : cases) {
+      const std::uint32_t before = session.dispatch().calls();
+      const std::uint64_t pairs[] = {item.key, item.value};
+      std::uint8_t bytes[frame_bytes];
+      WireWriter frame(bytes, sizeof bytes);
+      frame.write_pod<std::uint64_t>(context);
+      if (item.command == av::clproto::kCmd_clCreateCommandQueueWithProperties) frame.write_pod<std::uint64_t>(device);
+      if (item.command == av::clproto::kCmd_clCreatePipe) {
+          frame.write_varint(CL_MEM_READ_WRITE);
+          frame.write_varint(16u);
+          frame.write_varint(4u);
+      }
+      write_properties(frame, pairs, 2u);
+      frame.write_pod<std::uint8_t>(0u);
+      CHECK_EQ(session.run(item.command, frame, bytes), item.runs);
+      CHECK_EQ(session.dispatch().calls(), before + (item.runs ? 1u : 0u));
+  }
+  std::uint8_t bytes[frame_bytes];
+  WireWriter frame(bytes, sizeof bytes);
+  frame.write_pod<std::uint64_t>(context);
+  frame.write_varint(CL_MEM_READ_WRITE);
+  frame.write_varint(16u);
+  frame.write_varint(4u);
+  write_properties(frame, nullptr, 0u);
+  frame.write_pod<std::uint8_t>(0u);
+  CHECK(session.run(av::clproto::kCmd_clCreatePipe, frame, bytes));
+  CHECK_EQ(session.dispatch().last_called(), av::clproto::kCmd_clCreatePipe); }
 
 TEST(opencl_dispatch, a_buffer_over_the_guest_s_bytes_is_refused_unless_copied_whole)
 { ClSession session;
