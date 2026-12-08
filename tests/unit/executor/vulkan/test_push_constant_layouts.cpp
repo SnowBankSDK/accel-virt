@@ -124,3 +124,29 @@ TEST(push_constant_layouts, taking_a_layout_again_replaces_its_ranges_and_forget
   CHECK_EQ(layouts.count(), 1u);
   CHECK(layouts.admits(layout + 1u, vertex, 0u, 16u));
   CHECK(layouts.invariants_hold()); }
+
+TEST(push_constant_layouts, a_layout_s_ranges_fit_only_as_words_inside_the_device_s_push_constant_size)
+{ av::MockPlatform platform;
+  PushConstantLayouts layouts(platform);
+  const VkPushConstantRange whole[2] = {range_of(vertex, 0u, 64u), range_of(fragment, 64u, 64u)};
+  CHECK(!layouts.fits(whole, 2u));
+  CHECK(layouts.fits(nullptr, 0u));
+  layouts.limit(128u);
+  CHECK(layouts.fits(whole, 2u));
+  CHECK(layouts.fits(whole, 0u));
+  CHECK(!layouts.fits(nullptr, 1u));
+  const VkPushConstantRange refused[] = {range_of(vertex, 0u, 0x10000u), range_of(vertex, 4u, 128u),
+                                         range_of(vertex, 128u, 4u),     range_of(vertex, 2u, 4u),
+                                         range_of(vertex, 0u, 6u),       range_of(0u, 0u, 4u),
+                                         range_of(vertex, 0u, 0u),       range_of(vertex, 0xFFFFFFFCu, 8u)};
+  for (const VkPushConstantRange &range : refused) {
+      const VkPushConstantRange pair[2] = {whole[0], range};
+      CHECK(!layouts.fits(pair, 2u));
+  }
+  CHECK(layouts.fits(refused, 0u));
+  const VkPushConstantRange last[1] = {range_of(vertex, 124u, 4u)};
+  CHECK(layouts.fits(last, 1u));
+  VkPushConstantRange many[33] = {};
+  for (VkPushConstantRange &range : many) range = range_of(vertex, 0u, 4u);
+  CHECK(layouts.fits(many, 32u));
+  CHECK(!layouts.fits(many, 33u)); }

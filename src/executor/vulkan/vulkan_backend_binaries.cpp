@@ -40,6 +40,19 @@ VkResult VulkanBackend::pipeline_verdicts(VkDevice device, const VkPipelineCreat
     return VK_SUCCESS;
 }
 
+// A layout described with a shader has no unused sets: the driver reads every set layout it names
+// (radv_shader_stage_init), where a pipeline layout may leave a set to a library.
+VkResult VulkanBackend::shader_layout_verdict(VkDevice device, const VkPipelineLayoutCreateInfo &create)
+{
+    AV_SCOPE("VulkanBackend::shader_layout_verdict");
+    for (uint32_t at = 0u; at < create.setLayoutCount && create.pSetLayouts != nullptr; at++) {
+        if (create.pSetLayouts[at] != VK_NULL_HANDLE) continue;
+        lines_.write("a shader's layout leaves a set without a set layout; refused");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    return layout_verdict(device, create);
+}
+
 VkResult VulkanBackend::on_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount,
                                               const VkShaderCreateInfoEXT *pCreateInfos, const VkAllocationCallbacks *,
                                               VkShaderEXT *pShaders)
@@ -59,6 +72,13 @@ VkResult VulkanBackend::on_vkCreateShadersEXT(VkDevice device, uint32_t createIn
             verdict = VK_ERROR_INITIALIZATION_FAILED;
         }
         if (verdict == VK_SUCCESS) verdict = specialization_verdict(device, info.pSpecializationInfo);
+        VkPipelineLayoutCreateInfo layout = {};
+        layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layout.setLayoutCount = info.setLayoutCount;
+        layout.pSetLayouts = info.pSetLayouts;
+        layout.pushConstantRangeCount = info.pushConstantRangeCount;
+        layout.pPushConstantRanges = info.pPushConstantRanges;
+        if (verdict == VK_SUCCESS) verdict = shader_layout_verdict(device, layout);
     }
     if (verdict != VK_SUCCESS) {
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pShaders[clear] = VK_NULL_HANDLE;

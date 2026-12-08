@@ -800,6 +800,9 @@ private:
     void             learn_limits(uint64_t device);
     const PipelineStateBounds &state_of(VkCommandBuffer commandBuffer);
     VkResult         pass_verdict(bool fits, VkRenderPass *pRenderPass);
+    VkResult         layout_verdict(VkDevice device, const VkPipelineLayoutCreateInfo &create);
+    VkResult         shader_layout_verdict(VkDevice device, const VkPipelineLayoutCreateInfo &create);
+    VkResult         execution_layouts_verdict(VkDevice device, const VkIndirectExecutionSetShaderInfoEXT &info);
     VkResult         pass_kept(VkDevice device, Status kept, VkRenderPass *pRenderPass);
     bool             pass_begun(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo &begin);
     bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,

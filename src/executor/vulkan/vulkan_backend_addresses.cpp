@@ -254,6 +254,23 @@ void VulkanBackend::on_vkDestroyIndirectCommandsLayoutEXT(VkDevice device, VkInd
     guard_.destroy(VulkanDestroyKind::indirect_commands_layout, number(device), 0u, number(indirectCommandsLayout));
 }
 
+// Each shader of an execution set is described with its layout, as a shader object is.
+VkResult VulkanBackend::execution_layouts_verdict(VkDevice device, const VkIndirectExecutionSetShaderInfoEXT &info)
+{
+    AV_SCOPE("VulkanBackend::execution_layouts_verdict");
+    VkPipelineLayoutCreateInfo layout = {};
+    layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout.pushConstantRangeCount = info.pushConstantRangeCount;
+    layout.pPushConstantRanges = info.pPushConstantRanges;
+    VkResult verdict = shader_layout_verdict(device, layout);
+    for (uint32_t at = 0u; at < info.shaderCount && info.pSetLayoutInfos != nullptr && verdict == VK_SUCCESS; at++) {
+        layout.setLayoutCount = info.pSetLayoutInfos[at].setLayoutCount;
+        layout.pSetLayouts = info.pSetLayoutInfos[at].pSetLayouts;
+        verdict = shader_layout_verdict(device, layout);
+    }
+    return verdict;
+}
+
 VkResult VulkanBackend::on_vkCreateIndirectExecutionSetEXT(VkDevice device,
                                                            const VkIndirectExecutionSetCreateInfoEXT *pCreateInfo,
                                                            const VkAllocationCallbacks *,
@@ -272,6 +289,8 @@ VkResult VulkanBackend::on_vkCreateIndirectExecutionSetEXT(VkDevice device,
         lines_.write("an indirect execution set names an unknown kind or more entries than the driver takes; refused");
         return VK_ERROR_INITIALIZATION_FAILED;
     }
+    const VkResult described = shaders ? execution_layouts_verdict(device, *pCreateInfo->info.pShaderInfo) : VK_SUCCESS;
+    if (described != VK_SUCCESS) return described;
     const VkResult made = RealVulkanDispatch::on_vkCreateIndirectExecutionSetEXT(device, pCreateInfo, nullptr,
                                                                                   pIndirectExecutionSet);
     if (made != VK_SUCCESS) return made;

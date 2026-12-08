@@ -21,6 +21,7 @@ public:
     PushConstantLayouts &operator=(const PushConstantLayouts &) = delete;
 
     void                 limit(uint32_t bytes);
+    bool                 fits(const VkPushConstantRange *ranges, uint32_t count) const;
     [[nodiscard]] Status take(uint64_t layout, uint64_t device, const VkPushConstantRange *ranges, uint32_t count);
     void                 forget(uint64_t layout);
     void                 forget_device(uint64_t device);

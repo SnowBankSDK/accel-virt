@@ -473,18 +473,31 @@ uint64_t VulkanBackend::descriptor_footprint(VkDevice device, VkDescriptorSetLay
     return bytes;
 }
 
+// A layout is its sets and its push constant ranges, whether made as a pipeline layout or described with a shader object
+// or an execution set; drivers size their set tables, dynamic offsets and uploaded constants from these numbers without
+// bounds (radv_shader_stage_init, radv_flush_constants), so each description is held to the device's limits.
+VkResult VulkanBackend::layout_verdict(VkDevice device, const VkPipelineLayoutCreateInfo &create)
+{
+    AV_SCOPE("VulkanBackend::layout_verdict");
+    learn_limits(reinterpret_cast<uint64_t>(device));
+    uint64_t uniforms = 0u;
+    uint64_t storage = 0u;
+    if (layouts_.dynamic_totals(create, uniforms, storage) &&
+        state_bounds_.pipeline_layout(create.setLayoutCount, uniforms, storage) &&
+        push_constants_.fits(create.pPushConstantRanges, create.pushConstantRangeCount))
+        return VK_SUCCESS;
+    lines_.write("a layout holds more sets, dynamic buffers or push constants than the device binds; refused");
+    return VK_ERROR_INITIALIZATION_FAILED;
+}
+
 VkResult VulkanBackend::on_vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *pCreateInfo,
                                                   const VkAllocationCallbacks *, VkPipelineLayout *pPipelineLayout)
 {
     AV_SCOPE("VulkanBackend::on_vkCreatePipelineLayout");
-    learn_limits(reinterpret_cast<uint64_t>(device));
-    uint64_t uniforms = 0u;
-    uint64_t storage = 0u;
-    if (!layouts_.dynamic_totals(*pCreateInfo, uniforms, storage) ||
-        !state_bounds_.pipeline_layout(pCreateInfo->setLayoutCount, uniforms, storage)) {
-        lines_.write("a pipeline layout holds more sets or dynamic buffers than the device binds; refused");
+    const VkResult admitted = layout_verdict(device, *pCreateInfo);
+    if (admitted != VK_SUCCESS) {
         *pPipelineLayout = VK_NULL_HANDLE;
-        return VK_ERROR_INITIALIZATION_FAILED;
+        return admitted;
     }
     const VkResult made = RealVulkanDispatch::on_vkCreatePipelineLayout(device, pCreateInfo, nullptr, pPipelineLayout);
     if (made != VK_SUCCESS || (layouts_.take_pipeline(reinterpret_cast<uint64_t>(*pPipelineLayout), reinterpret_cast<uint64_t>(device),

@@ -22,6 +22,22 @@ void PushConstantLayouts::limit(uint32_t bytes)
     limit_ = bytes;
 }
 
+// A driver uploads a layout's constants up to the end of its furthest range (radv_flush_constants copies them out of a
+// buffer of the device's push constant size), so a layout's ranges are words inside that size
+// (VUID-VkPushConstantRange-offset-00294, -offset-00295, -size-00296, -size-00297, -size-00298).
+bool PushConstantLayouts::fits(const VkPushConstantRange *ranges, uint32_t count) const
+{
+    AV_SCOPE("PushConstantLayouts::fits");
+    if (count > most_ranges || (count != 0u && ranges == nullptr)) return false;
+    for (uint32_t at = 0u; at < count; at++) {
+        const VkPushConstantRange &range = ranges[at];
+        if (range.stageFlags == 0u || range.size == 0u || range.offset % word_bytes != 0u ||
+            range.size % word_bytes != 0u || uint64_t{range.offset} + range.size > limit_)
+            return false;
+    }
+    return true;
+}
+
 Status PushConstantLayouts::take(uint64_t layout, uint64_t device, const VkPushConstantRange *ranges, uint32_t count)
 {
     AV_SCOPE("PushConstantLayouts::take");

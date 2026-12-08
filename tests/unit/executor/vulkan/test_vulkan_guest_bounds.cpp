@@ -11,6 +11,7 @@ struct BoundsDriver {
     std::uint32_t push_limit = 128u;
     std::uint32_t pushes = 0u;
     std::uint32_t layouts_destroyed = 0u;
+    std::uint32_t layouts_made = 0u;
     std::uint32_t result_reads = 0u;
     VkQueryResultFlags read_flags = 0u;
     std::uint32_t host_resets = 0u;
@@ -64,6 +65,7 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPh
 VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice, const VkPipelineLayoutCreateInfo *,
                                                       const VkAllocationCallbacks *, VkPipelineLayout *layout)
 {
+    bounds.layouts_made++;
     *layout = reinterpret_cast<VkPipelineLayout>(av::fake_handle());
     return VK_SUCCESS;
 }
@@ -481,10 +483,17 @@ TEST(vulkan_guest_bounds, a_push_inside_its_layout_and_the_device_limit_reaches_
   CHECK_EQ(bounds.pushes, 2u);
   CHECK(!rig.backend().lost()); }
 
-TEST(vulkan_guest_bounds, on_vkCmdPushConstants_past_the_device_limit_never_reaches_the_driver_and_loses_the_device)
+TEST(vulkan_guest_bounds, a_layout_whose_push_range_passes_the_device_limit_never_reaches_the_driver)
 { Rig rig;
-  const VkPushConstantRange ranges[1] = {{vertex, 0u, 4096u}};
+  const VkPushConstantRange past[1] = {{VK_SHADER_STAGE_ALL, 0u, 0x10000u}};
+  CHECK_EQ(rig.pipeline_layout(past, 1u), 0u);
+  CHECK_EQ(rig.result(), VK_ERROR_INITIALIZATION_FAILED);
+  const VkPushConstantRange beyond[1] = {{vertex, 0u, 4096u}};
+  CHECK_EQ(rig.pipeline_layout(beyond, 1u), 0u);
+  CHECK_EQ(bounds.layouts_made, 0u);
+  const VkPushConstantRange ranges[1] = {{vertex, 0u, 128u}};
   const std::uint64_t layout = rig.pipeline_layout(ranges, 1u);
+  CHECK_EQ(bounds.layouts_made, 1u);
   CHECK(rig.push(rig.recorder(), layout, vertex, 128u, 16u));
   CHECK_EQ(bounds.pushes, 0u);
   CHECK(rig.backend().lost()); }
@@ -528,13 +537,14 @@ TEST(vulkan_guest_bounds, a_destroyed_layout_s_ranges_are_forgotten)
   CHECK_EQ(bounds.pushes, 0u);
   CHECK(rig.backend().lost()); }
 
-TEST(vulkan_guest_bounds, a_layout_with_more_push_ranges_than_stage_bits_is_not_kept)
+TEST(vulkan_guest_bounds, a_layout_with_more_push_ranges_than_stage_bits_never_reaches_the_driver)
 { Rig rig;
   VkPushConstantRange ranges[33] = {};
   for (VkPushConstantRange &range : ranges) range = {vertex, 0u, 4u};
   CHECK_EQ(rig.pipeline_layout(ranges, 33u), 0u);
-  CHECK_EQ(rig.result(), VK_ERROR_OUT_OF_HOST_MEMORY);
-  CHECK_EQ(bounds.layouts_destroyed, 1u); }
+  CHECK_EQ(rig.result(), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK_EQ(bounds.layouts_made, 0u);
+  CHECK_EQ(bounds.layouts_destroyed, 0u); }
 
 TEST(vulkan_guest_bounds, on_vkGetQueryPoolResults_with_too_small_a_buffer_for_its_stride_never_reaches_the_driver)
 { Rig rig;

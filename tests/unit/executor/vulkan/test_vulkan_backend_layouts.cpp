@@ -43,6 +43,16 @@ std::uint32_t sets_made = 0u;
 std::uint32_t updates_sent = 0u;
 std::uint32_t pushes_sent = 0u;
 std::uint32_t offsets_asked = 0u;
+std::uint32_t pipeline_layouts_made = 0u;
+std::uint32_t shaders_made = 0u;
+std::uint32_t execution_sets_made = 0u;
+
+const std::uint32_t compute_nop[] = {
+    0x07230203u, 0x00010600u, 0x00070000u, 0x00000005u, 0x00000000u, 0x00020011u, 0x00000001u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0005000fu, 0x00000005u, 0x00000001u, 0x6e69616du, 0x00000000u, 0x00060010u,
+    0x00000001u, 0x00000011u, 0x00000001u, 0x00000001u, 0x00000001u, 0x00020013u, 0x00000002u, 0x00030021u,
+    0x00000003u, 0x00000002u, 0x00050036u, 0x00000002u, 0x00000001u, 0x00000000u, 0x00000003u, 0x000200f8u,
+    0x00000004u, 0x000100fdu, 0x00010038u};
 
 class Rig {
 public:
@@ -181,7 +191,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorSetLayout(VkDevice, const VkDes
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineLayout(VkDevice, const VkPipelineLayoutCreateInfo *,
                                                       const VkAllocationCallbacks *, VkPipelineLayout *out)
-{ invented += 0x100u;
+{ pipeline_layouts_made++;
+  invented += 0x100u;
   *out = as_handle<VkPipelineLayout>(invented);
   return VK_SUCCESS; }
 
@@ -221,8 +232,32 @@ static VKAPI_ATTR void VKAPI_CALL binding_offset(VkDevice, VkDescriptorSetLayout
 { offsets_asked++;
   *offset = 0x40u; }
 
+static VKAPI_ATTR VkResult VKAPI_CALL create_shaders(VkDevice, uint32_t count, const VkShaderCreateInfoEXT *,
+                                                    const VkAllocationCallbacks *, VkShaderEXT *shaders)
+{ for (uint32_t at = 0u; at < count; at++) {
+      shaders_made++;
+      invented += 0x100u;
+      shaders[at] = as_handle<VkShaderEXT>(invented);
+  }
+  return VK_SUCCESS; }
+
+static VKAPI_ATTR VkResult VKAPI_CALL create_execution_set(VkDevice, const VkIndirectExecutionSetCreateInfoEXT *,
+                                                          const VkAllocationCallbacks *, VkIndirectExecutionSetEXT *out)
+{ execution_sets_made++;
+  invented += 0x100u;
+  *out = as_handle<VkIndirectExecutionSetEXT>(invented);
+  return VK_SUCCESS; }
+
+static VKAPI_ATTR void VKAPI_CALL destroy_execution_set(VkDevice, VkIndirectExecutionSetEXT, const VkAllocationCallbacks *)
+{}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
 { if (std::strcmp(name, "vkCmdPushDescriptorSetKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&push_descriptors);
+  if (std::strcmp(name, "vkCreateShadersEXT") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&create_shaders);
+  if (std::strcmp(name, "vkCreateIndirectExecutionSetEXT") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&create_execution_set);
+  if (std::strcmp(name, "vkDestroyIndirectExecutionSetEXT") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&destroy_execution_set);
   if (std::strcmp(name, "vkGetDescriptorSetLayoutBindingOffsetEXT") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&binding_offset);
   return nullptr; }
@@ -451,3 +486,119 @@ TEST(vulkan_backend_layouts, the_offset_of_a_binding_its_layout_does_not_hold_is
   rig.backend().on_vkGetDescriptorSetLayoutBindingOffsetEXT(rig.host(), layout, 3u, &offset);
   CHECK_EQ(offsets_asked, 1u);
   CHECK_EQ(offset, 0x40u); }
+
+namespace {
+
+VkResult pipeline_layout_with(Rig &rig, const VkPushConstantRange *ranges, std::uint32_t count)
+{ VkPipelineLayoutCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  create.pushConstantRangeCount = count;
+  create.pPushConstantRanges = ranges;
+  VkPipelineLayout made = as_handle<VkPipelineLayout>(forged);
+  const VkResult result = rig.backend().on_vkCreatePipelineLayout(rig.host(), &create, nullptr, &made);
+  CHECK(result == VK_SUCCESS || made == VK_NULL_HANDLE);
+  return result; }
+
+VkResult shader_with(Rig &rig, const VkDescriptorSetLayout *sets, std::uint32_t count, const VkPushConstantRange *ranges,
+                     std::uint32_t range_count, VkShaderEXT &made)
+{ VkShaderCreateInfoEXT create = {};
+  create.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT;
+  create.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  create.codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT;
+  create.codeSize = sizeof compute_nop;
+  create.pCode = compute_nop;
+  create.pName = "main";
+  create.setLayoutCount = count;
+  create.pSetLayouts = sets;
+  create.pushConstantRangeCount = range_count;
+  create.pPushConstantRanges = ranges;
+  made = as_handle<VkShaderEXT>(forged);
+  const VkResult result = rig.backend().on_vkCreateShadersEXT(rig.host(), 1u, &create, nullptr, &made);
+  CHECK(result == VK_SUCCESS || made == VK_NULL_HANDLE);
+  return result; }
+
+VkResult execution_set_with(Rig &rig, VkShaderEXT shader, const VkDescriptorSetLayout *sets, std::uint32_t count,
+                            const VkPushConstantRange *ranges, std::uint32_t range_count)
+{ VkIndirectExecutionSetShaderLayoutInfoEXT layout = {};
+  layout.sType = VK_STRUCTURE_TYPE_INDIRECT_EXECUTION_SET_SHADER_LAYOUT_INFO_EXT;
+  layout.setLayoutCount = count;
+  layout.pSetLayouts = sets;
+  VkIndirectExecutionSetShaderInfoEXT shaders = {};
+  shaders.sType = VK_STRUCTURE_TYPE_INDIRECT_EXECUTION_SET_SHADER_INFO_EXT;
+  shaders.shaderCount = 1u;
+  shaders.pInitialShaders = &shader;
+  shaders.pSetLayoutInfos = &layout;
+  shaders.maxShaderCount = 1u;
+  shaders.pushConstantRangeCount = range_count;
+  shaders.pPushConstantRanges = ranges;
+  VkIndirectExecutionSetCreateInfoEXT create = {};
+  create.sType = VK_STRUCTURE_TYPE_INDIRECT_EXECUTION_SET_CREATE_INFO_EXT;
+  create.type = VK_INDIRECT_EXECUTION_SET_INFO_TYPE_SHADER_OBJECTS_EXT;
+  create.info.pShaderInfo = &shaders;
+  VkIndirectExecutionSetEXT made = VK_NULL_HANDLE;
+  return rig.backend().on_vkCreateIndirectExecutionSetEXT(rig.host(), &create, nullptr, &made); }
+
+}
+
+TEST(vulkan_backend_layouts, a_pipeline_layout_whose_push_constants_leave_the_device_s_size_never_reaches_the_driver)
+{ Rig rig;
+  pipeline_layouts_made = 0u;
+  const VkPushConstantRange whole[2] = {{VK_SHADER_STAGE_VERTEX_BIT, 0u, 128u}, {VK_SHADER_STAGE_FRAGMENT_BIT, 128u, 128u}};
+  CHECK_EQ(static_cast<int>(pipeline_layout_with(rig, whole, 2u)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(pipeline_layouts_made, 1u);
+  const VkPushConstantRange refused[] = {{VK_SHADER_STAGE_ALL, 0u, 0x10000u},     {VK_SHADER_STAGE_VERTEX_BIT, 4u, 256u},
+                                         {VK_SHADER_STAGE_VERTEX_BIT, 256u, 4u},  {VK_SHADER_STAGE_VERTEX_BIT, 2u, 4u},
+                                         {VK_SHADER_STAGE_VERTEX_BIT, 0u, 6u},    {0u, 0u, 4u},
+                                         {VK_SHADER_STAGE_VERTEX_BIT, 0u, 0u},    {VK_SHADER_STAGE_VERTEX_BIT, 0xFFFFFFFCu, 8u}};
+  for (const VkPushConstantRange &range : refused)
+      CHECK_EQ(static_cast<int>(pipeline_layout_with(rig, &range, 1u)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(static_cast<int>(pipeline_layout_with(rig, nullptr, 1u)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  VkPushConstantRange many[33] = {};
+  for (VkPushConstantRange &range : many) range = {VK_SHADER_STAGE_VERTEX_BIT, 0u, 4u};
+  CHECK_EQ(static_cast<int>(pipeline_layout_with(rig, many, 33u)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(pipeline_layouts_made, 1u);
+  CHECK(rig.sink().holding("a layout holds more sets, dynamic buffers or push constants than the device binds")); }
+
+TEST(vulkan_backend_layouts, a_shader_object_s_layout_is_held_to_the_sets_and_push_constants_the_device_binds)
+{ Rig rig;
+  shaders_made = 0u;
+  const VkDescriptorSetLayout set_layout = rig.layout(0u, false);
+  VkDescriptorSetLayout sets[64] = {};
+  for (VkDescriptorSetLayout &named : sets) named = set_layout;
+  const VkPushConstantRange whole[1] = {{VK_SHADER_STAGE_COMPUTE_BIT, 0u, 256u}};
+  VkShaderEXT made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 8u, whole, 1u, made)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(shaders_made, 1u);
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 64u, nullptr, 0u, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 9u, nullptr, 0u, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(static_cast<int>(shader_with(rig, nullptr, 1u, nullptr, 0u, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  const VkPushConstantRange past[1] = {{VK_SHADER_STAGE_ALL, 0u, 0x10000u}};
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 1u, past, 1u, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  sets[3] = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 4u, nullptr, 0u, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK(rig.sink().holding("a shader's layout leaves a set without a set layout"));
+  sets[3] = as_handle<VkDescriptorSetLayout>(forged);
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 4u, nullptr, 0u, made)), static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(shaders_made, 1u); }
+
+TEST(vulkan_backend_layouts, an_execution_set_s_shader_layouts_are_held_to_the_sets_and_push_constants_the_device_binds)
+{ Rig rig;
+  execution_sets_made = 0u;
+  const VkDescriptorSetLayout set_layout = rig.layout(0u, false);
+  VkDescriptorSetLayout sets[64] = {};
+  for (VkDescriptorSetLayout &named : sets) named = set_layout;
+  VkShaderEXT shader = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(shader_with(rig, sets, 1u, nullptr, 0u, shader)), static_cast<int>(VK_SUCCESS));
+  const VkPushConstantRange past[1] = {{VK_SHADER_STAGE_ALL, 0u, 0x10000u}};
+  const VkPushConstantRange whole[1] = {{VK_SHADER_STAGE_COMPUTE_BIT, 0u, 256u}};
+  CHECK_EQ(static_cast<int>(execution_set_with(rig, shader, sets, 64u, whole, 1u)),
+           static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(static_cast<int>(execution_set_with(rig, shader, sets, 1u, past, 1u)),
+           static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  sets[0] = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(execution_set_with(rig, shader, sets, 1u, whole, 1u)),
+           static_cast<int>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK_EQ(execution_sets_made, 0u);
+  sets[0] = set_layout;
+  static_cast<void>(execution_set_with(rig, shader, sets, 8u, whole, 1u));
+  CHECK_EQ(execution_sets_made, 1u); }

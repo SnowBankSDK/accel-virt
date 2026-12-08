@@ -330,7 +330,7 @@ TEST(vulkan_bind_bounds, a_pipeline_layout_with_more_sets_or_dynamic_buffers_tha
   CHECK_EQ(static_cast<int>(rig.try_pipeline(two, 1u, made)), static_cast<int>(VK_SUCCESS));
   const VkDescriptorSetLayout gap[2] = {VK_NULL_HANDLE, storage};
   CHECK_EQ(static_cast<int>(rig.try_pipeline(gap, 2u, made)), static_cast<int>(VK_SUCCESS));
-  CHECK(rig.sink().holding("a pipeline layout holds more sets or dynamic buffers than the device binds")); }
+  CHECK(rig.sink().holding("a layout holds more sets, dynamic buffers or push constants than the device binds")); }
 
 TEST(vulkan_bind_bounds, vertex_buffers_bound_past_the_device_bindings_never_reach_the_driver)
 { Rig rig;
