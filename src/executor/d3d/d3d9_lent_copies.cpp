@@ -1,6 +1,7 @@
 #include "executor/d3d/d3d9_lent_copies.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/d3d/d3d9_surface_rect.hpp"
 #include "executor/owned_fd.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/source_memory.hpp"
@@ -39,9 +40,8 @@ Status D3d9LentCopies::copy(IDirect3DDevice9 *device, IDirect3DSurface9 *source,
     if (FAILED(source->GetDesc(&desc)) || desc.MultiSampleType != D3DMULTISAMPLE_NONE) return Status::not_supported;
     const D3d9FormatLayout layout(static_cast<uint32_t>(desc.Format));
     const uint32_t         texel = layout.element_bytes();
-    if (area.left < 0 || area.top < 0 || area.right <= area.left || area.bottom <= area.top ||
-        static_cast<uint32_t>(area.right) > desc.Width || static_cast<uint32_t>(area.bottom) > desc.Height ||
-        layout.element_width() != 1u || layout.element_height() != 1u || texel == 0u || pitch % texel != 0u)
+    if (!D3d9SurfaceRect(area).fits(desc.Width, desc.Height) || layout.element_width() != 1u ||
+        layout.element_height() != 1u || texel == 0u || pitch % texel != 0u)
         return Status::invalid_parameter;
     const uint32_t wide = static_cast<uint32_t>(area.right - area.left);
     const uint32_t high = static_cast<uint32_t>(area.bottom - area.top);

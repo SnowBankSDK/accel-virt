@@ -484,6 +484,53 @@ TEST(d3d9_session_device, a_surface_write_reads_back_where_it_was_written)
     CHECK(hresult != 0u);
 }
 
+TEST(d3d9_session_device, a_color_fill_reaches_the_host_only_inside_its_surface)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice    *device11 = nullptr;
+    av::D3d9HostDevice     *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t lockable = 0x1u;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, draw_device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(wire, lockable_target, kind_render_target, 8u, 8u, format_a8r8g8b8, 0u, 0u,
+                                 lockable));
+    CHECK(av_d3d9_ColorFill9(wire, lockable_target, 0u, Rect{0, 0, 0, 0}, black));
+    CHECK(av_d3d9_ColorFill9(wire, lockable_target, 0u, Rect{6, 6, 8, 8}, red));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    Pixels pixels;
+    CHECK(read(wire, lockable_target, pixels));
+    CHECK_EQ(pixels.hresult, 0u);
+    CHECK_EQ(pixels.at(0u, 0u), black);
+    CHECK_EQ(pixels.at(5u, 5u), black);
+    CHECK_EQ(pixels.at(6u, 6u), red);
+    CHECK_EQ(pixels.at(7u, 7u), red);
+
+    const Rect outside[] = {Rect{0, 0, 9, 8}, Rect{0, 0, 8, 9}, Rect{-1, 0, 8, 8},
+                            Rect{-2147483647 - 1, 0, 2147483647, 2147483647}, Rect{0, 6, 4, 2}};
+    std::uint32_t id = 200u;
+    for (const Rect &rect : outside) {
+        const std::uint32_t filler = id++;
+        const std::uint32_t filled = id++;
+        CHECK(av_d3d9_CreateDevice9(wire, filler, 0u, &hresult));
+        CHECK_EQ(hresult, 0u);
+        CHECK(av_d3d9_CreateSurface9(wire, filled, kind_render_target, 8u, 8u, format_a8r8g8b8, 0u, 0u, lockable));
+        CHECK(av_d3d9_Finish9(wire, &hresult));
+        CHECK_EQ(hresult, 0u);
+        CHECK(av_d3d9_ColorFill9(wire, filled, 0u, rect, blue));
+        CHECK(av_d3d9_Finish9(wire, &hresult));
+        CHECK(hresult != 0u);
+    }
+    backend.shut_down();
+}
+
 TEST(d3d9_session_device, a_present_point_stages_the_frame_the_commands_before_it_drew)
 {
     av::ExecutorLogRig rig;

@@ -2,6 +2,7 @@
 #include "core/log/driver_log.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/d3d/d3d9_session.hpp"
+#include "executor/d3d/d3d9_surface_rect.hpp"
 #include "executor/d3d/d3d9_texture_write.hpp"
 #include "executor/d3d/leased_objects.hpp"
 #include "executor/sharing/session_shares.hpp"
@@ -473,8 +474,13 @@ bool D3d9Session::on_ColorFill9(uint32_t surface_id, uint32_t subresource, const
     IDirect3DSurface9 *const target = surface(surface_id, subresource);
     if (target == nullptr) return false;
     ScopeExit  release([target] { target->Release(); });
+    const bool named = rect.right > rect.left;
+    // The Direct3D 9 runtime keeps a fill inside its surface, and DXVK clears a block-compressed one with a compute
+    // dispatch sized from the rect alone.
+    D3DSURFACE_DESC desc = {};
+    if (named && (FAILED(target->GetDesc(&desc)) || !D3d9SurfaceRect(rect).fits(desc.Width, desc.Height))) return false;
     const RECT area = {rect.left, rect.top, rect.right, rect.bottom};
-    return SUCCEEDED(device()->ColorFill(target, rect.right > rect.left ? &area : nullptr, color));
+    return SUCCEEDED(device()->ColorFill(target, named ? &area : nullptr, color));
 }
 
 bool D3d9Session::on_PresentPoint9(uint32_t surface_id, uint32_t subresource, uint64_t key, uint32_t point)
