@@ -35,9 +35,18 @@ struct DeviceDriver {
 
 DeviceDriver driver;
 
+// The physical device the devices are made on, named with its instance as the generated server names them.
+void name_physical(av::VulkanBackend &backend)
+{ backend.made(av::vkproto::HandleKind::instance, 0x100u);
+  backend.made_through(0x100u);
+  backend.made(av::vkproto::HandleKind::physical_device, 0x200u);
+  backend.made_through(0u); }
+
 class Rig {
 public:
-    Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_) { driver = DeviceDriver{}; }
+    Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_)
+    { driver = DeviceDriver{};
+      name_physical(backend_); }
     ~Rig() { backend_.shut_down(); }
 
     VkResult create(const VkDeviceCreateInfo &info)
@@ -148,13 +157,17 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice, VkPhys
     }
 }
 
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *p) { *p = {}; }
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
 { if (std::strcmp(name, "vkGetPhysicalDeviceFeatures2KHR") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceFeatures2);
+  if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
   return nullptr; }
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *) { return nullptr; }
-VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *p) { *p = {}; }
 VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice, const VkAllocationCallbacks *) {}
+VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance, const VkAllocationCallbacks *) {}
 
 }
 
@@ -266,6 +279,7 @@ TEST(vulkan_robust_access, a_command_of_an_extension_the_device_did_not_enable_l
   av::RecordingLog sink;
   av::DriverLog    lines(sink, "vulkan: ");
   av::VulkanBackend backend(lines);
+  name_physical(backend);
   VkDevice device = VK_NULL_HANDLE;
   CHECK_EQ(static_cast<int>(backend.on_vkCreateDevice(reinterpret_cast<VkPhysicalDevice>(std::uintptr_t{0x200}), &info,
                                                       nullptr, &device)),

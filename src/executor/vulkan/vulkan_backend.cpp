@@ -752,29 +752,59 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
         if (pool != nullptr) pool->give(slots);
         return result;
     }
-    if (timelines && !progress_.enable_timelines(*pDevice)) timelines = false;
-    GuestDevice   *made = nullptr;
-    const uint64_t device = reinterpret_cast<uint64_t>(*pDevice);
-    if (families_.open(device, reinterpret_cast<uint64_t>(physicalDevice), *pCreateInfo) != Status::ok ||
-        !learn_ray_limits(physicalDevice, device) || devices_.create(made) != Status::ok) {
-        families_.close(device);
-        addresses_.forget_device(device);
-        RealVulkanDispatch::on_vkDestroyDevice(*pDevice, nullptr);
-        if (pool != nullptr) pool->give(slots);
+    if (timelines) static_cast<void>(progress_.enable_timelines(*pDevice));
+    result = serve(physicalDevice, *pCreateInfo, *pDevice, slots);
+    if (result != VK_SUCCESS) {
         *pDevice = VK_NULL_HANDLE;
-        return VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
-    made->hold_slots(slots);
-    made->open(*pDevice);
-    const auto instance = reinterpret_cast<VkInstance>(handles_.parent_of(reinterpret_cast<uint64_t>(physicalDevice)));
-    if (made->load(instance, physicalDevice)) {
-        made->note_invalid_shader_extension(enables(pCreateInfo, VK_NV_GLSL_SHADER_EXTENSION_NAME));
-        made->enable_placement(enables(pCreateInfo, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME));
-    } else {
-        static_cast<void>(devices_.destroy(made));
+        return result;
     }
     learn_types(physicalDevice);
     return result;
+}
+
+// A device is served whole or not at all: a guest that holds a device the backend keeps no entry points or slots for
+// reaches the driver through nothing, and a create that failed half-way would leak the host device and its room.
+VkResult VulkanBackend::serve(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device, uint32_t slots)
+{
+    AV_SCOPE("VulkanBackend::serve");
+    const VkResult served = make_whole(physical, guest, device, slots);
+    if (served != VK_SUCCESS) abandon(device, slots);
+    return served;
+}
+
+VkResult VulkanBackend::make_whole(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device,
+                                   uint32_t slots)
+{
+    AV_SCOPE("VulkanBackend::make_whole");
+    const uint64_t handle = reinterpret_cast<uint64_t>(device);
+    const uint64_t named = reinterpret_cast<uint64_t>(physical);
+    GuestDevice   *made = nullptr;
+    if (families_.open(handle, named, guest) != Status::ok || !learn_ray_limits(physical, handle) ||
+        devices_.create(made) != Status::ok)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    made->hold_slots(slots);
+    made->open(device);
+    if (!made->load(reinterpret_cast<VkInstance>(handles_.parent_of(named)), physical)) {
+        lines_.write("a device was not served: its instance answered no vkGetPhysicalDeviceMemoryProperties");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    made->note_invalid_shader_extension(enables(&guest, VK_NV_GLSL_SHADER_EXTENSION_NAME));
+    made->enable_placement(enables(&guest, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME));
+    return VK_SUCCESS;
+}
+
+// Runs under the lifecycle hold of the vkCreateDevice that made the device.
+void VulkanBackend::abandon(VkDevice device, uint32_t slots)
+{
+    AV_SCOPE("VulkanBackend::abandon");
+    const uint64_t     handle = reinterpret_cast<uint64_t>(device);
+    GuestDevice *const made = device_of(handle);
+    if (made != nullptr) static_cast<void>(devices_.destroy(made));
+    families_.close(handle);
+    addresses_.forget_device(handle);
+    progress_.forget(device);
+    RealVulkanDispatch::on_vkDestroyDevice(device, nullptr);
+    if (lifecycle_ != nullptr) lifecycle_->devices().give(slots);
 }
 
 void VulkanBackend::learn_types(VkPhysicalDevice physical)

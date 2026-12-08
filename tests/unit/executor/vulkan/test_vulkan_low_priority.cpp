@@ -28,7 +28,13 @@ DeviceDriver driver;
 
 class Rig {
 public:
-    Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_) { driver = DeviceDriver{}; }
+    // The physical device the devices are made on, named with its instance as the generated server names them.
+    Rig() : sink_(), lines_(sink_, "vulkan: "), backend_(lines_)
+    { driver = DeviceDriver{};
+      backend_.made(av::vkproto::HandleKind::instance, 0x100u);
+      backend_.made_through(0x100u);
+      backend_.made(av::vkproto::HandleKind::physical_device, 0x200u);
+      backend_.made_through(0u); }
     ~Rig() { backend_.shut_down(); }
 
     VkResult create(const VkDeviceCreateInfo &info)
@@ -112,10 +118,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice, const VkDeviceCr
     return driver.results[call];
 }
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *) { return nullptr; }
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *) { return nullptr; }
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *p) { *p = {}; }
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
+{
+    if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
+    return nullptr;
+}
 VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice, const VkAllocationCallbacks *) {}
+VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance, const VkAllocationCallbacks *) {}
 
 }
 

@@ -688,6 +688,9 @@ private:
     bool stamp(VkQueue queue, uint64_t device, const Submit *submits, uint32_t count, Stamp<Submit> &out);
     void note_fence(VkFence fence, VkSemaphore semaphore, uint64_t value);
     VkResult create_lowered(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *base, VkDevice *pDevice);
+    VkResult serve(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device, uint32_t slots);
+    VkResult make_whole(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device, uint32_t slots);
+    void     abandon(VkDevice device, uint32_t slots);
 
     bool event_unset(uint64_t device, uint64_t event) override;
     bool replay(uint32_t command, const uint8_t *frame, size_t bytes) override;
