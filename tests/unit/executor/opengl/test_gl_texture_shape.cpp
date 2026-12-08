@@ -61,11 +61,32 @@ TEST(gl_texture_shape, array_layers_cube_faces_and_samples_multiply_and_never_ha
   CHECK_EQ(GlTextureShape(texture_3d, rgba8, 3, 1, 4, 4, 4).least_bytes(), (64u + 8u + 1u) * 4u);
   CHECK_EQ(GlTextureShape(texture_2d_multisample, rgba8, 1, 4, 4, 4, 1).least_bytes(), 16u * 4u * 4u); }
 
-TEST(gl_texture_shape, a_compressed_texture_counts_whole_blocks_and_an_unlisted_format_is_one_byte_a_texel)
+TEST(gl_texture_shape, a_compressed_texture_counts_whole_blocks)
 { CHECK_EQ(GlTextureShape(texture_2d, dxt1, 1, 1, 5, 5, 1).least_bytes(), 2u * 2u * 8u);
   CHECK_EQ(GlTextureShape(texture_2d, dxt5, 1, 1, 4, 4, 1).least_bytes(), 16u);
-  CHECK_EQ(GlTextureShape(texture_2d, astc_6x6, 1, 1, 7, 6, 1).least_bytes(), 2u * 1u * 16u);
-  CHECK_EQ(GlTextureShape(texture_2d, unlisted, 1, 1, 2, 2, 1).least_bytes(), 4u); }
+  CHECK_EQ(GlTextureShape(texture_2d, astc_6x6, 1, 1, 7, 6, 1).least_bytes(), 2u * 1u * 16u); }
+
+TEST(gl_texture_shape, a_format_the_table_cannot_size_is_the_largest_number_at_any_extent_so_no_memory_holds_it)
+{ constexpr std::uint32_t fxt1 = 0x86B0u, astc_3x3x3 = 0x93C0u;
+  const std::uint32_t formats[] = {unlisted, fxt1, astc_3x3x3, 0u, 0xFFFFFFFFu};
+  for (const std::uint32_t format : formats) {
+      CHECK(GlTextureShape(texture_2d, format, 1, 1, 1, 1, 1).valid());
+      CHECK_EQ(GlTextureShape(texture_2d, format, 1, 1, 1, 1, 1).least_bytes(), UINT64_MAX);
+      CHECK_EQ(GlTextureShape(texture_2d_array, format, 3, 1, 64, 64, 4).least_bytes(), UINT64_MAX);
+      CHECK_EQ(GlTextureShape(texture_2d_multisample, format, 1, 4, 16, 16, 1).least_bytes(), UINT64_MAX);
+  } }
+
+TEST(gl_texture_shape, the_compatibility_float_integer_snorm_and_stencil_formats_each_have_their_own_texel_size)
+{ struct Row { std::uint32_t format; std::uint64_t bytes; };
+  const Row rows[] = {
+      {0x8816u, 4u}, {0x8817u, 4u}, {0x8818u, 4u}, {0x8819u, 8u}, {0x881Cu, 2u}, {0x881Du, 2u}, {0x881Eu, 2u},
+      {0x881Fu, 4u}, {0x8D72u, 4u}, {0x8D73u, 4u}, {0x8D74u, 4u}, {0x8D75u, 8u}, {0x8D78u, 2u}, {0x8D79u, 2u},
+      {0x8D7Au, 2u}, {0x8D7Bu, 4u}, {0x8D7Eu, 1u}, {0x8D7Fu, 1u}, {0x8D80u, 1u}, {0x8D81u, 2u}, {0x8D84u, 4u},
+      {0x8D85u, 4u}, {0x8D86u, 4u}, {0x8D87u, 8u}, {0x8D8Au, 2u}, {0x8D8Bu, 2u}, {0x8D8Cu, 2u}, {0x8D8Du, 4u},
+      {0x8D90u, 1u}, {0x8D91u, 1u}, {0x8D92u, 1u}, {0x8D93u, 2u}, {0x9014u, 1u}, {0x9015u, 1u}, {0x9016u, 2u},
+      {0x9017u, 1u}, {0x9018u, 2u}, {0x9019u, 2u}, {0x901Au, 4u}, {0x901Bu, 2u}, {0x8DABu, 4u}, {0x8DACu, 5u},
+      {0x804Eu, 1u}, {0x8D46u, 1u}, {0x8D47u, 1u}, {0x8D49u, 2u}};
+  for (const Row &row : rows) CHECK_EQ(GlTextureShape(texture_2d, row.format, 1, 1, 4, 4, 1).least_bytes(), 16u * row.bytes); }
 
 TEST(gl_texture_shape, a_depth_32f_stencil_8_texel_counts_five_bytes)
 { constexpr std::uint32_t depth32f_stencil8 = 0x8CADu;

@@ -226,6 +226,23 @@ TEST(gl_texture_slices, every_storage_entry_is_bounded_by_its_own_dimensions_lev
   CHECK_EQ(stored, 2u);
   CHECK_EQ(rig.word.count(1u), 5u); }
 
+TEST(gl_texture_slices, a_format_wider_than_a_byte_a_texel_or_one_that_cannot_be_sized_never_reaches_the_driver_past_its_memory)
+{ Rig rig;
+  constexpr GLenum luminance_alpha32f = 0x8819u, unsized_rgba = 0x1908u;
+  CHECK_EQ(rig.memories.add(7u, 64u * 64u), av::Status::ok);
+  bound_texture = 5;
+  CHECK(!rig.slices.on_tex_storage_mem_2d(texture_2d, 1, luminance_alpha32f, 64, 64, 7u, 0u));
+  CHECK(!rig.slices.on_texture_storage_mem_2d(5u, 1, luminance_alpha32f, 64, 64, 7u, 0u));
+  CHECK(!rig.slices.on_tex_storage_mem_2d(texture_2d, 1, unsized_rgba, 64, 64, 7u, 0u));
+  CHECK(!rig.slices.on_tex_storage_mem_2d(texture_2d, 1, unsized_rgba, 1, 1, 7u, 0u));
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.word.count(1u), 4u);
+  CHECK_EQ(rig.memories.textured(), 0u);
+  CHECK(!rig.slices.on_tex_storage_mem_2d(texture_2d, 1, luminance_alpha32f, 16, 32, 7u, 0u));
+  CHECK_EQ(stored, 1u);
+  CHECK_EQ(rig.memories.textured(), 1u);
+  CHECK(rig.memories.invariants_hold()); }
+
 TEST(gl_texture_slices, a_memory_shared_only_as_an_image_never_reaches_the_driver_as_storage_and_is_an_invalid_operation)
 { Rig rig;
   CHECK_EQ(rig.memories.add_image_only(7u, 0x100000u), av::Status::ok);

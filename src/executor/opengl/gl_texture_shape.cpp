@@ -12,7 +12,6 @@ constexpr uint32_t gl_texture_rectangle = 0x84F5u, gl_texture_cube_map = 0x8513u
 constexpr uint32_t gl_texture_cube_map_array = 0x9009u;
 constexpr uint32_t gl_texture_2d_multisample = 0x9100u, gl_texture_2d_multisample_array = 0x9102u;
 constexpr uint32_t cube_faces = 6u;
-constexpr uint8_t  narrowest_texel = 1u;
 
 struct TargetRow {
     uint32_t target_;
@@ -51,7 +50,14 @@ constexpr TexelRow texels[] = {
     {0x8814u, 16u}, {0x8D70u, 16u}, {0x8D82u, 16u},
     {0x2A10u, 1u},  {0x8055u, 1u},  {0x804Fu, 2u},  {0x8053u, 8u},  {0x805Au, 8u},  {0x803Bu, 1u},  {0x803Du, 2u},
     {0x803Fu, 1u},  {0x8041u, 2u},  {0x8043u, 1u},  {0x8044u, 1u},  {0x8046u, 2u},  {0x8047u, 4u},  {0x804Au, 1u},
-    {0x804Cu, 2u},  {0x804Du, 2u},
+    {0x804Cu, 2u},  {0x804Du, 2u},  {0x804Eu, 1u},
+    {0x8816u, 4u},  {0x8817u, 4u},  {0x8818u, 4u},  {0x8819u, 8u},  {0x881Cu, 2u},  {0x881Du, 2u},  {0x881Eu, 2u},
+    {0x881Fu, 4u},  {0x8D72u, 4u},  {0x8D73u, 4u},  {0x8D74u, 4u},  {0x8D75u, 8u},  {0x8D78u, 2u},  {0x8D79u, 2u},
+    {0x8D7Au, 2u},  {0x8D7Bu, 4u},  {0x8D7Eu, 1u},  {0x8D7Fu, 1u},  {0x8D80u, 1u},  {0x8D81u, 2u},  {0x8D84u, 4u},
+    {0x8D85u, 4u},  {0x8D86u, 4u},  {0x8D87u, 8u},  {0x8D8Au, 2u},  {0x8D8Bu, 2u},  {0x8D8Cu, 2u},  {0x8D8Du, 4u},
+    {0x8D90u, 1u},  {0x8D91u, 1u},  {0x8D92u, 1u},  {0x8D93u, 2u},  {0x9014u, 1u},  {0x9015u, 1u},  {0x9016u, 2u},
+    {0x9017u, 1u},  {0x9018u, 2u},  {0x9019u, 2u},  {0x901Au, 4u},  {0x901Bu, 2u},  {0x8DABu, 4u},  {0x8DACu, 5u},
+    {0x8D46u, 1u},  {0x8D47u, 1u},  {0x8D49u, 2u},
 };
 
 constexpr uint32_t half_block_formats[] = {
@@ -129,19 +135,28 @@ uint32_t GlTextureShape::layers() const
     return target_ == gl_texture_cube_map ? cube_faces : 1u;
 }
 
-GlTextureShape::Format GlTextureShape::describe_format() const
+bool GlTextureShape::describe_format(Format &format) const
 {
     AV_SCOPE("GlTextureShape::describe_format");
-    for (const TexelRow &row : texels)
-        if (row.format_ == format_) return Format{format_, 1u, 1u, row.bytes_};
-    if (lists(half_block_formats, sizeof half_block_formats / sizeof half_block_formats[0], format_))
-        return Format{format_, bc_block_edge, bc_block_edge, half_block_bytes};
-    if (lists(full_block_formats, sizeof full_block_formats / sizeof full_block_formats[0], format_))
-        return Format{format_, bc_block_edge, bc_block_edge, full_block_bytes};
-    for (uint32_t at = 0u; at < astc_formats; at++)
-        if (format_ == first_astc + at || format_ == first_astc_srgb + at)
-            return Format{format_, astc[at].width_, astc[at].height_, astc_block_bytes};
-    return Format{format_, 1u, 1u, narrowest_texel};
+    for (const TexelRow &row : texels) {
+        if (row.format_ != format_) continue;
+        format = Format{format_, 1u, 1u, row.bytes_};
+        return true;
+    }
+    if (lists(half_block_formats, sizeof half_block_formats / sizeof half_block_formats[0], format_)) {
+        format = Format{format_, bc_block_edge, bc_block_edge, half_block_bytes};
+        return true;
+    }
+    if (lists(full_block_formats, sizeof full_block_formats / sizeof full_block_formats[0], format_)) {
+        format = Format{format_, bc_block_edge, bc_block_edge, full_block_bytes};
+        return true;
+    }
+    for (uint32_t at = 0u; at < astc_formats; at++) {
+        if (format_ != first_astc + at && format_ != first_astc_srgb + at) continue;
+        format = Format{format_, astc[at].width_, astc[at].height_, astc_block_bytes};
+        return true;
+    }
+    return false;
 }
 
 uint64_t GlTextureShape::level_bytes(uint32_t level, const Format &format) const
@@ -168,9 +183,11 @@ uint64_t GlTextureShape::level_bytes(uint32_t level, const Format &format) const
 uint64_t GlTextureShape::least_bytes() const
 {
     AV_SCOPE("GlTextureShape::least_bytes");
-    if (!valid()) return UINT64_MAX;
-    const Format format = describe_format();
-    uint64_t     total = 0u;
+    // A format this table cannot size has no footprint to bound a memory with, so it fits none: counting it as
+    // anything less than the driver lays out would let a texture run past the memory it was placed in.
+    Format format{};
+    if (!valid() || !describe_format(format)) return UINT64_MAX;
+    uint64_t total = 0u;
     for (uint32_t level = 0u; level < static_cast<uint32_t>(levels_); level++) {
         const uint64_t bytes = level_bytes(level, format);
         if (bytes == UINT64_MAX || __builtin_add_overflow(total, bytes, &total)) return UINT64_MAX;

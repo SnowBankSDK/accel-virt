@@ -26,7 +26,7 @@ private:
     };
 
     uint64_t level_bytes(uint32_t level, const Format &format) const;
-    Format   describe_format() const;
+    bool     describe_format(Format &format) const;
     uint32_t layers() const;
 
     uint32_t target_;
