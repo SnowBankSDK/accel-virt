@@ -405,7 +405,10 @@ private:
                                     cl_uint count);
     D3d11Object     *d3d11_object_of(ClObject &mem);
     D3d11Object     *d3d11_object_in(GuestClContext &owner, const void *mem);
-    void             drained_queue(ClObject &queue);
+    [[nodiscard]] cl_int drained_queue(ClientTransport &wire, ClObject &queue);
+    cl_int           deliver_completed(ClientTransport &wire, ClArenaBlocks &blocks, const ClObject &event);
+    cl_int           deliver_behind(ClientTransport &wire, ClArenaBlocks &blocks, const cl_event *events, cl_uint count,
+                                    const GuestClContext *session);
     void             let_go_of_memory(GuestClContext &context, ClObject &buffer);
     [[nodiscard]] cl_int drain_unless_idle(ClientTransport &wire, ClObject &queue);
     ClObject        *busied(cl_command_queue queue);

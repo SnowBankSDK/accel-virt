@@ -619,6 +619,84 @@ TEST(cl_enqueue_paths, a_blocking_read_is_sent_last_and_asks_the_host_to_block)
   CHECK_EQ(rig.kmt().command_id(sent + 5u), av::clproto::kCmd_clEnqueueMarkerWithWaitList);
   CHECK(rig.root().invariants_hold()); }
 
+TEST(cl_enqueue_paths, a_blocking_read_returns_with_the_reads_before_it_on_its_queue_delivered)
+{ ClIcdRig rig;
+  Running  run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  unsigned char first[8] = {};
+  unsigned char second[8] = {};
+  rig.host().cl_handle(0x7700u, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, host_event);
+  CHECK_EQ(rig.root().enqueue_read(run.queue(), run.buffer(), CL_FALSE, 0u, sizeof first, first, nullptr),
+           CL_SUCCESS);
+
+  rig.host().cl_enqueued(CL_SUCCESS, host_event + 1u);
+  rig.host().cl_result(CL_SUCCESS);
+  const cl_int complete = CL_COMPLETE;
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&complete), sizeof complete);
+  rig.host().cl_result(CL_SUCCESS);
+  const unsigned char ones[8] = {1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u};
+  rig.host().cl_bytes(CL_SUCCESS, ones, sizeof ones);
+  rig.host().cl_result(CL_SUCCESS);
+  const unsigned char twos[8] = {2u, 2u, 2u, 2u, 2u, 2u, 2u, 2u};
+  rig.host().cl_bytes(CL_SUCCESS, twos, sizeof twos);
+  CHECK_EQ(rig.root().enqueue_read(run.queue(), run.buffer(), CL_TRUE, 0u, sizeof second, second, nullptr),
+           CL_SUCCESS);
+  for (const unsigned char byte : first) CHECK_EQ(byte, 1u);
+  for (const unsigned char byte : second) CHECK_EQ(byte, 2u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_enqueue_paths, a_wait_on_a_later_command_of_the_queue_delivers_the_reads_completed_before_it)
+{ ClIcdRig rig;
+  Running  run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  unsigned char into[8] = {};
+  rig.host().cl_handle(0x7700u, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, host_event);
+  CHECK_EQ(rig.root().enqueue_read(run.queue(), run.buffer(), CL_FALSE, 0u, sizeof into, into, nullptr),
+           CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, host_event + 1u);
+  cl_event marker = nullptr;
+  CHECK_EQ(table_of(run.queue())->clEnqueueMarkerWithWaitList(run.queue(), 0u, nullptr, &marker), CL_SUCCESS);
+  CHECK(marker != nullptr);
+  if (marker == nullptr) return;
+
+  const cl_int complete = CL_COMPLETE;
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&complete), sizeof complete);
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&complete), sizeof complete);
+  const unsigned char ones[8] = {1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u};
+  rig.host().cl_bytes(CL_SUCCESS, ones, sizeof ones);
+  rig.host().cl_result(CL_SUCCESS);
+  CHECK_EQ(rig.root().wait_for_events(1u, &marker), CL_SUCCESS);
+  for (const unsigned char byte : into) CHECK_EQ(byte, 1u);
+  CHECK(rig.root().invariants_hold()); }
+
+TEST(cl_enqueue_paths, a_wait_on_a_command_leaves_a_read_of_its_queue_that_has_not_completed)
+{ ClIcdRig rig;
+  Running  run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  rig.host().cl_enqueued(CL_SUCCESS, host_event + 1u);
+  cl_event marker = nullptr;
+  CHECK_EQ(table_of(run.queue())->clEnqueueMarkerWithWaitList(run.queue(), 0u, nullptr, &marker), CL_SUCCESS);
+  CHECK(marker != nullptr);
+  if (marker == nullptr) return;
+  unsigned char into[8] = {};
+  rig.host().cl_handle(0x7700u, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, host_event);
+  CHECK_EQ(rig.root().enqueue_read(run.queue(), run.buffer(), CL_FALSE, 0u, sizeof into, into, nullptr),
+           CL_SUCCESS);
+
+  const cl_int complete = CL_COMPLETE;
+  const cl_int running = CL_RUNNING;
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&complete), sizeof complete);
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&running), sizeof running);
+  CHECK_EQ(rig.root().wait_for_events(1u, &marker), CL_SUCCESS);
+  for (const unsigned char byte : into) CHECK_EQ(byte, 0u);
+  CHECK(rig.root().invariants_hold()); }
+
 TEST(cl_enqueue_paths, a_finish_leaves_the_reads_of_every_other_queue_alone)
 { ClIcdRig rig;
   Running  run(rig);

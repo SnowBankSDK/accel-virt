@@ -36,8 +36,7 @@ cl_int ClIcdRoot::settle(ClientTransport &wire, ClObject &queue, const ClWaitLis
     const uint32_t kept = waits.blocks() ? waits.count() : without_unset_user_events(wire, waits, listed);
     if (kept == 0u) return drain_unless_idle(wire, queue);
     const cl_int drained = drain(wire, queue.wire(), context->wakes(), listed, kept);
-    if (drained == CL_SUCCESS) drained_queue(queue);
-    return drained;
+    return drained != CL_SUCCESS ? drained : drained_queue(wire, queue);
 }
 
 uint32_t ClIcdRoot::without_unset_user_events(ClientTransport &wire, const ClWaitList &waits, uint64_t *listed)

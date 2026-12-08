@@ -1344,8 +1344,6 @@ cl_int ClIcdRoot::finish(cl_command_queue queue)
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
     const cl_int waited = drain_unless_idle(*wire, *held);
     if (waited != CL_SUCCESS) return waited;
-    const cl_int delivered = deliver_queued(*wire, context_of(*held)->staging(), held->wire());
-    if (delivered != CL_SUCCESS) return delivered;
     return context_of(*held)->flush() == TransportResult::ok ? CL_SUCCESS : CL_OUT_OF_RESOURCES;
 }
 
@@ -1771,7 +1769,9 @@ cl_int ClIcdRoot::wait_for_events(cl_uint count, const cl_event *events)
         if (wire == nullptr) return CL_OUT_OF_RESOURCES;
         const cl_int reached = waits_.until_complete(*wire, handles, count, icd::SlicedWait::forever, first->wakes());
         const cl_int delivered = deliver_reads(*wire, first->staging(), handles, count);
-        return reached != CL_SUCCESS ? reached : delivered;
+        if (reached != CL_SUCCESS) return reached;
+        const cl_int behind = deliver_behind(*wire, first->staging(), events, count, nullptr);
+        return delivered != CL_SUCCESS ? delivered : behind;
     }
     cl_int answer = CL_SUCCESS;
     for (cl_uint index = 0u; index < count; ++index) {
@@ -1792,7 +1792,9 @@ cl_int ClIcdRoot::wait_for_events(cl_uint count, const cl_event *events)
         if (wire == nullptr) return CL_OUT_OF_RESOURCES;
         const cl_int reached = waits_.until_complete(*wire, named, listed, icd::SlicedWait::forever, session->wakes());
         const cl_int delivered = deliver_reads(*wire, session->staging(), named, listed);
-        if (answer == CL_SUCCESS) answer = reached != CL_SUCCESS ? reached : delivered;
+        const cl_int behind =
+            reached == CL_SUCCESS ? deliver_behind(*wire, session->staging(), events, count, session) : CL_SUCCESS;
+        if (answer == CL_SUCCESS) answer = reached != CL_SUCCESS ? reached : delivered != CL_SUCCESS ? delivered : behind;
     }
     return answer;
 }
@@ -1829,6 +1831,7 @@ cl_int ClIcdRoot::event_info(cl_event event, cl_event_info name, size_t value_by
         value_bytes >= sizeof(cl_int) && *static_cast<const cl_int *>(value) == CL_COMPLETE) {
         const uint64_t handle = held->wire();
         static_cast<void>(deliver_reads(*wire, context_of(*held)->staging(), &handle, 1u));
+        static_cast<void>(deliver_completed(*wire, context_of(*held)->staging(), *held));
     }
     return asked;
 }
@@ -2123,6 +2126,7 @@ void ClIcdRoot::deliver_watched(ClObject &event)
     if (wire == nullptr) return;
     const uint64_t handle = event.wire();
     static_cast<void>(deliver_reads(*wire, context_of(event)->staging(), &handle, 1u));
+    static_cast<void>(deliver_completed(*wire, context_of(event)->staging(), event));
 }
 
 void ClIcdRoot::release_watched(ClObject &event)
@@ -2157,15 +2161,64 @@ cl_int ClIcdRoot::drain_unless_idle(ClientTransport &wire, ClObject &queue)
     AV_SCOPE("ClIcdRoot::drain_unless_idle");
     if (queue.known_idle()) return CL_SUCCESS;
     const cl_int drained = drain(wire, queue.wire(), queue.context()->wakes(), nullptr, 0u);
-    if (drained == CL_SUCCESS) drained_queue(queue);
-    return drained;
+    return drained != CL_SUCCESS ? drained : drained_queue(wire, queue);
 }
 
-void ClIcdRoot::drained_queue(ClObject &queue)
+// Every command of a drained queue has completed, so every read still pending on it is delivered here: a blocking
+// command that drains the queue first returns with the earlier non-blocking reads' memory already written.
+cl_int ClIcdRoot::drained_queue(ClientTransport &wire, ClObject &queue)
 {
     AV_SCOPE("ClIcdRoot::drained_queue");
     queue.idle();
     if (objects_.queues_idle(queue.nearest(ClObject::Kind::context))) queue.context()->reclaim();
+    return deliver_queued(wire, context_of(queue)->staging(), queue.wire());
+}
+
+// A command of an in-order queue completes only after every command before it, so once the guest learns that one
+// has, the reads recorded before it have too: each read still pending on that queue whose own snapshot is complete
+// is delivered with it. A read recorded later is asked about rather than assumed either way.
+cl_int ClIcdRoot::deliver_behind(ClientTransport &wire, ClArenaBlocks &blocks, const cl_event *events, cl_uint count,
+                                 const GuestClContext *session)
+{
+    AV_SCOPE("ClIcdRoot::deliver_behind");
+    cl_int answer = CL_SUCCESS;
+    for (cl_uint index = 0u; index < count; ++index) {
+        ClObject *const held = judged(events[index], ClObject::Kind::event);
+        if (held == nullptr || (session != nullptr && held->context() != session)) continue;
+        bool seen = false;
+        for (cl_uint before = 0u; before < index && !seen; ++before) {
+            ClObject *const earlier = judged(events[before], ClObject::Kind::event);
+            seen = earlier != nullptr && earlier->parent() == held->parent();
+        }
+        const cl_int one = seen ? CL_SUCCESS : deliver_completed(wire, blocks, *held);
+        if (one != CL_SUCCESS && answer == CL_SUCCESS) answer = one;
+    }
+    return answer;
+}
+
+cl_int ClIcdRoot::deliver_completed(ClientTransport &wire, ClArenaBlocks &blocks, const ClObject &event)
+{
+    AV_SCOPE("ClIcdRoot::deliver_completed");
+    const ClObject *const queue = event.parent();
+    if (queue == nullptr || queue->kind() != ClObject::Kind::command_queue) return CL_SUCCESS;
+    cl_int answer = CL_SUCCESS;
+    for (uint32_t slot = 0u; slot < ClPendingReads::max_reads; ++slot) {
+        uint64_t pending = 0u;
+        {
+            const ThreadLockHold locked(lock_);
+            const ClPendingRead *const row = reads_.at(slot);
+            if (row->held() && row->queue() == queue->wire()) pending = row->event();
+        }
+        cl_int status = CL_QUEUED;
+        if (pending == 0u ||
+            av::clproto::av_clGetEventInfo(wire, pending, CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof status, &status,
+                                           nullptr) != CL_SUCCESS ||
+            status != CL_COMPLETE)
+            continue;
+        const cl_int one = deliver_reads(wire, blocks, &pending, 1u);
+        if (one != CL_SUCCESS && answer == CL_SUCCESS) answer = one;
+    }
+    return answer;
 }
 
 void ClIcdRoot::let_go_of_memory(GuestClContext &context, ClObject &buffer)
