@@ -169,7 +169,6 @@ private:
                                     uint64_t data_size);
     bool               write_surface(uint32_t id, uint32_t subresource, const d3d9proto::Box &box,
                                      uint32_t row_pitch, const uint8_t *data, uint64_t data_size);
-    const uint32_t    *padded(const uint8_t *code, uint64_t code_size);
 
     D3d9HostDevice *host_;
     SharedSurfaces *surfaces_;

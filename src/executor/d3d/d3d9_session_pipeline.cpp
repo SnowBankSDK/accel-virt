@@ -4,7 +4,6 @@
 #include "executor/d3d/d3d9_session.hpp"
 #include "executor/d3d/d3d9_shader_tokens.hpp"
 #include "executor/shim/d3d_headers.hpp"
-#include "proto/wire/wire_arena.hpp"
 
 #include <string.h>
 
@@ -41,8 +40,6 @@ constexpr uint32_t max_decl_type = D3DDECLTYPE_UNUSED;
 constexpr uint32_t max_decl_method = D3DDECLMETHOD_LOOKUPPRESAMPLED;
 constexpr uint32_t max_decl_usage = D3DDECLUSAGE_SAMPLE;
 constexpr uint32_t max_usage_index = 15u;
-constexpr uint32_t shader_padding = 16u;
-constexpr uint32_t end_token = 0x0000ffffu;
 
 bool valid_sampler(uint32_t sampler)
 {
@@ -59,38 +56,25 @@ bool valid_transform(uint32_t state)
 
 }
 
-const uint32_t *D3d9Session::padded(const uint8_t *code, uint64_t code_size)
-{
-    AV_SCOPE("D3d9Session::padded");
-    const uint64_t dwords = code_size / sizeof(uint32_t);
-    uint32_t *const copy = arena_ != nullptr ? arena_->allocate<uint32_t>(dwords + shader_padding) : nullptr;
-    if (copy == nullptr) return nullptr;
-    memcpy(copy, code, code_size);
-    for (uint32_t index = 0u; index < shader_padding; index++) copy[dwords + index] = end_token;
-    return copy;
-}
-
 bool D3d9Session::on_CreateVertexShader9(uint32_t shader, const uint8_t *code, uint64_t code_size)
 {
     AV_SCOPE("D3d9Session::on_CreateVertexShader9");
-    const D3d9ShaderTokens tokens(code, code_size);
-    if (device() == nullptr || !tokens.valid() || !tokens.vertex()) return false;
-    const uint32_t *const copy = padded(code, code_size);
-    if (copy == nullptr) return false;
+    if (device() == nullptr) return false;
+    const D3d9ShaderTokens tokens(arena_, code, code_size);
+    if (!tokens.valid() || !tokens.vertex()) return false;
     IDirect3DVertexShader9 *made = nullptr;
-    return SUCCEEDED(device()->CreateVertexShader(reinterpret_cast<const DWORD *>(copy), &made)) &&
+    return SUCCEEDED(device()->CreateVertexShader(reinterpret_cast<const DWORD *>(tokens.tokens()), &made)) &&
            keep(shader, D3dObjectKind::vertex_shader9, made);
 }
 
 bool D3d9Session::on_CreatePixelShader9(uint32_t shader, const uint8_t *code, uint64_t code_size)
 {
     AV_SCOPE("D3d9Session::on_CreatePixelShader9");
-    const D3d9ShaderTokens tokens(code, code_size);
-    if (device() == nullptr || !tokens.valid() || tokens.vertex()) return false;
-    const uint32_t *const copy = padded(code, code_size);
-    if (copy == nullptr) return false;
+    if (device() == nullptr) return false;
+    const D3d9ShaderTokens tokens(arena_, code, code_size);
+    if (!tokens.valid() || tokens.vertex()) return false;
     IDirect3DPixelShader9 *made = nullptr;
-    return SUCCEEDED(device()->CreatePixelShader(reinterpret_cast<const DWORD *>(copy), &made)) &&
+    return SUCCEEDED(device()->CreatePixelShader(reinterpret_cast<const DWORD *>(tokens.tokens()), &made)) &&
            keep(shader, D3dObjectKind::pixel_shader9, made);
 }
 

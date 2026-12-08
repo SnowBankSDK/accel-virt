@@ -1,5 +1,6 @@
 #include "executor/d3d/d3d9_shader_tokens.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/wire/wire_arena.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -20,11 +21,22 @@ constexpr std::uint32_t dst_opos = 0xc00f0000u;
 constexpr std::uint32_t src_v0 = 0x90e40000u;
 constexpr std::uint32_t comment_2 = 0x0002fffeu;
 
+class Scratch {
+public:
+    Scratch() : arena_(block_, sizeof block_) {}
+    av::WireArena *arena() { return &arena_; }
+
+private:
+    alignas(16) std::uint8_t block_[4096];
+    av::WireArena arena_;
+};
+
 bool judged(const std::uint32_t *tokens, std::size_t count, bool &vertex)
 {
     std::uint8_t bytes[64 * 4] = {};
     std::memcpy(bytes, tokens, count * 4u);
-    const D3d9ShaderTokens code(bytes, count * 4u);
+    Scratch scratch;
+    const D3d9ShaderTokens code(scratch.arena(), bytes, count * 4u);
     vertex = code.vertex();
     return code.valid();
 }
@@ -74,14 +86,15 @@ TEST(d3d9_shader_tokens, refuses_what_is_not_a_whole_shader)
 TEST(d3d9_shader_tokens, refuses_a_length_that_is_not_whole_dwords)
 {
     const std::uint32_t ps2[] = {ps_2_0, end};
-    std::uint8_t bytes[9] = {};
+    std::uint8_t bytes[12] = {};
     std::memcpy(bytes, ps2, sizeof(ps2));
-    CHECK(!D3d9ShaderTokens(bytes, 7u).valid());
-    CHECK(!D3d9ShaderTokens(bytes, 9u).valid());
-    CHECK(!D3d9ShaderTokens(bytes, 0u).valid());
-    CHECK(!D3d9ShaderTokens(nullptr, 8u).valid());
-    CHECK(D3d9ShaderTokens(bytes, 8u).valid());
-    CHECK_EQ(D3d9ShaderTokens(bytes, 8u).dwords(), 2u);
+    Scratch scratch;
+    CHECK(!D3d9ShaderTokens(scratch.arena(), bytes, 7u).valid());
+    CHECK(!D3d9ShaderTokens(scratch.arena(), bytes, 9u).valid());
+    CHECK(!D3d9ShaderTokens(scratch.arena(), bytes, 0u).valid());
+    CHECK(!D3d9ShaderTokens(scratch.arena(), nullptr, 8u).valid());
+    CHECK(D3d9ShaderTokens(scratch.arena(), bytes, 8u).valid());
+    CHECK_EQ(D3d9ShaderTokens(scratch.arena(), bytes, 8u).dwords(), 2u);
 }
 
 TEST(d3d9_shader_tokens, survives_every_byte_flipped)
@@ -91,7 +104,8 @@ TEST(d3d9_shader_tokens, survives_every_byte_flipped)
         std::uint8_t bytes[sizeof(vs3)];
         std::memcpy(bytes, vs3, sizeof(vs3));
         bytes[at] = static_cast<std::uint8_t>(bytes[at] ^ 0xffu);
-        const D3d9ShaderTokens code(bytes, sizeof(bytes));
+        Scratch scratch;
+        const D3d9ShaderTokens code(scratch.arena(), bytes, sizeof(bytes));
         if (code.valid()) CHECK_EQ(code.dwords(), 8u);
     }
 }
@@ -167,4 +181,41 @@ TEST(d3d9_shader_tokens, an_end_opcode_with_control_bits_ends_the_walk_there)
     CHECK(!judged(early, 6u, vertex));
     const std::uint32_t model_1_early[] = {vs_1_1, 0x0001ffffu, end};
     CHECK(!judged(model_1_early, 3u, vertex));
+}
+
+TEST(d3d9_shader_tokens, the_tokens_handed_on_are_the_copy_that_was_judged_whatever_the_source_becomes)
+{
+    const std::uint32_t vs2[] = {vs_2_0, mov, dst_opos, src_v0, end};
+    std::uint8_t source[sizeof(vs2)];
+    std::memcpy(source, vs2, sizeof(vs2));
+    Scratch scratch;
+    const D3d9ShaderTokens code(scratch.arena(), source, sizeof(source));
+    const std::uint32_t long_comment = 0x7ffffffeu;
+    std::memcpy(source + 4u, &long_comment, sizeof(long_comment));
+    CHECK(code.valid());
+    const std::uint32_t *const handed = code.tokens();
+    CHECK(handed != nullptr);
+    if (handed == nullptr) return;
+    CHECK(static_cast<const void *>(handed) != static_cast<const void *>(source));
+    for (std::size_t index = 0u; index < 5u; index++) CHECK_EQ(handed[index], vs2[index]);
+    for (std::size_t index = 5u; index < 21u; index++) CHECK_EQ(handed[index], end);
+}
+
+TEST(d3d9_shader_tokens, a_shader_refused_or_with_no_room_for_its_copy_hands_on_nothing)
+{
+    const std::uint32_t early_end[] = {vs_2_0, end, mov, dst_opos, src_v0, end};
+    Scratch scratch;
+    const D3d9ShaderTokens refused(scratch.arena(), reinterpret_cast<const std::uint8_t *>(early_end),
+                                   sizeof(early_end));
+    CHECK(!refused.valid());
+    CHECK(refused.tokens() == nullptr);
+    const std::uint32_t vs2[] = {vs_2_0, mov, dst_opos, src_v0, end};
+    alignas(16) std::uint8_t tight[16];
+    av::WireArena small(tight, sizeof tight);
+    const D3d9ShaderTokens roomless(&small, reinterpret_cast<const std::uint8_t *>(vs2), sizeof(vs2));
+    CHECK(!roomless.valid());
+    CHECK(roomless.tokens() == nullptr);
+    const D3d9ShaderTokens no_arena(nullptr, reinterpret_cast<const std::uint8_t *>(vs2), sizeof(vs2));
+    CHECK(!no_arena.valid());
+    CHECK(no_arena.tokens() == nullptr);
 }

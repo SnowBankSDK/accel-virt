@@ -1,6 +1,7 @@
 #include "executor/d3d/d3d9_shader_tokens.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "proto/wire/wire_arena.hpp"
 
 #include <string.h>
 
@@ -24,6 +25,8 @@ constexpr uint32_t length_shift = 24u;
 constexpr uint32_t length_mask = 0xfu;
 constexpr uint32_t dword_bytes = 4u;
 constexpr uint32_t sized_from_major = 2u;
+// End tokens after the copy, so a walk that ever parted from DXVK's would read an end before the arena's next bytes.
+constexpr uint64_t end_padding = 16u;
 
 // DXVK parses with an unbounded reader (dxbc-spirv sm3_parser.cpp, Instruction and getOperandTokenCount): below
 // shader model 2 an instruction carries no length, and the parser reads the operand tokens of a fixed layout per
@@ -49,11 +52,18 @@ constexpr uint32_t tex_minor_with_source = 4u;
 
 }
 
-D3d9ShaderTokens::D3d9ShaderTokens(const uint8_t *code, uint64_t size)
-    : code_(code), dwords_(size / dword_bytes), valid_(false)
+// The tokens are judged in the host's own copy, which is what DXVK is handed: a blob still lies in guest memory the
+// guest can rewrite between a judgement of it and a later read.
+D3d9ShaderTokens::D3d9ShaderTokens(WireArena *arena, const uint8_t *code, uint64_t size)
+    : copy_(nullptr), dwords_(size / dword_bytes), valid_(false)
 {
     AV_SCOPE("D3d9ShaderTokens::D3d9ShaderTokens");
-    if (code == nullptr || size % dword_bytes != 0u) return;
+    if (arena == nullptr || code == nullptr || size % dword_bytes != 0u) return;
+    uint32_t *const copy = arena->allocate<uint32_t>(static_cast<size_t>(dwords_ + end_padding));
+    if (copy == nullptr) return;
+    memcpy(copy, code, static_cast<size_t>(size));
+    for (uint64_t index = 0u; index < end_padding; index++) copy[dwords_ + index] = end_token;
+    copy_ = copy;
     valid_ = judge();
 }
 
@@ -75,12 +85,16 @@ uint64_t D3d9ShaderTokens::dwords() const
     return dwords_;
 }
 
+const uint32_t *D3d9ShaderTokens::tokens() const
+{
+    AV_SCOPE("D3d9ShaderTokens::tokens");
+    return valid_ ? copy_ : nullptr;
+}
+
 uint32_t D3d9ShaderTokens::at(uint64_t index) const
 {
     AV_SCOPE("D3d9ShaderTokens::at");
-    uint32_t value = 0u;
-    memcpy(&value, code_ + index * dword_bytes, sizeof(value));
-    return value;
+    return copy_[index];
 }
 
 bool D3d9ShaderTokens::judge() const

@@ -5,13 +5,16 @@
 
 namespace av {
 
+class WireArena;
+
 class D3d9ShaderTokens {
 public:
-    D3d9ShaderTokens(const uint8_t *code, uint64_t size);
+    D3d9ShaderTokens(WireArena *arena, const uint8_t *code, uint64_t size);
 
-    bool     valid() const;
-    bool     vertex() const;
-    uint64_t dwords() const;
+    bool            valid() const;
+    bool            vertex() const;
+    uint64_t        dwords() const;
+    const uint32_t *tokens() const;
 
 private:
     uint32_t at(uint64_t index) const;
@@ -21,9 +24,9 @@ private:
     uint32_t operand_tokens(uint32_t token) const;
     uint32_t sm1_operand_tokens(uint32_t opcode) const;
 
-    const uint8_t *code_;
-    uint64_t       dwords_;
-    bool           valid_;
+    const uint32_t *copy_;
+    uint64_t        dwords_;
+    bool            valid_;
 };
 
 }
