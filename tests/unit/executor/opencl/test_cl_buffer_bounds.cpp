@@ -73,6 +73,26 @@ TEST(cl_buffer_bounds, a_rectangle_with_pitches_that_overflow_is_not_inside)
   const std::size_t one[3] = {1u, 1u, 1u};
   CHECK(!ClBufferBounds(as_mem(buffer)).rect_inside(far, one, 16u, 64u)); }
 
+TEST(cl_buffer_bounds, a_row_pitch_whose_computed_slice_pitch_wraps_is_not_inside)
+{ FakeBuffer buffer;
+  buffer.bytes = 4096u;
+  const std::size_t origin[3] = {0u, 0u, 0u};
+  const std::size_t two_rows[3] = {1u, 2u, 1u};
+  constexpr std::size_t half = std::size_t{1} << 63u;
+  CHECK(!ClBufferBounds(as_mem(buffer)).rect_inside(origin, two_rows, half, 0u));
+  CHECK(!ClBufferBounds(as_mem(buffer)).rect_inside(origin, two_rows, half, 4096u));
+  const std::size_t one_row[3] = {1u, 1u, 1u};
+  CHECK(ClBufferBounds(as_mem(buffer)).rect_inside(origin, one_row, 4096u, 0u)); }
+
+TEST(cl_buffer_bounds, the_slice_pitch_computed_for_a_row_pitch_steps_whole_slices_of_those_rows)
+{ FakeBuffer buffer;
+  buffer.bytes = 2u * 4u * 32u;
+  const std::size_t origin[3] = {0u, 0u, 0u};
+  const std::size_t region[3] = {16u, 4u, 2u};
+  CHECK(ClBufferBounds(as_mem(buffer)).rect_inside(origin, region, 32u, 0u));
+  const std::size_t one_more[3] = {16u, 4u, 3u};
+  CHECK(!ClBufferBounds(as_mem(buffer)).rect_inside(origin, one_more, 32u, 0u)); }
+
 TEST(cl_buffer_bounds, a_rectangle_the_driver_must_refuse_itself_is_passed_on)
 { FakeBuffer buffer;
   buffer.bytes = 64u;

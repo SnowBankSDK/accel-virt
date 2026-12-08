@@ -1,7 +1,7 @@
 #include "executor/opencl/cl_bounced_rect.hpp"
 
 #include "core/trace/function_scope.hpp"
-#include "proto/resources/pitched_extent.hpp"
+#include "proto/resources/cl_rect_pitches.hpp"
 
 namespace av {
 
@@ -34,15 +34,11 @@ cl_int ClBouncedRect::read(cl_command_queue queue, cl_mem buffer, const size_t *
     if (host_origin == nullptr || region == nullptr || ptr == nullptr || region[0] == 0u || region[1] == 0u ||
         region[2] == 0u)
         return CL_INVALID_VALUE;
-    const size_t row = host_row_pitch != 0u ? host_row_pitch : region[0];
-    size_t       slice = host_slice_pitch;
-    if (slice == 0u && __builtin_mul_overflow(region[1], row, &slice)) return CL_INVALID_VALUE;
-    if (row < region[0] || slice / row < region[1]) return CL_INVALID_VALUE;
-    const PitchedExtent extent(region[0], region[1], region[2], row, slice);
+    const ClRectPitches pitches(region, host_row_pitch, host_slice_pitch);
     uint64_t            first = 0u, reach = 0u;
-    if (!extent.offset_of(host_origin[1], host_origin[2], first) ||
-        __builtin_add_overflow(first, host_origin[0], &first) || !extent.end(first, reach))
-        return CL_INVALID_VALUE;
+    if (!pitches.whole_rows() || !pitches.reach(host_origin, first, reach)) return CL_INVALID_VALUE;
+    const size_t row = static_cast<size_t>(pitches.row());
+    const size_t slice = static_cast<size_t>(pitches.slice());
     if (!staging_.reserve(static_cast<size_t>(reach))) return CL_OUT_OF_HOST_MEMORY;
     const cl_int read = ::clEnqueueReadBufferRect(queue, buffer, CL_TRUE, buffer_origin, host_origin, region,
                                                   buffer_row_pitch, buffer_slice_pitch, row, slice, staging_.bytes(),

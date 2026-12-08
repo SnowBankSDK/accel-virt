@@ -1,6 +1,7 @@
 #include "executor/opencl/cl_buffer_bounds.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "proto/resources/cl_rect_pitches.hpp"
 
 namespace av {
 
@@ -23,29 +24,13 @@ bool ClBufferBounds::rect_inside(const size_t *origin, const size_t *region, siz
                                  size_t slice_pitch) const
 {
     AV_SCOPE("ClBufferBounds::rect_inside");
-    if (!known_) return true;
-    const size_t whole = whole_;
-    if (origin == nullptr || region == nullptr) return true;
+    if (!known_ || origin == nullptr || region == nullptr) return true;
     if (region[0] == 0u || region[1] == 0u || region[2] == 0u) return true;
-    const size_t row = row_pitch != 0u ? row_pitch : region[0];
-    const size_t slice = slice_pitch != 0u ? slice_pitch : region[1] * row;
-    if (row < region[0] || slice < region[1] * row) return true;
-    if (origin[2] > whole / slice || origin[1] > whole / row) return false;
-    size_t start = origin[2] * slice;
-    const size_t rows = origin[1] * row;
-    if (rows > whole - start) return false;
-    start += rows;
-    if (origin[0] > whole - start) return false;
-    start += origin[0];
-    const size_t span_slices = (region[2] - 1u) * slice;
-    const size_t span_rows = (region[1] - 1u) * row;
-    if ((region[2] - 1u) != 0u && span_slices / (region[2] - 1u) != slice) return false;
-    if ((region[1] - 1u) != 0u && span_rows / (region[1] - 1u) != row) return false;
-    if (span_slices > whole - start) return false;
-    start += span_slices;
-    if (span_rows > whole - start) return false;
-    start += span_rows;
-    return region[0] <= whole - start;
+    const ClRectPitches pitches(region, row_pitch, slice_pitch);
+    if (!pitches.derived()) return false;
+    if (!pitches.whole_rows()) return true;
+    uint64_t first = 0u, end = 0u;
+    return pitches.reach(origin, first, end) && end <= whole_;
 }
 
 }
