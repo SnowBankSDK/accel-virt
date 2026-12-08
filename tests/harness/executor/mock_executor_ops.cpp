@@ -55,14 +55,14 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
         mock.settle(*memory);
     };
     table_.place_memory = [](void *opaque, AvExecutor *handle, std::uint64_t size, std::uint32_t request,
-                             AvHostMemory *memory) -> std::uint32_t {
+                             std::uint64_t named, AvHostMemory *memory) -> std::uint32_t {
         MockExecutorOps &mock = mock_of(opaque);
         Executor *const  executor = mock.executor_of(handle);
         if (executor == nullptr || memory == nullptr) return 1u;
         {
             Lock lock(mock.lock_);
             mock.placements_++;
-            mock.last_placement_ = MemoryRequest{executor->domain, 0u, size, request};
+            mock.last_placement_ = MemoryRequest{executor->domain, named, size, request};
             if (mock.fires(mock.refuse_placement_)) return 1u;
         }
         return mock.allocate(executor->domain, 0x7000000000000000ull + mock.placements_, size, request, *memory);

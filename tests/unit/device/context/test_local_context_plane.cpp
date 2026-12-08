@@ -42,6 +42,7 @@ namespace {
 constexpr std::uint32_t vulkan_only = 1u << static_cast<std::uint32_t>(av::SubApi::vulkan);
 constexpr std::uint32_t ring = 1u;
 constexpr std::uint32_t fence = 2u;
+constexpr std::uint64_t memory_name = 0x7F3A00001000u;
 
 Status create_unheld(av::ContextPlane &plane, std::uint32_t id, const char *name)
 {
@@ -173,14 +174,14 @@ TEST(local_context_plane, a_placed_request_is_made_on_the_worker_of_the_context_
   CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
   CHECK_STATUS(fixture.host_maker().initialize(fixture.plane()), Status::ok);
-  CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u), Status::no_memory);
+  CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u, memory_name), Status::no_memory);
   CHECK_STATUS(create_unheld(fixture.plane(), 3u, "test"), Status::ok);
-  CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u), Status::no_memory);
+  CHECK_STATUS(fixture.host_maker().create(blob, 3u, placed, 0x2000u, memory_name), Status::no_memory);
   CHECK_EQ(fixture.ops().placements(), 0u);
   CHECK_STATUS(bind_unheld(fixture.plane(), 3u, setup(5u), capset()), Status::ok);
   Status asked = Status::no_memory;
   for (std::uint32_t attempt = 0u; attempt < 5000u && asked == Status::no_memory; attempt++) {
-      asked = fixture.host_maker().create(blob, 3u, placed, 0x2000u);
+      asked = fixture.host_maker().create(blob, 3u, placed, 0x2000u, memory_name);
       if (asked == Status::no_memory) ::usleep(1000u);
   }
   CHECK_STATUS(asked, Status::ok);
@@ -188,9 +189,10 @@ TEST(local_context_plane, a_placed_request_is_made_on_the_worker_of_the_context_
   CHECK_EQ(fixture.ops().placements(), 1u);
   CHECK_EQ(fixture.ops().last_placement().request, placed.encoded());
   CHECK_EQ(fixture.ops().last_placement().size, 0x2000u);
+  CHECK_EQ(fixture.ops().last_placement().key, memory_name);
   CHECK_EQ(fixture.host().unclaimed_violations(), 0u);
   fixture.ops().refuse_placement_at(1u);
-  CHECK_STATUS(fixture.host_maker().create(blob + 1u, 3u, placed, 0x2000u), Status::no_memory);
+  CHECK_STATUS(fixture.host_maker().create(blob + 1u, 3u, placed, 0x2000u, memory_name + 8u), Status::no_memory);
   CHECK(!fixture.owners().contains(blob + 1u)); }
 
 TEST(local_context_plane, a_placed_heap_request_is_routed_like_a_placed_one_and_not_allocated)
@@ -201,7 +203,7 @@ TEST(local_context_plane, a_placed_heap_request_is_routed_like_a_placed_one_and_
   CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
   CHECK_STATUS(fixture.host_maker().initialize(fixture.plane()), Status::ok);
-  CHECK_STATUS(fixture.host_maker().create(av::HostBlobId::first, 3u, heap, 0x2000u), Status::no_memory);
+  CHECK_STATUS(fixture.host_maker().create(av::HostBlobId::first, 3u, heap, 0x2000u, memory_name), Status::no_memory);
   CHECK_STATUS(fixture.plane().allocate_memory(3u, 0x01000000u, 0x2000u, heap.encoded(), memory), Status::not_supported);
   CHECK_EQ(fixture.ops().memory_allocations(), 0u); }
 

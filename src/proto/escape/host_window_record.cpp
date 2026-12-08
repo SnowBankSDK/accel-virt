@@ -12,7 +12,8 @@ constexpr uint64_t page_bytes = 4096u;
 
 }
 
-HostWindowRecord::HostWindowRecord() : operation_(0u), resource_id_(0u), memory_(0u), bytes_(0u), address_(0u)
+HostWindowRecord::HostWindowRecord()
+    : operation_(0u), resource_id_(0u), memory_(0u), bytes_(0u), address_(0u), named_(0u)
 {
     AV_SCOPE("HostWindowRecord::HostWindowRecord");
 }
@@ -20,14 +21,21 @@ HostWindowRecord::HostWindowRecord() : operation_(0u), resource_id_(0u), memory_
 HostWindowRecord::HostWindowRecord(Operation operation, uint64_t bytes, uint32_t resource_id,
                                    HostMemoryRequest memory)
     : operation_(static_cast<uint16_t>(operation)), resource_id_(resource_id), memory_(memory.encoded()),
-      bytes_(bytes), address_(0u)
+      bytes_(bytes), address_(0u), named_(0u)
 {
     AV_SCOPE("HostWindowRecord::HostWindowRecord");
 }
 
 HostWindowRecord::HostWindowRecord(uint64_t address, uint64_t bytes, HostMemoryRequest memory)
     : operation_(static_cast<uint16_t>(Operation::adopt)), resource_id_(0u), memory_(memory.encoded()), bytes_(bytes),
-      address_(address)
+      address_(address), named_(0u)
+{
+    AV_SCOPE("HostWindowRecord::HostWindowRecord");
+}
+
+HostWindowRecord::HostWindowRecord(HostMemoryRequest memory, uint64_t bytes, uint64_t named)
+    : operation_(static_cast<uint16_t>(Operation::open)), resource_id_(0u), memory_(memory.encoded()), bytes_(bytes),
+      address_(0u), named_(named)
 {
     AV_SCOPE("HostWindowRecord::HostWindowRecord");
 }
@@ -68,6 +76,12 @@ uint64_t HostWindowRecord::address() const
     return address_;
 }
 
+uint64_t HostWindowRecord::named() const
+{
+    AV_SCOPE("HostWindowRecord::named");
+    return named_;
+}
+
 HostWindowRecord HostWindowRecord::answered(uint32_t resource_id, uint64_t bytes, uint64_t address) const
 {
     AV_SCOPE("HostWindowRecord::answered");
@@ -89,18 +103,23 @@ Status HostWindowRecord::encode(uint8_t *bytes, size_t capacity) const
     writer.write_u32(memory_);
     writer.write_u64(bytes_);
     writer.write_u64(address_);
+    writer.write_u64(named_);
     return writer.status();
 }
 
+// Placed memory already exists on the host when the guest opens its window, so the open names the allocation the
+// window shows; no other request names one.
 bool HostWindowRecord::is_request() const
 {
     AV_SCOPE("HostWindowRecord::is_request");
+    if (opens())
+        return address_ == 0u && bytes_ != 0u && resource_id_ == 0u && memory().valid() &&
+               memory().places() == (named_ != 0u);
+    if (named_ != 0u) return false;
     if (adopts())
         return address_ != 0u && address_ % page_bytes == 0u && bytes_ != 0u && bytes_ % page_bytes == 0u &&
                resource_id_ == 0u && memory().valid();
     if (address_ != 0u) return false;
-    if (operation_ == static_cast<uint16_t>(Operation::open))
-        return bytes_ != 0u && resource_id_ == 0u && memory().valid();
     return operation_ == static_cast<uint16_t>(Operation::close) && resource_id_ != 0u && bytes_ == 0u &&
            memory_ == 0u;
 }
@@ -117,6 +136,7 @@ Status HostWindowRecord::read(const uint8_t *bytes, size_t length)
     memory_ = reader.read_u32();
     bytes_ = reader.read_u64();
     address_ = reader.read_u64();
+    named_ = reader.read_u64();
     if (reader.status() != Status::ok) return reader.status();
     return found_magic == magic && found_version == version ? Status::ok : Status::malformed;
 }
@@ -138,7 +158,8 @@ Status HostWindowRecord::accept_answer(const uint8_t *bytes, size_t length)
     HostWindowRecord answer;
     const Status     read_back = answer.read(bytes, length);
     if (read_back != Status::ok) return read_back;
-    if (!is_request() || answer.operation_ != operation_ || answer.memory_ != memory_) return Status::malformed;
+    if (!is_request() || answer.operation_ != operation_ || answer.memory_ != memory_ || answer.named_ != named_)
+        return Status::malformed;
     bool answered = answer.resource_id_ == resource_id_ && answer.bytes_ == 0u && answer.address_ == 0u;
     if (opens()) answered = answer.resource_id_ != 0u && answer.bytes_ >= bytes_ && answer.address_ != 0u;
     if (adopts())

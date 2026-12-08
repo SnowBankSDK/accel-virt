@@ -169,7 +169,7 @@ bool place_heap(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t type, std
     std::uint64_t placed = 0u;
     if (!av_d3d12_CreateHeap12(wire, id, heap_of(type), 0u, heap_bytes, 0u, 0u, 0u, &hresult, &placed)) return false;
     if (hresult != 0u || placed != id) return false;
-    view = wire.take_placed_heap(heap_bytes);
+    view = wire.take_placed_heap(placed, heap_bytes);
     return view != nullptr;
 }
 

@@ -109,17 +109,23 @@ Status AvRequestWriter::guest_blob_pages(uint32_t resource_id, const GuestPageLi
     return writer.status();
 }
 
-Status AvRequestWriter::host_blob(uint32_t context_id, uint32_t resource_id, HostMemoryRequest memory, uint64_t size)
+// A placed blob shows memory the host already made for one allocation, so its request ends with that allocation's
+// name; no other host blob names one.
+Status AvRequestWriter::host_blob(uint32_t context_id, uint32_t resource_id, HostMemoryRequest memory, uint64_t size,
+                                  uint64_t named)
 {
     AV_SCOPE("AvRequestWriter::host_blob");
+    if (memory.places() != (named != 0u)) return Status::invalid_parameter;
     WireWriter writer(bytes_, capacity_);
-    if (!begin(writer, resource_create_blob, context_id, host_blob_size)) return Status::too_large;
+    if (!begin(writer, resource_create_blob, context_id, memory.places() ? placed_blob_size : host_blob_size))
+        return Status::too_large;
     writer.write_u32(resource_id);
     writer.write_u32(blob_memory_host3d);
     writer.write_u32(blob_flag_mappable);
     writer.write_u32(0u);
     writer.write_u64(memory.encoded());
     writer.write_u64(size);
+    if (memory.places()) writer.write_u64(named);
     return Status::ok;
 }
 

@@ -238,7 +238,7 @@ TEST(av_request_writer_host_blob, is_a_mappable_host3d_blob_of_no_entries_for_it
 { Buffer buffer;
   AvRequestWriter writer(buffer.bytes, sizeof buffer.bytes);
   const HostMemoryRequest memory(HostMemoryRequest::Kind::vulkan, 7u);
-  CHECK_STATUS(writer.host_blob(9u, 50u, memory, 0x200000u), Status::ok);
+  CHECK_STATUS(writer.host_blob(9u, 50u, memory, 0x200000u, 0u), Status::ok);
   CHECK_EQ(writer.length(), 56u);
   CHECK(ByteLayout(buffer.bytes, 56u).at(0u, 4u) == 0x010Cu);
   WireReader reader(buffer.bytes, writer.length());
@@ -251,7 +251,46 @@ TEST(av_request_writer_host_blob, is_a_mappable_host3d_blob_of_no_entries_for_it
   CHECK_EQ(decoded.entries(), 0u);
   CHECK(decoded.blob_id() == memory.encoded());
   CHECK(HostMemoryRequest(static_cast<std::uint32_t>(decoded.blob_id())).vulkan_type() == 7u);
-  CHECK(decoded.size() == 0x200000u); }
+  CHECK(decoded.size() == 0x200000u);
+  CHECK_EQ(decoded.named(), 0u);
+  CHECK_EQ(reader.offset(), 56u); }
+
+TEST(av_request_writer_host_blob, a_placed_blob_ends_with_the_name_of_the_allocation_it_shows)
+{ Buffer buffer;
+  AvRequestWriter writer(buffer.bytes, sizeof buffer.bytes);
+  const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 3u);
+  CHECK_STATUS(writer.host_blob(9u, 50u, placed, 0x200000u, 0x7F3A00001000u), Status::ok);
+  CHECK_EQ(writer.length(), 64u);
+  CHECK(ByteLayout(buffer.bytes, 64u).at(56u, 8u) == 0x7F3A00001000u);
+  WireReader reader(buffer.bytes, writer.length());
+  CreateBlobRequest decoded;
+  CHECK_STATUS(decoded.decode(reader), Status::ok);
+  CHECK_EQ(decoded.memory(), CreateBlobRequest::memory_host3d);
+  CHECK(decoded.blob_id() == placed.encoded());
+  CHECK(decoded.size() == 0x200000u);
+  CHECK_EQ(decoded.named(), 0x7F3A00001000u);
+  const HostMemoryRequest heap(HostMemoryRequest::Kind::placed_heap, 0u);
+  CHECK_STATUS(writer.host_blob(9u, 51u, heap, 0x10000u, 0x44u), Status::ok);
+  CHECK_EQ(writer.length(), 64u);
+  WireReader heap_reader(buffer.bytes, writer.length());
+  CHECK_STATUS(decoded.decode(heap_reader), Status::ok);
+  CHECK_EQ(decoded.named(), 0x44u); }
+
+TEST(av_request_writer_host_blob, a_placed_blob_naming_nothing_or_another_blob_naming_something_is_not_written)
+{ Buffer buffer;
+  AvRequestWriter writer(buffer.bytes, sizeof buffer.bytes);
+  const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 3u);
+  const HostMemoryRequest upload(HostMemoryRequest::Kind::upload, 0u);
+  CHECK_STATUS(writer.host_blob(9u, 50u, placed, 0x1000u, 0u), Status::invalid_parameter);
+  CHECK_STATUS(writer.host_blob(9u, 50u, upload, 0x1000u, 0x44u), Status::invalid_parameter);
+  CHECK_EQ(writer.length(), 0u);
+  CHECK_EQ(buffer.bytes[0], 0xEEu);
+  std::uint8_t tight_bytes[60];
+  std::memset(tight_bytes, 0xEE, sizeof tight_bytes);
+  AvRequestWriter tight(tight_bytes, sizeof tight_bytes);
+  CHECK_STATUS(tight.host_blob(9u, 50u, upload, 0x1000u, 0u), Status::ok);
+  CHECK_STATUS(tight.host_blob(9u, 50u, placed, 0x1000u, 0x44u), Status::too_large);
+  CHECK_EQ(tight.length(), 0u); }
 
 TEST(av_request_writer_adopted_blob, is_an_unmappable_host3d_guest_blob_of_no_entries_yet)
 { Buffer buffer;
@@ -304,7 +343,7 @@ TEST(av_request_writer_host_blob, what_does_not_fit_is_not_written)
   std::memset(bytes, 0xEE, sizeof bytes);
   AvRequestWriter writer(bytes, sizeof bytes);
   const HostMemoryRequest upload(HostMemoryRequest::Kind::upload, 0u);
-  CHECK_STATUS(writer.host_blob(1u, 1u, upload, 0x1000u), Status::too_large);
+  CHECK_STATUS(writer.host_blob(1u, 1u, upload, 0x1000u, 0u), Status::too_large);
   CHECK_EQ(writer.length(), 0u);
   CHECK_EQ(bytes[32], 0xEEu);
   CHECK_STATUS(writer.map_blob(1u, 0u), Status::ok);
@@ -312,7 +351,7 @@ TEST(av_request_writer_host_blob, what_does_not_fit_is_not_written)
   CHECK_STATUS(small.map_blob(1u, 0u), Status::too_large);
   CHECK_EQ(small.length(), 0u);
   AvRequestWriter none(nullptr, 64u);
-  CHECK_STATUS(none.host_blob(1u, 1u, upload, 0x1000u), Status::too_large);
+  CHECK_STATUS(none.host_blob(1u, 1u, upload, 0x1000u, 0u), Status::too_large);
   CHECK_STATUS(none.map_blob(1u, 0u), Status::too_large);
   CHECK_STATUS(none.unmap_blob(1u), Status::too_large); }
 

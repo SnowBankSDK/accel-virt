@@ -467,7 +467,7 @@ TEST(device_context_hand_placement, an_unbound_context_takes_no_placement_and_a_
   const av::HostMemoryRequest placed(av::HostMemoryRequest::Kind::placed, 0u);
   av::HostBlobErrand errand(fixture.host_blobs(), fixture.plane(), av::HostBlobErrand::Kind::create, av::HostBlobId::first,
                             1u);
-  errand.ask(5u, placed, 0x2000u, av::HeldRequests::no_ticket);
+  errand.ask(5u, placed, 0x2000u, 0x7F3A00001000u, av::HeldRequests::no_ticket);
   CHECK_STATUS(fixture.context().hand_placement(errand), Status::invalid_state);
   CHECK_EQ(fixture.ops().placements(), 0u);
   GuestRing guest = fixture.guest();
@@ -483,6 +483,7 @@ TEST(device_context_hand_placement, an_unbound_context_takes_no_placement_and_a_
   CHECK_EQ(fixture.ops().placements(), 1u);
   CHECK_EQ(fixture.ops().last_placement().size, 0x2000u);
   CHECK_EQ(fixture.ops().last_placement().request, placed.encoded());
+  CHECK_EQ(fixture.ops().last_placement().key, 0x7F3A00001000u);
   CHECK_EQ(fixture.plane().memory_allocations(), 0u);
   CHECK_STATUS(errand.status(), Status::ok);
   CHECK(fixture.host().run_main_loop() >= 1u);

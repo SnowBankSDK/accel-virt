@@ -53,7 +53,7 @@ public:
     [[nodiscard]] Status import(uint64_t blob_id, uint64_t memory_key, uint64_t &device_memory,
                                 const BlobRole &role = BlobRole());
     void                 release(uint64_t blob_id);
-    [[nodiscard]] Status place(uint64_t size, uint32_t request, AvHostMemory &memory);
+    [[nodiscard]] Status place(uint64_t size, uint32_t request, uint64_t named, AvHostMemory &memory);
     void                 channel_stats(const uint8_t *body, size_t size);
     [[nodiscard]] Status extend_lease(uint32_t kind, uint64_t bytes, uint64_t least, uint64_t &granted);
     void                 return_lease(uint32_t kind, uint64_t bytes);

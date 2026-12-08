@@ -121,14 +121,14 @@ void D3dLoopback::close_memory(std::uint64_t handle)
         if (memory.blob != nullptr && handle != 0u && memory.handle == handle) close(memory);
 }
 
-std::uint8_t *D3dLoopback::take_placed_heap(std::uint64_t bytes)
+std::uint8_t *D3dLoopback::take_placed_heap(std::uint64_t heap, std::uint64_t bytes)
 {
     if (source_ == nullptr) return nullptr;
     for (Mapped &view : mapped_) {
         if (view.address != nullptr) continue;
         AvHostMemory taken = {-1, 0u, 0u};
-        if (source_->take_placed(reinterpret_cast<std::uint64_t>(&imports_), HostMemorySource::heap_type, bytes, taken) !=
-            Status::ok)
+        if (source_->take_placed(reinterpret_cast<std::uint64_t>(&imports_), heap, HostMemorySource::heap_type, bytes,
+                                 taken) != Status::ok)
             return nullptr;
         void *const address = ::mmap(nullptr, static_cast<std::size_t>(bytes), PROT_READ | PROT_WRITE, MAP_SHARED, taken.fd, 0);
         ::close(taken.fd);

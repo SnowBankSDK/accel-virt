@@ -50,17 +50,19 @@ std::uint64_t u64_at(const std::uint8_t *bytes, std::size_t at)
 TEST(host_window_record, an_open_round_trips_and_says_what_it_asks)
 { Bytes bytes(HostWindowRecord(Operation::open, asked, 0u, memory));
   CHECK_STATUS(bytes.status(), Status::ok);
-  const std::uint8_t leading[] = {0x41, 0x56, 0x57, 0x00, 3u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 3u, 5u, 0u, 0u};
+  const std::uint8_t leading[] = {0x41, 0x56, 0x57, 0x00, 4u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 3u, 5u, 0u, 0u};
   CHECK(std::memcmp(bytes.data(), leading, sizeof leading) == 0);
   CHECK_EQ(u64_at(bytes.data(), 16u), asked);
   CHECK_EQ(u64_at(bytes.data(), 24u), 0u);
+  CHECK_EQ(u64_at(bytes.data(), 32u), 0u);
   HostWindowRecord decoded;
   CHECK_STATUS(decode(bytes, decoded), Status::ok);
   CHECK(decoded.opens());
   CHECK_EQ(decoded.bytes(), asked);
   CHECK_EQ(decoded.resource_id(), 0u);
   CHECK_EQ(decoded.memory().encoded(), memory.encoded());
-  CHECK_EQ(decoded.address(), 0u); }
+  CHECK_EQ(decoded.address(), 0u);
+  CHECK_EQ(decoded.named(), 0u); }
 
 TEST(host_window_record, a_close_names_the_resource)
 { Bytes bytes(HostWindowRecord(Operation::close, 0u, resource, none));
@@ -94,7 +96,8 @@ TEST(host_window_record, every_field_is_judged)
       {"version 0", Operation::open, 4u, 2u, 0u},
       {"version 1", Operation::open, 4u, 2u, 1u},
       {"version 2", Operation::open, 4u, 2u, 2u},
-      {"version 4", Operation::open, 4u, 2u, 4u},
+      {"version 3", Operation::open, 4u, 2u, 3u},
+      {"version 5", Operation::open, 4u, 2u, 5u},
       {"operation 0", Operation::open, 6u, 2u, 0u},
       {"operation 4", Operation::open, 6u, 2u, 4u},
       {"an open turned adoption, of no address", Operation::open, 6u, 2u, 3u},
@@ -105,11 +108,13 @@ TEST(host_window_record, every_field_is_judged)
       {"open of a class naming a type", Operation::open, 12u, 4u, 0x0101u},
       {"open of no bytes", Operation::open, 16u, 8u, 0u},
       {"open with an address already", Operation::open, 24u, 8u, address},
+      {"open of memory not placed naming an allocation", Operation::open, 32u, 8u, 0x44u},
       {"close of no resource", Operation::close, 8u, 4u, 0u},
       {"close with bytes", Operation::close, 16u, 8u, 1u},
       {"close with an address", Operation::close, 24u, 8u, 1u},
       {"close naming memory", Operation::close, 12u, 4u, 1u},
       {"close memory high bit", Operation::close, 12u, 4u, 0x80000000u},
+      {"close naming an allocation", Operation::close, 32u, 8u, 0x44u},
   };
   for (const Case &one : cases) {
       const bool opening = one.operation == Operation::open;
@@ -154,6 +159,7 @@ TEST(host_window_record, every_field_of_an_adoption_is_judged)
       {"bytes not whole pages", 16u, 8u, pages + 1u},
       {"a resource already", 8u, 4u, resource},
       {"no memory", 12u, 4u, 0u},
+      {"an allocation named", 32u, 8u, 0x44u},
   };
   for (const Case &one : requests) {
       Bytes bytes(HostWindowRecord(address, pages, memory));
@@ -238,6 +244,8 @@ TEST(host_window_record, accept_answer_refuses_what_does_not_answer_the_request)
       {"close with an address", Operation::close, 24u, 8u, address},
       {"close turned open", Operation::close, 6u, 2u, 1u},
       {"close with memory", Operation::close, 12u, 4u, 1u},
+      {"an allocation named", Operation::open, 32u, 8u, 0x44u},
+      {"close naming an allocation", Operation::close, 32u, 8u, 0x44u},
   };
   for (const Case &one : cases) {
       const bool opening = one.operation == Operation::open;
@@ -262,13 +270,42 @@ TEST(host_window_record, accept_answer_refuses_what_does_not_answer_the_request)
   CHECK_EQ(request.address(), address);
   CHECK_EQ(request.memory().encoded(), memory.encoded()); }
 
-TEST(host_window_record, an_open_of_placed_memory_names_the_type_and_decodes_like_any_open)
+TEST(host_window_record, an_open_of_placed_memory_names_the_type_and_the_allocation_it_shows)
 { const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 6u);
-  Bytes bytes(HostWindowRecord(Operation::open, asked, 0u, placed));
+  Bytes bytes(HostWindowRecord(placed, asked, 0x7F3A00001000u));
   CHECK_STATUS(bytes.status(), Status::ok);
+  CHECK_EQ(bytes.data()[6], 1u);
+  CHECK_EQ(u64_at(bytes.data(), 16u), asked);
+  CHECK_EQ(u64_at(bytes.data(), 32u), 0x7F3A00001000u);
   HostWindowRecord decoded;
   CHECK_STATUS(decode(bytes, decoded), Status::ok);
   CHECK(decoded.opens());
   CHECK_EQ(decoded.bytes(), asked);
   CHECK_EQ(decoded.memory().encoded(), placed.encoded());
-  CHECK(decoded.memory().kind() == HostMemoryRequest::Kind::placed); }
+  CHECK(decoded.memory().kind() == HostMemoryRequest::Kind::placed);
+  CHECK_EQ(decoded.named(), 0x7F3A00001000u);
+  Bytes heap(HostWindowRecord(HostMemoryRequest(HostMemoryRequest::Kind::placed_heap, 0u), asked, 0x44u));
+  CHECK_STATUS(decode(heap, decoded), Status::ok);
+  CHECK_EQ(decoded.named(), 0x44u); }
+
+TEST(host_window_record, an_open_of_placed_memory_naming_no_allocation_is_malformed)
+{ const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 6u);
+  Bytes unnamed(HostWindowRecord(placed, asked, 0u));
+  HostWindowRecord decoded;
+  CHECK_STATUS(decode(unnamed, decoded), Status::malformed);
+  Bytes plain_open(HostWindowRecord(Operation::open, asked, 0u, placed));
+  CHECK_STATUS(decode(plain_open, decoded), Status::malformed);
+  CHECK(!decoded.opens()); }
+
+TEST(host_window_record, an_answer_to_a_placed_open_carries_the_name_it_was_asked_for)
+{ const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 6u);
+  HostWindowRecord request(placed, asked, 0x7F3A00001000u);
+  Bytes            other(request.answered(resource, granted, address));
+  other.put(32u, 8u, 0x7F3A00002000u);
+  CHECK_STATUS(request.accept_answer(other.data(), HostWindowRecord::encoded_size), Status::malformed);
+  CHECK_EQ(request.resource_id(), 0u);
+  Bytes echoed(request.answered(resource, granted, address));
+  CHECK_STATUS(request.accept_answer(echoed.data(), HostWindowRecord::encoded_size), Status::ok);
+  CHECK_EQ(request.resource_id(), resource);
+  CHECK_EQ(request.address(), address);
+  CHECK_EQ(request.named(), 0x7F3A00001000u); }

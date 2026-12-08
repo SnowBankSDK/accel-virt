@@ -1079,7 +1079,8 @@ Status MockKmt::open_window_chunk(std::uint32_t context, std::uint8_t *data, std
     if (first == window_pages_ || !request.memory().valid()) return refuse(invalid_parameter);
     for (WindowChunk &chunk : window_chunks_) {
         if (chunk.resource != 0u) continue;
-        chunk = WindowChunk{free_window_resource(), context, first, pages, request.memory().encoded(), nullptr};
+        chunk = WindowChunk{free_window_resource(), context, first, pages, request.memory().encoded(), nullptr,
+                            request.named()};
         window_opens_++;
         last_window_request_ = request.memory().encoded();
         const std::uint64_t address = reinterpret_cast<std::uintptr_t>(window_ + first * page_bytes);
@@ -1100,7 +1101,7 @@ Status MockKmt::adopt_chunk(std::uint32_t context, std::uint8_t *data, std::uint
     for (WindowChunk &chunk : window_chunks_) {
         if (chunk.resource != 0u) continue;
         auto *const lent = reinterpret_cast<std::uint8_t *>(static_cast<std::uintptr_t>(request.address()));
-        chunk = WindowChunk{free_window_resource(), context, 0u, 0u, request.memory().encoded(), lent};
+        chunk = WindowChunk{free_window_resource(), context, 0u, 0u, request.memory().encoded(), lent, 0u};
         last_window_request_ = request.memory().encoded();
         static_cast<void>(request.answered(chunk.resource, request.bytes(), request.address()).encode(data, size));
         return succeed();
@@ -1154,6 +1155,13 @@ std::uint32_t MockKmt::window_chunks() const
 HostMemoryRequest MockKmt::last_window_request() const
 {
     return HostMemoryRequest(last_window_request_);
+}
+
+std::uint64_t MockKmt::window_named(std::uint32_t resource) const
+{
+    for (const WindowChunk &chunk : window_chunks_)
+        if (resource != 0u && chunk.resource == resource) return chunk.named;
+    return 0u;
 }
 
 HostMemoryRequest MockKmt::window_request(std::uint32_t resource) const

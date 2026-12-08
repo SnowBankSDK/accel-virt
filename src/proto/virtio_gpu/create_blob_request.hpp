@@ -13,6 +13,7 @@ class WireReader;
 class CreateBlobRequest {
 public:
     static constexpr size_t   fixed_size = 56u;
+    static constexpr size_t   placed_size = fixed_size + sizeof(uint64_t);
     static constexpr size_t   entry_size = 16u;
     static constexpr uint32_t memory_guest = 1u;
     static constexpr uint32_t memory_host3d = 2u;
@@ -31,8 +32,11 @@ public:
     uint32_t             entries() const;
     uint64_t             blob_id() const;
     uint64_t             size() const;
+    uint64_t             named() const;
 
 private:
+    bool places() const;
+
     static constexpr size_t header_before_context = 16u;
     static constexpr size_t header_after_context = 4u;
 
@@ -43,6 +47,7 @@ private:
     uint32_t entries_;
     uint64_t blob_id_;
     uint64_t size_;
+    uint64_t named_;
 };
 
 }

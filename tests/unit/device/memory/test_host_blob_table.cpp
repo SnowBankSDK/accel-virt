@@ -119,6 +119,11 @@ TEST(host_blob_table_create, refuses_a_request_or_size_no_blob_can_have_before_a
   CHECK_STATUS(fixture.maker().create(first, context, upload(), 0u), Status::invalid_parameter);
   CHECK_STATUS(fixture.maker().create(first, context, upload(), page + 1u), Status::invalid_parameter);
   CHECK_STATUS(fixture.maker().create(first, context, upload(), page - 1u), Status::invalid_parameter);
+  CHECK_STATUS(fixture.maker().create(first, context, upload(), page, 0x7F3A00001000u), Status::invalid_parameter);
+  CHECK_STATUS(fixture.maker().create(first, context, HostMemoryRequest(HostMemoryRequest::Kind::placed, 2u), page),
+               Status::invalid_parameter);
+  CHECK_STATUS(fixture.maker().create(first, context, HostMemoryRequest(HostMemoryRequest::Kind::placed_heap, 0u), page),
+               Status::invalid_parameter);
   CHECK_EQ(fixture.plane().memory_allocations(), 0u);
   CHECK_EQ(fixture.table().live(), 0u);
   CHECK_STATUS(fixture.maker().create(first, context, HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u), page),
@@ -378,14 +383,14 @@ TEST(host_blob_table_initialize, nothing_is_made_before_the_lock_exists_and_it_i
     av::HeldRequests    held(host);
     av::ServiceThread   service(host);
     av::WireRecorder    recorder(host);
-    CHECK_STATUS(table.create(first, context, upload(), page, 0u), Status::invalid_state);
+    CHECK_STATUS(table.create(first, context, upload(), page, 0u, 0u), Status::invalid_state);
     CHECK(!table.owns(context, first));
     CHECK_EQ(plane.memory_allocations(), 0u);
     CHECK(table.invariants_hold());
     host.fail_mutex_at(1u);
     CHECK_STATUS(table.initialize(plane, service, held, recorder), Status::no_memory);
     CHECK_EQ(host.live_mutexes(), 0u);
-    CHECK_STATUS(table.create(first, context, upload(), page, 0u), Status::invalid_state);
+    CHECK_STATUS(table.create(first, context, upload(), page, 0u, 0u), Status::invalid_state);
     CHECK_STATUS(table.initialize(plane, service, held, recorder), Status::ok);
     CHECK_STATUS(table.initialize(plane, service, held, recorder), Status::invalid_state);
     CHECK_EQ(host.live_mutexes(), 1u);
@@ -501,7 +506,7 @@ TEST(host_blob_table, creates_places_and_releases_on_the_main_loop_only)
                    [](void *context_pointer) {
                        auto *const   c = static_cast<Call *>(context_pointer);
                        std::uint32_t caching = 0u;
-                       c->created = c->table->create(first - 1u, context, upload(), page, 0u);
+                       c->created = c->table->create(first - 1u, context, upload(), page, 0u, 0u);
                        c->mapped = c->table->map(first - 1u, 0u, caching);
                        c->unmapped = c->table->unmap(first - 1u);
                        c->released = c->table->release(first - 1u);
@@ -836,7 +841,7 @@ TEST(host_blob_table_release, a_blob_released_while_its_memory_is_being_made_goe
   av::ControlRequest  control(fixture.host(), &mock);
   std::uint32_t       ticket = av::HeldRequests::no_ticket;
   CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
-  CHECK_STATUS(fixture.table().create(first, context, upload(), page, ticket), Status::ok);
+  CHECK_STATUS(fixture.table().create(first, context, upload(), page, 0u, ticket), Status::ok);
   CHECK_STATUS(fixture.table().release(first), Status::ok);
   CHECK(fixture.table().contains(first));
   CHECK_EQ(fixture.plane().freed_count(), 0u);
@@ -857,7 +862,7 @@ TEST(host_blob_table_errand_finished, a_stale_errand_answers_its_ticket_out_of_m
   std::uint32_t      ticket = av::HeldRequests::no_ticket;
   CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
   av::HostBlobErrand stale(fixture.table(), fixture.plane(), av::HostBlobErrand::Kind::create, first, 0xFFFFu);
-  stale.ask(context, upload(), page, ticket);
+  stale.ask(context, upload(), page, 0u, ticket);
   fixture.table().errand_finished(stale, false);
   CHECK(mock.answered());
   CHECK_EQ(mock.response_type(), static_cast<std::uint32_t>(Status::no_memory));

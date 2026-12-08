@@ -181,6 +181,19 @@ TEST(blob_commands_create, a_host_blob_is_memory_the_plane_allocates_for_its_con
   CHECK_EQ(fixture.blobs().live(), 0u);
   CHECK_EQ(fixture.plane().created_count(), 0u); }
 
+TEST(blob_commands_create, a_placed_host_blob_is_made_only_when_its_request_names_the_allocation_it_shows)
+{ const std::uint64_t placed = HostMemoryRequest(HostMemoryRequest::Kind::placed, 2u).encoded();
+  { Fixture named;
+    CHECK_EQ(named.send(create_host(host_blob, 0x2000u, placed).u64(0x7F3A00001000u)), ok_nodata);
+    CHECK(named.host_blobs().owns(context, host_blob));
+    CHECK_EQ(named.plane().memory_allocations(), 1u);
+    CHECK_EQ(named.plane().last_memory().request, static_cast<std::uint32_t>(placed)); }
+  Fixture unnamed;
+  CHECK_EQ(unnamed.send(create_host(host_blob, 0x2000u, placed)), err_invalid_parameter);
+  CHECK_EQ(unnamed.send(create_host(host_blob, 0x2000u, placed).u64(0u)), err_invalid_parameter);
+  CHECK_EQ(unnamed.host_blobs().live(), 0u);
+  CHECK_EQ(unnamed.plane().memory_allocations(), 0u); }
+
 TEST(blob_commands_create, an_adopted_blob_lies_over_the_pages_attached_to_it_has_no_descriptor_to_map_and_goes_on_release)
 { Fixture fixture;
   std::uint8_t *const first = fixture.host().guest_ram(ram + 0x3000u);

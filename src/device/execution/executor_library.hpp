@@ -45,7 +45,8 @@ public:
     void        release_blob(AvExecutor *executor, uint64_t blob_id) const;
     uint64_t    imported_handle(AvExecutor *executor, uint64_t blob_id) const;
     [[nodiscard]] Status lose_device(AvExecutor *executor) const;
-    [[nodiscard]] Status place_memory(AvExecutor *executor, uint64_t size, uint32_t request, AvHostMemory &memory) const;
+    [[nodiscard]] Status place_memory(AvExecutor *executor, uint64_t size, uint32_t request, uint64_t named,
+                                      AvHostMemory &memory) const;
     void        channel_stats(AvExecutor *executor, uint32_t context, const uint8_t *body, size_t size) const;
     uint64_t    extend_lease(AvExecutor *executor, uint32_t kind, uint64_t bytes, uint64_t least) const;
     void        return_lease(AvExecutor *executor, uint32_t kind, uint64_t bytes) const;

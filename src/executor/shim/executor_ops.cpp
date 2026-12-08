@@ -333,11 +333,11 @@ void channel_stats(void *, AvExecutor *executor, uint32_t context_id, const uint
     if (session != nullptr && body != nullptr) session->channel_stats(context_id, body, size);
 }
 
-uint32_t place_memory(void *, AvExecutor *executor, uint64_t size, uint32_t request, AvHostMemory *memory)
+uint32_t place_memory(void *, AvExecutor *executor, uint64_t size, uint32_t request, uint64_t named, AvHostMemory *memory)
 {
     AV_SCOPE("place_memory");
     if (memory == nullptr) return 1u;
-    return library.root().place_memory(session_of(executor), size, request, *memory) == av::Status::ok ? 0u : 1u;
+    return library.root().place_memory(session_of(executor), size, request, named, *memory) == av::Status::ok ? 0u : 1u;
 }
 
 uint64_t extend_lease(void *, AvExecutor *executor, uint32_t kind, uint64_t bytes, uint64_t least)

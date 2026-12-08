@@ -25,8 +25,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     av::WireReader create_reader(data, size);
     av::CreateBlobRequest create;
     if (create.decode(create_reader) == av::Status::ok) {
-        if (size < av::CreateBlobRequest::fixed_size || create_reader.offset() != av::CreateBlobRequest::fixed_size)
-            __builtin_trap();
+        const std::size_t read =
+            create.named() != 0u ? av::CreateBlobRequest::placed_size : av::CreateBlobRequest::fixed_size;
+        if (size < read || create_reader.offset() != read) __builtin_trap();
+        if (create.named() != 0u && create.named() != field(data, 56u, 8u)) __builtin_trap();
         if (create.resource_id() != field(data, 24u, 4u) || create.memory() != field(data, 28u, 4u) ||
             create.flags() != field(data, 32u, 4u) || create.entries() != field(data, 36u, 4u) ||
             create.blob_id() != field(data, 40u, 8u) || create.size() != field(data, 48u, 8u))

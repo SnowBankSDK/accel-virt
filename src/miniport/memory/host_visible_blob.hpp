@@ -24,7 +24,7 @@ public:
     HostVisibleBlob &operator=(const HostVisibleBlob &) = delete;
 
     [[nodiscard]] Status create(VirtioGpuDevice &device, uint32_t context_id, uint32_t resource_id,
-                                HostMemoryRequest memory, uint64_t bytes);
+                                HostMemoryRequest memory, uint64_t bytes, uint64_t named);
     [[nodiscard]] Status create_over(VirtioGpuDevice &device, uint32_t context_id, uint32_t resource_id,
                                      HostMemoryRequest memory, void *locked, uint64_t bytes);
     [[nodiscard]] Status map(VirtioGpuDevice &device, uint64_t offset);

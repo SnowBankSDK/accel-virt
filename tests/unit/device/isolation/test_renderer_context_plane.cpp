@@ -1710,7 +1710,7 @@ public:
         std::uint32_t      ticket = av::HeldRequests::no_ticket;
         const Status       held = held_.hold(control, status_answer(), ticket);
         if (held != Status::ok) return held;
-        const Status handed = table_.create(id, 3u, upload(), size, ticket);
+        const Status handed = table_.create(id, 3u, upload(), size, 0u, ticket);
         if (handed != Status::ok) held_.conclude(ticket, handed);
         return handed;
     }
@@ -1999,16 +1999,16 @@ TEST(renderer_context_plane_memory, what_cannot_be_asked_of_the_renderer_fails_w
   CHECK_STATUS(rig.plane().hand_memory(alias, service), Status::ok);
   CHECK_STATUS(alias.status(), Status::no_memory);
   av::HostBlobErrand placed(memory.table(), rig.plane(), av::HostBlobErrand::Kind::create, blob_id, 2u);
-  placed.ask(3u, av::HostMemoryRequest(av::HostMemoryRequest::Kind::placed, 0u), 0x1000u, 0u);
+  placed.ask(3u, av::HostMemoryRequest(av::HostMemoryRequest::Kind::placed, 0u), 0x1000u, 0x7F3A00001000u, 0u);
   CHECK_STATUS(rig.plane().hand_memory(placed, service), Status::ok);
   CHECK_STATUS(placed.status(), Status::not_supported);
   av::HostBlobErrand nameless(memory.table(), rig.plane(), av::HostBlobErrand::Kind::lend, blob_id, 3u);
-  nameless.ask(0u, upload(), 0x1000u, 0u);
+  nameless.ask(0u, upload(), 0x1000u, 0u, 0u);
   CHECK_STATUS(rig.plane().hand_memory(nameless, service), Status::ok);
   CHECK_STATUS(nameless.status(), Status::no_memory);
   CHECK_EQ(rig.peer().delivered(), sent);
   av::HostBlobErrand unsent(memory.table(), rig.plane(), av::HostBlobErrand::Kind::lend, blob_id, 4u);
-  unsent.ask(3u, upload(), 0x1000u, 0u);
+  unsent.ask(3u, upload(), 0x1000u, 0u, 0u);
   rig.qemu().fail_allocation_at(1u);
   CHECK_STATUS(rig.plane().hand_memory(unsent, service), Status::no_memory);
   CHECK_EQ(rig.peer().delivered(), sent);

@@ -104,7 +104,7 @@ TEST(host_blob_errand_place_through, a_created_blob_placed_through_an_executor_n
   executor.configure(av::SubApi::vulkan, uuid, av::GlContextOptions());
   const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 0u);
   HostBlobErrand      errand(fixture.table(), fixture.plane(), HostBlobErrand::Kind::create, blob, 1u);
-  errand.ask(4u, placed, 2u * page, 0u);
+  errand.ask(4u, placed, 2u * page, 0x7F3A00001000u, 0u);
   errand.place_through(executor);
   CHECK(errand.places());
   fixture.perform_on_worker(errand);
@@ -122,6 +122,7 @@ TEST(host_blob_errand_place_through, a_created_blob_placed_through_an_executor_n
   CHECK_EQ(ops.placements(), 1u);
   CHECK_EQ(ops.last_placement().size, 2u * page);
   CHECK_EQ(ops.last_placement().request, placed.encoded());
+  CHECK_EQ(ops.last_placement().key, 0x7F3A00001000u);
   CHECK_EQ(fixture.plane().memory_allocations(), 0u);
   close_memory(errand.memory());
   CHECK_STATUS(fixture.host().start_thread([](void *context) { static_cast<av::ContextExecutor *>(context)->destroy(); },
@@ -133,7 +134,7 @@ TEST(host_blob_errand_place_through, without_an_executor_the_plane_allocates_for
 { Fixture                 fixture;
   const HostMemoryRequest upload(HostMemoryRequest::Kind::upload, 0u);
   HostBlobErrand          errand(fixture.table(), fixture.plane(), HostBlobErrand::Kind::create, blob, 1u);
-  errand.ask(4u, upload, page, 0u);
+  errand.ask(4u, upload, page, 0u, 0u);
   CHECK(!errand.places());
   errand.perform();
   CHECK_STATUS(errand.status(), Status::ok);

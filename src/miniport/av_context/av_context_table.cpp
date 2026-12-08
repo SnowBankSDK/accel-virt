@@ -463,7 +463,7 @@ Status AvContextTable::place_in_window(uint32_t slot, uint32_t resource, HostWin
     uint64_t        view = 0u;
     void           *mapping = nullptr;
     const uint32_t  context = bindings_[slot].object().context_id();
-    Status          status = blob.create(device, context, resource, record.memory(), bytes);
+    Status          status = blob.create(device, context, resource, record.memory(), bytes, record.named());
     if (status == Status::ok) status = blob.map(device, uint64_t{first} * HostWindow::page_bytes);
     if (status == Status::ok)
         status = platform_.map_to_process(window_.physical(first), bytes, blob.caching(), view, mapping);

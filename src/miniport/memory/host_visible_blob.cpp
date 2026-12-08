@@ -33,7 +33,7 @@ HostVisibleBlob::HostVisibleBlob(Platform &platform, uint32_t resource)
 }
 
 Status HostVisibleBlob::create(VirtioGpuDevice &device, uint32_t context_id, uint32_t resource_id,
-                               HostMemoryRequest memory, uint64_t bytes)
+                               HostMemoryRequest memory, uint64_t bytes, uint64_t named)
 {
     AV_SCOPE("HostVisibleBlob::create");
     platform_.require_irql_at_most(Irql::passive, "HostVisibleBlob::create");
@@ -41,7 +41,8 @@ Status HostVisibleBlob::create(VirtioGpuDevice &device, uint32_t context_id, uin
     if (context_id == 0u || resource_id == 0u || !memory.valid() || bytes == 0u || (bytes & (page_bytes - 1u)) != 0u)
         return Status::invalid_parameter;
     AvRequestWriter writer(request_, sizeof request_);
-    static_cast<void>(writer.host_blob(context_id, resource_id, memory, bytes));
+    const Status    written = writer.host_blob(context_id, resource_id, memory, bytes, named);
+    if (written != Status::ok) return written;
     uint32_t     map_info = 0u;
     const Status status = exchange(device, request_, writer.length(), map_info);
     if (status == Status::ok || status == Status::not_found) resource_ = resource_id;

@@ -693,13 +693,14 @@ TEST(context_session, a_placed_heap_request_takes_a_heap_placement_of_the_sessio
   const int fd = open("/dev/null", O_RDONLY);
   CHECK_STATUS(drawing.source().place_heap(drawing.session().placement_owner(), 0x90u, 8192u, AV_MEMORY_WRITE_COMBINED, fd),
                Status::ok);
-  CHECK_STATUS(drawing.session().place_memory(8192u, vulkan_type_zero, memory), Status::not_found);
-  CHECK_STATUS(drawing.session().place_memory(4096u, heap, memory), Status::not_found);
-  CHECK_STATUS(drawing.session().place_memory(8192u, heap, memory), Status::ok);
+  CHECK_STATUS(drawing.session().place_memory(8192u, vulkan_type_zero, 0x90u, memory), Status::invalid_parameter);
+  CHECK_STATUS(drawing.session().place_memory(4096u, heap, 0x90u, memory), Status::invalid_parameter);
+  CHECK_STATUS(drawing.session().place_memory(8192u, heap, 0x91u, memory), Status::not_found);
+  CHECK_STATUS(drawing.session().place_memory(8192u, heap, 0x90u, memory), Status::ok);
   CHECK(memory.fd >= 0);
   CHECK_EQ(memory.caching, static_cast<std::uint32_t>(AV_MEMORY_WRITE_COMBINED));
   close(memory.fd);
-  CHECK_STATUS(drawing.session().place_memory(8192u, heap, memory), Status::not_found);
+  CHECK_STATUS(drawing.session().place_memory(8192u, heap, 0x90u, memory), Status::not_found);
   close(fd);
   CHECK_EQ(drawing.source().placed(), 0u); }
 
@@ -707,17 +708,18 @@ TEST(context_session, a_placed_request_takes_what_its_backend_registered_under_t
 { Drawing drawing;
   AvHostMemory memory = {-1, 0u, 0u};
   const av::HostMemoryRequest placed(av::HostMemoryRequest::Kind::placed, 2u);
-  CHECK_STATUS(drawing.session().place_memory(4096u, placed, memory), Status::not_found);
-  CHECK_STATUS(drawing.session().place_memory(4096u, Drawing::upload(), memory), Status::not_supported);
+  CHECK_STATUS(drawing.session().place_memory(4096u, placed, 0x90u, memory), Status::not_found);
+  CHECK_STATUS(drawing.session().place_memory(4096u, Drawing::upload(), 0x90u, memory), Status::not_supported);
   const int fd = open("/dev/null", O_RDONLY);
   CHECK_STATUS(drawing.source().place(drawing.session().placement_owner(), 0x90u, 2u, 4096u, AV_MEMORY_WRITE_BACK, fd),
                Status::ok);
   CHECK_STATUS(drawing.source().place(drawing.session().placement_owner() + 8u, 0x91u, 2u, 4096u, AV_MEMORY_WRITE_BACK, fd),
                Status::ok);
-  CHECK_STATUS(drawing.session().place_memory(4096u, placed, memory), Status::ok);
+  CHECK_STATUS(drawing.session().place_memory(4096u, placed, 0x91u, memory), Status::not_found);
+  CHECK_STATUS(drawing.session().place_memory(4096u, placed, 0x90u, memory), Status::ok);
   CHECK(memory.fd >= 0);
   close(memory.fd);
-  CHECK_STATUS(drawing.session().place_memory(4096u, placed, memory), Status::not_found);
+  CHECK_STATUS(drawing.session().place_memory(4096u, placed, 0x90u, memory), Status::not_found);
   CHECK_EQ(drawing.source().placed(), 1u);
   close(fd);
   static_cast<void>(drawing.session().release(av::GenerousBudget().budget()));

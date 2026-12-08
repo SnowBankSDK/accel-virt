@@ -3,12 +3,12 @@
 
 using av::ProtocolVersion;
 
-TEST(protocol_version, the_current_version_is_3_0_and_a_major_2_peer_is_another_protocol)
-{ CHECK_EQ(ProtocolVersion::current_major, 3u);
+TEST(protocol_version, the_current_version_is_4_0_and_a_major_3_peer_is_another_protocol)
+{ CHECK_EQ(ProtocolVersion::current_major, 4u);
   CHECK_EQ(ProtocolVersion::current_minor, 0u);
   const ProtocolVersion current(ProtocolVersion::current_major, ProtocolVersion::current_minor);
-  CHECK(!current.compatible_with(ProtocolVersion(2u, 0u)));
-  CHECK(!ProtocolVersion(2u, 0u).compatible_with(current));
+  CHECK(!current.compatible_with(ProtocolVersion(3u, 0u)));
+  CHECK(!ProtocolVersion(3u, 0u).compatible_with(current));
   const ProtocolVersion version(2u, 7u);
   CHECK_EQ(version.major_version(), 2u);
   CHECK_EQ(version.minor_version(), 7u); }

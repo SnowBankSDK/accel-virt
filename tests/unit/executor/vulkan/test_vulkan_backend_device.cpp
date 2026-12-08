@@ -671,8 +671,8 @@ TEST(vulkan_backend_device, memory_of_a_placed_type_is_made_natively_exported_on
       CHECK_EQ(made.source()->placed(), 1u);
       AvHostMemory taken = {-1, 0u, 0u};
       const std::uint64_t owner = reinterpret_cast<std::uint64_t>(&made.imports());
-      CHECK_STATUS(made.source()->take_placed(owner + 8u, placed_type, 2u * page, taken), av::Status::not_found);
-      CHECK_STATUS(made.source()->take_placed(owner, placed_type, 2u * page, taken), av::Status::ok);
+      CHECK_STATUS(made.source()->take_placed(owner + 8u, raw, placed_type, 2u * page, taken), av::Status::not_found);
+      CHECK_STATUS(made.source()->take_placed(owner, raw, placed_type, 2u * page, taken), av::Status::ok);
       CHECK(taken.fd >= 0);
       if (taken.fd >= 0) {
           void *const window = ::mmap(nullptr, 2u * page, PROT_READ | PROT_WRITE, MAP_SHARED, taken.fd, 0);

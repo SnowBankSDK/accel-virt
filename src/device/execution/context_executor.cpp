@@ -277,13 +277,13 @@ Status ContextExecutor::import(uint64_t blob_id, uint64_t memory_key, uint64_t &
     return Status::not_supported;
 }
 
-Status ContextExecutor::place(uint64_t size, uint32_t request, AvHostMemory &memory)
+Status ContextExecutor::place(uint64_t size, uint32_t request, uint64_t named, AvHostMemory &memory)
 {
     AV_SCOPE("ContextExecutor::place");
     host_.require_worker("ContextExecutor::place");
     if (executor_ == nullptr) return Status::invalid_state;
     static_cast<void>(enter(nullptr));
-    const Status placed = library_.place_memory(executor_, size, request, memory);
+    const Status placed = library_.place_memory(executor_, size, request, named, memory);
     leave();
     return placed;
 }

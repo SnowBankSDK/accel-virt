@@ -24,7 +24,7 @@ public:
     HostBlobErrand(HostBlobTable &table, ContextPlane &plane, Kind kind, uint32_t id, uint32_t serial);
     ~HostBlobErrand() = default;
 
-    void ask(uint32_t context, HostMemoryRequest request, uint64_t size, uint32_t ticket);
+    void ask(uint32_t context, HostMemoryRequest request, uint64_t size, uint64_t named, uint32_t ticket);
     void lay(size_t offset, uint32_t entries);
     bool alias_from(ContextPlane &holder, uint64_t key);
     void place_through(ContextExecutor &executor);
@@ -64,6 +64,7 @@ private:
     uint32_t          context_;
     HostMemoryRequest request_;
     uint64_t          size_;
+    uint64_t          named_;
     uint32_t          ticket_;
     size_t            offset_;
     uint32_t          entries_;

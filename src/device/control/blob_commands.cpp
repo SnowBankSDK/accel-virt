@@ -102,7 +102,7 @@ uint32_t BlobCommands::named_resource(ControlRequest &request)
 uint32_t BlobCommands::create(ControlRequest &request)
 {
     AV_SCOPE("BlobCommands::create");
-    uint8_t           bytes[CreateBlobRequest::fixed_size] = {};
+    uint8_t           bytes[CreateBlobRequest::placed_size] = {};
     WireReader        reader(bytes, request.read(0u, bytes, sizeof bytes));
     CreateBlobRequest create;
     if (create.decode(reader) != Status::ok) return GpuResponse::err_invalid_parameter;
@@ -138,7 +138,7 @@ uint32_t BlobCommands::create_host(ControlRequest &request, const CreateBlobRequ
     if (held_.hold(request, host_answers_, ticket) != Status::ok) return GpuResponse::err_out_of_memory;
     const HostMemoryRequest memory(static_cast<uint32_t>(create.blob_id()));
     const Status            handed =
-        host_blobs_.create(create.resource_id(), create.context_id(), memory, create.size(), ticket);
+        host_blobs_.create(create.resource_id(), create.context_id(), memory, create.size(), create.named(), ticket);
     if (handed != Status::ok) held_.conclude(ticket, handed);
     return GpuResponse::ok_nodata;
 }

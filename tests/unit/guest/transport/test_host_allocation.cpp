@@ -338,6 +338,7 @@ TEST(host_allocation, a_placed_chunk_is_named_by_the_handle_it_is_given_and_asks
   CHECK(rig.allocation().view() == rig.kmt().window_base());
   CHECK_EQ(rig.allocation().handle(), imported_memory);
   CHECK_EQ(rig.kmt().window_request(MockKmt::first_window_resource).encoded(), placed.encoded());
+  CHECK_EQ(rig.kmt().window_named(MockKmt::first_window_resource), imported_memory);
   CHECK_EQ(rig.kmt().commands(), 0u);
   CHECK_STATUS(rig.allocation().place(mib, placed, imported_memory), Status::invalid_state);
   CHECK_STATUS(rig.allocation().close(), Status::ok);
@@ -352,6 +353,7 @@ TEST(host_allocation, a_placed_heap_chunk_is_named_like_a_placed_one)
   CHECK(rig.allocation().placed());
   CHECK_EQ(rig.allocation().handle(), imported_memory);
   CHECK_EQ(rig.kmt().window_request(MockKmt::first_window_resource).encoded(), heap.encoded());
+  CHECK_EQ(rig.kmt().window_named(MockKmt::first_window_resource), imported_memory);
   CHECK_STATUS(rig.allocation().close(), Status::ok);
   rig.check_nothing_is_held(); }
 

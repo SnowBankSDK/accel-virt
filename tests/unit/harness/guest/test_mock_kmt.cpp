@@ -786,7 +786,7 @@ TEST(mock_kmt_escape, misuse_failure_zero_and_scripted_answers)
   kmt.answer_next_escape(scripted, sizeof scripted);
   CHECK_STATUS(rig.escape(record, sizeof record), Status::ok);
   CHECK_EQ(u32_at(record, 0u), 0xBBCCDDEEu);
-  CHECK_EQ(record[4], 3u);
+  CHECK_EQ(record[4], 4u);
   CHECK_EQ(kmt.window_chunks(), 0u);
   encode_window(av::HostWindowRecord::Operation::open, 4096u, 0u, record);
   CHECK_STATUS(rig.escape(record, sizeof record), Status::ok);

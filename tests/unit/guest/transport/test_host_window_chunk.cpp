@@ -164,6 +164,31 @@ TEST(host_window_chunk, chunks_lie_apart_and_a_closed_place_is_reused)
   CHECK_STATUS(third.release(), Status::ok);
   rig.check_only_the_link_is_left(); }
 
+TEST(host_window_chunk, a_placement_opens_a_chunk_on_the_allocation_it_names)
+{ Rig rig;
+  rig.kmt().open_host_window(window_bytes);
+  HostWindowChunk         chunk(rig.connection(), rig.transport());
+  const std::uint32_t     escapes = rig.kmt().calls(MockKmt::Call::escape);
+  const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 2u);
+  CHECK_STATUS(chunk.open(mib, placed), Status::invalid_parameter);
+  CHECK_STATUS(chunk.place(mib, placed, 0u), Status::invalid_parameter);
+  CHECK_STATUS(chunk.place(mib, upload, 0x7F3A00001000u), Status::invalid_parameter);
+  CHECK_STATUS(chunk.place(0u, placed, 0x7F3A00001000u), Status::invalid_parameter);
+  CHECK_EQ(rig.kmt().calls(MockKmt::Call::escape), escapes);
+  CHECK_STATUS(chunk.place(mib, placed, 0x7F3A00001000u), Status::ok);
+  CHECK(chunk.invariants_hold());
+  CHECK_EQ(rig.kmt().calls(MockKmt::Call::escape), escapes + 1u);
+  HostWindowRecord sent;
+  CHECK_STATUS(sent.decode(rig.kmt().last_escape(), HostWindowRecord::encoded_size), Status::ok);
+  CHECK(sent.opens());
+  CHECK_EQ(sent.memory().encoded(), placed.encoded());
+  CHECK_EQ(sent.named(), 0x7F3A00001000u);
+  CHECK_EQ(rig.kmt().window_named(MockKmt::first_window_resource), 0x7F3A00001000u);
+  CHECK_EQ(chunk.resource_id(), MockKmt::first_window_resource);
+  CHECK_STATUS(chunk.place(mib, placed, 0x7F3A00001000u), Status::invalid_state);
+  CHECK_STATUS(chunk.release(), Status::ok);
+  rig.check_only_the_link_is_left(); }
+
 TEST(host_window_chunk, an_open_while_held_of_nothing_or_of_no_memory_asks_nothing)
 { Rig rig;
   rig.kmt().open_host_window(window_bytes);

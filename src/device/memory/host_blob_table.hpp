@@ -39,7 +39,7 @@ public:
     [[nodiscard]] Status initialize(ContextPlane &contexts, ServiceThread &service, HeldRequests &held,
                                     WireRecorder &recorder);
     [[nodiscard]] Status create(uint32_t id, uint32_t context, HostMemoryRequest request, uint64_t size,
-                                uint32_t ticket);
+                                uint64_t named, uint32_t ticket);
     [[nodiscard]] Status create_over_guest(uint32_t id, uint32_t context, HostMemoryRequest request, uint64_t size);
     bool                 waits_for_backing(uint32_t id) const;
     [[nodiscard]] Status begin_adopting(uint32_t id, ControlRequest &request, size_t offset, uint32_t entries,

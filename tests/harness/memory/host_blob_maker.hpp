@@ -27,7 +27,8 @@ public:
     HostBlobMaker &operator=(const HostBlobMaker &) = delete;
 
     [[nodiscard]] Status initialize(ContextPlane &plane);
-    [[nodiscard]] Status create(std::uint32_t id, std::uint32_t context, HostMemoryRequest request, std::uint64_t size);
+    [[nodiscard]] Status create(std::uint32_t id, std::uint32_t context, HostMemoryRequest request, std::uint64_t size,
+                                std::uint64_t named = 0u);
     [[nodiscard]] Status adopt(std::uint32_t id, const MockRequest &prototype, std::size_t offset,
                                std::uint32_t entries);
     [[nodiscard]] Status release(std::uint32_t id);

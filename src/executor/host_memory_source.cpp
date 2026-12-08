@@ -379,17 +379,19 @@ Status HostMemorySource::keep_placed(uint64_t owner, uint64_t handle, uint32_t t
     return Status::ok;
 }
 
-Status HostMemorySource::take_placed(uint64_t owner, uint32_t type, uint64_t size, AvHostMemory &memory)
+// The guest names the allocation whose window it opens, so a placement takes that allocation's export and no other of
+// the same type and size; an export whose type or size is not the one the window asks for is not handed out.
+Status HostMemorySource::take_placed(uint64_t owner, uint64_t handle, uint32_t type, uint64_t size,
+                                     AvHostMemory &memory)
 {
     AV_SCOPE("HostMemorySource::take_placed");
     const ThreadLockHold held(lock_);
-    Placed *found = nullptr;
-    placed_.for_each([owner, type, size, &found](const Placed &candidate) {
-        const uint64_t rounded = (candidate.size_ + page_bytes - 1u) / page_bytes * page_bytes;
-        if (candidate.owner_ != owner || candidate.type_ != type || rounded != size) return;
-        if (found == nullptr || candidate.sequence_ < found->sequence_) found = const_cast<Placed *>(&candidate);
+    Placed *const        found = placed_.find_if([owner, handle](const Placed &candidate) {
+        return candidate.owner_ == owner && candidate.handle_ == handle;
     });
     if (found == nullptr) return Status::not_found;
+    const uint64_t rounded = (found->size_ + page_bytes - 1u) / page_bytes * page_bytes;
+    if (found->type_ != type || rounded != size) return Status::invalid_parameter;
     memory.fd = found->fd_.take();
     memory.caching = found->caching_;
     memory.size = size;

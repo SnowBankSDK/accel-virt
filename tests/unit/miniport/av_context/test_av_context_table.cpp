@@ -1259,6 +1259,21 @@ TEST(av_context_table_window_chunk, an_open_places_a_host_blob_in_the_window_and
   CHECK(last_unmap < destroy);
   CHECK(fixture.table().invariants_hold()); }
 
+TEST(av_context_table_window_chunk, a_placed_open_asks_the_device_for_the_allocation_it_names)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  bind_with_window(fixture);
+  const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 2u);
+  HostWindowRecord        answer(placed, page, 0x7F3A00001000u);
+  CHECK_STATUS(fixture.table().window_chunk(&first_context, answer, fixture.device()), Status::ok);
+  CHECK_EQ(answer.resource_id(), chunk_base);
+  CHECK_EQ(answer.named(), 0x7F3A00001000u);
+  CHECK_EQ(field64(host, create_blob_type, 3u, 40u), placed.encoded());
+  CHECK_EQ(field64(host, create_blob_type, 3u, 48u), page);
+  CHECK_EQ(field64(host, create_blob_type, 3u, 56u), 0x7F3A00001000u);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
+
 TEST(av_context_table_window_chunk, the_process_maps_a_chunk_with_the_caching_the_device_answers)
 { Fixture fixture;
   Host host(fixture.mapped());

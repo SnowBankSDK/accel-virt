@@ -29,7 +29,8 @@ public:
     [[nodiscard]] Status destroy_context(uint32_t context_id);
     [[nodiscard]] Status guest_blob(uint32_t resource_id, uint64_t address, uint32_t length);
     [[nodiscard]] Status guest_blob_pages(uint32_t resource_id, const GuestPageList &pages);
-    [[nodiscard]] Status host_blob(uint32_t context_id, uint32_t resource_id, HostMemoryRequest memory, uint64_t size);
+    [[nodiscard]] Status host_blob(uint32_t context_id, uint32_t resource_id, HostMemoryRequest memory, uint64_t size,
+                                   uint64_t named);
     [[nodiscard]] Status adopted_blob(uint32_t context_id, uint32_t resource_id, HostMemoryRequest memory,
                                       uint64_t size);
     [[nodiscard]] Status map_blob(uint32_t resource_id, uint64_t offset);
@@ -62,6 +63,7 @@ private:
     static constexpr size_t   create_context_size = 96u;
     static constexpr size_t   guest_blob_size = guest_blob_fixed_size + guest_blob_entry_size;
     static constexpr size_t   host_blob_size = 56u;
+    static constexpr size_t   placed_blob_size = host_blob_size + sizeof(uint64_t);
     static constexpr size_t   map_blob_size = 40u;
     static constexpr uint32_t blob_memory_guest = 1u;
     static constexpr uint32_t blob_memory_host3d = 2u;

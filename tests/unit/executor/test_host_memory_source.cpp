@@ -1197,27 +1197,34 @@ TEST(host_memory_source_reuse, system_memory_is_never_cleared_because_the_kernel
   ::close(second.fd);
   rig.source.free(2u, 1u); }
 
-TEST(host_memory_source_placed, a_placed_allocation_is_taken_once_by_its_owner_and_the_type_and_pages_it_was_made_for)
+TEST(host_memory_source_placed, a_placed_allocation_is_taken_once_by_its_owner_by_its_name_for_the_type_and_pages_it_was_made_for)
 { Rig rig;
   int fds[2] = {-1, -1};
   CHECK_EQ(::pipe(fds), 0);
   CHECK_STATUS(rig.source.place(7u, 0x1000u, 3u, 2u * page - 5u, AV_MEMORY_WRITE_BACK, fds[0]), Status::ok);
   CHECK_EQ(rig.source.placed(), 1u);
   AvHostMemory memory = {-1, 0u, 0u};
-  CHECK_STATUS(rig.source.take_placed(8u, 3u, 2u * page, memory), Status::not_found);
-  CHECK_STATUS(rig.source.take_placed(7u, 4u, 2u * page, memory), Status::not_found);
-  CHECK_STATUS(rig.source.take_placed(7u, 3u, page, memory), Status::not_found);
-  CHECK_STATUS(rig.source.take_placed(7u, 3u, 2u * page, memory), Status::ok);
+  CHECK_STATUS(rig.source.take_placed(8u, 0x1000u, 3u, 2u * page, memory), Status::not_found);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1001u, 3u, 2u * page, memory), Status::not_found);
+  CHECK_STATUS(rig.source.take_placed(7u, 0u, 3u, 2u * page, memory), Status::not_found);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 4u, 2u * page, memory), Status::invalid_parameter);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 3u, page, memory), Status::invalid_parameter);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 3u, 3u * page, memory), Status::invalid_parameter);
+  CHECK_EQ(rig.source.placed(), 1u);
+  CHECK_EQ(memory.fd, -1);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 3u, 2u * page, memory), Status::ok);
   CHECK(memory.fd >= 0 && memory.fd != fds[0]);
   CHECK_EQ(memory.size, 2u * page);
   CHECK_EQ(memory.caching, static_cast<std::uint32_t>(AV_MEMORY_WRITE_BACK));
   CHECK_EQ(rig.source.placed(), 0u);
-  CHECK_STATUS(rig.source.take_placed(7u, 3u, 2u * page, memory), Status::not_found);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 3u, 2u * page, memory), Status::not_found);
   ::close(memory.fd);
   ::close(fds[0]);
   ::close(fds[1]); }
 
-TEST(host_memory_source_placed, the_oldest_of_equal_allocations_is_taken_first_and_a_freed_one_is_never_taken)
+// Two allocations of one type and size differ only in their name and caching here, so the caching shows which one a
+// placement took.
+TEST(host_memory_source_placed, of_two_allocations_of_one_type_and_size_a_placement_takes_the_one_it_names)
 { Rig rig;
   const int first = ::open("/dev/null", O_RDONLY);
   const int second = ::open("/dev/null", O_RDONLY);
@@ -1226,12 +1233,32 @@ TEST(host_memory_source_placed, the_oldest_of_equal_allocations_is_taken_first_a
   rig.source.drop_placed(9u, 0x1000u);
   CHECK_EQ(rig.source.placed(), 2u);
   AvHostMemory memory = {-1, 0u, 0u};
-  CHECK_STATUS(rig.source.take_placed(7u, 3u, page, memory), Status::ok);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x2000u, 3u, page, memory), Status::ok);
+  CHECK_EQ(memory.caching, static_cast<std::uint32_t>(AV_MEMORY_WRITE_BACK));
+  CHECK_EQ(rig.source.placed(), 1u);
+  ::close(memory.fd);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x2000u, 3u, page, memory), Status::not_found);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 3u, page, memory), Status::ok);
   CHECK_EQ(memory.caching, static_cast<std::uint32_t>(AV_MEMORY_WRITE_COMBINED));
   ::close(memory.fd);
+  CHECK_EQ(rig.source.placed(), 0u);
+  ::close(first);
+  ::close(second); }
+
+TEST(host_memory_source_placed, a_freed_allocation_is_never_taken_though_another_of_its_type_and_size_is_kept)
+{ Rig rig;
+  const int first = ::open("/dev/null", O_RDONLY);
+  const int second = ::open("/dev/null", O_RDONLY);
+  CHECK_STATUS(rig.source.place(7u, 0x1000u, 3u, page, AV_MEMORY_WRITE_COMBINED, first), Status::ok);
+  CHECK_STATUS(rig.source.place(7u, 0x2000u, 3u, page, AV_MEMORY_WRITE_BACK, second), Status::ok);
+  rig.source.drop_placed(7u, 0x1000u);
+  CHECK_EQ(rig.source.placed(), 1u);
+  AvHostMemory memory = {-1, 0u, 0u};
+  CHECK_STATUS(rig.source.take_placed(7u, 0x1000u, 3u, page, memory), Status::not_found);
+  CHECK_EQ(memory.fd, -1);
+  CHECK_EQ(rig.source.placed(), 1u);
   rig.source.drop_placed(7u, 0x2000u);
   CHECK_EQ(rig.source.placed(), 0u);
-  CHECK_STATUS(rig.source.take_placed(7u, 3u, page, memory), Status::not_found);
   ::close(first);
   ::close(second); }
 
@@ -1314,9 +1341,11 @@ TEST(host_memory_source_placed, a_placed_heap_is_taken_as_a_heap_and_never_as_a_
   CHECK_STATUS(rig.source.place_heap(7u, 0x41u, page, AV_MEMORY_WRITE_COMBINED, -1), Status::invalid_parameter);
   CHECK_EQ(rig.source.placed(), 1u);
   AvHostMemory memory = {-1, 0u, 0u};
-  CHECK_STATUS(rig.source.take_placed(7u, 0u, 3u * page, memory), Status::not_found);
-  CHECK_STATUS(rig.source.take_placed(7u, HostMemorySource::heap_type, 2u * page, memory), Status::not_found);
-  CHECK_STATUS(rig.source.take_placed(7u, HostMemorySource::heap_type, 3u * page, memory), Status::ok);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x40u, 0u, 3u * page, memory), Status::invalid_parameter);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x40u, HostMemorySource::heap_type, 2u * page, memory),
+               Status::invalid_parameter);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x41u, HostMemorySource::heap_type, 3u * page, memory), Status::not_found);
+  CHECK_STATUS(rig.source.take_placed(7u, 0x40u, HostMemorySource::heap_type, 3u * page, memory), Status::ok);
   CHECK(memory.fd >= 0 && memory.fd != fd);
   CHECK_EQ(memory.caching, static_cast<std::uint32_t>(AV_MEMORY_WRITE_COMBINED));
   CHECK_EQ(rig.source.placed(), 0u);

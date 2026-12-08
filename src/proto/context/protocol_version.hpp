@@ -7,7 +7,7 @@ namespace av {
 
 class ProtocolVersion {
 public:
-    static constexpr uint16_t current_major = 3u;
+    static constexpr uint16_t current_major = 4u;
     static constexpr uint16_t current_minor = 0u;
 
     ProtocolVersion(uint16_t major_version, uint16_t minor_version);

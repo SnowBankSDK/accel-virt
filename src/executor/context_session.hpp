@@ -61,7 +61,7 @@ public:
     uint32_t import_blob(uint64_t blob_id, uint64_t memory_key, const BlobRole &role = BlobRole());
     void     release_blob(uint64_t blob_id);
     uint64_t imported_handle(uint64_t blob_id);
-    [[nodiscard]] Status place_memory(uint64_t size, HostMemoryRequest request, AvHostMemory &memory);
+    [[nodiscard]] Status place_memory(uint64_t size, HostMemoryRequest request, uint64_t named, AvHostMemory &memory);
     uint64_t             placement_owner();
     ImportTable &imports();
     SessionLease &lease();

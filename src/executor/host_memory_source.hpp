@@ -45,7 +45,7 @@ public:
 
     [[nodiscard]] Status place(uint64_t owner, uint64_t handle, uint32_t type, uint64_t size, uint32_t caching, int fd);
     [[nodiscard]] Status place_heap(uint64_t owner, uint64_t handle, uint64_t size, uint32_t caching, int fd);
-    [[nodiscard]] Status take_placed(uint64_t owner, uint32_t type, uint64_t size, AvHostMemory &memory);
+    [[nodiscard]] Status take_placed(uint64_t owner, uint64_t handle, uint32_t type, uint64_t size, AvHostMemory &memory);
     void                 drop_placed(uint64_t owner, uint64_t handle);
     void                 drop_placed_of(uint64_t owner);
     uint32_t             placed() const;

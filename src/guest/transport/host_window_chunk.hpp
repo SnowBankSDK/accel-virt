@@ -22,6 +22,7 @@ public:
     HostWindowChunk &operator=(const HostWindowChunk &) = delete;
 
     [[nodiscard]] Status open(uint64_t bytes, HostMemoryRequest memory);
+    [[nodiscard]] Status place(uint64_t bytes, HostMemoryRequest memory, uint64_t named);
     [[nodiscard]] Status adopt(void *address, uint64_t bytes, HostMemoryRequest memory);
     [[nodiscard]] Status release();
 

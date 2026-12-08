@@ -1,15 +1,16 @@
 #include "proto/virtio_gpu/create_blob_request.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "proto/resources/host_memory_request.hpp"
 #include "proto/wire/wire_reader.hpp"
 
 namespace av {
 
 CreateBlobRequest::CreateBlobRequest()
-    : context_id_(0u), resource_id_(0u), memory_(0u), flags_(0u), entries_(0u), blob_id_(0u), size_(0u)
-    {
-        AV_SCOPE("CreateBlobRequest::CreateBlobRequest");
-    }
+    : context_id_(0u), resource_id_(0u), memory_(0u), flags_(0u), entries_(0u), blob_id_(0u), size_(0u), named_(0u)
+{
+    AV_SCOPE("CreateBlobRequest::CreateBlobRequest");
+}
 
 Status CreateBlobRequest::decode(WireReader &reader)
 {
@@ -24,7 +25,20 @@ Status CreateBlobRequest::decode(WireReader &reader)
     entries_ = reader.read_u32();
     blob_id_ = reader.read_u64();
     size_ = reader.read_u64();
-    return Status::ok;
+    named_ = 0u;
+    if (!places()) return Status::ok;
+    if (reader.remaining() < sizeof named_) return Status::malformed;
+    named_ = reader.read_u64();
+    return named_ != 0u ? Status::ok : Status::malformed;
+}
+
+// A host blob of placed memory shows an allocation the host already made, and its request ends with that allocation's
+// name.
+bool CreateBlobRequest::places() const
+{
+    AV_SCOPE("CreateBlobRequest::places");
+    return memory_ == memory_host3d && blob_id_ <= UINT32_MAX &&
+           HostMemoryRequest(static_cast<uint32_t>(blob_id_)).places();
 }
 
 uint32_t CreateBlobRequest::context_id() const
@@ -62,6 +76,12 @@ uint64_t CreateBlobRequest::size() const
 {
     AV_SCOPE("CreateBlobRequest::size");
     return size_;
+}
+
+uint64_t CreateBlobRequest::named() const
+{
+    AV_SCOPE("CreateBlobRequest::named");
+    return named_;
 }
 
 }

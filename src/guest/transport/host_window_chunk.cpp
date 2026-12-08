@@ -39,8 +39,17 @@ Status HostWindowChunk::open(uint64_t bytes, HostMemoryRequest memory)
 {
     AV_SCOPE("HostWindowChunk::open");
     if (resource_id_ != 0u) return Status::invalid_state;
-    if (bytes == 0u || !memory.valid()) return Status::invalid_parameter;
+    if (bytes == 0u || !memory.valid() || memory.places()) return Status::invalid_parameter;
     HostWindowRecord record(HostWindowRecord::Operation::open, bytes, 0u, memory);
+    return take(record);
+}
+
+Status HostWindowChunk::place(uint64_t bytes, HostMemoryRequest memory, uint64_t named)
+{
+    AV_SCOPE("HostWindowChunk::place");
+    if (resource_id_ != 0u) return Status::invalid_state;
+    if (bytes == 0u || !memory.places() || named == 0u) return Status::invalid_parameter;
+    HostWindowRecord record(memory, bytes, named);
     return take(record);
 }
 

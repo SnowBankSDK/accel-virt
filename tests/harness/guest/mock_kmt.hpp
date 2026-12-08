@@ -261,6 +261,7 @@ public:
     std::uint32_t       window_opens() const;
     HostMemoryRequest   last_window_request() const;
     HostMemoryRequest   window_request(std::uint32_t resource) const;
+    std::uint64_t       window_named(std::uint32_t resource) const;
     std::uint8_t       *window_chunk_memory(std::uint32_t resource) const;
     void                answer_next_chunk_bytes(std::uint64_t bytes);
     std::uint8_t       *ring_of(std::uint32_t context);
@@ -415,6 +416,7 @@ private:
         std::uint64_t pages;
         std::uint32_t memory;
         std::uint8_t *lent;
+        std::uint64_t named;
     };
     std::uint8_t *window_;
     std::uint64_t window_pages_;

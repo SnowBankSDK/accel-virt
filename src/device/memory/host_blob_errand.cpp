@@ -9,18 +9,19 @@ namespace av {
 
 HostBlobErrand::HostBlobErrand(HostBlobTable &table, ContextPlane &plane, Kind kind, uint32_t id, uint32_t serial)
     : table_(table), plane_(plane), placer_(nullptr), kind_(kind), id_(id), serial_(serial), context_(0u),
-      request_(), size_(0u), ticket_(0u), offset_(0u), entries_(0u), holders_{}, holder_count_(0u),
+      request_(), size_(0u), named_(0u), ticket_(0u), offset_(0u), entries_(0u), holders_{}, holder_count_(0u),
       status_(Status::invalid_state), memory_{-1, 0u, 0u}
 {
     AV_SCOPE("HostBlobErrand::HostBlobErrand");
 }
 
-void HostBlobErrand::ask(uint32_t context, HostMemoryRequest request, uint64_t size, uint32_t ticket)
+void HostBlobErrand::ask(uint32_t context, HostMemoryRequest request, uint64_t size, uint64_t named, uint32_t ticket)
 {
     AV_SCOPE("HostBlobErrand::ask");
     context_ = context;
     request_ = request;
     size_ = size;
+    named_ = named;
     ticket_ = ticket;
 }
 
@@ -58,7 +59,7 @@ void HostBlobErrand::run()
     AV_SCOPE("HostBlobErrand::run");
     switch (kind_) {
     case Kind::create:
-        status_ = placer_ != nullptr ? placer_->place(size_, request_.encoded(), memory_)
+        status_ = placer_ != nullptr ? placer_->place(size_, request_.encoded(), named_, memory_)
                                      : plane_.allocate_memory(context_, id_, size_, request_.encoded(), memory_);
         break;
     case Kind::lend: status_ = plane_.allocate_memory(context_, id_, size_, request_.encoded(), memory_); break;

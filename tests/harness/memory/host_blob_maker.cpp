@@ -65,14 +65,15 @@ Status HostBlobMaker::answered(MockRequest &request)
     return static_cast<Status>(request.response_type());
 }
 
-Status HostBlobMaker::create(std::uint32_t id, std::uint32_t context, HostMemoryRequest request, std::uint64_t size)
+Status HostBlobMaker::create(std::uint32_t id, std::uint32_t context, HostMemoryRequest request, std::uint64_t size,
+                             std::uint64_t named)
 {
     MockRequest    mock(empty_request, sizeof empty_request);
     ControlRequest control(host_, &mock);
     std::uint32_t  ticket = HeldRequests::no_ticket;
     const Status   held = held_.hold(control, status_answer(), ticket);
     if (held != Status::ok) return held;
-    const Status handed = table_.create(id, context, request, size, ticket);
+    const Status handed = table_.create(id, context, request, size, named, ticket);
     if (handed != Status::ok) held_.conclude(ticket, handed);
     return answered(mock);
 }

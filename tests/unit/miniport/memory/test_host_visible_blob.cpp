@@ -136,7 +136,7 @@ TEST(host_visible_blob, is_created_mapped_and_released_in_reverse)
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, 2u * page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, 2u * page, 0u), Status::ok);
   CHECK(blob.created());
   CHECK_EQ(blob.resource(), resource);
   CHECK(!blob.mapped());
@@ -162,7 +162,7 @@ TEST(host_visible_blob, a_blob_rebuilt_from_what_a_chunk_remembers_comes_down_in
   CHECK_EQ(placed.resource(), resource);
   CHECK_EQ(placed.offset(), 6u * page);
   CHECK(placed.invariants_hold());
-  CHECK_STATUS(placed.create(fixture.device(), context_id, resource, upload, page), Status::invalid_state);
+  CHECK_STATUS(placed.create(fixture.device(), context_id, resource, upload, page, 0u), Status::invalid_state);
   CHECK_STATUS(placed.destroy(fixture.device()), Status::ok);
   CHECK(!placed.created());
   CHECK(!placed.mapped());
@@ -175,7 +175,7 @@ TEST(host_visible_blob_map, a_refused_map_leaves_it_unmapped)
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   host.refuse_next();
   CHECK_STATUS(blob.map(fixture.device(), 4u * page), Status::not_supported);
   CHECK(!blob.mapped());
@@ -188,7 +188,7 @@ TEST(host_visible_blob_map, an_answer_of_another_kind_is_refused)
   Host host(fixture.mapped());
   host.answer_map_with(0u);
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   CHECK_STATUS(blob.map(fixture.device(), page), Status::malformed);
   CHECK(!blob.mapped()); }
 
@@ -197,7 +197,7 @@ TEST(host_visible_blob_map, a_device_that_answers_nothing_leaves_it_unmapped)
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   host.answer_nothing();
   CHECK_STATUS(blob.map(fixture.device(), page), Status::not_found);
   CHECK(!blob.mapped()); }
@@ -210,8 +210,8 @@ TEST(host_visible_blob, refuses_every_step_out_of_order)
   CHECK_STATUS(blob.map(fixture.device(), page), Status::invalid_state);
   CHECK_STATUS(blob.unmap(fixture.device()), Status::invalid_state);
   CHECK_STATUS(blob.destroy(fixture.device()), Status::invalid_state);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::invalid_state);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::invalid_state);
   CHECK_STATUS(blob.unmap(fixture.device()), Status::invalid_state);
   CHECK_STATUS(blob.map(fixture.device(), page), Status::ok);
   CHECK_STATUS(blob.map(fixture.device(), 2u * page), Status::invalid_state);
@@ -226,9 +226,9 @@ TEST(host_visible_blob_create, refuses_what_is_not_a_page_multiple)
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page + 1u), Status::invalid_parameter);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, 0u), Status::invalid_parameter);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, 0u, upload, page), Status::invalid_parameter);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page + 1u, 0u), Status::invalid_parameter);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, 0u, 0u), Status::invalid_parameter);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, 0u, upload, page, 0u), Status::invalid_parameter);
   CHECK(!blob.created());
   CHECK_EQ(host.answered(), 0u); }
 
@@ -237,11 +237,11 @@ TEST(host_visible_blob_create, refuses_no_context_and_a_request_no_driver_makes)
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), 0u, resource, upload, page), Status::invalid_parameter);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, HostMemoryRequest(), page),
+  CHECK_STATUS(blob.create(fixture.device(), 0u, resource, upload, page, 0u), Status::invalid_parameter);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, HostMemoryRequest(), page, 0u),
                Status::invalid_parameter);
   CHECK_STATUS(blob.create(fixture.device(), context_id, resource, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, 32u),
-                           page),
+                           page, 0u),
                Status::invalid_parameter);
   CHECK(!blob.created());
   CHECK_EQ(host.answered(), 0u); }
@@ -252,7 +252,7 @@ TEST(host_visible_blob_create, asks_for_the_contexts_memory_as_the_blob_id)
   Host host(fixture.mapped());
   HostVisibleBlob         blob(fixture.mapped().platform());
   const HostMemoryRequest vulkan(HostMemoryRequest::Kind::vulkan, 5u);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, vulkan, 3u * page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, vulkan, 3u * page, 0u), Status::ok);
   CHECK_EQ(host.queue().requests(), 1u);
   WireReader        reader(host.queue().request(0u), 56u);
   CreateBlobRequest asked;
@@ -264,18 +264,45 @@ TEST(host_visible_blob_create, asks_for_the_contexts_memory_as_the_blob_id)
   CHECK(asked.size() == 3u * page);
   CHECK_STATUS(blob.destroy(fixture.device()), Status::ok); }
 
+TEST(host_visible_blob_create, a_placed_blob_asks_for_the_allocation_it_names)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  HostVisibleBlob         blob(fixture.mapped().platform());
+  const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 2u);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, placed, page, 0x7F3A00001000u), Status::ok);
+  CHECK_EQ(host.queue().requests(), 1u);
+  WireReader        reader(host.queue().request(0u), CreateBlobRequest::placed_size);
+  CreateBlobRequest asked;
+  CHECK_STATUS(asked.decode(reader), Status::ok);
+  CHECK(asked.blob_id() == placed.encoded());
+  CHECK_EQ(asked.named(), 0x7F3A00001000u);
+  CHECK_STATUS(blob.destroy(fixture.device()), Status::ok); }
+
+TEST(host_visible_blob_create, a_placed_blob_naming_nothing_or_another_blob_naming_something_asks_nothing)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  HostVisibleBlob         blob(fixture.mapped().platform());
+  const HostMemoryRequest placed(HostMemoryRequest::Kind::placed, 2u);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, placed, page, 0u), Status::invalid_parameter);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0x44u), Status::invalid_parameter);
+  CHECK(!blob.created());
+  CHECK_EQ(host.queue().requests(), 0u);
+  CHECK_EQ(host.answered(), 0u); }
+
 TEST(host_visible_blob_map, takes_the_caching_the_device_answers)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob cached(fixture.mapped().platform());
   CHECK(cached.caching() == PageCaching::write_back);
-  CHECK_STATUS(cached.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(cached.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   CHECK_STATUS(cached.map(fixture.device(), 0u), Status::ok);
   CHECK(cached.caching() == PageCaching::write_back);
   host.answer_map_with(GpuResponse::map_cache_wc);
   HostVisibleBlob combined(fixture.mapped().platform());
-  CHECK_STATUS(combined.create(fixture.device(), context_id, resource + 1u, upload, page), Status::ok);
+  CHECK_STATUS(combined.create(fixture.device(), context_id, resource + 1u, upload, page, 0u), Status::ok);
   CHECK_STATUS(combined.map(fixture.device(), page), Status::ok);
   CHECK(combined.caching() == PageCaching::write_combined);
   CHECK_STATUS(cached.destroy(fixture.device()), Status::ok);
@@ -287,7 +314,7 @@ TEST(host_visible_blob, is_passive_only)
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
   fixture.mapped().platform().set_irql(Irql::dispatch);
-  static_cast<void>(blob.create(fixture.device(), context_id, resource, upload, page));
+  static_cast<void>(blob.create(fixture.device(), context_id, resource, upload, page, 0u));
   fixture.mapped().platform().set_irql(Irql::passive);
   CHECK(fixture.mapped().platform().claim(Violation::irql_ceiling));
   while (fixture.mapped().platform().claim(Violation::irql_ceiling)) {}
@@ -299,10 +326,10 @@ TEST(host_visible_blob, a_device_that_refuses_a_step_leaves_it_where_it_was)
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
   host.refuse_next();
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::not_supported);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::not_supported);
   CHECK(!blob.created());
 
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   CHECK_STATUS(blob.map(fixture.device(), page), Status::ok);
   host.refuse_next();
   CHECK_STATUS(blob.unmap(fixture.device()), Status::not_supported);
@@ -327,7 +354,7 @@ TEST(host_visible_blob, a_create_the_device_did_not_answer_is_unrefed_before_its
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
   host.answer_nothing();
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::not_found);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::not_found);
   CHECK(blob.created());
   CHECK(!blob.mapped());
   CHECK_STATUS(blob.destroy(fixture.device()), Status::conflict);
@@ -339,7 +366,7 @@ TEST(host_visible_blob_destroy_by, waits_out_a_late_answer_and_lets_go_once_the_
   Host host(fixture.mapped());
   av::MockPlatform &platform = fixture.mapped().platform();
   HostVisibleBlob blob(platform);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   constexpr std::uint64_t four_seconds = 40000000u;
   const std::uint64_t     asked = platform.interrupt_time();
   host.answer_from(asked + four_seconds);
@@ -356,7 +383,7 @@ TEST(host_visible_blob_destroy_by, a_device_silent_past_the_deadline_still_holds
   Host host(fixture.mapped());
   av::MockPlatform &platform = fixture.mapped().platform();
   HostVisibleBlob blob(platform);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   host.answer_nothing();
   constexpr std::uint64_t five_seconds = 50000000u;
   const std::uint64_t     asked = platform.interrupt_time();
@@ -373,7 +400,7 @@ TEST(host_visible_blob_destroy_by, a_refusal_or_a_deadline_already_past_is_one_t
   Host host(fixture.mapped());
   av::MockPlatform &platform = fixture.mapped().platform();
   HostVisibleBlob blob(platform);
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   const std::uint32_t asked = host.queue().requests();
   host.refuse_next();
   CHECK_STATUS(blob.destroy_by(fixture.device(), platform.interrupt_time() + 50000000u), Status::not_supported);
@@ -398,7 +425,7 @@ TEST(host_visible_blob_abandon, forgets_a_blob_whose_device_went_away)
   CHECK_STATUS(fixture.start(), Status::ok);
   Host host(fixture.mapped());
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::ok);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
   CHECK_STATUS(blob.map(fixture.device(), page), Status::ok);
   const std::uint32_t answered = host.answered();
   blob.abandon();
@@ -414,7 +441,7 @@ TEST(host_visible_blob, an_answer_that_does_not_decode_is_malformed)
   Host host(fixture.mapped());
   host.answer_garbage();
   HostVisibleBlob blob(fixture.mapped().platform());
-  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page), Status::malformed);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::malformed);
   CHECK(!blob.created()); }
 
 namespace {

@@ -113,14 +113,15 @@ uint32_t HostBlobTable::next_serial()
 }
 
 Status HostBlobTable::create(uint32_t id, uint32_t context, HostMemoryRequest request, uint64_t size,
-                             uint32_t ticket)
+                             uint64_t named, uint32_t ticket)
 {
     AV_SCOPE("HostBlobTable::create");
     host_.require_main_loop("HostBlobTable::create");
     if (lock_ == nullptr) return Status::invalid_state;
     if (!HostBlobId(id).valid()) return Status::not_found;
     if (blob_of(id) != nullptr) return Status::conflict;
-    if (!request.valid() || size == 0u || size % HostmemSpace::page_size != 0u) return Status::invalid_parameter;
+    if (!request.valid() || size == 0u || size % HostmemSpace::page_size != 0u || request.places() != (named != 0u))
+        return Status::invalid_parameter;
     host_.lock_mutex(lock_);
     const Status room = ids_.reserve(ids_.count() + 1u);
     host_.unlock_mutex(lock_);
@@ -128,7 +129,7 @@ Status HostBlobTable::create(uint32_t id, uint32_t context, HostMemoryRequest re
     HostBlobErrand *errand = nullptr;
     if (errands_.create(errand, *this, *contexts_, HostBlobErrand::Kind::create, id, next_serial()) != Status::ok)
         return Status::no_memory;
-    errand->ask(context, request, size, ticket);
+    errand->ask(context, request, size, named, ticket);
     HostBlob *blob = nullptr;
     if (blobs_.create(blob, host_, context, AvHostMemory{-1, 0u, size}) != Status::ok) {
         static_cast<void>(errands_.destroy(errand));
@@ -259,7 +260,7 @@ Status HostBlobTable::begin_adopting(uint32_t id, ControlRequest &request, size_
         if (joined != nullptr) lendings_->leave(host_, *joined, *contexts_, id);
         return Status::no_memory;
     }
-    errand->ask(blob->context(), blob->request(), blob->size(), ticket);
+    errand->ask(blob->context(), blob->request(), blob->size(), 0u, ticket);
     errand->lay(offset, entries);
     if (joined != nullptr) {
         ContextPlane *holder = nullptr;
