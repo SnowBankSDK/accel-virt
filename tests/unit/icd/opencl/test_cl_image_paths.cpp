@@ -449,12 +449,6 @@ TEST(cl_image_paths, an_image_whose_bytes_could_not_be_written_is_given_back_to_
   CHECK_EQ(rig.kmt().command_id(sent + 3u), av::clproto::kCmd_clReleaseCommandQueue);
   CHECK_EQ(rig.kmt().command_id(sent + 4u), av::clproto::kCmd_clReleaseMemObject);
 
-  desc.image_type = CL_MEM_OBJECT_IMAGE1D_ARRAY;
-  desc.image_array_size = 2u;
-  rig.host().cl_handle(host_image, CL_SUCCESS);
-  rig.host().cl_result(CL_SUCCESS);
-  CHECK(rig.root().create_image(run.context(), CL_MEM_COPY_HOST_PTR, &format, &desc, texels, &error) == nullptr);
-  CHECK_EQ(error, CL_INVALID_OPERATION);
   CHECK(rig.root().invariants_hold()); }
 
 TEST(cl_image_paths, every_image_layout_made_of_rows_and_slices_can_be_copied_from_memory)
@@ -463,12 +457,12 @@ TEST(cl_image_paths, every_image_layout_made_of_rows_and_slices_can_be_copied_fr
   CHECK(run.made());
   if (!run.made()) return;
   const cl_image_format      format = {CL_R, CL_UNSIGNED_INT8};
-  const cl_mem_object_type   types[4] = {CL_MEM_OBJECT_IMAGE1D, CL_MEM_OBJECT_IMAGE2D, CL_MEM_OBJECT_IMAGE2D_ARRAY,
-                                         CL_MEM_OBJECT_IMAGE3D};
-  const std::uint64_t rows[4] = {1u, 3u, 3u, 3u};
-  const std::uint64_t slices[4] = {1u, 1u, 2u, 2u};
+  const cl_mem_object_type   types[5] = {CL_MEM_OBJECT_IMAGE1D, CL_MEM_OBJECT_IMAGE2D, CL_MEM_OBJECT_IMAGE2D_ARRAY,
+                                         CL_MEM_OBJECT_IMAGE3D, CL_MEM_OBJECT_IMAGE1D_ARRAY};
+  const std::uint64_t rows[5] = {1u, 3u, 3u, 3u, 2u};
+  const std::uint64_t slices[5] = {1u, 1u, 2u, 2u, 1u};
   std::uint8_t        texels[64] = {};
-  for (std::uint32_t index = 0u; index < 4u; ++index) {
+  for (std::uint32_t index = 0u; index < 5u; ++index) {
       cl_image_desc desc = {};
       desc.image_type = types[index];
       desc.image_width = 5u;

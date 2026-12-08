@@ -2419,7 +2419,7 @@ cl_int ClIcdRoot::fill_image(ClientTransport &wire, ClArenaBlocks &blocks, uint6
     AV_SCOPE("ClIcdRoot::fill_image");
     size_t extent[3] = {desc.image_width, 1u, 1u};
     switch (desc.image_type) {
-    case CL_MEM_OBJECT_IMAGE1D: break;
+    case CL_MEM_OBJECT_IMAGE1D_ARRAY: extent[1] = desc.image_array_size; break;
     case CL_MEM_OBJECT_IMAGE2D: extent[1] = desc.image_height; break;
     case CL_MEM_OBJECT_IMAGE2D_ARRAY:
         extent[1] = desc.image_height;
@@ -2429,10 +2429,10 @@ cl_int ClIcdRoot::fill_image(ClientTransport &wire, ClArenaBlocks &blocks, uint6
         extent[1] = desc.image_height;
         extent[2] = desc.image_depth;
         break;
-    default: return CL_INVALID_OPERATION;
+    default: break;
     }
     const size_t        origin[3] = {0u, 0u, 0u};
-    const ClImageRegion region(origin, extent, desc.image_row_pitch, desc.image_slice_pitch, element);
+    const ClImageRegion region(desc.image_type, origin, extent, desc.image_row_pitch, desc.image_slice_pitch, element);
     if (!region.valid()) return CL_INVALID_IMAGE_DESCRIPTOR;
     cl_int         made = CL_SUCCESS;
     const uint64_t queue = own_queue(wire, context, device, made);
@@ -2657,7 +2657,7 @@ cl_int ClIcdRoot::enqueue_read_image(cl_command_queue queue, cl_mem image, const
     }
     ClientTransport *const wire = wire_of(*held);
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
-    const ClImageRegion described(origin, region, row_pitch, slice_pitch,
+    const ClImageRegion described(named->extent().type(), origin, region, row_pitch, slice_pitch,
                                   element_bytes(*wire, *named));
     if (!described.valid()) return CL_INVALID_VALUE;
     const cl_int drained = settle(*wire, *held, waits);
@@ -2694,7 +2694,7 @@ cl_int ClIcdRoot::enqueue_write_image(cl_command_queue queue, cl_mem image, cons
     }
     ClientTransport *const wire = wire_of(*held);
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
-    const ClImageRegion described(origin, region, row_pitch, slice_pitch,
+    const ClImageRegion described(named->extent().type(), origin, region, row_pitch, slice_pitch,
                                   element_bytes(*wire, *named));
     if (!described.valid()) return CL_INVALID_VALUE;
     const cl_int drained = settle(*wire, *held, waits);

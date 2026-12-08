@@ -155,7 +155,7 @@ TEST(cl_transfer_chunks, packed_image_rows_come_back_as_runs_that_fit_a_reply)
   ClTransferChunks  chunks(host, queue, inline_only);
   constexpr std::size_t width = 60000u;
   const std::size_t   origin[3] = {100u, 0u, 1u}, extent[3] = {width, 16u, 1u};
-  const ClImageRegion region(origin, extent, 0u, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, 0u, 0u, element);
   Memory              into(16u * width * element);
   CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
   bool every_texel = true;
@@ -175,7 +175,7 @@ TEST(cl_transfer_chunks, image_rows_with_a_gap_come_back_one_at_a_time_and_the_g
   ClTransferChunks    chunks(host, queue, inline_only);
   const std::size_t   origin[3] = {0u, 2u, 0u}, extent[3] = {8u, 5u, 1u};
   const std::size_t   pitch = 8u * element + 12u;
-  const ClImageRegion region(origin, extent, pitch, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, 0u, element);
   Memory              into(5u * pitch);
   CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
   CHECK_EQ(host.commands(), 5u);
@@ -192,7 +192,7 @@ TEST(cl_transfer_chunks, an_image_row_longer_than_a_reply_comes_back_in_pieces_o
   ClTransferChunks    chunks(host, queue, inline_only);
   const std::size_t   width = read_room / element + 100u;
   const std::size_t   origin[3] = {10u, 3u, 2u}, extent[3] = {width, 2u, 1u};
-  const ClImageRegion region(origin, extent, 0u, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, 0u, 0u, element);
   Memory              into(2u * width * element);
   CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
   CHECK_EQ(host.commands(), 4u);
@@ -212,7 +212,7 @@ TEST(cl_transfer_chunks, wide_image_rows_with_a_gap_come_back_in_runs_and_leave_
   const std::size_t   width = read_room / element + 3u;
   const std::size_t   origin[3] = {0u, 1u, 0u}, extent[3] = {width, 2u, 1u};
   const std::size_t   pitch = width * element + 8u;
-  const ClImageRegion region(origin, extent, pitch, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, 0u, element);
   Memory              into(2u * pitch);
   CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
   CHECK_EQ(host.commands(), 4u);
@@ -231,7 +231,7 @@ TEST(cl_transfer_chunks, image_rows_go_to_the_host_in_runs_at_the_applications_o
   const std::size_t   width = 20000u;
   const std::size_t   pitch = width * element + 256u;
   const std::size_t   origin[3] = {5u, 1u, 0u}, extent[3] = {width, 10u, 2u};
-  const ClImageRegion region(origin, extent, pitch, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, 0u, element);
   Memory              from(2u * 10u * pitch);
   for (std::size_t z = 0u; z < 2u; ++z)
       for (std::size_t y = 0u; y < 10u; ++y)
@@ -259,7 +259,7 @@ TEST(cl_transfer_chunks, an_image_row_longer_than_the_staging_room_goes_in_piece
   ClTransferChunks    chunks(host, queue, inline_only);
   const std::size_t   width = write_room / element + 1000u;
   const std::size_t   origin[3] = {0u, 7u, 0u}, extent[3] = {width, 1u, 1u};
-  const ClImageRegion region(origin, extent, 0u, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, 0u, 0u, element);
   Memory              from(width * element);
   for (std::size_t x = 0u; x < width; ++x) {
       const std::uint32_t value = static_cast<std::uint32_t>(x * 3u);
@@ -277,8 +277,8 @@ TEST(cl_transfer_chunks, a_refused_image_piece_ends_the_transfer_with_the_hosts_
 { const std::size_t   long_row[3] = {ClTransferHost::image_width, 2u, 1u};
   const std::size_t   short_rows[3] = {16u, 8u, 1u};
   const std::size_t   origin[3] = {0u, 0u, 0u};
-  const ClImageRegion wide(origin, long_row, 0u, 0u, element);
-  const ClImageRegion narrow(origin, short_rows, 0u, 0u, element);
+  const ClImageRegion wide(CL_MEM_OBJECT_IMAGE3D, origin, long_row, 0u, 0u, element);
+  const ClImageRegion narrow(CL_MEM_OBJECT_IMAGE3D, origin, short_rows, 0u, 0u, element);
   Memory              memory(2u * ClTransferHost::image_width * element);
   { ClTransferHost host;
     host.refuse(1u, CL_INVALID_OPERATION);
@@ -549,7 +549,7 @@ TEST(cl_transfer_chunks, a_staged_image_read_packs_gapped_rows_into_one_command_
   constexpr std::size_t width = 4096u, rows = 5u;
   const std::size_t   pitch = width * element + 12u, slice_pitch = rows * pitch + 40u;
   const std::size_t   origin[3] = {3u, 2u, 0u}, extent[3] = {width, rows, 2u};
-  const ClImageRegion region(origin, extent, pitch, slice_pitch, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, slice_pitch, element);
   Memory              into(2u * slice_pitch);
   CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
   CHECK_EQ(host.commands(), 2u);
@@ -576,7 +576,7 @@ TEST(cl_transfer_chunks, a_staged_image_write_packs_gapped_rows_into_one_command
   constexpr std::size_t width = 4096u, rows = 5u;
   const std::size_t   pitch = width * element + 12u;
   const std::size_t   origin[3] = {9u, 1u, 2u}, extent[3] = {width, rows, 1u};
-  const ClImageRegion region(origin, extent, pitch, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, 0u, element);
   Memory              from(rows * pitch);
   for (std::size_t y = 0u; y < rows; ++y)
       for (std::size_t x = 0u; x < width; ++x) {
@@ -601,7 +601,7 @@ TEST(cl_transfer_chunks, a_staged_image_row_longer_than_its_block_goes_in_runs)
   ClTransferChunks    chunks(host, queue, arena.blocks());
   const std::size_t   width = ClTransferHost::image_width - 10u, run = (512u << 10) / element;
   const std::size_t   origin[3] = {10u, 4u, 1u}, extent[3] = {width, 2u, 1u};
-  const ClImageRegion region(origin, extent, 0u, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, 0u, 0u, element);
   Memory              into(2u * width * element);
   CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
   CHECK_EQ(host.commands(), 4u);
@@ -661,7 +661,7 @@ TEST(cl_transfer_chunks, a_staged_rectangle_is_one_packed_command_each_way)
 TEST(cl_transfer_chunks, a_refused_staged_region_ends_the_transfer)
 { constexpr std::size_t width = 4096u, rows = 5u;
   const std::size_t   origin[3] = {0u, 0u, 0u}, extent[3] = {width, rows, 1u};
-  const ClImageRegion region(origin, extent, 0u, 0u, element);
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, 0u, 0u, element);
   const std::size_t   corner[3] = {0u, 0u, 0u}, rect_extent[3] = {width * element, rows, 1u};
   const ClBufferRect  rect(corner, corner, rect_extent, width * element, 0u, 0u, 0u);
   Memory              memory(rows * width * element);
@@ -719,7 +719,7 @@ TEST(cl_transfer_chunks, a_small_read_with_gapped_rows_is_one_staged_command)
     ClTransferChunks    chunks(host, queue, arena.blocks());
     const std::size_t   origin[3] = {5u, 2u, 0u}, image_extent[3] = {8u, 5u, 1u};
     const std::size_t   gap_pitch = 8u * element + 12u;
-    const ClImageRegion region(origin, image_extent, gap_pitch, 0u, element);
+    const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, image_extent, gap_pitch, 0u, element);
     Memory              into(5u * gap_pitch);
     CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
     CHECK_EQ(host.commands(), 1u);
@@ -729,3 +729,42 @@ TEST(cl_transfer_chunks, a_small_read_with_gapped_rows_is_one_staged_command)
         CHECK_EQ(into.texel(y * gap_pitch + 7u * element), host.texel_of(12u, 2u + y, 0u));
         CHECK_EQ(*into.at(y * gap_pitch + 8u * element), 0xEEu);
     } } }
+
+TEST(cl_transfer_chunks, a_1d_image_array_s_layers_come_back_a_slice_pitch_apart_and_the_gap_is_left_alone)
+{ ClTransferHost host;
+  host.fill(0u);
+  ClTransferChunks    chunks(host, queue, inline_only);
+  const std::size_t   origin[3] = {2u, 1u, 0u}, extent[3] = {8u, 3u, 1u};
+  const std::size_t   row_pitch = 8u * element, slice_pitch = 3u * row_pitch + 12u;
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE1D_ARRAY, origin, extent, row_pitch, slice_pitch, element);
+  CHECK(region.valid());
+  Memory              into(3u * slice_pitch);
+  CHECK_EQ(chunks.read_image(ClTransferHost::image_handle, region, into.at(0u)), CL_SUCCESS);
+  CHECK_EQ(host.commands(), 3u);
+  for (std::size_t layer = 0u; layer < 3u; ++layer) {
+      CHECK_EQ(into.texel(layer * slice_pitch), host.texel_of(2u, 1u + layer, 0u));
+      CHECK_EQ(into.texel(layer * slice_pitch + 7u * element), host.texel_of(9u, 1u + layer, 0u));
+      CHECK_EQ(*into.at(layer * slice_pitch + row_pitch), 0xEEu);
+      CHECK_EQ(*into.at(layer * slice_pitch + slice_pitch - 1u), 0xEEu);
+  } }
+
+TEST(cl_transfer_chunks, a_1d_image_array_s_layers_go_to_the_host_from_a_slice_pitch_apart_in_one_command)
+{ ClTransferHost host;
+  ClTransferChunks    chunks(host, queue, inline_only);
+  const std::size_t   origin[3] = {1u, 0u, 0u}, extent[3] = {8u, 3u, 1u};
+  const std::size_t   slice_pitch = 8u * element + 20u;
+  const ClImageRegion region(CL_MEM_OBJECT_IMAGE1D_ARRAY, origin, extent, 0u, slice_pitch, element);
+  Memory              from(3u * slice_pitch);
+  for (std::size_t layer = 0u; layer < 3u; ++layer)
+      for (std::size_t x = 0u; x < 8u; ++x) {
+          const std::uint32_t value = static_cast<std::uint32_t>(layer * 1000u + x);
+          std::memcpy(from.at(layer * slice_pitch + x * element), &value, sizeof value);
+      }
+  CHECK_EQ(chunks.write_image(ClTransferHost::image_handle, region, from.at(0u)), CL_SUCCESS);
+  CHECK_EQ(host.commands(), 1u);
+  CHECK_EQ(host.command(0u).row_pitch, slice_pitch);
+  bool every_texel = true;
+  for (std::size_t layer = 0u; layer < 3u; ++layer)
+      for (std::size_t x = 0u; x < 8u; ++x)
+          every_texel = every_texel && host.texel(1u + x, layer, 0u) == static_cast<std::uint32_t>(layer * 1000u + x);
+  CHECK(every_texel); }

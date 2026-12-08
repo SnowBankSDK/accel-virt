@@ -19,7 +19,7 @@ const std::size_t     origin[3] = {0u, 0u, 0u}, extent[3] = {width, rows, 2u};
 }
 
 TEST(cl_staged_rows, whole_rows_of_a_slice_pack_tight_and_unpack_into_place)
-{ const ClImageRegion region(origin, extent, pitch, slice_pitch, element);
+{ const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, slice_pitch, element);
   std::uint8_t application[2u * slice_pitch];
   for (std::size_t index = 0u; index < sizeof application; ++index) application[index] = static_cast<std::uint8_t>(index);
   RowPieces pieces(TexelLayout(element, 1u, 1u), width, rows, width * element, 3u * width * element);
@@ -54,7 +54,7 @@ TEST(cl_staged_rows, whole_rows_of_a_slice_pack_tight_and_unpack_into_place)
   CHECK_EQ(back[slice_pitch], 0xEEu); }
 
 TEST(cl_staged_rows, a_run_of_one_row_is_its_columns_alone)
-{ const ClImageRegion region(origin, extent, pitch, slice_pitch, element);
+{ const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, slice_pitch, element);
   std::uint8_t application[2u * slice_pitch];
   for (std::size_t index = 0u; index < sizeof application; ++index) application[index] = static_cast<std::uint8_t>(index);
   RowPieces pieces(TexelLayout(element, 1u, 1u), width, rows, width * element, 4u * element);
@@ -78,7 +78,7 @@ TEST(cl_staged_rows, a_run_of_one_row_is_its_columns_alone)
   CHECK_EQ(back[slice_pitch + width * element], 0xEEu); }
 
 TEST(cl_staged_rows, a_run_of_no_rows_moves_nothing)
-{ const ClImageRegion region(origin, extent, pitch, slice_pitch, element);
+{ const ClImageRegion region(CL_MEM_OBJECT_IMAGE3D, origin, extent, pitch, slice_pitch, element);
   std::uint8_t application[2u * slice_pitch];
   std::memset(application, 0xCC, sizeof application);
   const RowPieces none(TexelLayout(element, 1u, 1u), width, rows, width * element, 3u * width * element);

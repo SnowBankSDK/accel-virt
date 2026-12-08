@@ -295,15 +295,15 @@ MappedRegion *GuestClContext::take_mapping(uint64_t buffer, uint64_t host, size_
     return taken;
 }
 
-MappedRegion *GuestClContext::take_image_mapping(uint64_t image, const size_t *origin, const size_t *region,
-                                            size_t element_bytes, cl_map_flags flags)
+MappedRegion *GuestClContext::take_image_mapping(uint64_t image, cl_mem_object_type type, const size_t *origin,
+                                                 const size_t *region, size_t element_bytes, cl_map_flags flags)
 {
     AV_SCOPE("GuestClContext::take_image_mapping");
-    const ClImageRegion layout(origin, region, 0u, 0u, element_bytes);
+    const ClImageRegion layout(type, origin, region, 0u, 0u, element_bytes);
     if (!layout.valid()) return nullptr;
     const size_t  bytes = layout.slice_pitch() * layout.slices();
     MappedRegion *taken = nullptr;
-    if (mappings_.stage(MappedRegion(image, origin, region, element_bytes, bytes, flags), taken) != Status::ok)
+    if (mappings_.stage(MappedRegion(image, type, origin, region, element_bytes, bytes, flags), taken) != Status::ok)
         return nullptr;
     return taken;
 }

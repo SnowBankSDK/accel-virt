@@ -420,7 +420,7 @@ void *ClIcdRoot::map_image(cl_command_queue queue, cl_mem image, cl_bool blockin
         report_error(error, CL_INVALID_VALUE);
         return nullptr;
     }
-    const ClImageRegion layout(origin, region, 0u, 0u, element_bytes(*wire, *named));
+    const ClImageRegion layout(type, origin, region, 0u, 0u, element_bytes(*wire, *named));
     if (!layout.valid()) {
         report_error(error, CL_INVALID_VALUE);
         return nullptr;
@@ -431,7 +431,7 @@ void *ClIcdRoot::map_image(cl_command_queue queue, cl_mem image, cl_bool blockin
         return nullptr;
     }
     MappedRegion *const taken =
-        context->take_image_mapping(named->wire(), origin, region, layout.element_bytes(), flags);
+        context->take_image_mapping(named->wire(), type, origin, region, layout.element_bytes(), flags);
     if (taken == nullptr) {
         refusals_.note_map("clEnqueueMapImage: no slot or no staging block for a map", layout.slice_pitch(),
                            context->mappings());

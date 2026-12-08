@@ -4,22 +4,23 @@
 
 namespace av::clicd {
 
-MappedRegion::MappedRegion() : host_(0u), origin_{}, region_{}, element_bytes_(0u), memory_(Memory::shared)
+MappedRegion::MappedRegion()
+    : host_(0u), type_(CL_MEM_OBJECT_BUFFER), origin_{}, region_{}, element_bytes_(0u), memory_(Memory::shared)
 {
     AV_SCOPE("MappedRegion::MappedRegion");
 }
 
 MappedRegion::MappedRegion(uint64_t buffer, uint64_t host, size_t offset, size_t bytes, cl_map_flags flags,
                            Memory memory)
-    : StagedMapping(buffer, 0u, offset, bytes, static_cast<uint32_t>(flags)), host_(host), origin_{}, region_{},
-      element_bytes_(0u), memory_(memory)
+    : StagedMapping(buffer, 0u, offset, bytes, static_cast<uint32_t>(flags)), host_(host), type_(CL_MEM_OBJECT_BUFFER),
+      origin_{}, region_{}, element_bytes_(0u), memory_(memory)
 {
     AV_SCOPE("MappedRegion::MappedRegion");
 }
 
-MappedRegion::MappedRegion(uint64_t image, const size_t *origin, const size_t *region, size_t element_bytes,
-                           size_t bytes, cl_map_flags flags)
-    : StagedMapping(image, 0u, 0u, bytes, static_cast<uint32_t>(flags)), host_(0u), origin_{}, region_{},
+MappedRegion::MappedRegion(uint64_t image, cl_mem_object_type type, const size_t *origin, const size_t *region,
+                           size_t element_bytes, size_t bytes, cl_map_flags flags)
+    : StagedMapping(image, 0u, 0u, bytes, static_cast<uint32_t>(flags)), host_(0u), type_(type), origin_{}, region_{},
       element_bytes_(element_bytes), memory_(Memory::staged)
 {
     AV_SCOPE("MappedRegion::MappedRegion");
@@ -44,7 +45,7 @@ bool MappedRegion::image() const
 ClImageRegion MappedRegion::image_layout() const
 {
     AV_SCOPE("MappedRegion::image_layout");
-    return ClImageRegion(origin_, region_, 0u, 0u, element_bytes_);
+    return ClImageRegion(type_, origin_, region_, 0u, 0u, element_bytes_);
 }
 
 bool MappedRegion::writes_back() const

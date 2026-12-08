@@ -5,9 +5,9 @@
 
 namespace av::clicd {
 
-ClImageRegion::ClImageRegion(const size_t *origin, const size_t *region, size_t row_pitch,
+ClImageRegion::ClImageRegion(cl_mem_object_type type, const size_t *origin, const size_t *region, size_t row_pitch,
                              size_t slice_pitch, size_t element_bytes)
-    : origin_{origin[0], origin[1], origin[2]}, region_{region[0], region[1], region[2]},
+    : type_(type), origin_{origin[0], origin[1], origin[2]}, region_{region[0], region[1], region[2]},
       row_pitch_(row_pitch), slice_pitch_(slice_pitch), element_bytes_(element_bytes)
 {
     AV_SCOPE("ClImageRegion::ClImageRegion");
@@ -21,11 +21,15 @@ bool ClImageRegion::valid() const
     size_t packed_row = 0u;
     if (__builtin_mul_overflow(region_[0], element_bytes_, &packed_row)) return false;
     if (row_pitch_ != 0u && row_pitch_ < packed_row) return false;
-    size_t packed_slice = 0u;
-    if (__builtin_mul_overflow(row_pitch(), region_[1], &packed_slice)) return false;
-    if (slice_pitch_ != 0u && slice_pitch_ < packed_slice) return false;
-    size_t reach = 0u;
-    return !__builtin_mul_overflow(slice_pitch(), region_[2], &reach);
+    const bool layers = type_ == CL_MEM_OBJECT_IMAGE1D_ARRAY;
+    if (layers && region_[2] != 1u) return false;
+    const size_t row = row_pitch_ != 0u ? row_pitch_ : packed_row;
+    size_t       least_slice = row;
+    if (!layers && __builtin_mul_overflow(row, region_[1], &least_slice)) return false;
+    if (slice_pitch_ != 0u && slice_pitch_ < least_slice) return false;
+    size_t span = 0u, reach = 0u;
+    return !__builtin_mul_overflow(row_pitch(), region_[1], &span) &&
+           !__builtin_mul_overflow(slice_pitch(), region_[2], &reach);
 }
 
 size_t ClImageRegion::width() const
@@ -61,13 +65,15 @@ size_t ClImageRegion::row_bytes() const
 size_t ClImageRegion::row_pitch() const
 {
     AV_SCOPE("ClImageRegion::row_pitch");
-    return row_pitch_ != 0u ? row_pitch_ : row_bytes();
+    const size_t row = row_pitch_ != 0u ? row_pitch_ : row_bytes();
+    return type_ == CL_MEM_OBJECT_IMAGE1D_ARRAY && slice_pitch_ != 0u ? slice_pitch_ : row;
 }
 
 size_t ClImageRegion::slice_pitch() const
 {
     AV_SCOPE("ClImageRegion::slice_pitch");
-    return slice_pitch_ != 0u ? slice_pitch_ : row_pitch() * region_[1];
+    if (type_ == CL_MEM_OBJECT_IMAGE1D_ARRAY || slice_pitch_ == 0u) return row_pitch() * region_[1];
+    return slice_pitch_;
 }
 
 bool ClImageRegion::rows_packed() const

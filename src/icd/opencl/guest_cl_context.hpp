@@ -95,8 +95,8 @@ public:
                                          size_t bytes, uint8_t *at);
     MappedRegion    *take_application_mapping(uint64_t buffer, uint64_t host, size_t offset, size_t bytes,
                                               cl_map_flags flags, uint8_t *at);
-    MappedRegion    *take_image_mapping(uint64_t image, const size_t *origin, const size_t *region,
-                                        size_t element_bytes, cl_map_flags flags);
+    MappedRegion    *take_image_mapping(uint64_t image, cl_mem_object_type type, const size_t *origin,
+                                        const size_t *region, size_t element_bytes, cl_map_flags flags);
     MappedRegion    *mapping_at(uint64_t buffer, const void *pointer);
     void             give_back_mapping(MappedRegion &region);
     uint32_t         give_back_mappings_of(uint64_t buffer);

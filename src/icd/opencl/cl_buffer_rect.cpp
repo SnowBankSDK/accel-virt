@@ -12,8 +12,8 @@ constexpr size_t nowhere[3] = {};
 ClBufferRect::ClBufferRect(const size_t *buffer_origin, const size_t *host_origin, const size_t *region,
                            size_t buffer_row_pitch, size_t buffer_slice_pitch, size_t host_row_pitch,
                            size_t host_slice_pitch)
-    : buffer_side_(buffer_origin != nullptr ? buffer_origin : nowhere, region != nullptr ? region : nowhere, buffer_row_pitch, buffer_slice_pitch, 1u),
-      application_(nowhere, region != nullptr ? region : nowhere, host_row_pitch, host_slice_pitch, 1u), host_offset_(0u),
+    : buffer_side_(CL_MEM_OBJECT_BUFFER, buffer_origin != nullptr ? buffer_origin : nowhere, region != nullptr ? region : nowhere, buffer_row_pitch, buffer_slice_pitch, 1u),
+      application_(CL_MEM_OBJECT_BUFFER, nowhere, region != nullptr ? region : nowhere, host_row_pitch, host_slice_pitch, 1u), host_offset_(0u),
       named_(buffer_origin != nullptr && host_origin != nullptr && region != nullptr), reachable_(false)
 {
     AV_SCOPE("ClBufferRect::ClBufferRect");

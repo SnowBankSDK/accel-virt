@@ -19,8 +19,8 @@ public:
 
     MappedRegion();
     MappedRegion(uint64_t buffer, uint64_t host, size_t offset, size_t bytes, cl_map_flags flags, Memory memory);
-    MappedRegion(uint64_t image, const size_t *origin, const size_t *region, size_t element_bytes, size_t bytes,
-                 cl_map_flags flags);
+    MappedRegion(uint64_t image, cl_mem_object_type type, const size_t *origin, const size_t *region,
+                 size_t element_bytes, size_t bytes, cl_map_flags flags);
 
     uint64_t      host() const;
     bool          image() const;
@@ -32,8 +32,9 @@ public:
 private:
     friend struct MappedRegionProbe;
 
-    uint64_t host_;
-    size_t   origin_[3];
+    uint64_t           host_;
+    cl_mem_object_type type_;
+    size_t             origin_[3];
     size_t   region_[3];
     size_t   element_bytes_;
     Memory   memory_;

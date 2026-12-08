@@ -199,7 +199,7 @@ TEST(mapped_region, the_invariant_catches_an_empty_mapping_that_still_claims_a_c
 TEST(mapped_region, an_image_mapping_names_its_region_and_lays_it_out_packed)
 { std::uint8_t block[96] = {};
   const size_t origin[3] = {2u, 1u, 0u}, extent[3] = {4u, 3u, 2u};
-  MappedRegion region(host_buffer, origin, extent, 4u, sizeof block, CL_MAP_WRITE);
+  MappedRegion region(host_buffer, CL_MEM_OBJECT_IMAGE3D, origin, extent, 4u, sizeof block, CL_MAP_WRITE);
   CHECK(region.image());
   region.hand(block, av::icd::StagedMapping::Memory::copy);
   CHECK(region.invariants_hold());
@@ -219,7 +219,16 @@ TEST(mapped_region, an_image_mapping_names_its_region_and_lays_it_out_packed)
   CHECK(region.invariants_hold());
   MappedRegion beside = staged_region(block, sizeof block, CL_MAP_WRITE);
   MappedRegionProbe::stray_element(beside);
-  CHECK(!beside.invariants_hold()); }
+  CHECK(!beside.invariants_hold());
+  const size_t   layers[3] = {4u, 3u, 1u};
+  const MappedRegion array(host_buffer, CL_MEM_OBJECT_IMAGE1D_ARRAY, origin, layers, 4u, 48u, CL_MAP_WRITE);
+  const av::clicd::ClImageRegion lined = array.image_layout();
+  CHECK(lined.valid());
+  CHECK_EQ(lined.rows(), 3u);
+  CHECK_EQ(lined.row_pitch(), 16u);
+  CHECK_EQ(lined.slice_pitch(), 48u);
+  const size_t   deep[3] = {4u, 3u, 2u};
+  CHECK(!MappedRegion(host_buffer, CL_MEM_OBJECT_IMAGE1D_ARRAY, origin, deep, 4u, 96u, CL_MAP_WRITE).image_layout().valid()); }
 
 TEST(guest_cl_context, an_image_mapping_is_staged_zeroed_and_refused_for_no_region)
 { ClContextRig rig;
@@ -227,7 +236,7 @@ TEST(guest_cl_context, an_image_mapping_is_staged_zeroed_and_refused_for_no_regi
   GuestClContext context(rig.connection(), rig.platform(), rig.send_lock(), rig.blocks_lock(), rig.lines(), rig.handles());
   CHECK_STATUS(context.make(), Status::ok);
   const size_t origin[3] = {0u, 0u, 0u}, extent[3] = {4u, 2u, 1u}, empty[3] = {4u, 0u, 1u};
-  MappedRegion *const region = context.take_image_mapping(host_buffer, origin, extent, 4u, CL_MAP_READ);
+  MappedRegion *const region = context.take_image_mapping(host_buffer, CL_MEM_OBJECT_IMAGE2D, origin, extent, 4u, CL_MAP_READ);
   CHECK(region != nullptr);
   if (region == nullptr) return;
   std::uint8_t *const at = region->at();
@@ -238,9 +247,9 @@ TEST(guest_cl_context, an_image_mapping_is_staged_zeroed_and_refused_for_no_regi
   CHECK(region->image());
   CHECK_EQ(region->bytes(), 32u);
   CHECK(context.invariants_hold());
-  CHECK(context.take_image_mapping(host_buffer, origin, empty, 4u, CL_MAP_READ) == nullptr);
-  CHECK(context.take_image_mapping(0u, origin, extent, 4u, CL_MAP_READ) == nullptr);
-  CHECK(context.take_image_mapping(host_buffer, origin, extent, 0u, CL_MAP_READ) == nullptr);
+  CHECK(context.take_image_mapping(host_buffer, CL_MEM_OBJECT_IMAGE2D, origin, empty, 4u, CL_MAP_READ) == nullptr);
+  CHECK(context.take_image_mapping(0u, CL_MEM_OBJECT_IMAGE2D, origin, extent, 4u, CL_MAP_READ) == nullptr);
+  CHECK(context.take_image_mapping(host_buffer, CL_MEM_OBJECT_IMAGE2D, origin, extent, 0u, CL_MAP_READ) == nullptr);
   context.give_back_mapping(*region);
   CHECK_EQ(context.mappings(), 0u);
   CHECK(context.invariants_hold()); }
@@ -257,7 +266,7 @@ TEST(mapped_region, the_invariant_catches_a_named_mapping_of_no_bytes)
 TEST(mapped_region, the_invariant_catches_an_image_mapping_that_is_not_staged)
 { std::uint8_t block[96] = {};
   const size_t origin[3] = {0u, 0u, 0u}, extent[3] = {4u, 3u, 2u};
-  MappedRegion region(host_buffer, origin, extent, 4u, sizeof block, CL_MAP_WRITE);
+  MappedRegion region(host_buffer, CL_MEM_OBJECT_IMAGE3D, origin, extent, 4u, sizeof block, CL_MAP_WRITE);
   region.hand(block, av::icd::StagedMapping::Memory::named);
   MappedRegionProbe::share_the_memory(region);
   CHECK(!region.invariants_hold()); }
