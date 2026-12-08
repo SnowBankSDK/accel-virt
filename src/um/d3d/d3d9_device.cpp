@@ -576,7 +576,7 @@ HRESULT D3d9Device::create_vertex_shader_decl(D3DDDIARG_CREATEVERTEXSHADERDECL *
                                                  element.Usage,  element.UsageIndex};
     }
     const uint32_t id = next_id();
-    if (count != 0u && !d3d9proto::av_d3d9_CreateVertexDeclaration9(wire(), id, count, list)) return lost(__func__);
+    if (!d3d9proto::av_d3d9_CreateVertexDeclaration9(wire(), id, count, list)) return lost(__func__);
     args->ShaderHandle = handle_of(id);
     return S_OK;
 }

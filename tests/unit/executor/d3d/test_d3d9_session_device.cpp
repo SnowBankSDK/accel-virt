@@ -316,6 +316,28 @@ TEST(d3d9_session_device, a_shaded_triangle_lands_where_it_was_drawn)
     CHECK_EQ(hresult, 0u);
 }
 
+TEST(d3d9_session_device, a_declaration_of_no_elements_is_made_on_the_host_and_set_and_destroyed_like_any_other)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice    *device11 = nullptr;
+    av::D3d9HostDevice     *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    make_target(wire);
+    CHECK(av_d3d9_CreateVertexDeclaration9(wire, declaration, 0u, nullptr));
+    CHECK(av_d3d9_SetVertexDeclaration9(wire, declaration));
+    CHECK(av_d3d9_SetVertexDeclaration9(wire, 0u));
+    CHECK(av_d3d9_Destroy9(wire, declaration));
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+}
+
 TEST(d3d9_session_device, a_pretransformed_triangle_needs_no_shader)
 {
     av::ExecutorLogRig rig;

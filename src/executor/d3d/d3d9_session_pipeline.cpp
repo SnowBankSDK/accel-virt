@@ -82,7 +82,8 @@ bool D3d9Session::on_CreateVertexDeclaration9(uint32_t declaration, uint32_t cou
                                               const d3d9proto::VertexElement *elements)
 {
     AV_SCOPE("D3d9Session::on_CreateVertexDeclaration9");
-    if (device() == nullptr || count == 0u || count > max_declaration) return false;
+    // A declaration of no elements is one Direct3D 9 makes, for a vertex shader that reads no inputs.
+    if (device() == nullptr || count > max_declaration) return false;
     D3DVERTEXELEMENT9 list[max_declaration + 1u];
     for (uint32_t index = 0u; index < count; index++) {
         const d3d9proto::VertexElement &element = elements[index];
