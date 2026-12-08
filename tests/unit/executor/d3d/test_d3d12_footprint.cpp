@@ -66,6 +66,20 @@ TEST(d3d12_footprint, a_region_outside_the_footprint_or_its_limits_holds_nothing
   const D3d12Footprint deeper(bgra, 4u, 4u, 2049u, 256u, 0u);
   CHECK(!deeper.holds(Box{0u, 0u, 0u, 1u, 1u, 1u}, huge)); }
 
+TEST(d3d12_footprint, a_footprint_whose_rows_are_not_256_bytes_apart_holds_nothing)
+{ const std::uint64_t  huge = ~std::uint64_t{0};
+  constexpr std::uint32_t r16 = 57u;
+  const std::uint32_t   off_pitch[] = {2u, 3u, 4u, 128u, 255u, 257u, 384u, 0xFFFFFF00u + 1u};
+  for (const std::uint32_t pitch : off_pitch) {
+      const D3d12Footprint footprint(r16, 1u, 2048u, 2048u, pitch, 0u);
+      CHECK(!footprint.holds(footprint.whole(), huge));
+      CHECK(!footprint.holds(Box{0u, 0u, 0u, 0u, 1u, 1u}, huge));
+  }
+  const D3d12Footprint aligned(r16, 1u, 2048u, 2048u, 256u, 0u);
+  CHECK(aligned.holds(aligned.whole(), huge));
+  const D3d12Footprint twice(bgra, 100u, 4u, 1u, 512u, 0u);
+  CHECK(twice.holds(twice.whole(), 512u * 3u + 400u)); }
+
 TEST(d3d12_footprint, a_format_with_no_bytes_per_element_holds_no_region_whatever_the_buffer)
 { const std::uint64_t huge = ~std::uint64_t{0};
   const std::uint32_t no_bytes[] = {nv12, 104u, 105u, 106u, 110u, 0u, 0xFFFFu};

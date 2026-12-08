@@ -558,7 +558,40 @@ TEST(d3d12_session_isolation, a_footprint_with_a_pitch_of_whole_texels_is_copied
   scene.src.desc = buffer_desc(1u << 16);
   scene.rgba.desc = texture_desc(DXGI_FORMAT_R32G32B32_FLOAT, 5u, 3u);
   CopyLocation from = footprint_of(source, format_rgb32, 5u, 3u);
-  from.row_pitch = 192u;
+  from.row_pitch = 768u;
   CHECK(scene.session().on_CopyTextureRegion12(list, subresource_of(texture), 0u, 0u, 0u, from, 0u, Box{}));
   CHECK_EQ(scene.commands.texture_copies, 1u);
-  CHECK_EQ(scene.commands.copy_log[0].row_pitch, 192u); }
+  CHECK_EQ(scene.commands.copy_log[0].row_pitch, 768u); }
+
+TEST(d3d12_session_isolation, a_footprint_whose_pitch_is_off_the_256_byte_rule_is_refused_whatever_its_texel)
+{ constexpr std::uint32_t format_r16_uint = 57u;
+  Scene scene;
+  scene.dst.desc = buffer_desc(std::uint64_t{1} << 31u);
+  scene.rgba.desc = texture_desc(DXGI_FORMAT_R16_UINT, 1u, 2048u);
+  scene.rgba.desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+  scene.rgba.desc.DepthOrArraySize = 2048u;
+  CopyLocation into = footprint_of(target, format_r16_uint, 1u, 2048u);
+  into.depth = 2048u;
+  into.row_pitch = 3u;
+  CHECK(!scene.session().on_CopyTextureRegion12(list, into, 0u, 0u, 0u, subresource_of(texture), 0u, Box{}));
+  into.row_pitch = 192u;
+  CHECK(!scene.session().on_CopyTextureRegion12(list, into, 0u, 0u, 0u, subresource_of(texture), 0u, Box{}));
+  CHECK_EQ(scene.commands.texture_copies, 0u);
+  into.row_pitch = 256u;
+  CHECK(scene.session().on_CopyTextureRegion12(list, into, 0u, 0u, 0u, subresource_of(texture), 0u, Box{}));
+  CHECK_EQ(scene.commands.texture_copies, 1u); }
+
+TEST(d3d12_session_isolation, a_96_bit_footprint_copy_needing_more_row_copies_than_the_tallest_texture_has_rows_is_refused)
+{ constexpr std::uint32_t format_rgb32 = 6u;
+  Scene scene;
+  scene.src.desc = buffer_desc(std::uint64_t{1} << 24u);
+  scene.rgba.desc = texture_desc(DXGI_FORMAT_R32G32B32_FLOAT, 5u, 2048u);
+  scene.rgba.desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+  scene.rgba.desc.DepthOrArraySize = 16u;
+  CopyLocation from = footprint_of(source, format_rgb32, 5u, 2048u);
+  from.depth = 16u;
+  CHECK(!scene.session().on_CopyTextureRegion12(list, subresource_of(texture), 0u, 0u, 0u, from, 0u, Box{}));
+  CHECK_EQ(scene.commands.texture_copies, 0u);
+  from.depth = 8u;
+  CHECK(scene.session().on_CopyTextureRegion12(list, subresource_of(texture), 0u, 0u, 0u, from, 0u, Box{}));
+  CHECK_EQ(scene.commands.texture_copies, 16384u); }

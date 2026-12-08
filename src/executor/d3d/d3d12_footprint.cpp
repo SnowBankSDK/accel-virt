@@ -10,6 +10,7 @@ namespace {
 
 constexpr uint32_t most_edge = 16384u;
 constexpr uint32_t most_depth = 2048u;
+constexpr uint32_t pitch_alignment = 256u;
 
 }
 
@@ -29,7 +30,11 @@ d3d12proto::Box D3d12Footprint::whole() const
 bool D3d12Footprint::holds(const d3d12proto::Box &region, uint64_t buffer_bytes) const
 {
     AV_SCOPE("D3d12Footprint::holds");
-    if (width_ > most_edge || height_ > most_edge || depth_ > most_depth || offset_ > buffer_bytes) return false;
+    // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, the guest being told of no unrestricted copy pitch: a pitch off it that
+    // is not whole texels either would have each row copied on its own.
+    if (width_ > most_edge || height_ > most_edge || depth_ > most_depth || offset_ > buffer_bytes ||
+        row_pitch_ % pitch_alignment != 0u)
+        return false;
     if (region.left > region.right || region.right > width_ || region.top > region.bottom ||
         region.bottom > height_ || region.front > region.back || region.back > depth_)
         return false;

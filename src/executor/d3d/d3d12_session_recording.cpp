@@ -509,15 +509,15 @@ bool D3d12Session::on_CopyTextureRegion12(uint32_t id, const d3d12proto::CopyLoc
     if (!footprint_holds(destination, written) || !footprint_holds(source, extent.read())) return false;
     if (!copy_bounds_hold(destination, to, written) || !copy_bounds_hold(source, from, extent.read())) return false;
     if (!copy_formats_hold(destination, source, to, from)) return false;
+    const d3d12proto::CopyLocation &placed = destination.type == copy_footprint ? destination : source;
+    const D3d12RowCopies            rows(placed.format, placed.height, placed.row_pitch);
+    const d3d12proto::Box           read = extent.read();
+    const bool                      by_rows = placed.type == copy_footprint && rows.needed();
+    if (by_rows && !rows.affordable(read.bottom - read.top, read.back - read.front)) return false;
     if (!retain_resource(id, destination.resource) || !retain_resource(id, source.resource)) return false;
     work_window_.add(uint64_t{written.right - written.left} * (written.bottom - written.top) *
                      (written.back - written.front) * 4u);
-    const bool                      into_footprint = destination.type == copy_footprint;
-    const bool                      from_footprint = source.type == copy_footprint;
-    const d3d12proto::CopyLocation &placed = into_footprint ? destination : source;
-    if ((into_footprint || from_footprint) &&
-        D3d12RowCopies(placed.format, placed.height, placed.row_pitch).needed())
-        return copy_by_rows(recorded, destination, x, y, z, source, extent.read());
+    if (by_rows) return copy_by_rows(recorded, destination, x, y, z, source, read);
     const D3D12_BOX made_box = {box.left, box.top, box.front, box.right, box.bottom, box.back};
     recorded->CopyTextureRegion(&to, x, y, z, &from, has_box != 0u ? &made_box : nullptr);
     return true;
