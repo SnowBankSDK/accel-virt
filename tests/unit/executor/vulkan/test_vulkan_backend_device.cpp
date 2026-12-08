@@ -1529,6 +1529,13 @@ VkPhysicalDeviceMemoryProperties wire_memory(BackendTransport &wire, std::uint64
   vkproto::av_vkGetPhysicalDeviceMemoryProperties(wire, translation, as_handle<VkPhysicalDevice>(physical), &memory);
   return memory; }
 
+// The specification puts a type whose flags are a strict subset of another's before it, so a type with no flags at
+// all, which NVIDIA lists, comes before the device-local one.
+std::uint32_t device_local_only(const VkPhysicalDeviceMemoryProperties &memory)
+{ for (std::uint32_t type = 0u; type < memory.memoryTypeCount; type++)
+      if (memory.memoryTypes[type].propertyFlags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) return type;
+  return VK_MAX_MEMORY_TYPES; }
+
 std::uint32_t over(GuestDevice &made, const VkPhysicalDeviceMemoryProperties &guest, std::uint32_t host_bits,
                    bool native_only)
 { std::uint32_t bits = 0u;
@@ -1619,13 +1626,15 @@ TEST(vulkan_backend_device, device_local_memory_the_guest_never_maps_is_the_driv
       const VkDevice device = as_handle<VkDevice>(made.device());
       const VkPhysicalDeviceMemoryProperties guest = wire_memory(wire, made.physical());
       CHECK(guest.memoryTypeCount >= driver_types + 1u);
-      CHECK_EQ(guest.memoryTypes[0].propertyFlags, VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT});
+      const std::uint32_t local = device_local_only(guest);
+      CHECK(local < guest.memoryTypeCount);
+      if (local >= guest.memoryTypeCount) continue;
       const std::uint32_t live = made.source() != nullptr ? made.source()->live() : 0u;
 
       VkMemoryAllocateInfo allocate = {};
       allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
       allocate.allocationSize = page;
-      allocate.memoryTypeIndex = 0u;
+      allocate.memoryTypeIndex = local;
       VkDeviceMemory memory = VK_NULL_HANDLE;
       CHECK_EQ(vkproto::av_vkAllocateMemory(wire, translation, device, &allocate, nullptr, &memory), VK_SUCCESS);
       CHECK(made.backend().knows_handle(as_wire(memory)));
@@ -1637,7 +1646,7 @@ TEST(vulkan_backend_device, device_local_memory_the_guest_never_maps_is_the_driv
       CHECK_EQ(vkproto::av_vkCreateBuffer(wire, translation, device, &create, nullptr, &buffer), VK_SUCCESS);
       VkMemoryRequirements needs = {};
       vkproto::av_vkGetBufferMemoryRequirements(wire, translation, device, buffer, &needs);
-      CHECK((needs.memoryTypeBits & 1u) != 0u);
+      CHECK((needs.memoryTypeBits & (1u << local)) != 0u);
       CHECK_EQ(vkproto::av_vkBindBufferMemory(wire, translation, device, buffer, memory, 0u), VK_SUCCESS);
       vkproto::av_vkDestroyBuffer(wire, translation, device, buffer, nullptr);
       vkproto::av_vkFreeMemory(wire, translation, device, memory, nullptr);
