@@ -55,6 +55,11 @@ struct VulkanBackendProbe {
     // given host slots; its memory table stays unloaded, as the rigs naming it make no physical device behind it.
     [[nodiscard]] Status    serve_device(uint64_t device, uint32_t slots = 0u);
     uint32_t                devices_served() const;
+    GuestDevice            *served(uint64_t device);
+    // Every extension enabled on the device, as if its vkCreateDevice had named them all.
+    void                    extend(uint64_t device);
+    uint64_t                carried_handle() const;
+    GuestDevice            *carried_device() const;
     // vkCreateDevice's last step for a host device made with the extension names made_with holds.
     [[nodiscard]] VkResult  serve_made(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest,
                                        const VkDeviceCreateInfo &made_with, VkDevice device, uint32_t slots);

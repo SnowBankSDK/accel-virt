@@ -162,6 +162,18 @@ Status VulkanBackendProbe::serve_device(uint64_t device, uint32_t slots)
 
 uint32_t VulkanBackendProbe::devices_served() const { return backend.devices_.live(); }
 
+GuestDevice *VulkanBackendProbe::served(uint64_t device) { return backend.device_of(device); }
+
+void VulkanBackendProbe::extend(uint64_t device)
+{
+    uint64_t *const enabled = backend.handles_.find(device, VulkanObjectKind::device);
+    if (enabled != nullptr) *enabled = ~uint64_t{0};
+}
+
+uint64_t VulkanBackendProbe::carried_handle() const { return backend.entry_owner_.handle_; }
+
+GuestDevice *VulkanBackendProbe::carried_device() const { return backend.entry_owner_.device_; }
+
 VkResult VulkanBackendProbe::serve_made(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest,
                                         const VkDeviceCreateInfo &made_with, VkDevice device, uint32_t slots)
 {

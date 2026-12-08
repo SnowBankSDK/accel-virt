@@ -126,7 +126,7 @@ VulkanBackend::VulkanBackend(DriverLog &lines) : VulkanBackend(heap_, lines)
 VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
     : heap_(), blocks_(blocks), gpu_(nullptr), source_(nullptr), listed_(), extensions_(blocks, Pool::paged),
       application_(), devices_(blocks), lifecycle_(nullptr),
-      handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
+      handles_(blocks), buffer_device_(), entry_owner_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
       frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
       timeline_submit_(blocks), fence_targets_(blocks), timeline_waits_(blocks), guard_(blocks, *this, progress_), robust_(), parent_(0u), created_extensions_(0u), ran_(0u), lost_(false), devices_leaked_(false)
@@ -576,7 +576,8 @@ bool VulkanBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
         lost_ = true;
         return true;
     }
-    if (!extension_admits(command_id, payload)) {
+    EntryOwner owner = {};
+    if (!extension_admits(command_id, payload, owner)) {
         lines_.note_hex("a command whose extension its device or instance did not enable, id", command_id, 8u);
         lost_ = true;
         return true;
@@ -589,7 +590,9 @@ bool VulkanBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
     frame_command_ = command_id;
     framed_ = true;
     begin_command();
+    entry_owner_ = owner;
     const bool decoded = vkproto::dispatch_command(*this, command_id, payload, reply, arena);
+    entry_owner_ = EntryOwner{};
     framed_ = false;
     parent_ = 0u;
     if (!decoded) return false;
@@ -631,21 +634,23 @@ bool VulkanBackend::command_refused(uint32_t command_id) const
     }
 }
 
-bool VulkanBackend::extension_admits(uint32_t command_id, const WireReader &payload) const
+bool VulkanBackend::extension_admits(uint32_t command_id, const WireReader &payload, EntryOwner &found)
 {
     AV_SCOPE("VulkanBackend::extension_admits");
     const vkproto::CommandExtensions needed = vkproto::command_extensions(command_id);
     if (needed.owner == vkproto::CommandOwner::open) return true;
     WireReader peek = payload;
-    uint64_t   at = 0u;
-    if (!peek.read_pod(at)) return true;
+    uint64_t   first = 0u;
+    if (!peek.read_pod(first)) return true;
     const VulkanObjectKind owner =
         needed.owner == vkproto::CommandOwner::device ? VulkanObjectKind::device : VulkanObjectKind::instance;
-    at = owning(at, owner);
+    const uint64_t at = owning(first, owner);
     if (at == 0u) return true;
     uint64_t wanted = 0u;
     for (uint16_t i = 0; i < needed.count; ++i) wanted |= uint64_t{1} << needed.slots[i];
-    return (*handles_.find(at, owner) & wanted) != 0u;
+    if ((*handles_.find(at, owner) & wanted) == 0u) return false;
+    if (owner == VulkanObjectKind::device) found = EntryOwner{first, device_of(at)};
+    return true;
 }
 
 bool VulkanBackend::learn_families(VkPhysicalDevice physical)
@@ -1719,7 +1724,8 @@ GuestDevice *VulkanBackend::device_of(uint64_t device)
 PFN_vkVoidFunction VulkanBackend::device_entry(uint64_t handle, vkproto::DeviceEntry entry)
 {
     AV_SCOPE("VulkanBackend::device_entry");
-    const GuestDevice *const owner = device_of(owning_device(handle));
+    const GuestDevice *const owner =
+        handle == entry_owner_.handle_ ? entry_owner_.device_ : device_of(owning_device(handle));
     return owner != nullptr ? owner->entry(entry) : nullptr;
 }
 

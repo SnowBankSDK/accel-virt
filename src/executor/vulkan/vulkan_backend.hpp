@@ -676,6 +676,13 @@ private:
 
     enum class Hold : uint8_t { proceed, parked, refused };
 
+    // The device a device-level extension command's first handle belongs to, found once as the command is admitted
+    // and held only while that command runs.
+    struct EntryOwner {
+        uint64_t     handle_;
+        GuestDevice *device_;
+    };
+
     template <typename Submit>
     struct Stamp {
         const Submit *sent_;
@@ -741,7 +748,7 @@ private:
     bool     reusable(VkCommandBuffer commandBuffer);
     void     refuse_reuse();
     bool     queue_admits(uint32_t command_id, const WireReader &payload) const;
-    bool     extension_admits(uint32_t command_id, const WireReader &payload) const;
+    bool     extension_admits(uint32_t command_id, const WireReader &payload, EntryOwner &found);
     bool     command_refused(uint32_t command_id) const;
     [[nodiscard]] bool learn_families(VkPhysicalDevice physical);
     bool     refuse_families(const char *what);
@@ -881,6 +888,7 @@ private:
     HostLifecycleGate *lifecycle_;
     HostObjectRegistry<uint64_t, VulkanObjectKind, uint64_t> handles_;
     mutable BufferDevice buffer_device_;
+    EntryOwner           entry_owner_;
     ImportTable     *imports_;
     GuestMemoryTypes types_;
     bool             types_learnt_;
