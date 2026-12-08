@@ -10,6 +10,7 @@
 #include "executor/shim/gl_context.hpp"
 #include "executor/shim/gl_object_bytes.hpp"
 #include "executor/shim/gl_renderbuffer_texture.hpp"
+#include "harness/executor/claim_return.hpp"
 #include "harness/executor/host_gl_rig.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
@@ -281,9 +282,9 @@ TEST(copied_gl_sharing_device, a_mirror_is_claimed_from_the_card_s_budget_before
   ledger.give(ledger.used() - held);
   sharing.forget_all();
   ::clReleaseMemObject(mirrored);
-  CHECK_EQ(ledger.used(), 16u * 8u * 4u);
+  CHECK_EQ(av::ClaimReturn(ledger).used_once(16u * 8u * 4u), 16u * 8u * 4u);
   ::clReleaseMemObject(imaged);
-  CHECK_EQ(ledger.used(), 0u);
+  CHECK_EQ(av::ClaimReturn(ledger).used_once(0u), 0u);
   rig.delete_texture(texture);
   rig.delete_buffer(buffer); }
 
@@ -319,6 +320,7 @@ TEST(copied_gl_sharing_device, the_staging_an_acquire_copies_through_is_claimed_
   sharing.forget_all();
   ::clReleaseMemObject(mirrored);
   CHECK_EQ(::clFinish(rig.queue()), CL_SUCCESS);
+  CHECK_EQ(av::ClaimReturn(ledger).used_once(0u), 0u);
   rig.delete_buffer(buffer); }
 
 TEST(copied_gl_sharing_device, a_table_holds_past_its_old_bound_and_one_that_cannot_grow_refuses_the_next_mirror)
