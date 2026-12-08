@@ -9239,190 +9239,6 @@ void APIENTRY Wrap_glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GLubyte*
     ::av::glproto::av_glGetUnsignedBytei_vEXT(*av_t, target, index, data);
 }
 
-void APIENTRY Wrap_glMakeBufferResidentNV(GLenum target, GLenum access) {
-    AV_SCOPE("glMakeBufferResidentNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glicd::shaders_write_buffers();
-    ::av::glproto::av_glMakeBufferResidentNV(*av_t, target, access);
-}
-
-void APIENTRY Wrap_glMakeBufferNonResidentNV(GLenum target) {
-    AV_SCOPE("glMakeBufferNonResidentNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glMakeBufferNonResidentNV(*av_t, target);
-}
-
-GLboolean APIENTRY Wrap_glIsBufferResidentNV(GLenum target) {
-    AV_SCOPE("glIsBufferResidentNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return 0;
-    return ::av::glproto::av_glIsBufferResidentNV(*av_t, target);
-}
-
-void APIENTRY Wrap_glMakeNamedBufferResidentNV(GLuint buffer, GLenum access) {
-    AV_SCOPE("glMakeNamedBufferResidentNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glicd::shaders_write_buffers();
-    ::av::glproto::av_glMakeNamedBufferResidentNV(*av_t, buffer, access);
-}
-
-void APIENTRY Wrap_glMakeNamedBufferNonResidentNV(GLuint buffer) {
-    AV_SCOPE("glMakeNamedBufferNonResidentNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glMakeNamedBufferNonResidentNV(*av_t, buffer);
-}
-
-GLboolean APIENTRY Wrap_glIsNamedBufferResidentNV(GLuint buffer) {
-    AV_SCOPE("glIsNamedBufferResidentNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return 0;
-    return ::av::glproto::av_glIsNamedBufferResidentNV(*av_t, buffer);
-}
-
-void APIENTRY Wrap_glGetBufferParameterui64vNV(GLenum target, GLenum pname, GLuint64EXT* params) {
-    AV_SCOPE("glGetBufferParameterui64vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glGetBufferParameterui64vNV(*av_t, target, pname, params);
-}
-
-void APIENTRY Wrap_glGetNamedBufferParameterui64vNV(GLuint buffer, GLenum pname, GLuint64EXT* params) {
-    AV_SCOPE("glGetNamedBufferParameterui64vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glGetNamedBufferParameterui64vNV(*av_t, buffer, pname, params);
-}
-
-void APIENTRY Wrap_glGetIntegerui64vNV(GLenum value, GLuint64EXT* result) {
-    AV_SCOPE("glGetIntegerui64vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glGetIntegerui64vNV(*av_t, value, result);
-}
-
-void APIENTRY Wrap_glUniformui64NV(GLint location, GLuint64EXT value) {
-    AV_SCOPE("glUniformui64NV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glUniformui64NV(*av_t, location, value);
-}
-
-void APIENTRY Wrap_glUniformui64vNV(GLint location, GLsizei count, const GLuint64EXT* value) {
-    AV_SCOPE("glUniformui64vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glUniformui64vNV(*av_t, location, count, value);
-}
-
-void APIENTRY Wrap_glGetUniformui64vNV(GLuint program, GLint location, GLuint64EXT* params) {
-    AV_SCOPE("glGetUniformui64vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glGetUniformui64vNV(*av_t, program, location, params);
-}
-
-void APIENTRY Wrap_glProgramUniformui64NV(GLuint program, GLint location, GLuint64EXT value) {
-    AV_SCOPE("glProgramUniformui64NV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glProgramUniformui64NV(*av_t, program, location, value);
-}
-
-void APIENTRY Wrap_glProgramUniformui64vNV(GLuint program, GLint location, GLsizei count, const GLuint64EXT* value) {
-    AV_SCOPE("glProgramUniformui64vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glProgramUniformui64vNV(*av_t, program, location, count, value);
-}
-
-void APIENTRY Wrap_glBufferAddressRangeNV(GLenum pname, GLuint index, GLuint64EXT address, GLsizeiptr length) {
-    AV_SCOPE("glBufferAddressRangeNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glBufferAddressRangeNV(*av_t, pname, index, address, length);
-}
-
-void APIENTRY Wrap_glVertexFormatNV(GLint size, GLenum type, GLsizei stride) {
-    AV_SCOPE("glVertexFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glVertexFormatNV(*av_t, size, type, stride);
-}
-
-void APIENTRY Wrap_glNormalFormatNV(GLenum type, GLsizei stride) {
-    AV_SCOPE("glNormalFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glNormalFormatNV(*av_t, type, stride);
-}
-
-void APIENTRY Wrap_glColorFormatNV(GLint size, GLenum type, GLsizei stride) {
-    AV_SCOPE("glColorFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glColorFormatNV(*av_t, size, type, stride);
-}
-
-void APIENTRY Wrap_glIndexFormatNV(GLenum type, GLsizei stride) {
-    AV_SCOPE("glIndexFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glIndexFormatNV(*av_t, type, stride);
-}
-
-void APIENTRY Wrap_glTexCoordFormatNV(GLint size, GLenum type, GLsizei stride) {
-    AV_SCOPE("glTexCoordFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glTexCoordFormatNV(*av_t, size, type, stride);
-}
-
-void APIENTRY Wrap_glEdgeFlagFormatNV(GLsizei stride) {
-    AV_SCOPE("glEdgeFlagFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glEdgeFlagFormatNV(*av_t, stride);
-}
-
-void APIENTRY Wrap_glSecondaryColorFormatNV(GLint size, GLenum type, GLsizei stride) {
-    AV_SCOPE("glSecondaryColorFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glSecondaryColorFormatNV(*av_t, size, type, stride);
-}
-
-void APIENTRY Wrap_glFogCoordFormatNV(GLenum type, GLsizei stride) {
-    AV_SCOPE("glFogCoordFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glFogCoordFormatNV(*av_t, type, stride);
-}
-
-void APIENTRY Wrap_glVertexAttribFormatNV(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride) {
-    AV_SCOPE("glVertexAttribFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glVertexAttribFormatNV(*av_t, index, size, type, normalized, stride);
-}
-
-void APIENTRY Wrap_glVertexAttribIFormatNV(GLuint index, GLint size, GLenum type, GLsizei stride) {
-    AV_SCOPE("glVertexAttribIFormatNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glVertexAttribIFormatNV(*av_t, index, size, type, stride);
-}
-
-void APIENTRY Wrap_glGetIntegerui64i_vNV(GLenum value, GLuint index, GLuint64EXT* result) {
-    AV_SCOPE("glGetIntegerui64i_vNV");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glGetIntegerui64i_vNV(*av_t, value, index, result);
-}
-
 void APIENTRY Wrap_glUniform1i64NV(GLint location, GLint64EXT x) {
     AV_SCOPE("glUniform1i64NV");
     auto* av_t = ::av::glicd::wire();
@@ -9540,6 +9356,13 @@ void APIENTRY Wrap_glGetUniformi64vNV(GLuint program, GLint location, GLint64EXT
     auto* av_t = ::av::glicd::wire();
     if (av_t == nullptr) return;
     ::av::glproto::av_glGetUniformi64vNV(*av_t, program, location, params);
+}
+
+void APIENTRY Wrap_glGetUniformui64vNV(GLuint program, GLint location, GLuint64EXT* params) {
+    AV_SCOPE("glGetUniformui64vNV");
+    auto* av_t = ::av::glicd::wire();
+    if (av_t == nullptr) return;
+    ::av::glproto::av_glGetUniformui64vNV(*av_t, program, location, params);
 }
 
 void APIENTRY Wrap_glProgramUniform1i64NV(GLuint program, GLint location, GLint64EXT x) {

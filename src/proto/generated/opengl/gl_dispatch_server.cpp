@@ -39558,635 +39558,6 @@ static bool decode_glGetUnsignedBytei_vEXT(const RealGl& av_gl, ::av::WireReader
     return true;
 }
 
-static bool decode_glMakeBufferResidentNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glMakeBufferResidentNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum target{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      target = static_cast<GLenum>(av_v); }
-    GLenum access{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      access = static_cast<GLenum>(av_v); }
-    if (av_gl.glMakeBufferResidentNV == nullptr) return false;
-    av_gl.glMakeBufferResidentNV(target, access);
-    return true;
-}
-
-static bool decode_glMakeBufferNonResidentNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glMakeBufferNonResidentNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum target{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      target = static_cast<GLenum>(av_v); }
-    if (av_gl.glMakeBufferNonResidentNV == nullptr) return false;
-    av_gl.glMakeBufferNonResidentNV(target);
-    return true;
-}
-
-static bool decode_glIsBufferResidentNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glIsBufferResidentNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum target{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      target = static_cast<GLenum>(av_v); }
-    if (av_gl.glIsBufferResidentNV == nullptr) return false;
-    const auto av_ret = av_gl.glIsBufferResidentNV(target);
-    av_reply.write_varint(static_cast<uint64_t>(av_ret));
-    return true;
-}
-
-static bool decode_glMakeNamedBufferResidentNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glMakeNamedBufferResidentNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint buffer{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      buffer = static_cast<GLuint>(av_v); }
-    GLenum access{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      access = static_cast<GLenum>(av_v); }
-    if (av_gl.glMakeNamedBufferResidentNV == nullptr) return false;
-    av_gl.glMakeNamedBufferResidentNV(buffer, access);
-    return true;
-}
-
-static bool decode_glMakeNamedBufferNonResidentNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glMakeNamedBufferNonResidentNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint buffer{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      buffer = static_cast<GLuint>(av_v); }
-    if (av_gl.glMakeNamedBufferNonResidentNV == nullptr) return false;
-    av_gl.glMakeNamedBufferNonResidentNV(buffer);
-    return true;
-}
-
-static bool decode_glIsNamedBufferResidentNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glIsNamedBufferResidentNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint buffer{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      buffer = static_cast<GLuint>(av_v); }
-    if (av_gl.glIsNamedBufferResidentNV == nullptr) return false;
-    const auto av_ret = av_gl.glIsNamedBufferResidentNV(buffer);
-    av_reply.write_varint(static_cast<uint64_t>(av_ret));
-    return true;
-}
-
-static bool decode_glGetBufferParameterui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glGetBufferParameterui64vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum target{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      target = static_cast<GLenum>(av_v); }
-    GLenum pname{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      pname = static_cast<GLenum>(av_v); }
-    GLuint64EXT* params_storage = nullptr;
-    size_t params_storage_count = 0;
-    GLuint64EXT* params = nullptr;
-    size_t params_bytes = 0;
-    bool params_answered = false;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present != 0) {
-            params_answered = true;
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            params_bytes = static_cast<size_t>(av_bytes);
-        }
-    }
-    auto av_refuse = [&](uint32_t av_code) -> bool {
-        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
-        if (params_answered) av_reply.write_varint(0);
-        return true;
-    };
-    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
-    uint64_t params_elements = kQuerySlack;
-    if (true) {
-        uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLuint64EXT));
-        if (av_room < params_elements) av_room = params_elements;
-        if (av_room >= SIZE_MAX / sizeof(GLuint64EXT)) return false;
-        params_storage_count = static_cast<size_t>(av_room) + 1;
-        params_storage = av_arena.allocate<GLuint64EXT>(params_storage_count);
-        if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
-        params = params_storage;
-    }
-    if (av_gl.glGetBufferParameterui64vNV == nullptr) return false;
-    av_gl.glGetBufferParameterui64vNV(target, pname, params);
-    if (params_answered) {
-        av_reply.write_varint(static_cast<uint64_t>(params_bytes));
-        if (params_bytes != 0) av_reply.write(params, params_bytes);
-    }
-    return true;
-}
-
-static bool decode_glGetNamedBufferParameterui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glGetNamedBufferParameterui64vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint buffer{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      buffer = static_cast<GLuint>(av_v); }
-    GLenum pname{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      pname = static_cast<GLenum>(av_v); }
-    GLuint64EXT* params_storage = nullptr;
-    size_t params_storage_count = 0;
-    GLuint64EXT* params = nullptr;
-    size_t params_bytes = 0;
-    bool params_answered = false;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present != 0) {
-            params_answered = true;
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            params_bytes = static_cast<size_t>(av_bytes);
-        }
-    }
-    uint64_t params_elements = kQuerySlack;
-    if (true) {
-        uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLuint64EXT));
-        if (av_room < params_elements) av_room = params_elements;
-        if (av_room >= SIZE_MAX / sizeof(GLuint64EXT)) return false;
-        params_storage_count = static_cast<size_t>(av_room) + 1;
-        params_storage = av_arena.allocate<GLuint64EXT>(params_storage_count);
-        if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
-        params = params_storage;
-    }
-    if (av_gl.glGetNamedBufferParameterui64vNV == nullptr) return false;
-    av_gl.glGetNamedBufferParameterui64vNV(buffer, pname, params);
-    if (params_answered) {
-        av_reply.write_varint(static_cast<uint64_t>(params_bytes));
-        if (params_bytes != 0) av_reply.write(params, params_bytes);
-    }
-    return true;
-}
-
-static bool decode_glGetIntegerui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glGetIntegerui64vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum value{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      value = static_cast<GLenum>(av_v); }
-    GLuint64EXT* result_storage = nullptr;
-    size_t result_storage_count = 0;
-    GLuint64EXT* result = nullptr;
-    size_t result_bytes = 0;
-    bool result_answered = false;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present != 0) {
-            result_answered = true;
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            result_bytes = static_cast<size_t>(av_bytes);
-        }
-    }
-    const uint64_t result_elements = kQuerySlack;
-    if (true) {
-        uint64_t av_room = static_cast<uint64_t>(result_bytes / sizeof(GLuint64EXT));
-        if (av_room < result_elements) av_room = result_elements;
-        if (av_room >= SIZE_MAX / sizeof(GLuint64EXT)) return false;
-        result_storage_count = static_cast<size_t>(av_room) + 1;
-        result_storage = av_arena.allocate<GLuint64EXT>(result_storage_count);
-        if (result_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < result_storage_count; ++av_z) { result_storage[av_z] = {}; }
-        result = result_storage;
-    }
-    if (av_gl.glGetIntegerui64vNV == nullptr) return false;
-    av_gl.glGetIntegerui64vNV(value, result);
-    if (result_answered) {
-        av_reply.write_varint(static_cast<uint64_t>(result_bytes));
-        if (result_bytes != 0) av_reply.write(result, result_bytes);
-    }
-    return true;
-}
-
-static bool decode_glUniformui64NV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glUniformui64NV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLint location{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      location = static_cast<GLint>(av_v); }
-    GLuint64EXT value{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      value = static_cast<GLuint64EXT>(av_v); }
-    if (av_gl.glUniformui64NV == nullptr) return false;
-    av_gl.glUniformui64NV(location, value);
-    return true;
-}
-
-static bool decode_glUniformui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glUniformui64vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLint location{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      location = static_cast<GLint>(av_v); }
-    GLsizei count{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      count = static_cast<GLsizei>(av_v); }
-    const GLuint64EXT* value = nullptr;
-    uint64_t value_room = 0;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present == 3) {
-            uint64_t av_bytes = 0;
-            uint64_t av_at = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            if (!av_r.read_varint(av_at)) return false;
-            if (av_gl.av_guest == nullptr) return false;
-            const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
-            if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
-            value_room = av_bytes;
-        } else if (av_present != 0) {
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            if (av_bytes > av_r.remaining()) return false;
-            value_room = av_bytes;
-            size_t av_elements = static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1;
-            auto* av_run = av_arena.allocate<GLuint64EXT>(av_elements);
-            if (av_run == nullptr) return false;
-            if (av_bytes != 0 &&
-                !av_r.read(av_run, static_cast<size_t>(av_bytes))) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_run);
-        }
-    }
-    auto av_refuse = [&](uint32_t av_code) -> bool {
-        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
-        return true;
-    };
-    if (count < 0) return av_refuse(0x0501);
-    const uint64_t value_elements = static_cast<uint64_t>(static_cast<int64_t>(count)*1);
-    uint64_t value_needed = 0;
-    if (__builtin_mul_overflow(value_elements, static_cast<uint64_t>(sizeof(GLuint64EXT)), &value_needed)) return false;
-    if (value == nullptr ? (value_needed != 0 && !(false)) : value_room < value_needed) return false;
-    if (av_gl.glUniformui64vNV == nullptr) return false;
-    av_gl.glUniformui64vNV(location, count, value);
-    return true;
-}
-
-static bool decode_glGetUniformui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glGetUniformui64vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint program{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      program = static_cast<GLuint>(av_v); }
-    GLint location{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      location = static_cast<GLint>(av_v); }
-    GLuint64EXT* params_storage = nullptr;
-    size_t params_storage_count = 0;
-    GLuint64EXT* params = nullptr;
-    size_t params_bytes = 0;
-    bool params_answered = false;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present != 0) {
-            params_answered = true;
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            params_bytes = static_cast<size_t>(av_bytes);
-        }
-    }
-    const uint64_t params_elements = kQuerySlack;
-    if (true) {
-        uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLuint64EXT));
-        if (av_room < params_elements) av_room = params_elements;
-        if (av_room >= SIZE_MAX / sizeof(GLuint64EXT)) return false;
-        params_storage_count = static_cast<size_t>(av_room) + 1;
-        params_storage = av_arena.allocate<GLuint64EXT>(params_storage_count);
-        if (params_storage == nullptr) return false;
-        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLuint64EXT));
-        params = params_storage;
-    }
-    if (av_gl.glGetUniformui64vNV == nullptr) return false;
-    av_gl.glGetUniformui64vNV(program, location, params);
-    if (params_answered) {
-        // Storage the driver did not write keeps its fill, which differs between the two calls.
-        GLuint64EXT* av_probe = av_arena.allocate<GLuint64EXT>(params_storage_count);
-        if (av_probe == nullptr) return false;
-        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLuint64EXT));
-        av_gl.glGetUniformui64vNV(program, location, av_probe);
-        size_t av_written = 0;
-        while (av_written < params_storage_count &&
-               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLuint64EXT)) == 0)
-            ++av_written;
-        if (params_bytes > av_written * sizeof(GLuint64EXT)) params_bytes = av_written * sizeof(GLuint64EXT);
-    }
-    if (params_answered) {
-        av_reply.write_varint(static_cast<uint64_t>(params_bytes));
-        if (params_bytes != 0) av_reply.write(params, params_bytes);
-    }
-    return true;
-}
-
-static bool decode_glProgramUniformui64NV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glProgramUniformui64NV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint program{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      program = static_cast<GLuint>(av_v); }
-    GLint location{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      location = static_cast<GLint>(av_v); }
-    GLuint64EXT value{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      value = static_cast<GLuint64EXT>(av_v); }
-    if (av_gl.glProgramUniformui64NV == nullptr) return false;
-    av_gl.glProgramUniformui64NV(program, location, value);
-    return true;
-}
-
-static bool decode_glProgramUniformui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glProgramUniformui64vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint program{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      program = static_cast<GLuint>(av_v); }
-    GLint location{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      location = static_cast<GLint>(av_v); }
-    GLsizei count{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      count = static_cast<GLsizei>(av_v); }
-    const GLuint64EXT* value = nullptr;
-    uint64_t value_room = 0;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present == 3) {
-            uint64_t av_bytes = 0;
-            uint64_t av_at = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            if (!av_r.read_varint(av_at)) return false;
-            if (av_gl.av_guest == nullptr) return false;
-            const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
-            if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
-            value_room = av_bytes;
-        } else if (av_present != 0) {
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            if (av_bytes > av_r.remaining()) return false;
-            value_room = av_bytes;
-            size_t av_elements = static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1;
-            auto* av_run = av_arena.allocate<GLuint64EXT>(av_elements);
-            if (av_run == nullptr) return false;
-            if (av_bytes != 0 &&
-                !av_r.read(av_run, static_cast<size_t>(av_bytes))) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_run);
-        }
-    }
-    auto av_refuse = [&](uint32_t av_code) -> bool {
-        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
-        return true;
-    };
-    if (count < 0) return av_refuse(0x0501);
-    const uint64_t value_elements = static_cast<uint64_t>(count);
-    uint64_t value_needed = 0;
-    if (__builtin_mul_overflow(value_elements, static_cast<uint64_t>(sizeof(GLuint64EXT)), &value_needed)) return false;
-    if (value == nullptr ? (value_needed != 0 && !(false)) : value_room < value_needed) return false;
-    if (av_gl.glProgramUniformui64vNV == nullptr) return false;
-    av_gl.glProgramUniformui64vNV(program, location, count, value);
-    return true;
-}
-
-static bool decode_glBufferAddressRangeNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glBufferAddressRangeNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum pname{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      pname = static_cast<GLenum>(av_v); }
-    GLuint index{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      index = static_cast<GLuint>(av_v); }
-    GLuint64EXT address{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      address = static_cast<GLuint64EXT>(av_v); }
-    GLsizeiptr length{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      length = static_cast<GLsizeiptr>(av_v); }
-    if (av_gl.glBufferAddressRangeNV == nullptr) return false;
-    av_gl.glBufferAddressRangeNV(pname, index, address, length);
-    return true;
-}
-
-static bool decode_glVertexFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glVertexFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLint size{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      size = static_cast<GLint>(av_v); }
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glVertexFormatNV == nullptr) return false;
-    av_gl.glVertexFormatNV(size, type, stride);
-    return true;
-}
-
-static bool decode_glNormalFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glNormalFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glNormalFormatNV == nullptr) return false;
-    av_gl.glNormalFormatNV(type, stride);
-    return true;
-}
-
-static bool decode_glColorFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glColorFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLint size{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      size = static_cast<GLint>(av_v); }
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glColorFormatNV == nullptr) return false;
-    av_gl.glColorFormatNV(size, type, stride);
-    return true;
-}
-
-static bool decode_glIndexFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glIndexFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glIndexFormatNV == nullptr) return false;
-    av_gl.glIndexFormatNV(type, stride);
-    return true;
-}
-
-static bool decode_glTexCoordFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glTexCoordFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLint size{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      size = static_cast<GLint>(av_v); }
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glTexCoordFormatNV == nullptr) return false;
-    av_gl.glTexCoordFormatNV(size, type, stride);
-    return true;
-}
-
-static bool decode_glEdgeFlagFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glEdgeFlagFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glEdgeFlagFormatNV == nullptr) return false;
-    av_gl.glEdgeFlagFormatNV(stride);
-    return true;
-}
-
-static bool decode_glSecondaryColorFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glSecondaryColorFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLint size{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      size = static_cast<GLint>(av_v); }
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glSecondaryColorFormatNV == nullptr) return false;
-    av_gl.glSecondaryColorFormatNV(size, type, stride);
-    return true;
-}
-
-static bool decode_glFogCoordFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glFogCoordFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glFogCoordFormatNV == nullptr) return false;
-    av_gl.glFogCoordFormatNV(type, stride);
-    return true;
-}
-
-static bool decode_glVertexAttribFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glVertexAttribFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint index{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      index = static_cast<GLuint>(av_v); }
-    GLint size{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      size = static_cast<GLint>(av_v); }
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLboolean normalized{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      normalized = static_cast<GLboolean>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glVertexAttribFormatNV == nullptr) return false;
-    av_gl.glVertexAttribFormatNV(index, size, type, normalized, stride);
-    return true;
-}
-
-static bool decode_glVertexAttribIFormatNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glVertexAttribIFormatNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLuint index{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      index = static_cast<GLuint>(av_v); }
-    GLint size{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      size = static_cast<GLint>(av_v); }
-    GLenum type{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      type = static_cast<GLenum>(av_v); }
-    GLsizei stride{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      stride = static_cast<GLsizei>(av_v); }
-    if (av_gl.glVertexAttribIFormatNV == nullptr) return false;
-    av_gl.glVertexAttribIFormatNV(index, size, type, stride);
-    return true;
-}
-
-static bool decode_glGetIntegerui64i_vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
-    AV_SCOPE("server:glGetIntegerui64i_vNV");
-    (void)av_arena; (void)av_reply; (void)av_r;
-    GLenum value{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      value = static_cast<GLenum>(av_v); }
-    GLuint index{};
-    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
-      index = static_cast<GLuint>(av_v); }
-    GLuint64EXT* result_storage = nullptr;
-    size_t result_storage_count = 0;
-    GLuint64EXT* result = nullptr;
-    size_t result_bytes = 0;
-    bool result_answered = false;
-    {
-        uint8_t av_present = 0;
-        if (!av_r.read_pod(av_present)) return false;
-        if (av_present != 0) {
-            result_answered = true;
-            uint64_t av_bytes = 0;
-            if (!av_r.read_varint(av_bytes)) return false;
-            result_bytes = static_cast<size_t>(av_bytes);
-        }
-    }
-    const uint64_t result_elements = kQuerySlack;
-    if (true) {
-        uint64_t av_room = static_cast<uint64_t>(result_bytes / sizeof(GLuint64EXT));
-        if (av_room < result_elements) av_room = result_elements;
-        if (av_room >= SIZE_MAX / sizeof(GLuint64EXT)) return false;
-        result_storage_count = static_cast<size_t>(av_room) + 1;
-        result_storage = av_arena.allocate<GLuint64EXT>(result_storage_count);
-        if (result_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < result_storage_count; ++av_z) { result_storage[av_z] = {}; }
-        result = result_storage;
-    }
-    if (av_gl.glGetIntegerui64i_vNV == nullptr) return false;
-    av_gl.glGetIntegerui64i_vNV(value, index, result);
-    if (result_answered) {
-        av_reply.write_varint(static_cast<uint64_t>(result_bytes));
-        if (result_bytes != 0) av_reply.write(result, result_bytes);
-    }
-    return true;
-}
-
 static bool decode_glUniform1i64NV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
     AV_SCOPE("server:glUniform1i64NV");
     (void)av_arena; (void)av_reply; (void)av_r;
@@ -40791,6 +40162,62 @@ static bool decode_glGetUniformi64vNV(const RealGl& av_gl, ::av::WireReader& av_
                __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLint64EXT)) == 0)
             ++av_written;
         if (params_bytes > av_written * sizeof(GLint64EXT)) params_bytes = av_written * sizeof(GLint64EXT);
+    }
+    if (params_answered) {
+        av_reply.write_varint(static_cast<uint64_t>(params_bytes));
+        if (params_bytes != 0) av_reply.write(params, params_bytes);
+    }
+    return true;
+}
+
+static bool decode_glGetUniformui64vNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
+    AV_SCOPE("server:glGetUniformui64vNV");
+    (void)av_arena; (void)av_reply; (void)av_r;
+    GLuint program{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      program = static_cast<GLuint>(av_v); }
+    GLint location{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      location = static_cast<GLint>(av_v); }
+    GLuint64EXT* params_storage = nullptr;
+    size_t params_storage_count = 0;
+    GLuint64EXT* params = nullptr;
+    size_t params_bytes = 0;
+    bool params_answered = false;
+    {
+        uint8_t av_present = 0;
+        if (!av_r.read_pod(av_present)) return false;
+        if (av_present != 0) {
+            params_answered = true;
+            uint64_t av_bytes = 0;
+            if (!av_r.read_varint(av_bytes)) return false;
+            params_bytes = static_cast<size_t>(av_bytes);
+        }
+    }
+    const uint64_t params_elements = kQuerySlack;
+    if (true) {
+        uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLuint64EXT));
+        if (av_room < params_elements) av_room = params_elements;
+        if (av_room >= SIZE_MAX / sizeof(GLuint64EXT)) return false;
+        params_storage_count = static_cast<size_t>(av_room) + 1;
+        params_storage = av_arena.allocate<GLuint64EXT>(params_storage_count);
+        if (params_storage == nullptr) return false;
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLuint64EXT));
+        params = params_storage;
+    }
+    if (av_gl.glGetUniformui64vNV == nullptr) return false;
+    av_gl.glGetUniformui64vNV(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLuint64EXT* av_probe = av_arena.allocate<GLuint64EXT>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLuint64EXT));
+        av_gl.glGetUniformui64vNV(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLuint64EXT)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLuint64EXT)) params_bytes = av_written * sizeof(GLuint64EXT);
     }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
@@ -51574,10 +51001,6 @@ static bool array_neutral(uint32_t cmd_id) noexcept {
         case kCmd_glUniformHandleui64vARB:
         case kCmd_glProgramUniformHandleui64ARB:
         case kCmd_glProgramUniformHandleui64vARB:
-        case kCmd_glUniformui64NV:
-        case kCmd_glUniformui64vNV:
-        case kCmd_glProgramUniformui64NV:
-        case kCmd_glProgramUniformui64vNV:
         case kCmd_glUniform1i64NV:
         case kCmd_glUniform2i64NV:
         case kCmd_glUniform3i64NV:
@@ -52810,32 +52233,6 @@ bool dispatch_command(const RealGl& av_gl, uint32_t cmd_id,
         case kCmd_glNamedBufferStorageMemEXT: return decode_glNamedBufferStorageMemEXT(av_gl, av_r, av_reply, av_arena);
         case kCmd_glGetUnsignedBytevEXT: return decode_glGetUnsignedBytevEXT(av_gl, av_r, av_reply, av_arena);
         case kCmd_glGetUnsignedBytei_vEXT: return decode_glGetUnsignedBytei_vEXT(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glMakeBufferResidentNV: return decode_glMakeBufferResidentNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glMakeBufferNonResidentNV: return decode_glMakeBufferNonResidentNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glIsBufferResidentNV: return decode_glIsBufferResidentNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glMakeNamedBufferResidentNV: return decode_glMakeNamedBufferResidentNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glMakeNamedBufferNonResidentNV: return decode_glMakeNamedBufferNonResidentNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glIsNamedBufferResidentNV: return decode_glIsNamedBufferResidentNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glGetBufferParameterui64vNV: return decode_glGetBufferParameterui64vNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glGetNamedBufferParameterui64vNV: return decode_glGetNamedBufferParameterui64vNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glGetIntegerui64vNV: return decode_glGetIntegerui64vNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glUniformui64NV: return decode_glUniformui64NV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glUniformui64vNV: return decode_glUniformui64vNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glGetUniformui64vNV: return decode_glGetUniformui64vNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glProgramUniformui64NV: return decode_glProgramUniformui64NV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glProgramUniformui64vNV: return decode_glProgramUniformui64vNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glBufferAddressRangeNV: return decode_glBufferAddressRangeNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glVertexFormatNV: return decode_glVertexFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glNormalFormatNV: return decode_glNormalFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glColorFormatNV: return decode_glColorFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glIndexFormatNV: return decode_glIndexFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glTexCoordFormatNV: return decode_glTexCoordFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glEdgeFlagFormatNV: return decode_glEdgeFlagFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glSecondaryColorFormatNV: return decode_glSecondaryColorFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glFogCoordFormatNV: return decode_glFogCoordFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glVertexAttribFormatNV: return decode_glVertexAttribFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glVertexAttribIFormatNV: return decode_glVertexAttribIFormatNV(av_gl, av_r, av_reply, av_arena);
-        case kCmd_glGetIntegerui64i_vNV: return decode_glGetIntegerui64i_vNV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glUniform1i64NV: return decode_glUniform1i64NV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glUniform2i64NV: return decode_glUniform2i64NV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glUniform3i64NV: return decode_glUniform3i64NV(av_gl, av_r, av_reply, av_arena);
@@ -52853,6 +52250,7 @@ bool dispatch_command(const RealGl& av_gl, uint32_t cmd_id,
         case kCmd_glUniform3ui64vNV: return decode_glUniform3ui64vNV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glUniform4ui64vNV: return decode_glUniform4ui64vNV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glGetUniformi64vNV: return decode_glGetUniformi64vNV(av_gl, av_r, av_reply, av_arena);
+        case kCmd_glGetUniformui64vNV: return decode_glGetUniformui64vNV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glProgramUniform1i64NV: return decode_glProgramUniform1i64NV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glProgramUniform2i64NV: return decode_glProgramUniform2i64NV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glProgramUniform3i64NV: return decode_glProgramUniform3i64NV(av_gl, av_r, av_reply, av_arena);

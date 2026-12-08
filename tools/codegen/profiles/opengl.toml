@@ -100,22 +100,6 @@ extra = [
     "glNamedBufferStorageMemEXT",
     "glGetUnsignedBytevEXT", "glGetUnsignedBytei_vEXT",
 
-    "glMakeBufferResidentNV", "glMakeBufferNonResidentNV",
-    "glIsBufferResidentNV",
-    "glMakeNamedBufferResidentNV", "glMakeNamedBufferNonResidentNV",
-    "glIsNamedBufferResidentNV",
-    "glGetBufferParameterui64vNV", "glGetNamedBufferParameterui64vNV",
-    "glGetIntegerui64vNV",
-    "glUniformui64NV", "glUniformui64vNV", "glGetUniformui64vNV",
-    "glProgramUniformui64NV", "glProgramUniformui64vNV",
-
-    "glBufferAddressRangeNV",
-    "glVertexFormatNV", "glNormalFormatNV", "glColorFormatNV",
-    "glIndexFormatNV", "glTexCoordFormatNV", "glEdgeFlagFormatNV",
-    "glSecondaryColorFormatNV", "glFogCoordFormatNV",
-    "glVertexAttribFormatNV", "glVertexAttribIFormatNV",
-    "glGetIntegerui64i_vNV",
-
     "glUniform1i64NV", "glUniform2i64NV", "glUniform3i64NV",
     "glUniform4i64NV",
     "glUniform1i64vNV", "glUniform2i64vNV", "glUniform3i64vNV",
@@ -124,7 +108,7 @@ extra = [
     "glUniform4ui64NV",
     "glUniform1ui64vNV", "glUniform2ui64vNV", "glUniform3ui64vNV",
     "glUniform4ui64vNV",
-    "glGetUniformi64vNV",
+    "glGetUniformi64vNV", "glGetUniformui64vNV",
     "glProgramUniform1i64NV", "glProgramUniform2i64NV",
     "glProgramUniform3i64NV", "glProgramUniform4i64NV",
     "glProgramUniform1i64vNV", "glProgramUniform2i64vNV",
@@ -292,6 +276,18 @@ reads_window = [
 ]
 
 excluded = [
+    # NV_shader_buffer_load and NV_vertex_buffer_unified_memory hand out and take raw GPU virtual addresses: the
+    # host's addresses would reach the guest, and a guest address would point shader loads and stores or vertex,
+    # index and indirect fetch anywhere in the QEMU process's GPU address space. Nothing in the host knows which
+    # addresses belong to a session, so these never cross the wire.
+    "glMakeBufferResidentNV", "glMakeBufferNonResidentNV", "glIsBufferResidentNV",
+    "glMakeNamedBufferResidentNV", "glMakeNamedBufferNonResidentNV", "glIsNamedBufferResidentNV",
+    "glGetBufferParameterui64vNV", "glGetNamedBufferParameterui64vNV", "glGetIntegerui64vNV",
+    "glUniformui64NV", "glUniformui64vNV", "glProgramUniformui64NV", "glProgramUniformui64vNV",
+    "glBufferAddressRangeNV", "glVertexFormatNV", "glNormalFormatNV", "glColorFormatNV", "glIndexFormatNV",
+    "glTexCoordFormatNV", "glEdgeFlagFormatNV", "glSecondaryColorFormatNV", "glFogCoordFormatNV",
+    "glVertexAttribFormatNV", "glVertexAttribIFormatNV", "glGetIntegerui64i_vNV",
+
     "glGetTextureHandleNV", "glGetTextureSamplerHandleNV", "glMakeTextureHandleResidentNV", "glMakeTextureHandleNonResidentNV", "glGetImageHandleNV", "glMakeImageHandleResidentNV", "glMakeImageHandleNonResidentNV", "glUniformHandleui64NV", "glUniformHandleui64vNV", "glProgramUniformHandleui64NV", "glProgramUniformHandleui64vNV", "glIsTextureHandleResidentNV", "glIsImageHandleResidentNV",
     "glGetVertexAttribPointervARB",
     "glGetBufferPointerv",
@@ -389,12 +385,6 @@ len = "::av::glproto::pname_count(av_t, target)"
 
 [params."glGetBooleani_v.data"]
 len = "::av::glproto::pname_count(av_t, target)"
-
-[params."glGetIntegerui64vNV.result"]
-len = "::av::glproto::pname_count(av_t, value)"
-
-[params."glGetIntegerui64i_vNV.result"]
-len = "::av::glproto::pname_count(av_t, value)"
 
 # glGetUniform*v asks for the most values one uniform holds (a dmat4); the host answers with as many as the driver
 # wrote at that location, which only the driver knows.

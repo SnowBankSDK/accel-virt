@@ -1,5 +1,6 @@
 #include "harness/executor/recording_gl.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/generated/opengl/gl_command_names.h"
 #include "proto/generated/opengl/gl_dispatch_server.h"
 #include "proto/generated/opengl/gl_protocol_ids.h"
 #include "proto/wire/wire_arena.hpp"
@@ -697,6 +698,27 @@ TEST(opengl_dispatch, only_the_arrays_a_draw_is_checked_for_may_be_enabled)
   CHECK(send(session, av::glproto::kCmd_glEnableClientState, Frame().varint(texture_coord_array)));
   CHECK(send(session, av::glproto::kCmd_glDisableClientState, Frame().varint(weight_array)));
   CHECK_EQ(session.gl().calls(), 2u); }
+
+TEST(opengl_dispatch, no_command_that_carries_a_raw_gpu_address_is_known_or_reaches_the_driver)
+{ GlSession session;
+  constexpr std::uint32_t first_raw_address = 0x00030433u, last_raw_address = 0x0003044cu;
+  const std::uint32_t uniform_query = av::glproto::kCmd_glGetUniformui64vNV;
+  for (std::uint32_t command = first_raw_address; command <= last_raw_address; command++) {
+      if (command == uniform_query) continue;
+      CHECK(!av::glproto::knows_command(command));
+      CHECK(!send(session, command, Frame().varint(0x8F1Eu).varint(0u).pod64(0xDEAD00000000u).pod64(1u << 30)));
+  }
+  CHECK_EQ(session.gl().calls(), 0u);
+  CHECK(av::glproto::knows_command(uniform_query)); }
+
+TEST(opengl_dispatch, the_unified_memory_arrays_cannot_be_enabled_so_no_fetch_follows_an_address)
+{ GlSession session;
+  const std::uint64_t unified[] = {0x8F1Eu, 0x8F1Fu, 0x8F40u, 0x936Eu};
+  for (const std::uint64_t array : unified) {
+      CHECK(!send(session, av::glproto::kCmd_glEnableClientState, Frame().varint(array)));
+      CHECK(!send(session, av::glproto::kCmd_glEnableVertexArrayEXT, Frame().varint(0u).varint(array)));
+  }
+  CHECK_EQ(session.gl().calls(), 0u); }
 
 TEST(opengl_dispatch, a_refused_output_answers_zero_bytes_whatever_room_the_guest_claims)
 { GlSession session;

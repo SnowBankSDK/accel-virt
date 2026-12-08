@@ -1178,32 +1178,6 @@ inline const NamedEntry kNamedEntries[] = {
     {"glNamedBufferStorageMemEXT", reinterpret_cast<GlProc>(&Wrap_glNamedBufferStorageMemEXT)},
     {"glGetUnsignedBytevEXT", reinterpret_cast<GlProc>(&Wrap_glGetUnsignedBytevEXT)},
     {"glGetUnsignedBytei_vEXT", reinterpret_cast<GlProc>(&Wrap_glGetUnsignedBytei_vEXT)},
-    {"glMakeBufferResidentNV", reinterpret_cast<GlProc>(&Wrap_glMakeBufferResidentNV)},
-    {"glMakeBufferNonResidentNV", reinterpret_cast<GlProc>(&Wrap_glMakeBufferNonResidentNV)},
-    {"glIsBufferResidentNV", reinterpret_cast<GlProc>(&Wrap_glIsBufferResidentNV)},
-    {"glMakeNamedBufferResidentNV", reinterpret_cast<GlProc>(&Wrap_glMakeNamedBufferResidentNV)},
-    {"glMakeNamedBufferNonResidentNV", reinterpret_cast<GlProc>(&Wrap_glMakeNamedBufferNonResidentNV)},
-    {"glIsNamedBufferResidentNV", reinterpret_cast<GlProc>(&Wrap_glIsNamedBufferResidentNV)},
-    {"glGetBufferParameterui64vNV", reinterpret_cast<GlProc>(&Wrap_glGetBufferParameterui64vNV)},
-    {"glGetNamedBufferParameterui64vNV", reinterpret_cast<GlProc>(&Wrap_glGetNamedBufferParameterui64vNV)},
-    {"glGetIntegerui64vNV", reinterpret_cast<GlProc>(&Wrap_glGetIntegerui64vNV)},
-    {"glUniformui64NV", reinterpret_cast<GlProc>(&Wrap_glUniformui64NV)},
-    {"glUniformui64vNV", reinterpret_cast<GlProc>(&Wrap_glUniformui64vNV)},
-    {"glGetUniformui64vNV", reinterpret_cast<GlProc>(&Wrap_glGetUniformui64vNV)},
-    {"glProgramUniformui64NV", reinterpret_cast<GlProc>(&Wrap_glProgramUniformui64NV)},
-    {"glProgramUniformui64vNV", reinterpret_cast<GlProc>(&Wrap_glProgramUniformui64vNV)},
-    {"glBufferAddressRangeNV", reinterpret_cast<GlProc>(&Wrap_glBufferAddressRangeNV)},
-    {"glVertexFormatNV", reinterpret_cast<GlProc>(&Wrap_glVertexFormatNV)},
-    {"glNormalFormatNV", reinterpret_cast<GlProc>(&Wrap_glNormalFormatNV)},
-    {"glColorFormatNV", reinterpret_cast<GlProc>(&Wrap_glColorFormatNV)},
-    {"glIndexFormatNV", reinterpret_cast<GlProc>(&Wrap_glIndexFormatNV)},
-    {"glTexCoordFormatNV", reinterpret_cast<GlProc>(&Wrap_glTexCoordFormatNV)},
-    {"glEdgeFlagFormatNV", reinterpret_cast<GlProc>(&Wrap_glEdgeFlagFormatNV)},
-    {"glSecondaryColorFormatNV", reinterpret_cast<GlProc>(&Wrap_glSecondaryColorFormatNV)},
-    {"glFogCoordFormatNV", reinterpret_cast<GlProc>(&Wrap_glFogCoordFormatNV)},
-    {"glVertexAttribFormatNV", reinterpret_cast<GlProc>(&Wrap_glVertexAttribFormatNV)},
-    {"glVertexAttribIFormatNV", reinterpret_cast<GlProc>(&Wrap_glVertexAttribIFormatNV)},
-    {"glGetIntegerui64i_vNV", reinterpret_cast<GlProc>(&Wrap_glGetIntegerui64i_vNV)},
     {"glUniform1i64NV", reinterpret_cast<GlProc>(&Wrap_glUniform1i64NV)},
     {"glUniform2i64NV", reinterpret_cast<GlProc>(&Wrap_glUniform2i64NV)},
     {"glUniform3i64NV", reinterpret_cast<GlProc>(&Wrap_glUniform3i64NV)},
@@ -1221,6 +1195,7 @@ inline const NamedEntry kNamedEntries[] = {
     {"glUniform3ui64vNV", reinterpret_cast<GlProc>(&Wrap_glUniform3ui64vNV)},
     {"glUniform4ui64vNV", reinterpret_cast<GlProc>(&Wrap_glUniform4ui64vNV)},
     {"glGetUniformi64vNV", reinterpret_cast<GlProc>(&Wrap_glGetUniformi64vNV)},
+    {"glGetUniformui64vNV", reinterpret_cast<GlProc>(&Wrap_glGetUniformui64vNV)},
     {"glProgramUniform1i64NV", reinterpret_cast<GlProc>(&Wrap_glProgramUniform1i64NV)},
     {"glProgramUniform2i64NV", reinterpret_cast<GlProc>(&Wrap_glProgramUniform2i64NV)},
     {"glProgramUniform3i64NV", reinterpret_cast<GlProc>(&Wrap_glProgramUniform3i64NV)},
@@ -2009,6 +1984,6 @@ inline const NamedEntry kNamedEntries[] = {
     {"glWindowPos3svMESA", reinterpret_cast<GlProc>(&Wrap_glWindowPos3sv)},
 };
 
-inline constexpr uint32_t kNamedEntryCount = 1633u;
+inline constexpr uint32_t kNamedEntryCount = 1608u;
 
 }  // namespace av::glicd::generated

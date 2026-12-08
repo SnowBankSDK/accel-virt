@@ -1149,32 +1149,6 @@ const char* cmd_id_to_string(uint32_t cmd_id) noexcept {
         case kCmd_glNamedBufferStorageMemEXT: return "glNamedBufferStorageMemEXT";
         case kCmd_glGetUnsignedBytevEXT: return "glGetUnsignedBytevEXT";
         case kCmd_glGetUnsignedBytei_vEXT: return "glGetUnsignedBytei_vEXT";
-        case kCmd_glMakeBufferResidentNV: return "glMakeBufferResidentNV";
-        case kCmd_glMakeBufferNonResidentNV: return "glMakeBufferNonResidentNV";
-        case kCmd_glIsBufferResidentNV: return "glIsBufferResidentNV";
-        case kCmd_glMakeNamedBufferResidentNV: return "glMakeNamedBufferResidentNV";
-        case kCmd_glMakeNamedBufferNonResidentNV: return "glMakeNamedBufferNonResidentNV";
-        case kCmd_glIsNamedBufferResidentNV: return "glIsNamedBufferResidentNV";
-        case kCmd_glGetBufferParameterui64vNV: return "glGetBufferParameterui64vNV";
-        case kCmd_glGetNamedBufferParameterui64vNV: return "glGetNamedBufferParameterui64vNV";
-        case kCmd_glGetIntegerui64vNV: return "glGetIntegerui64vNV";
-        case kCmd_glUniformui64NV: return "glUniformui64NV";
-        case kCmd_glUniformui64vNV: return "glUniformui64vNV";
-        case kCmd_glGetUniformui64vNV: return "glGetUniformui64vNV";
-        case kCmd_glProgramUniformui64NV: return "glProgramUniformui64NV";
-        case kCmd_glProgramUniformui64vNV: return "glProgramUniformui64vNV";
-        case kCmd_glBufferAddressRangeNV: return "glBufferAddressRangeNV";
-        case kCmd_glVertexFormatNV: return "glVertexFormatNV";
-        case kCmd_glNormalFormatNV: return "glNormalFormatNV";
-        case kCmd_glColorFormatNV: return "glColorFormatNV";
-        case kCmd_glIndexFormatNV: return "glIndexFormatNV";
-        case kCmd_glTexCoordFormatNV: return "glTexCoordFormatNV";
-        case kCmd_glEdgeFlagFormatNV: return "glEdgeFlagFormatNV";
-        case kCmd_glSecondaryColorFormatNV: return "glSecondaryColorFormatNV";
-        case kCmd_glFogCoordFormatNV: return "glFogCoordFormatNV";
-        case kCmd_glVertexAttribFormatNV: return "glVertexAttribFormatNV";
-        case kCmd_glVertexAttribIFormatNV: return "glVertexAttribIFormatNV";
-        case kCmd_glGetIntegerui64i_vNV: return "glGetIntegerui64i_vNV";
         case kCmd_glUniform1i64NV: return "glUniform1i64NV";
         case kCmd_glUniform2i64NV: return "glUniform2i64NV";
         case kCmd_glUniform3i64NV: return "glUniform3i64NV";
@@ -1192,6 +1166,7 @@ const char* cmd_id_to_string(uint32_t cmd_id) noexcept {
         case kCmd_glUniform3ui64vNV: return "glUniform3ui64vNV";
         case kCmd_glUniform4ui64vNV: return "glUniform4ui64vNV";
         case kCmd_glGetUniformi64vNV: return "glGetUniformi64vNV";
+        case kCmd_glGetUniformui64vNV: return "glGetUniformui64vNV";
         case kCmd_glProgramUniform1i64NV: return "glProgramUniform1i64NV";
         case kCmd_glProgramUniform2i64NV: return "glProgramUniform2i64NV";
         case kCmd_glProgramUniform3i64NV: return "glProgramUniform3i64NV";
@@ -2598,32 +2573,6 @@ bool knows_command(uint32_t cmd_id) noexcept {
         case kCmd_glNamedBufferStorageMemEXT:
         case kCmd_glGetUnsignedBytevEXT:
         case kCmd_glGetUnsignedBytei_vEXT:
-        case kCmd_glMakeBufferResidentNV:
-        case kCmd_glMakeBufferNonResidentNV:
-        case kCmd_glIsBufferResidentNV:
-        case kCmd_glMakeNamedBufferResidentNV:
-        case kCmd_glMakeNamedBufferNonResidentNV:
-        case kCmd_glIsNamedBufferResidentNV:
-        case kCmd_glGetBufferParameterui64vNV:
-        case kCmd_glGetNamedBufferParameterui64vNV:
-        case kCmd_glGetIntegerui64vNV:
-        case kCmd_glUniformui64NV:
-        case kCmd_glUniformui64vNV:
-        case kCmd_glGetUniformui64vNV:
-        case kCmd_glProgramUniformui64NV:
-        case kCmd_glProgramUniformui64vNV:
-        case kCmd_glBufferAddressRangeNV:
-        case kCmd_glVertexFormatNV:
-        case kCmd_glNormalFormatNV:
-        case kCmd_glColorFormatNV:
-        case kCmd_glIndexFormatNV:
-        case kCmd_glTexCoordFormatNV:
-        case kCmd_glEdgeFlagFormatNV:
-        case kCmd_glSecondaryColorFormatNV:
-        case kCmd_glFogCoordFormatNV:
-        case kCmd_glVertexAttribFormatNV:
-        case kCmd_glVertexAttribIFormatNV:
-        case kCmd_glGetIntegerui64i_vNV:
         case kCmd_glUniform1i64NV:
         case kCmd_glUniform2i64NV:
         case kCmd_glUniform3i64NV:
@@ -2641,6 +2590,7 @@ bool knows_command(uint32_t cmd_id) noexcept {
         case kCmd_glUniform3ui64vNV:
         case kCmd_glUniform4ui64vNV:
         case kCmd_glGetUniformi64vNV:
+        case kCmd_glGetUniformui64vNV:
         case kCmd_glProgramUniform1i64NV:
         case kCmd_glProgramUniform2i64NV:
         case kCmd_glProgramUniform3i64NV:
