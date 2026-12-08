@@ -3,6 +3,7 @@
 #include "core/log/log_line.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/opengl/gl_batch_progress.hpp"
+#include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/shim/gl_host_import.hpp"
@@ -12,6 +13,7 @@ namespace av {
 
 namespace {
 
+constexpr uint32_t gl_invalid_enum = 0x0500u;
 constexpr uint32_t gl_invalid_value = 0x0501u;
 constexpr uint32_t gl_invalid_operation = 0x0502u;
 constexpr uint32_t gl_out_of_memory = 0x0505u;
@@ -44,10 +46,10 @@ bool hook_delete_buffers(void *user, GLsizei count, const GLuint *buffers)
 
 }
 
-GlBufferSlices::GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, GlHostImport &import,
-                               const GlBatchProgress &progress, GlErrorQueue &errors, const GuestBytes &guest,
-                               DriverLog &lines)
-    : glmemproto::ServerDispatch(guest), gl_(gl), import_(import), progress_(progress), errors_(errors),
+GlBufferSlices::GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings,
+                               GlHostImport &import, const GlBatchProgress &progress, GlErrorQueue &errors,
+                               const GuestBytes &guest, DriverLog &lines)
+    : glmemproto::ServerDispatch(guest), gl_(gl), bindings_(bindings), import_(import), progress_(progress), errors_(errors),
       lines_(lines), memories_(memories), ring_(gl, progress, errors)
 {
     AV_SCOPE("GlBufferSlices::GlBufferSlices");
@@ -161,9 +163,11 @@ bool GlBufferSlices::on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size,
 bool GlBufferSlices::on_buffer_storage_mem(GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset)
 {
     AV_SCOPE("GlBufferSlices::on_buffer_storage_mem");
-    const uint32_t buffer = bound_to(target);
-    if (buffer == 0u) return true;
-    return on_named_buffer_storage_mem(buffer, size, memory, offset);
+    uint32_t buffer = 0u;
+    if (!bindings_.bound(target, buffer)) errors_.record(gl_invalid_enum);
+    else if (buffer == 0u) errors_.record(gl_invalid_operation);
+    else return on_named_buffer_storage_mem(buffer, size, memory, offset);
+    return false;
 }
 
 bool GlBufferSlices::on_delete_memory_objects(GLsizei count, const GLuint *memories)
@@ -179,19 +183,6 @@ bool GlBufferSlices::on_delete_buffers(GLsizei count, const GLuint *buffers)
     AV_SCOPE("GlBufferSlices::on_delete_buffers");
     for (GLsizei at = 0; buffers != nullptr && at < count; at++) memories_.leave(buffers[at]);
     return true;
-}
-
-uint32_t GlBufferSlices::bound_to(GLenum target)
-{
-    AV_SCOPE("GlBufferSlices::bound_to");
-    if (gl_.glGetIntegerv == nullptr) return 0u;
-    for (const TargetBinding &row : bindings_) {
-        if (row.target_ != target) continue;
-        GLint bound = 0;
-        gl_.glGetIntegerv(row.binding_, &bound);
-        return static_cast<uint32_t>(bound);
-    }
-    return 0u;
 }
 
 bool GlBufferSlices::object_ready(uint32_t buffer)
@@ -230,6 +221,7 @@ uint32_t GlBufferSlices::store(uint32_t buffer, uint64_t bytes, uint32_t memory,
     if (admitted == Status::no_memory) return gl_out_of_memory;
     if (admitted == Status::not_supported) return gl_invalid_operation;
     if (admitted != Status::ok) return gl_invalid_value;
+    if (gl_.glNamedBufferStorageMemEXT == nullptr) return gl_invalid_operation;
     errors_.collect();
     gl_.glNamedBufferStorageMemEXT(buffer, static_cast<GLsizeiptr>(bytes), memory, offset);
     const uint32_t error = errors_.take();

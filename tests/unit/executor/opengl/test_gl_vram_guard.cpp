@@ -1,3 +1,4 @@
+#include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
 #include "executor/host_ram_ledger.hpp"
@@ -20,7 +21,8 @@ constexpr std::uint64_t mib = 1ull << 20;
 constexpr std::uint32_t array_buffer = 0x8892u, array_buffer_binding = 0x8894u;
 constexpr std::uint32_t texture_2d = 0x0DE1u, texture_2d_binding = 0x8069u;
 constexpr std::uint32_t rgba8 = 0x8058u;
-constexpr std::uint32_t out_of_memory_kind = 5u;
+constexpr std::uint32_t invalid_enum_kind = 0u, out_of_memory_kind = 5u;
+constexpr std::uint32_t texture_buffer = 0x8C2Au, parameter_buffer = 0x80EEu, parameter_buffer_binding = 0x80EFu;
 
 struct Bindings {
     std::uint32_t binding[8] = {};
@@ -43,7 +45,7 @@ void fake_get_integerv(GLenum pname, GLint *data)
 
 class Rig {
 public:
-    Rig() : blocks_(), gl_(), word_(), queue_(gl_, word_), ledger_(), guard_(blocks_, gl_, queue_)
+    Rig() : blocks_(), gl_(), bindings_(gl_), word_(), queue_(gl_, word_), ledger_(), guard_(blocks_, gl_, bindings_, queue_)
     { bindings = Bindings{};
       gl_.glGetIntegerv = fake_get_integerv;
       ledger_.learn(2048 * mib);
@@ -65,6 +67,7 @@ public:
 private:
     av::FailingBlocks blocks_;
     RealGl            gl_;
+    av::GlBufferBindings bindings_;
     av::GlErrorWord   word_;
     av::GlErrorQueue  queue_;
     av::VramLedger    ledger_;
@@ -120,9 +123,31 @@ TEST(gl_vram_guard, a_buffer_target_nothing_is_bound_to_or_a_negative_size_is_th
   CHECK(fresh.run(kVram_glBufferData, {array_buffer, 5000 * mib}));
   bind(array_buffer_binding, 1);
   CHECK(fresh.run(kVram_glBufferData, {array_buffer, static_cast<std::uint64_t>(-1)}));
-  CHECK(fresh.run(kVram_glBufferData, {0x1234u, 5000 * mib}));
   CHECK_EQ(fresh.ledger().used(), 0u);
   CHECK_EQ(fresh.word().count(out_of_memory_kind), 0u); }
+
+TEST(gl_vram_guard, a_store_into_no_buffer_target_cannot_be_accounted_and_never_reaches_the_driver)
+{ Rig rig;
+  bind(array_buffer_binding, 1);
+  CHECK(!rig.run(kVram_glBufferData, {0x1234u, 5000 * mib}));
+  CHECK(!rig.run(kVram_glBufferData, {0x9160u, 64 * 1024}));
+  CHECK(!rig.run(kVram_glBufferStorage, {0x9160u, 64 * 1024}));
+  CHECK_EQ(rig.word().count(invalid_enum_kind), 3u);
+  CHECK_EQ(rig.ledger().used(), 0u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, the_texture_and_parameter_buffers_are_counted_against_the_buffer_bound_to_them)
+{ Rig rig;
+  bind(texture_buffer, 3);
+  bind(parameter_buffer_binding, 4);
+  CHECK(rig.run(kVram_glBufferData, {texture_buffer, 512 * mib}));
+  CHECK(rig.run(kVram_glBufferStorage, {parameter_buffer, 256 * mib}));
+  CHECK_EQ(rig.ledger().used(), 768 * mib);
+  CHECK(!rig.run(kVram_glBufferData, {parameter_buffer, 600 * mib}));
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  CHECK(rig.run(kVram_glBufferData, {texture_buffer, 16 * mib}));
+  CHECK_EQ(rig.ledger().used(), 272 * mib);
+  CHECK(rig.guard().invariants_hold()); }
 
 TEST(gl_vram_guard, a_texture_level_counts_its_texels_and_a_second_specification_replaces_it)
 { Rig rig;

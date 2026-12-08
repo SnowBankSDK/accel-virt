@@ -11,14 +11,15 @@ namespace av {
 
 class DriverLog;
 class GlBatchProgress;
+class GlBufferBindings;
 class GlErrorQueue;
 class GlHostImport;
 class GlMemoryObjects;
 
 class GlBufferSlices final : public glmemproto::ServerDispatch {
 public:
-    GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, GlHostImport &import, const GlBatchProgress &progress,
-                   GlErrorQueue &errors, const GuestBytes &guest, DriverLog &lines);
+    GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings, GlHostImport &import,
+                   const GlBatchProgress &progress, GlErrorQueue &errors, const GuestBytes &guest, DriverLog &lines);
     GlBufferSlices(const GlBufferSlices &) = delete;
     GlBufferSlices &operator=(const GlBufferSlices &) = delete;
 
@@ -41,24 +42,12 @@ public:
     bool on_delete_buffers(GLsizei count, const GLuint *buffers);
 
 private:
-    struct TargetBinding {
-        uint32_t target_;
-        uint32_t binding_;
-    };
-
-    static constexpr uint32_t binding_rows = 14u;
-    static constexpr TargetBinding bindings_[binding_rows] = {
-        {0x8892u, 0x8894u}, {0x8893u, 0x8895u}, {0x88EBu, 0x88EDu}, {0x88ECu, 0x88EFu}, {0x8A11u, 0x8A28u},
-        {0x8C2Au, 0x8C2Bu}, {0x8C8Eu, 0x8C8Fu}, {0x8F36u, 0x8F36u}, {0x8F37u, 0x8F37u}, {0x8F3Fu, 0x8F43u},
-        {0x90D2u, 0x90D3u}, {0x90EEu, 0x90EFu}, {0x9192u, 0x9193u}, {0x92C0u, 0x92C1u},
-    };
-
-    uint32_t bound_to(GLenum target);
     bool     object_ready(uint32_t buffer);
     bool     has_storage(uint32_t buffer);
     uint32_t store(uint32_t buffer, uint64_t bytes, uint32_t memory, uint64_t offset);
 
     glproto::RealGl &gl_;
+    const GlBufferBindings &bindings_;
     GlHostImport    &import_;
     const GlBatchProgress &progress_;
     GlErrorQueue    &errors_;

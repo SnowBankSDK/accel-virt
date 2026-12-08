@@ -10,13 +10,14 @@
 namespace av {
 
 class BlockSource;
+class GlBufferBindings;
 class GlErrorQueue;
 class ByteLedger;
 class SessionLease;
 
 class GlVramGuard {
 public:
-    GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlErrorQueue &errors);
+    GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors);
     GlVramGuard(const GlVramGuard &) = delete;
     GlVramGuard &operator=(const GlVramGuard &) = delete;
 
@@ -56,6 +57,7 @@ private:
     bool               sparse(uint32_t name) const;
 
     glproto::RealGl &gl_;
+    const GlBufferBindings &bindings_;
     GlErrorQueue    &errors_;
     VramAccount      account_;
     VramAccount      host_;

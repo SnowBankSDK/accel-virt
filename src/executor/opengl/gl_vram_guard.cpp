@@ -1,6 +1,7 @@
 #include "executor/opengl/gl_vram_guard.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_texture_shape.hpp"
 #include "executor/byte_ledger.hpp"
@@ -9,6 +10,7 @@ namespace av {
 
 namespace {
 
+constexpr uint32_t gl_invalid_enum = 0x0500u;
 constexpr uint32_t gl_out_of_memory = 0x0505u;
 constexpr uint32_t gl_texture_2d = 0x0DE1u;
 constexpr uint32_t gl_cube_face_first = 0x8515u, gl_cube_face_last = 0x851Au;
@@ -22,17 +24,6 @@ constexpr uint32_t cube_binding = 0x8514u;
 constexpr uint32_t pixel_pack_target = 0x88EBu, pixel_unpack_target = 0x88ECu;
 constexpr uint64_t read_usages[] = {0x88E1u, 0x88E5u, 0x88E9u};
 constexpr uint64_t host_storage_flags = 0x1u | 0x2u | 0x40u | 0x80u | 0x200u;
-
-struct BufferRow {
-    uint32_t target_;
-    uint32_t binding_;
-};
-
-constexpr BufferRow buffer_targets[] = {
-    {0x8892u, 0x8894u}, {0x8893u, 0x8895u}, {0x88EBu, 0x88EDu}, {0x88ECu, 0x88EFu}, {0x8A11u, 0x8A28u},
-    {0x8C8Eu, 0x8C8Fu}, {0x8F36u, 0x8F36u}, {0x8F37u, 0x8F37u}, {0x8C2Au, 0x8C2Du}, {0x8F3Fu, 0x8F43u},
-    {0x92C0u, 0x92C1u}, {0x90D2u, 0x90D3u}, {0x90EEu, 0x90EFu}, {0x9192u, 0x9193u}, {0x80EEu, 0x80EFu},
-};
 
 uint64_t key_of(uint64_t kind, uint32_t name, uint32_t slot)
 {
@@ -76,8 +67,8 @@ uint32_t u32(uint64_t value)
 
 }
 
-GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlErrorQueue &errors)
-    : gl_(gl), errors_(errors), account_(), host_(), sizes_(blocks, Pool::paged), sparse_(blocks, Pool::paged)
+GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors)
+    : gl_(gl), bindings_(bindings), errors_(errors), account_(), host_(), sizes_(blocks, Pool::paged), sparse_(blocks, Pool::paged)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
 }
@@ -169,9 +160,10 @@ bool GlVramGuard::buffer_named(uint32_t name, uint64_t size, bool resident)
 bool GlVramGuard::buffer_target(uint32_t target, uint64_t size, bool resident)
 {
     AV_SCOPE("GlVramGuard::buffer_target");
-    for (const BufferRow &row : buffer_targets)
-        if (row.target_ == target) return buffer_named(bound(row.binding_), size, resident);
-    return true;
+    uint32_t buffer = 0u;
+    if (bindings_.bound(target, buffer)) return buffer_named(buffer, size, resident);
+    errors_.record(gl_invalid_enum);
+    return false;
 }
 
 bool GlVramGuard::image(uint32_t target, uint32_t level, uint32_t format, uint64_t width, uint64_t height,

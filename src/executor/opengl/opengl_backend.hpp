@@ -10,6 +10,7 @@
 #include "executor/session_backend.hpp"
 #include "executor/budgeted_heap.hpp"
 #include "executor/opengl/gl_batch_progress.hpp"
+#include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_buffer_slices.hpp"
 #include "executor/opengl/gl_client_reads.hpp"
 #include "executor/opengl/gl_fence_deferral.hpp"
@@ -105,6 +106,7 @@ private:
     BudgetedHeap    heap_;
     GlContext   context_;
     glproto::RealGl gl_;
+    GlBufferBindings buffer_bindings_;
     GlHostImport    import_;
     GlSharedBuffer  buffers_;
     GlNativeFences  natives_;

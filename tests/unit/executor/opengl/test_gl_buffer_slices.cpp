@@ -1,6 +1,7 @@
 #include "core/log/driver_log.hpp"
 #include "executor/eventfd_wake.hpp"
 #include "executor/opengl/gl_batch_progress.hpp"
+#include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_buffer_slices.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_upload_ring.hpp"
@@ -27,6 +28,7 @@ using av::GlMemoryObjects;
 namespace {
 
 constexpr std::uint32_t invalid_operation = 0x0502u;
+constexpr std::uint32_t invalid_enum_kind = 0u, invalid_value_kind = 1u, invalid_operation_kind = 2u;
 constexpr GLenum        array_buffer = 0x8892u;
 constexpr GLenum        array_buffer_binding = 0x8894u;
 constexpr GLenum        already_signalled = 0x911Au;
@@ -94,7 +96,8 @@ struct Rig {
     GlBatchProgress        progress{gl, natives, wake};
     av::GuestBytes         guest;
     GlMemoryObjects        memories{platform, progress};
-    GlBufferSlices         slices{memories, gl, import, progress, errors, guest, lines};
+    av::GlBufferBindings   bindings{gl};
+    GlBufferSlices         slices{memories, gl, bindings, import, progress, errors, guest, lines};
 
     Rig()
     {
@@ -197,12 +200,48 @@ TEST(gl_buffer_slices, a_store_into_the_buffer_bound_to_a_target_goes_to_that_bu
   CHECK_EQ(asked_binding, array_buffer_binding);
   CHECK_EQ(stored_buffer, 5u);
   CHECK_EQ(rig.memories.placed(), 1u);
-  stored = 0u;
-  bound_buffer = 0;
-  CHECK(rig.slices.on_buffer_storage_mem(array_buffer, 0x800, 7u, 0u));
-  CHECK(rig.slices.on_buffer_storage_mem(0x1234u, 0x800, 7u, 0u));
+  CHECK(rig.memories.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_store_into_a_target_with_nothing_bound_or_into_no_buffer_target_never_reaches_the_driver)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  CHECK(!rig.slices.on_buffer_storage_mem(array_buffer, 0x800, 7u, 0u));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  bound_buffer = 5;
+  CHECK(!rig.slices.on_buffer_storage_mem(0x1234u, 0x800, 7u, 0u));
+  CHECK(!rig.slices.on_buffer_storage_mem(0x9160u, 0x800, 7u, 0u));
+  CHECK_EQ(rig.word.count(invalid_enum_kind), 2u);
   CHECK_EQ(stored, 0u);
-  CHECK_EQ(rig.memories.placed(), 1u); }
+  CHECK_EQ(rig.memories.placed(), 0u);
+  CHECK(rig.memories.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_store_into_the_parameter_or_texture_buffer_is_held_to_the_memory_like_any_other)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  bound_buffer = 6;
+  CHECK(!rig.slices.on_buffer_storage_mem(0x80EEu, 0x1000, 7u, 0x3800u));
+  CHECK_EQ(asked_binding, 0x80EFu);
+  CHECK_EQ(rig.word.count(invalid_value_kind), 1u);
+  CHECK_EQ(stored, 0u);
+  CHECK(!rig.slices.on_buffer_storage_mem(0x80EEu, 0x800, 7u, 0x3800u));
+  CHECK_EQ(stored_buffer, 6u);
+  CHECK_EQ(rig.memories.placed(), 1u);
+  bound_buffer = 8;
+  CHECK(!rig.slices.on_buffer_storage_mem(0x8C2Au, 0x800, 7u, 0u));
+  CHECK_EQ(asked_binding, 0x8C2Au);
+  CHECK_EQ(stored_buffer, 8u);
+  CHECK_EQ(stored, 2u);
+  CHECK_EQ(rig.memories.placed(), 2u);
+  CHECK(rig.memories.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_host_without_the_named_store_records_an_invalid_operation_and_places_nothing)
+{ Rig rig;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  rig.gl.glNamedBufferStorageMemEXT = nullptr;
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x1000, 7u, 0u));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK_EQ(rig.memories.placed(), 0u);
+  CHECK(rig.memories.invariants_hold()); }
 
 TEST(gl_buffer_slices, a_buffer_deleted_or_forgotten_leaves_its_memory_and_the_driver_still_deletes_it)
 { Rig rig;
