@@ -75,6 +75,39 @@ std::uint64_t detail = 0u;
 
 constexpr std::uint64_t page = 4096u;
 
+// Whether a space-separated extension list names `word`, wherever it stands and however the list is spaced.
+bool lists_word(const char *list, const char *word)
+{
+    const std::size_t letters = std::strlen(word);
+    for (const char *at = list; *at != '\0';) {
+        while (*at == ' ') at++;
+        const char *end = at;
+        while (*end != '\0' && *end != ' ') end++;
+        if (static_cast<std::size_t>(end - at) == letters && letters != 0u && std::strncmp(at, word, letters) == 0)
+            return true;
+        at = end;
+    }
+    return false;
+}
+
+// Every word of `list` is one `other` names too, or `except`, the one word the two may differ by.
+bool each_word_is_in(const char *list, const char *other, const char *except)
+{
+    char word[256] = {};
+    for (const char *at = list; *at != '\0';) {
+        while (*at == ' ') at++;
+        const char *end = at;
+        while (*end != '\0' && *end != ' ') end++;
+        const std::size_t letters = static_cast<std::size_t>(end - at);
+        if (letters >= sizeof word) return false;
+        std::memcpy(word, at, letters);
+        word[letters] = '\0';
+        if (letters != 0u && !lists_word(other, word) && std::strcmp(word, except) != 0) return false;
+        at = end;
+    }
+    return true;
+}
+
 struct Lines {
     Lines() : memory(), imports(memory), sink(), executor(sink), log(executor.opencl()) {}
 
@@ -319,8 +352,11 @@ TEST(opencl_backend_device, a_context_that_can_share_leaves_gl_sharing_in_the_de
   CHECK_EQ(backend.on_clGetDeviceInfo(device, CL_DEVICE_EXTENSIONS, sizeof answered, answered, &bytes),
            CL_SUCCESS);
   CHECK_EQ(bytes, std::strlen(answered) + 1u);
-  CHECK(std::strncmp(answered, host_list, host_bytes - 1u) == 0);
-  CHECK(std::strstr(answered, " cl_khr_external_memory") != nullptr);
+  CHECK(answered[0] != ' ' && answered[std::strlen(answered) - 1u] != ' ' && std::strstr(answered, "  ") == nullptr);
+  CHECK(each_word_is_in(answered, host_list, "cl_khr_external_memory"));
+  CHECK(each_word_is_in(host_list, answered, "cl_khr_external_memory"));
+  CHECK(lists_word(answered, "cl_khr_external_memory"));
+  CHECK_EQ(lists_word(answered, "cl_khr_gl_sharing"), lists_word(host_list, "cl_khr_gl_sharing"));
   if (std::strstr(host_list, "cl_khr_gl_sharing") == nullptr)
       std::fprintf(stderr, "this host's OpenCL lists no cl_khr_gl_sharing\n");
   backend.shut_down(); }
