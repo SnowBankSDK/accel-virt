@@ -1,3 +1,7 @@
+# Stable command IDs for the OpenCL half of the AV wire.
+# Auto-maintained by codegen — do not hand-edit. New commands
+# get appended at the next free ID; existing IDs never move.
+
 [commands]
 "clGetPlatformIDs" = 131072
 "clGetPlatformInfo" = 131073
