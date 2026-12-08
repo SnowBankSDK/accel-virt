@@ -3,6 +3,7 @@
 #include "proto/generated/opengl/gl_command_names.h"
 #include "proto/generated/opengl/gl_dispatch_server.h"
 #include "proto/generated/opengl/gl_protocol_ids.h"
+#include "proto/wire/guest_bytes.hpp"
 #include "proto/wire/wire_arena.hpp"
 #include "proto/wire/wire_reader.hpp"
 #include "proto/wire/wire_writer.hpp"
@@ -830,3 +831,83 @@ TEST(opengl_dispatch, a_uniform_query_answers_with_the_values_the_driver_wrote_a
   CHECK(send_to(session, table, av::glproto::kCmd_glGetUniformdv, Frame().varint(5u).varint(4u).room(128u)));
   CHECK_EQ(answered_bytes(session), 9u * sizeof(GLdouble));
   CHECK_EQ(session.gl().strays(), 0u); }
+
+namespace {
+
+alignas(8) std::uint8_t guest_memory[8192];
+constexpr std::uint64_t names_at = 4096u;
+constexpr std::uint32_t name_count = 1024u;
+constexpr std::uint32_t raised_length = 0x100000u;
+constexpr std::uint32_t swapped_name = 0xBADu;
+
+bool in_guest_memory(const void *pointer)
+{
+    const auto *byte = static_cast<const std::uint8_t *>(pointer);
+    return byte >= guest_memory && byte < guest_memory + sizeof guest_memory;
+}
+
+void put_word(std::uint64_t at, std::uint32_t value) { std::memcpy(guest_memory + at, &value, sizeof value); }
+
+struct LeaseReaders {
+    GLint  source_length = 0;
+    GLuint hooked_last = 0u, deleted_last = 0u;
+    bool   lengths_shared = true, names_shared = true, data_shared = false;
+};
+
+LeaseReaders lease_readers;
+
+void racing_shader_source(GLuint, GLsizei, const GLchar *const *, const GLint *length)
+{
+    put_word(0u, raised_length);
+    lease_readers.source_length = length[0];
+    lease_readers.lengths_shared = in_guest_memory(length);
+}
+
+bool racing_texture_hook(void *, GLsizei count, const GLuint *textures)
+{
+    lease_readers.hooked_last = textures[count - 1];
+    for (std::uint32_t at = 0u; at < name_count; at++) put_word(names_at + 4u * at, swapped_name);
+    return true;
+}
+
+void racing_delete_textures(GLsizei count, const GLuint *textures)
+{
+    lease_readers.deleted_last = textures[count - 1];
+    lease_readers.names_shared = in_guest_memory(textures);
+}
+
+void stored_sub_data(GLuint, GLintptr, GLsizeiptr, const void *data) { lease_readers.data_shared = in_guest_memory(data); }
+
+}
+
+TEST(opengl_dispatch, a_leased_input_array_is_read_once_so_its_checks_hooks_and_driver_see_the_same_values)
+{ GlSession      session;
+  av::GuestBytes guest;
+  CHECK_STATUS(guest.bind(0u, guest_memory, sizeof guest_memory), av::Status::ok);
+  av::glproto::RealGl table = session.gl().table();
+  table.av_guest = &guest;
+  table.glShaderSource = racing_shader_source;
+  table.glDeleteTextures = racing_delete_textures;
+  table.av_hook_glDeleteTextures = racing_texture_hook;
+  table.glNamedBufferSubData = stored_sub_data;
+  lease_readers = LeaseReaders{};
+  put_word(0u, 3u);
+  put_word(4u, 2u);
+  Frame source;
+  source.varint(1u).varint(2u).tag(inline_bytes).varint(2u).varint(3u).tag('a').tag('b').tag('c');
+  source.varint(2u).tag('d').tag('e').tag(via_blob).varint(8u).varint(0u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glShaderSource, source));
+  CHECK_EQ(lease_readers.source_length, 3);
+  CHECK(!lease_readers.lengths_shared);
+  for (std::uint32_t at = 0u; at < name_count; at++) put_word(names_at + 4u * at, 100u + at);
+  CHECK(send_to(session, table, av::glproto::kCmd_glDeleteTextures,
+                Frame().varint(name_count).tag(via_blob).varint(4u * name_count).varint(names_at)));
+  CHECK_EQ(lease_readers.hooked_last, 100u + name_count - 1u);
+  CHECK_EQ(lease_readers.deleted_last, 100u + name_count - 1u);
+  CHECK(!lease_readers.names_shared);
+  CHECK(send_to(session, table, av::glproto::kCmd_glNamedBufferSubData,
+                Frame().varint(1u).varint(0u).varint(64u).tag(via_blob).varint(64u).varint(names_at)));
+  CHECK(lease_readers.data_shared);
+  CHECK(!send_to(session, table, av::glproto::kCmd_glDeleteTextures,
+                 Frame().varint(name_count).tag(via_blob).varint(4u * name_count).varint(sizeof guest_memory))); }
+

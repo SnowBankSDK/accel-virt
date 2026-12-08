@@ -673,6 +673,17 @@ def _hook_user(name: str) -> str:
     return "av_texture_user" if name in TEXTURE_HOOKED else "av_hook_user"
 
 
+# A leased input array lies in memory the guest can rewrite while the command runs. Everything that reads it (the
+# decoder's checks, the executor's hooks, the driver) must read the same values, so it is copied out once, before the
+# first of them. Only contents the driver stores without interpreting them (buffer data, compressed texels) are read
+# where they lie: their single reader is the driver's copy.
+STORED_CONTENTS = ("data", "bits")
+
+
+def _stored_contents(p: Param) -> bool:
+    return p.type.base == "void" and p.type.pointer_depth == 1 and p.name in STORED_CONTENTS
+
+
 def _decode_param(p: Param, out: list[str], taken: bool = False) -> None:
     name = p.name
     if p.role is Role.IGNORED:
@@ -883,7 +894,14 @@ def _decode_param(p: Param, out: list[str], taken: bool = False) -> None:
             out.append("            if (av_gl.av_guest == nullptr) return false;")
             out.append("            const void* av_from = av_gl.av_guest->at(av_at, av_bytes);")
             out.append("            if (av_from == nullptr) return false;")
-            out.append(f"            {name} = reinterpret_cast<const {p.type.base}*>(av_from);")
+            if _stored_contents(p):
+                out.append(f"            {name} = reinterpret_cast<const {p.type.base}*>(av_from);")
+            else:
+                out.append(f"            auto* av_run = av_arena.allocate<{storage}>("
+                           f"static_cast<size_t>(av_bytes) / sizeof({storage}) + 1);")
+                out.append("            if (av_run == nullptr) return false;")
+                out.append("            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));")
+                out.append(f"            {name} = reinterpret_cast<const {p.type.base}*>(av_run);")
             out.append(f"            {name}_room = av_bytes;")
         out.append("        } else if (av_present != 0) {")
         out.append("            uint64_t av_bytes = 0;")

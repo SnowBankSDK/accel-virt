@@ -499,7 +499,10 @@ static bool decode_glBindBuffersBase(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -554,7 +557,10 @@ static bool decode_glBindBuffersRange(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -582,7 +588,10 @@ static bool decode_glBindBuffersRange(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            offsets = reinterpret_cast<const GLintptr*>(av_from);
+            auto* av_run = av_arena.allocate<int64_t>(static_cast<size_t>(av_bytes) / sizeof(int64_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            offsets = reinterpret_cast<const GLintptr*>(av_run);
             offsets_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -610,7 +619,10 @@ static bool decode_glBindBuffersRange(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            sizes = reinterpret_cast<const GLsizeiptr*>(av_from);
+            auto* av_run = av_arena.allocate<int64_t>(static_cast<size_t>(av_bytes) / sizeof(int64_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            sizes = reinterpret_cast<const GLsizeiptr*>(av_run);
             sizes_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -791,7 +803,10 @@ static bool decode_glBindImageTextures(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -881,7 +896,10 @@ static bool decode_glBindSamplers(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            samplers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            samplers = reinterpret_cast<const GLuint*>(av_run);
             samplers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -960,7 +978,10 @@ static bool decode_glBindTextures(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -1056,7 +1077,10 @@ static bool decode_glBindVertexBuffers(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -1084,7 +1108,10 @@ static bool decode_glBindVertexBuffers(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            offsets = reinterpret_cast<const GLintptr*>(av_from);
+            auto* av_run = av_arena.allocate<int64_t>(static_cast<size_t>(av_bytes) / sizeof(int64_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            offsets = reinterpret_cast<const GLintptr*>(av_run);
             offsets_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -1112,7 +1139,10 @@ static bool decode_glBindVertexBuffers(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            strides = reinterpret_cast<const GLsizei*>(av_from);
+            auto* av_run = av_arena.allocate<GLsizei>(static_cast<size_t>(av_bytes) / sizeof(GLsizei) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            strides = reinterpret_cast<const GLsizei*>(av_run);
             strides_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -1801,7 +1831,10 @@ static bool decode_glClearBufferfv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -1847,7 +1880,10 @@ static bool decode_glClearBufferiv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -1893,7 +1929,10 @@ static bool decode_glClearBufferuiv(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -2139,7 +2178,10 @@ static bool decode_glClearNamedFramebufferfv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -2193,7 +2235,10 @@ static bool decode_glClearNamedFramebufferiv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -2247,7 +2292,10 @@ static bool decode_glClearNamedFramebufferuiv(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -2548,7 +2596,10 @@ static bool decode_glColorP3uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            color = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            color = reinterpret_cast<const GLuint*>(av_run);
             color_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -2605,7 +2656,10 @@ static bool decode_glColorP4uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            color = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            color = reinterpret_cast<const GLuint*>(av_run);
             color_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4308,7 +4362,10 @@ static bool decode_glDebugMessageControl(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            ids = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            ids = reinterpret_cast<const GLuint*>(av_run);
             ids_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4402,7 +4459,10 @@ static bool decode_glDeleteBuffers(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4455,7 +4515,10 @@ static bool decode_glDeleteFramebuffers(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            framebuffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            framebuffers = reinterpret_cast<const GLuint*>(av_run);
             framebuffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4518,7 +4581,10 @@ static bool decode_glDeleteProgramPipelines(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            pipelines = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            pipelines = reinterpret_cast<const GLuint*>(av_run);
             pipelines_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4566,7 +4632,10 @@ static bool decode_glDeleteQueries(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            ids = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            ids = reinterpret_cast<const GLuint*>(av_run);
             ids_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4614,7 +4683,10 @@ static bool decode_glDeleteRenderbuffers(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            renderbuffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            renderbuffers = reinterpret_cast<const GLuint*>(av_run);
             renderbuffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4666,7 +4738,10 @@ static bool decode_glDeleteSamplers(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            samplers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            samplers = reinterpret_cast<const GLuint*>(av_run);
             samplers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4736,7 +4811,10 @@ static bool decode_glDeleteTextures(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4789,7 +4867,10 @@ static bool decode_glDeleteTransformFeedbacks(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            ids = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            ids = reinterpret_cast<const GLuint*>(av_run);
             ids_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4837,7 +4918,10 @@ static bool decode_glDeleteVertexArrays(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            arrays = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            arrays = reinterpret_cast<const GLuint*>(av_run);
             arrays_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -4922,7 +5006,10 @@ static bool decode_glDepthRangeArrayv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -5179,7 +5266,10 @@ static bool decode_glDrawBuffers(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            bufs = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            bufs = reinterpret_cast<const GLenum*>(av_run);
             bufs_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -7071,7 +7161,10 @@ static bool decode_glGetActiveUniformsiv(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            uniformIndices = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            uniformIndices = reinterpret_cast<const GLuint*>(av_run);
             uniformIndices_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -9759,7 +9852,10 @@ static bool decode_glGetProgramResourceiv(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            props = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            props = reinterpret_cast<const GLenum*>(av_run);
             props_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -13381,7 +13477,10 @@ static bool decode_glInvalidateFramebuffer(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            attachments = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            attachments = reinterpret_cast<const GLenum*>(av_run);
             attachments_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -13432,7 +13531,10 @@ static bool decode_glInvalidateNamedFramebufferData(const RealGl& av_gl, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            attachments = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            attachments = reinterpret_cast<const GLenum*>(av_run);
             attachments_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -13484,7 +13586,10 @@ static bool decode_glInvalidateNamedFramebufferSubData(const RealGl& av_gl, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            attachments = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            attachments = reinterpret_cast<const GLenum*>(av_run);
             attachments_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -13548,7 +13653,10 @@ static bool decode_glInvalidateSubFramebuffer(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            attachments = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            attachments = reinterpret_cast<const GLenum*>(av_run);
             attachments_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -13893,7 +14001,10 @@ static bool decode_glMultiDrawArrays(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            first = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            first = reinterpret_cast<const GLint*>(av_run);
             first_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -13921,7 +14032,10 @@ static bool decode_glMultiDrawArrays(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            count = reinterpret_cast<const GLsizei*>(av_from);
+            auto* av_run = av_arena.allocate<GLsizei>(static_cast<size_t>(av_bytes) / sizeof(GLsizei) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            count = reinterpret_cast<const GLsizei*>(av_run);
             count_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14026,7 +14140,10 @@ static bool decode_glMultiDrawElements(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            count = reinterpret_cast<const GLsizei*>(av_from);
+            auto* av_run = av_arena.allocate<GLsizei>(static_cast<size_t>(av_bytes) / sizeof(GLsizei) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            count = reinterpret_cast<const GLsizei*>(av_run);
             count_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14103,7 +14220,10 @@ static bool decode_glMultiDrawElementsBaseVertex(const RealGl& av_gl, ::av::Wire
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            count = reinterpret_cast<const GLsizei*>(av_from);
+            auto* av_run = av_arena.allocate<GLsizei>(static_cast<size_t>(av_bytes) / sizeof(GLsizei) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            count = reinterpret_cast<const GLsizei*>(av_run);
             count_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14156,7 +14276,10 @@ static bool decode_glMultiDrawElementsBaseVertex(const RealGl& av_gl, ::av::Wire
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            basevertex = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            basevertex = reinterpret_cast<const GLint*>(av_run);
             basevertex_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14287,7 +14410,10 @@ static bool decode_glMultiTexCoordP1uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14350,7 +14476,10 @@ static bool decode_glMultiTexCoordP2uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14413,7 +14542,10 @@ static bool decode_glMultiTexCoordP3uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14476,7 +14608,10 @@ static bool decode_glMultiTexCoordP4uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14711,7 +14846,10 @@ static bool decode_glNamedFramebufferDrawBuffers(const RealGl& av_gl, ::av::Wire
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            bufs = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            bufs = reinterpret_cast<const GLenum*>(av_run);
             bufs_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -14944,7 +15082,10 @@ static bool decode_glNormalP3uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15320,7 +15461,10 @@ static bool decode_glProgramBinary(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            binary = reinterpret_cast<const void*>(av_from);
+            auto* av_run = av_arena.allocate<uint8_t>(static_cast<size_t>(av_bytes) / sizeof(uint8_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            binary = reinterpret_cast<const void*>(av_run);
             binary_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15411,7 +15555,10 @@ static bool decode_glProgramUniform1dv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15481,7 +15628,10 @@ static bool decode_glProgramUniform1fv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15552,7 +15702,10 @@ static bool decode_glProgramUniform1iv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15623,7 +15776,10 @@ static bool decode_glProgramUniform1uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15695,7 +15851,10 @@ static bool decode_glProgramUniform2dv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15767,7 +15926,10 @@ static bool decode_glProgramUniform2fv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15841,7 +16003,10 @@ static bool decode_glProgramUniform2iv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15915,7 +16080,10 @@ static bool decode_glProgramUniform2uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -15989,7 +16157,10 @@ static bool decode_glProgramUniform3dv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16063,7 +16234,10 @@ static bool decode_glProgramUniform3fv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16140,7 +16314,10 @@ static bool decode_glProgramUniform3iv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16217,7 +16394,10 @@ static bool decode_glProgramUniform3uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16293,7 +16473,10 @@ static bool decode_glProgramUniform4dv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16369,7 +16552,10 @@ static bool decode_glProgramUniform4fv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16449,7 +16635,10 @@ static bool decode_glProgramUniform4iv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16529,7 +16718,10 @@ static bool decode_glProgramUniform4uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16586,7 +16778,10 @@ static bool decode_glProgramUniformMatrix2dv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16643,7 +16838,10 @@ static bool decode_glProgramUniformMatrix2fv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16700,7 +16898,10 @@ static bool decode_glProgramUniformMatrix2x3dv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16757,7 +16958,10 @@ static bool decode_glProgramUniformMatrix2x3fv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16814,7 +17018,10 @@ static bool decode_glProgramUniformMatrix2x4dv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16871,7 +17078,10 @@ static bool decode_glProgramUniformMatrix2x4fv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16928,7 +17138,10 @@ static bool decode_glProgramUniformMatrix3dv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -16985,7 +17198,10 @@ static bool decode_glProgramUniformMatrix3fv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17042,7 +17258,10 @@ static bool decode_glProgramUniformMatrix3x2dv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17099,7 +17318,10 @@ static bool decode_glProgramUniformMatrix3x2fv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17156,7 +17378,10 @@ static bool decode_glProgramUniformMatrix3x4dv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17213,7 +17438,10 @@ static bool decode_glProgramUniformMatrix3x4fv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17270,7 +17498,10 @@ static bool decode_glProgramUniformMatrix4dv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17327,7 +17558,10 @@ static bool decode_glProgramUniformMatrix4fv(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17384,7 +17618,10 @@ static bool decode_glProgramUniformMatrix4x2dv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17441,7 +17678,10 @@ static bool decode_glProgramUniformMatrix4x2fv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17498,7 +17738,10 @@ static bool decode_glProgramUniformMatrix4x3dv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -17555,7 +17798,10 @@ static bool decode_glProgramUniformMatrix4x3fv(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18166,7 +18412,10 @@ static bool decode_glScissorArrayv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18237,7 +18486,10 @@ static bool decode_glScissorIndexedv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18294,7 +18546,10 @@ static bool decode_glSecondaryColorP3uiv(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            color = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            color = reinterpret_cast<const GLuint*>(av_run);
             color_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18337,7 +18592,10 @@ static bool decode_glShaderBinary(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            shaders = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            shaders = reinterpret_cast<const GLuint*>(av_run);
             shaders_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18368,7 +18626,10 @@ static bool decode_glShaderBinary(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            binary = reinterpret_cast<const void*>(av_from);
+            auto* av_run = av_arena.allocate<uint8_t>(static_cast<size_t>(av_bytes) / sizeof(uint8_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            binary = reinterpret_cast<const void*>(av_run);
             binary_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18458,7 +18719,10 @@ static bool decode_glShaderSource(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            length = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            length = reinterpret_cast<const GLint*>(av_run);
             length_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18551,7 +18815,10 @@ static bool decode_glSpecializeShader(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            pConstantIndex = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            pConstantIndex = reinterpret_cast<const GLuint*>(av_run);
             pConstantIndex_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18579,7 +18846,10 @@ static bool decode_glSpecializeShader(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            pConstantValue = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            pConstantValue = reinterpret_cast<const GLuint*>(av_run);
             pConstantValue_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18781,7 +19051,10 @@ static bool decode_glTexCoordP1uiv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18838,7 +19111,10 @@ static bool decode_glTexCoordP2uiv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18895,7 +19171,10 @@ static bool decode_glTexCoordP3uiv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -18952,7 +19231,10 @@ static bool decode_glTexCoordP4uiv(const RealGl& av_gl, ::av::WireReader& av_r, 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coords = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coords = reinterpret_cast<const GLuint*>(av_run);
             coords_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -20693,7 +20975,10 @@ static bool decode_glUniform1dv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -20757,7 +21042,10 @@ static bool decode_glUniform1fv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -20822,7 +21110,10 @@ static bool decode_glUniform1iv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -20887,7 +21178,10 @@ static bool decode_glUniform1uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -20953,7 +21247,10 @@ static bool decode_glUniform2dv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21019,7 +21316,10 @@ static bool decode_glUniform2fv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21087,7 +21387,10 @@ static bool decode_glUniform2iv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21155,7 +21458,10 @@ static bool decode_glUniform2uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21223,7 +21529,10 @@ static bool decode_glUniform3dv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21291,7 +21600,10 @@ static bool decode_glUniform3fv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21362,7 +21674,10 @@ static bool decode_glUniform3iv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21433,7 +21748,10 @@ static bool decode_glUniform3uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21503,7 +21821,10 @@ static bool decode_glUniform4dv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21573,7 +21894,10 @@ static bool decode_glUniform4fv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21647,7 +21971,10 @@ static bool decode_glUniform4iv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21721,7 +22048,10 @@ static bool decode_glUniform4uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21792,7 +22122,10 @@ static bool decode_glUniformMatrix2dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21846,7 +22179,10 @@ static bool decode_glUniformMatrix2fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21900,7 +22236,10 @@ static bool decode_glUniformMatrix2x3dv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -21954,7 +22293,10 @@ static bool decode_glUniformMatrix2x3fv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22008,7 +22350,10 @@ static bool decode_glUniformMatrix2x4dv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22062,7 +22407,10 @@ static bool decode_glUniformMatrix2x4fv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22116,7 +22464,10 @@ static bool decode_glUniformMatrix3dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22170,7 +22521,10 @@ static bool decode_glUniformMatrix3fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22224,7 +22578,10 @@ static bool decode_glUniformMatrix3x2dv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22278,7 +22635,10 @@ static bool decode_glUniformMatrix3x2fv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22332,7 +22692,10 @@ static bool decode_glUniformMatrix3x4dv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22386,7 +22749,10 @@ static bool decode_glUniformMatrix3x4fv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22440,7 +22806,10 @@ static bool decode_glUniformMatrix4dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22494,7 +22863,10 @@ static bool decode_glUniformMatrix4fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22548,7 +22920,10 @@ static bool decode_glUniformMatrix4x2dv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22602,7 +22977,10 @@ static bool decode_glUniformMatrix4x2fv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22656,7 +23034,10 @@ static bool decode_glUniformMatrix4x3dv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22710,7 +23091,10 @@ static bool decode_glUniformMatrix4x3fv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -22761,7 +23145,10 @@ static bool decode_glUniformSubroutinesuiv(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            indices = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            indices = reinterpret_cast<const GLuint*>(av_run);
             indices_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23008,7 +23395,10 @@ static bool decode_glVertexArrayVertexBuffers(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23036,7 +23426,10 @@ static bool decode_glVertexArrayVertexBuffers(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            offsets = reinterpret_cast<const GLintptr*>(av_from);
+            auto* av_run = av_arena.allocate<int64_t>(static_cast<size_t>(av_bytes) / sizeof(int64_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            offsets = reinterpret_cast<const GLintptr*>(av_run);
             offsets_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23064,7 +23457,10 @@ static bool decode_glVertexArrayVertexBuffers(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            strides = reinterpret_cast<const GLsizei*>(av_from);
+            auto* av_run = av_arena.allocate<GLsizei>(static_cast<size_t>(av_bytes) / sizeof(GLsizei) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            strides = reinterpret_cast<const GLsizei*>(av_run);
             strides_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23135,7 +23531,10 @@ static bool decode_glVertexAttrib1dv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23191,7 +23590,10 @@ static bool decode_glVertexAttrib1fv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23248,7 +23650,10 @@ static bool decode_glVertexAttrib1sv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23306,7 +23711,10 @@ static bool decode_glVertexAttrib2dv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23364,7 +23772,10 @@ static bool decode_glVertexAttrib2fv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23424,7 +23835,10 @@ static bool decode_glVertexAttrib2sv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23484,7 +23898,10 @@ static bool decode_glVertexAttrib3dv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23544,7 +23961,10 @@ static bool decode_glVertexAttrib3fv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23607,7 +24027,10 @@ static bool decode_glVertexAttrib3sv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23650,7 +24073,10 @@ static bool decode_glVertexAttrib4Nbv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23693,7 +24119,10 @@ static bool decode_glVertexAttrib4Niv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23736,7 +24165,10 @@ static bool decode_glVertexAttrib4Nsv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23802,7 +24234,10 @@ static bool decode_glVertexAttrib4Nubv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23845,7 +24280,10 @@ static bool decode_glVertexAttrib4Nuiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23888,7 +24326,10 @@ static bool decode_glVertexAttrib4Nusv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23931,7 +24372,10 @@ static bool decode_glVertexAttrib4bv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -23993,7 +24437,10 @@ static bool decode_glVertexAttrib4dv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24055,7 +24502,10 @@ static bool decode_glVertexAttrib4fv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24098,7 +24548,10 @@ static bool decode_glVertexAttrib4iv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24164,7 +24617,10 @@ static bool decode_glVertexAttrib4sv(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24207,7 +24663,10 @@ static bool decode_glVertexAttrib4ubv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24250,7 +24709,10 @@ static bool decode_glVertexAttrib4uiv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24293,7 +24755,10 @@ static bool decode_glVertexAttrib4usv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24401,7 +24866,10 @@ static bool decode_glVertexAttribI1iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24458,7 +24926,10 @@ static bool decode_glVertexAttribI1uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24518,7 +24989,10 @@ static bool decode_glVertexAttribI2iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24578,7 +25052,10 @@ static bool decode_glVertexAttribI2uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24641,7 +25118,10 @@ static bool decode_glVertexAttribI3iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24704,7 +25184,10 @@ static bool decode_glVertexAttribI3uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24747,7 +25230,10 @@ static bool decode_glVertexAttribI4bv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24813,7 +25299,10 @@ static bool decode_glVertexAttribI4iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24856,7 +25345,10 @@ static bool decode_glVertexAttribI4sv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24899,7 +25391,10 @@ static bool decode_glVertexAttribI4ubv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -24965,7 +25460,10 @@ static bool decode_glVertexAttribI4uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25008,7 +25506,10 @@ static bool decode_glVertexAttribI4usv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25108,7 +25609,10 @@ static bool decode_glVertexAttribL1dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25166,7 +25670,10 @@ static bool decode_glVertexAttribL2dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25226,7 +25733,10 @@ static bool decode_glVertexAttribL3dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25288,7 +25798,10 @@ static bool decode_glVertexAttribL4dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25401,7 +25914,10 @@ static bool decode_glVertexAttribP1uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25470,7 +25986,10 @@ static bool decode_glVertexAttribP2uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25539,7 +26058,10 @@ static bool decode_glVertexAttribP3uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25608,7 +26130,10 @@ static bool decode_glVertexAttribP4uiv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25706,7 +26231,10 @@ static bool decode_glVertexP2uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25763,7 +26291,10 @@ static bool decode_glVertexP3uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25820,7 +26351,10 @@ static bool decode_glVertexP4uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25886,7 +26420,10 @@ static bool decode_glViewportArrayv(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -25953,7 +26490,10 @@ static bool decode_glViewportIndexedfv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26039,7 +26579,10 @@ static bool decode_glAreTexturesResident(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26155,7 +26698,10 @@ static bool decode_glBitmap(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            bitmap = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            bitmap = reinterpret_cast<const GLubyte*>(av_run);
             bitmap_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26213,7 +26759,10 @@ static bool decode_glCallLists(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            lists = reinterpret_cast<const void*>(av_from);
+            auto* av_run = av_arena.allocate<uint8_t>(static_cast<size_t>(av_bytes) / sizeof(uint8_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            lists = reinterpret_cast<const void*>(av_run);
             lists_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26298,7 +26847,10 @@ static bool decode_glClipPlane(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            equation = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            equation = reinterpret_cast<const GLdouble*>(av_run);
             equation_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26355,7 +26907,10 @@ static bool decode_glColor3bv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26409,7 +26964,10 @@ static bool decode_glColor3dv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26463,7 +27021,10 @@ static bool decode_glColor3fv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26520,7 +27081,10 @@ static bool decode_glColor3iv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26577,7 +27141,10 @@ static bool decode_glColor3sv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26634,7 +27201,10 @@ static bool decode_glColor3ubv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26691,7 +27261,10 @@ static bool decode_glColor3uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26748,7 +27321,10 @@ static bool decode_glColor3usv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26808,7 +27384,10 @@ static bool decode_glColor4bv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26864,7 +27443,10 @@ static bool decode_glColor4dv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26920,7 +27502,10 @@ static bool decode_glColor4fv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -26980,7 +27565,10 @@ static bool decode_glColor4iv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27040,7 +27628,10 @@ static bool decode_glColor4sv(const RealGl& av_gl, ::av::WireReader& av_r, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27100,7 +27691,10 @@ static bool decode_glColor4ubv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27160,7 +27754,10 @@ static bool decode_glColor4uiv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27220,7 +27817,10 @@ static bool decode_glColor4usv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27440,7 +28040,10 @@ static bool decode_glEdgeFlagv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            flag = reinterpret_cast<const GLboolean*>(av_from);
+            auto* av_run = av_arena.allocate<GLboolean>(static_cast<size_t>(av_bytes) / sizeof(GLboolean) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            flag = reinterpret_cast<const GLboolean*>(av_run);
             flag_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27518,7 +28121,10 @@ static bool decode_glEvalCoord1dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            u = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            u = reinterpret_cast<const GLdouble*>(av_run);
             u_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27568,7 +28174,10 @@ static bool decode_glEvalCoord1fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            u = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            u = reinterpret_cast<const GLfloat*>(av_run);
             u_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27620,7 +28229,10 @@ static bool decode_glEvalCoord2dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            u = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            u = reinterpret_cast<const GLdouble*>(av_run);
             u_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27672,7 +28284,10 @@ static bool decode_glEvalCoord2fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            u = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            u = reinterpret_cast<const GLfloat*>(av_run);
             u_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27812,7 +28427,10 @@ static bool decode_glFogCoorddv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coord = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coord = reinterpret_cast<const GLdouble*>(av_run);
             coord_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -27862,7 +28480,10 @@ static bool decode_glFogCoordfv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            coord = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            coord = reinterpret_cast<const GLfloat*>(av_run);
             coord_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29329,7 +29950,10 @@ static bool decode_glLoadMatrixd(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29369,7 +29993,10 @@ static bool decode_glLoadMatrixf(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29420,7 +30047,10 @@ static bool decode_glLoadTransposeMatrixd(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29460,7 +30090,10 @@ static bool decode_glLoadTransposeMatrixf(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29513,7 +30146,10 @@ static bool decode_glMap1d(const RealGl& av_gl, ::av::WireReader& av_r, ::av::Wi
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            points = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            points = reinterpret_cast<const GLdouble*>(av_run);
             points_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29567,7 +30203,10 @@ static bool decode_glMap1f(const RealGl& av_gl, ::av::WireReader& av_r, ::av::Wi
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            points = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            points = reinterpret_cast<const GLfloat*>(av_run);
             points_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29631,7 +30270,10 @@ static bool decode_glMap2d(const RealGl& av_gl, ::av::WireReader& av_r, ::av::Wi
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            points = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            points = reinterpret_cast<const GLdouble*>(av_run);
             points_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29695,7 +30337,10 @@ static bool decode_glMap2f(const RealGl& av_gl, ::av::WireReader& av_r, ::av::Wi
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            points = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            points = reinterpret_cast<const GLfloat*>(av_run);
             points_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29934,7 +30579,10 @@ static bool decode_glMultMatrixd(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -29974,7 +30622,10 @@ static bool decode_glMultMatrixf(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30014,7 +30665,10 @@ static bool decode_glMultTransposeMatrixd(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30054,7 +30708,10 @@ static bool decode_glMultTransposeMatrixf(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30110,7 +30767,10 @@ static bool decode_glMultiTexCoord1dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30166,7 +30826,10 @@ static bool decode_glMultiTexCoord1fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30223,7 +30886,10 @@ static bool decode_glMultiTexCoord1iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30280,7 +30946,10 @@ static bool decode_glMultiTexCoord1sv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30338,7 +31007,10 @@ static bool decode_glMultiTexCoord2dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30396,7 +31068,10 @@ static bool decode_glMultiTexCoord2fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30456,7 +31131,10 @@ static bool decode_glMultiTexCoord2iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30516,7 +31194,10 @@ static bool decode_glMultiTexCoord2sv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30576,7 +31257,10 @@ static bool decode_glMultiTexCoord3dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30636,7 +31320,10 @@ static bool decode_glMultiTexCoord3fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30699,7 +31386,10 @@ static bool decode_glMultiTexCoord3iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30762,7 +31452,10 @@ static bool decode_glMultiTexCoord3sv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30824,7 +31517,10 @@ static bool decode_glMultiTexCoord4dv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30886,7 +31582,10 @@ static bool decode_glMultiTexCoord4fv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -30952,7 +31651,10 @@ static bool decode_glMultiTexCoord4iv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31018,7 +31720,10 @@ static bool decode_glMultiTexCoord4sv(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31089,7 +31794,10 @@ static bool decode_glNormal3bv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31143,7 +31851,10 @@ static bool decode_glNormal3dv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31197,7 +31908,10 @@ static bool decode_glNormal3fv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31254,7 +31968,10 @@ static bool decode_glNormal3iv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31311,7 +32028,10 @@ static bool decode_glNormal3sv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31405,7 +32125,10 @@ static bool decode_glPixelMapfv(const RealGl& av_gl, ::av::WireReader& av_r, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            values = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            values = reinterpret_cast<const GLfloat*>(av_run);
             values_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31456,7 +32179,10 @@ static bool decode_glPixelMapuiv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            values = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            values = reinterpret_cast<const GLuint*>(av_run);
             values_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31507,7 +32233,10 @@ static bool decode_glPixelMapusv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            values = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            values = reinterpret_cast<const GLushort*>(av_run);
             values_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31591,7 +32320,10 @@ static bool decode_glPolygonStipple(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            mask = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            mask = reinterpret_cast<const GLubyte*>(av_run);
             mask_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31667,7 +32399,10 @@ static bool decode_glPrioritizeTextures(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31695,7 +32430,10 @@ static bool decode_glPrioritizeTextures(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            priorities = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            priorities = reinterpret_cast<const GLfloat*>(av_run);
             priorities_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31798,7 +32536,10 @@ static bool decode_glRasterPos2dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31850,7 +32591,10 @@ static bool decode_glRasterPos2fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31904,7 +32648,10 @@ static bool decode_glRasterPos2iv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -31958,7 +32705,10 @@ static bool decode_glRasterPos2sv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32012,7 +32762,10 @@ static bool decode_glRasterPos3dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32066,7 +32819,10 @@ static bool decode_glRasterPos3fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32123,7 +32879,10 @@ static bool decode_glRasterPos3iv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32180,7 +32939,10 @@ static bool decode_glRasterPos3sv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32236,7 +32998,10 @@ static bool decode_glRasterPos4dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32292,7 +33057,10 @@ static bool decode_glRasterPos4fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32352,7 +33120,10 @@ static bool decode_glRasterPos4iv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32412,7 +33183,10 @@ static bool decode_glRasterPos4sv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32468,7 +33242,10 @@ static bool decode_glRectdv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v1 = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v1 = reinterpret_cast<const GLdouble*>(av_run);
             v1_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32496,7 +33273,10 @@ static bool decode_glRectdv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v2 = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v2 = reinterpret_cast<const GLdouble*>(av_run);
             v2_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32556,7 +33336,10 @@ static bool decode_glRectfv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v1 = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v1 = reinterpret_cast<const GLfloat*>(av_run);
             v1_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32584,7 +33367,10 @@ static bool decode_glRectfv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v2 = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v2 = reinterpret_cast<const GLfloat*>(av_run);
             v2_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32648,7 +33434,10 @@ static bool decode_glRectiv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v1 = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v1 = reinterpret_cast<const GLint*>(av_run);
             v1_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32676,7 +33465,10 @@ static bool decode_glRectiv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v2 = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v2 = reinterpret_cast<const GLint*>(av_run);
             v2_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32740,7 +33532,10 @@ static bool decode_glRectsv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v1 = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v1 = reinterpret_cast<const GLshort*>(av_run);
             v1_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32768,7 +33563,10 @@ static bool decode_glRectsv(const RealGl& av_gl, ::av::WireReader& av_r, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v2 = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v2 = reinterpret_cast<const GLshort*>(av_run);
             v2_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32901,7 +33699,10 @@ static bool decode_glSecondaryColor3bv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -32955,7 +33756,10 @@ static bool decode_glSecondaryColor3dv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33009,7 +33813,10 @@ static bool decode_glSecondaryColor3fv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33066,7 +33873,10 @@ static bool decode_glSecondaryColor3iv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33123,7 +33933,10 @@ static bool decode_glSecondaryColor3sv(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33180,7 +33993,10 @@ static bool decode_glSecondaryColor3ubv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33237,7 +34053,10 @@ static bool decode_glSecondaryColor3uiv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33294,7 +34113,10 @@ static bool decode_glSecondaryColor3usv(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33383,7 +34205,10 @@ static bool decode_glTexCoord1dv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33433,7 +34258,10 @@ static bool decode_glTexCoord1fv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33484,7 +34312,10 @@ static bool decode_glTexCoord1iv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33535,7 +34366,10 @@ static bool decode_glTexCoord1sv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33587,7 +34421,10 @@ static bool decode_glTexCoord2dv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33639,7 +34476,10 @@ static bool decode_glTexCoord2fv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33693,7 +34533,10 @@ static bool decode_glTexCoord2iv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33747,7 +34590,10 @@ static bool decode_glTexCoord2sv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33801,7 +34647,10 @@ static bool decode_glTexCoord3dv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33855,7 +34704,10 @@ static bool decode_glTexCoord3fv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33912,7 +34764,10 @@ static bool decode_glTexCoord3iv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -33969,7 +34824,10 @@ static bool decode_glTexCoord3sv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34025,7 +34883,10 @@ static bool decode_glTexCoord4dv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34081,7 +34942,10 @@ static bool decode_glTexCoord4fv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34141,7 +35005,10 @@ static bool decode_glTexCoord4iv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34201,7 +35068,10 @@ static bool decode_glTexCoord4sv(const RealGl& av_gl, ::av::WireReader& av_r, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34584,7 +35454,10 @@ static bool decode_glVertex2dv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34636,7 +35509,10 @@ static bool decode_glVertex2fv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34690,7 +35566,10 @@ static bool decode_glVertex2iv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34744,7 +35623,10 @@ static bool decode_glVertex2sv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34798,7 +35680,10 @@ static bool decode_glVertex3dv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34852,7 +35737,10 @@ static bool decode_glVertex3fv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34909,7 +35797,10 @@ static bool decode_glVertex3iv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -34966,7 +35857,10 @@ static bool decode_glVertex3sv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35022,7 +35916,10 @@ static bool decode_glVertex4dv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35078,7 +35975,10 @@ static bool decode_glVertex4fv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35138,7 +36038,10 @@ static bool decode_glVertex4iv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35198,7 +36101,10 @@ static bool decode_glVertex4sv(const RealGl& av_gl, ::av::WireReader& av_r, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35271,7 +36177,10 @@ static bool decode_glWindowPos2dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35323,7 +36232,10 @@ static bool decode_glWindowPos2fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35377,7 +36289,10 @@ static bool decode_glWindowPos2iv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35431,7 +36346,10 @@ static bool decode_glWindowPos2sv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35485,7 +36403,10 @@ static bool decode_glWindowPos3dv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35539,7 +36460,10 @@ static bool decode_glWindowPos3fv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35596,7 +36520,10 @@ static bool decode_glWindowPos3iv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35653,7 +36580,10 @@ static bool decode_glWindowPos3sv(const RealGl& av_gl, ::av::WireReader& av_r, :
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35709,7 +36639,10 @@ static bool decode_glVertexAttrib1dvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35765,7 +36698,10 @@ static bool decode_glVertexAttrib1fvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35822,7 +36758,10 @@ static bool decode_glVertexAttrib1svARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35880,7 +36819,10 @@ static bool decode_glVertexAttrib2dvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35938,7 +36880,10 @@ static bool decode_glVertexAttrib2fvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -35998,7 +36943,10 @@ static bool decode_glVertexAttrib2svARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36058,7 +37006,10 @@ static bool decode_glVertexAttrib3dvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36118,7 +37069,10 @@ static bool decode_glVertexAttrib3fvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36181,7 +37135,10 @@ static bool decode_glVertexAttrib3svARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36224,7 +37181,10 @@ static bool decode_glVertexAttrib4NbvARB(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36267,7 +37227,10 @@ static bool decode_glVertexAttrib4NivARB(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36310,7 +37273,10 @@ static bool decode_glVertexAttrib4NsvARB(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36376,7 +37342,10 @@ static bool decode_glVertexAttrib4NubvARB(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36419,7 +37388,10 @@ static bool decode_glVertexAttrib4NuivARB(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36462,7 +37434,10 @@ static bool decode_glVertexAttrib4NusvARB(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36505,7 +37480,10 @@ static bool decode_glVertexAttrib4bvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLbyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLbyte>(static_cast<size_t>(av_bytes) / sizeof(GLbyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLbyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36567,7 +37545,10 @@ static bool decode_glVertexAttrib4dvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLdouble*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36629,7 +37610,10 @@ static bool decode_glVertexAttrib4fvARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36672,7 +37656,10 @@ static bool decode_glVertexAttrib4ivARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36738,7 +37725,10 @@ static bool decode_glVertexAttrib4svARB(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLshort*>(av_from);
+            auto* av_run = av_arena.allocate<GLshort>(static_cast<size_t>(av_bytes) / sizeof(GLshort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLshort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36781,7 +37771,10 @@ static bool decode_glVertexAttrib4ubvARB(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLubyte*>(av_from);
+            auto* av_run = av_arena.allocate<GLubyte>(static_cast<size_t>(av_bytes) / sizeof(GLubyte) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLubyte*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36824,7 +37817,10 @@ static bool decode_glVertexAttrib4uivARB(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36867,7 +37863,10 @@ static bool decode_glVertexAttrib4usvARB(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLushort*>(av_from);
+            auto* av_run = av_arena.allocate<GLushort>(static_cast<size_t>(av_bytes) / sizeof(GLushort) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLushort*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -36965,7 +37964,10 @@ static bool decode_glProgramStringARB(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            string = reinterpret_cast<const void*>(av_from);
+            auto* av_run = av_arena.allocate<uint8_t>(static_cast<size_t>(av_bytes) / sizeof(uint8_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            string = reinterpret_cast<const void*>(av_run);
             string_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -37027,7 +38029,10 @@ static bool decode_glDeleteProgramsARB(const RealGl& av_gl, ::av::WireReader& av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            programs = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            programs = reinterpret_cast<const GLuint*>(av_run);
             programs_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -37147,7 +38152,10 @@ static bool decode_glProgramEnvParameter4dvARB(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLdouble*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -37215,7 +38223,10 @@ static bool decode_glProgramEnvParameter4fvARB(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLfloat*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -37283,7 +38294,10 @@ static bool decode_glProgramLocalParameter4dvARB(const RealGl& av_gl, ::av::Wire
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLdouble*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -37351,7 +38365,10 @@ static bool decode_glProgramLocalParameter4fvARB(const RealGl& av_gl, ::av::Wire
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLfloat*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38283,7 +39300,10 @@ static bool decode_glScissorExclusiveArrayvNV(const RealGl& av_gl, ::av::WireRea
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLint*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38337,7 +39357,10 @@ static bool decode_glFramebufferSampleLocationsfvNV(const RealGl& av_gl, ::av::W
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38391,7 +39414,10 @@ static bool decode_glNamedFramebufferSampleLocationsfvNV(const RealGl& av_gl, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLfloat*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38563,7 +39589,10 @@ static bool decode_glUniformHandleui64vARB(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64>(static_cast<size_t>(av_bytes) / sizeof(GLuint64) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38634,7 +39663,10 @@ static bool decode_glProgramUniformHandleui64vARB(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            values = reinterpret_cast<const GLuint64*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64>(static_cast<size_t>(av_bytes) / sizeof(GLuint64) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            values = reinterpret_cast<const GLuint64*>(av_run);
             values_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38720,7 +39752,10 @@ static bool decode_glVertexAttribL1ui64vARB(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            v = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            v = reinterpret_cast<const GLuint64EXT*>(av_run);
             v_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38863,7 +39898,10 @@ static bool decode_glDeleteMemoryObjectsEXT(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            memoryObjects = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            memoryObjects = reinterpret_cast<const GLuint*>(av_run);
             memoryObjects_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38912,7 +39950,10 @@ static bool decode_glDeleteSemaphoresEXT(const RealGl& av_gl, ::av::WireReader& 
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            semaphores = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            semaphores = reinterpret_cast<const GLuint*>(av_run);
             semaphores_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38963,7 +40004,10 @@ static bool decode_glSignalSemaphoreEXT(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -38994,7 +40038,10 @@ static bool decode_glSignalSemaphoreEXT(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39022,7 +40069,10 @@ static bool decode_glSignalSemaphoreEXT(const RealGl& av_gl, ::av::WireReader& a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            dstLayouts = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            dstLayouts = reinterpret_cast<const GLenum*>(av_run);
             dstLayouts_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39076,7 +40126,10 @@ static bool decode_glWaitSemaphoreEXT(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            buffers = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            buffers = reinterpret_cast<const GLuint*>(av_run);
             buffers_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39107,7 +40160,10 @@ static bool decode_glWaitSemaphoreEXT(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            textures = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            textures = reinterpret_cast<const GLuint*>(av_run);
             textures_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39135,7 +40191,10 @@ static bool decode_glWaitSemaphoreEXT(const RealGl& av_gl, ::av::WireReader& av_
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            srcLayouts = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            srcLayouts = reinterpret_cast<const GLenum*>(av_run);
             srcLayouts_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39657,7 +40716,10 @@ static bool decode_glUniform1i64vNV(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39708,7 +40770,10 @@ static bool decode_glUniform2i64vNV(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39759,7 +40824,10 @@ static bool decode_glUniform3i64vNV(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39810,7 +40878,10 @@ static bool decode_glUniform4i64vNV(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39935,7 +41006,10 @@ static bool decode_glUniform1ui64vNV(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -39986,7 +41060,10 @@ static bool decode_glUniform2ui64vNV(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40037,7 +41114,10 @@ static bool decode_glUniform3ui64vNV(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40088,7 +41168,10 @@ static bool decode_glUniform4ui64vNV(const RealGl& av_gl, ::av::WireReader& av_r
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40340,7 +41423,10 @@ static bool decode_glProgramUniform1i64vNV(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40394,7 +41480,10 @@ static bool decode_glProgramUniform2i64vNV(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40448,7 +41537,10 @@ static bool decode_glProgramUniform3i64vNV(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40502,7 +41594,10 @@ static bool decode_glProgramUniform4i64vNV(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40642,7 +41737,10 @@ static bool decode_glProgramUniform1ui64vNV(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40696,7 +41794,10 @@ static bool decode_glProgramUniform2ui64vNV(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40750,7 +41851,10 @@ static bool decode_glProgramUniform3ui64vNV(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40804,7 +41908,10 @@ static bool decode_glProgramUniform4ui64vNV(const RealGl& av_gl, ::av::WireReade
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint64EXT*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint64EXT>(static_cast<size_t>(av_bytes) / sizeof(GLuint64EXT) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint64EXT*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40852,7 +41959,10 @@ static bool decode_glMatrixLoadfEXT(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40895,7 +42005,10 @@ static bool decode_glMatrixLoaddEXT(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40938,7 +42051,10 @@ static bool decode_glMatrixMultfEXT(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -40981,7 +42097,10 @@ static bool decode_glMatrixMultdEXT(const RealGl& av_gl, ::av::WireReader& av_r,
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45235,7 +46354,10 @@ static bool decode_glMatrixLoadTransposefEXT(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45278,7 +46400,10 @@ static bool decode_glMatrixLoadTransposedEXT(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45321,7 +46446,10 @@ static bool decode_glMatrixMultTransposefEXT(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLfloat*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45364,7 +46492,10 @@ static bool decode_glMatrixMultTransposedEXT(const RealGl& av_gl, ::av::WireRead
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            m = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            m = reinterpret_cast<const GLdouble*>(av_run);
             m_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45784,7 +46915,10 @@ static bool decode_glProgramUniform1fvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45838,7 +46972,10 @@ static bool decode_glProgramUniform2fvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45892,7 +47029,10 @@ static bool decode_glProgramUniform3fvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -45946,7 +47086,10 @@ static bool decode_glProgramUniform4fvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46000,7 +47143,10 @@ static bool decode_glProgramUniform1ivEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46054,7 +47200,10 @@ static bool decode_glProgramUniform2ivEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46108,7 +47257,10 @@ static bool decode_glProgramUniform3ivEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46162,7 +47314,10 @@ static bool decode_glProgramUniform4ivEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46219,7 +47374,10 @@ static bool decode_glProgramUniformMatrix2fvEXT(const RealGl& av_gl, ::av::WireR
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46276,7 +47434,10 @@ static bool decode_glProgramUniformMatrix3fvEXT(const RealGl& av_gl, ::av::WireR
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46333,7 +47494,10 @@ static bool decode_glProgramUniformMatrix4fvEXT(const RealGl& av_gl, ::av::WireR
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46390,7 +47554,10 @@ static bool decode_glProgramUniformMatrix2x3fvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46447,7 +47614,10 @@ static bool decode_glProgramUniformMatrix3x2fvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46504,7 +47674,10 @@ static bool decode_glProgramUniformMatrix2x4fvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46561,7 +47734,10 @@ static bool decode_glProgramUniformMatrix4x2fvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46618,7 +47794,10 @@ static bool decode_glProgramUniformMatrix3x4fvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -46675,7 +47854,10 @@ static bool decode_glProgramUniformMatrix4x3fvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLfloat*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47215,7 +48397,10 @@ static bool decode_glProgramUniform1uivEXT(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47269,7 +48454,10 @@ static bool decode_glProgramUniform2uivEXT(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47323,7 +48511,10 @@ static bool decode_glProgramUniform3uivEXT(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47377,7 +48568,10 @@ static bool decode_glProgramUniform4uivEXT(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLuint*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47434,7 +48628,10 @@ static bool decode_glNamedProgramLocalParameters4fvEXT(const RealGl& av_gl, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLfloat*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47517,7 +48714,10 @@ static bool decode_glNamedProgramLocalParameterI4ivEXT(const RealGl& av_gl, ::av
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLint*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47569,7 +48769,10 @@ static bool decode_glNamedProgramLocalParametersI4ivEXT(const RealGl& av_gl, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLint*>(av_from);
+            auto* av_run = av_arena.allocate<GLint>(static_cast<size_t>(av_bytes) / sizeof(GLint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLint*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47652,7 +48855,10 @@ static bool decode_glNamedProgramLocalParameterI4uivEXT(const RealGl& av_gl, ::a
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLuint*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47704,7 +48910,10 @@ static bool decode_glNamedProgramLocalParametersI4uivEXT(const RealGl& av_gl, ::
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLuint*>(av_from);
+            auto* av_run = av_arena.allocate<GLuint>(static_cast<size_t>(av_bytes) / sizeof(GLuint) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLuint*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -47972,7 +49181,10 @@ static bool decode_glNamedProgramStringEXT(const RealGl& av_gl, ::av::WireReader
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            string = reinterpret_cast<const void*>(av_from);
+            auto* av_run = av_arena.allocate<uint8_t>(static_cast<size_t>(av_bytes) / sizeof(uint8_t) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            string = reinterpret_cast<const void*>(av_run);
             string_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -48051,7 +49263,10 @@ static bool decode_glNamedProgramLocalParameter4dvEXT(const RealGl& av_gl, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLdouble*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -48125,7 +49340,10 @@ static bool decode_glNamedProgramLocalParameter4fvEXT(const RealGl& av_gl, ::av:
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            params = reinterpret_cast<const GLfloat*>(av_from);
+            auto* av_run = av_arena.allocate<GLfloat>(static_cast<size_t>(av_bytes) / sizeof(GLfloat) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            params = reinterpret_cast<const GLfloat*>(av_run);
             params_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -48708,7 +49926,10 @@ static bool decode_glFramebufferDrawBuffersEXT(const RealGl& av_gl, ::av::WireRe
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            bufs = reinterpret_cast<const GLenum*>(av_from);
+            auto* av_run = av_arena.allocate<GLenum>(static_cast<size_t>(av_bytes) / sizeof(GLenum) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            bufs = reinterpret_cast<const GLenum*>(av_run);
             bufs_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -49741,7 +50962,10 @@ static bool decode_glProgramUniform1dvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -49795,7 +51019,10 @@ static bool decode_glProgramUniform2dvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -49849,7 +51076,10 @@ static bool decode_glProgramUniform3dvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -49903,7 +51133,10 @@ static bool decode_glProgramUniform4dvEXT(const RealGl& av_gl, ::av::WireReader&
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -49960,7 +51193,10 @@ static bool decode_glProgramUniformMatrix2dvEXT(const RealGl& av_gl, ::av::WireR
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50017,7 +51253,10 @@ static bool decode_glProgramUniformMatrix3dvEXT(const RealGl& av_gl, ::av::WireR
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50074,7 +51313,10 @@ static bool decode_glProgramUniformMatrix4dvEXT(const RealGl& av_gl, ::av::WireR
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50131,7 +51373,10 @@ static bool decode_glProgramUniformMatrix2x3dvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50188,7 +51433,10 @@ static bool decode_glProgramUniformMatrix2x4dvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50245,7 +51493,10 @@ static bool decode_glProgramUniformMatrix3x2dvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50302,7 +51553,10 @@ static bool decode_glProgramUniformMatrix3x4dvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50359,7 +51613,10 @@ static bool decode_glProgramUniformMatrix4x2dvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
@@ -50416,7 +51673,10 @@ static bool decode_glProgramUniformMatrix4x3dvEXT(const RealGl& av_gl, ::av::Wir
             if (av_gl.av_guest == nullptr) return false;
             const void* av_from = av_gl.av_guest->at(av_at, av_bytes);
             if (av_from == nullptr) return false;
-            value = reinterpret_cast<const GLdouble*>(av_from);
+            auto* av_run = av_arena.allocate<GLdouble>(static_cast<size_t>(av_bytes) / sizeof(GLdouble) + 1);
+            if (av_run == nullptr) return false;
+            __builtin_memcpy(av_run, av_from, static_cast<size_t>(av_bytes));
+            value = reinterpret_cast<const GLdouble*>(av_run);
             value_room = av_bytes;
         } else if (av_present != 0) {
             uint64_t av_bytes = 0;
