@@ -3,6 +3,8 @@
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/vulkan/vk_command_names.h"
 
+#include <cstring>
+
 namespace {
 
 constexpr VkQueueFlags universal = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
@@ -80,13 +82,13 @@ struct Rig : av::VulkanWireRig {
       av::vkproto::serialize_VkDependencyInfo(writer, identity(), info);
       return send(command, writer); }
 
-    std::uint64_t allocate(std::uint64_t from, VkCommandBufferLevel level)
+    std::uint64_t allocate(std::uint64_t from, std::uint32_t level)
     { av::WireWriter writer = frame();
       writer.write_pod(device);
       VkCommandBufferAllocateInfo info = {};
       info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
       info.commandPool = reinterpret_cast<VkCommandPool>(from);
-      info.level = level;
+      std::memcpy(&info.level, &level, sizeof level);
       info.commandBufferCount = 1u;
       av::vkproto::serialize_VkCommandBufferAllocateInfo(writer, identity(), info);
       if (!send(av::vkproto::kCmd_vkAllocateCommandBuffers, writer) || result() != VK_SUCCESS) return 0u;
@@ -373,6 +375,15 @@ TEST(vulkan_queue_gate, a_command_buffer_is_held_as_the_level_it_was_allocated_a
   CHECK(video.fill(video.secondary(1u), video.buffer()));
   CHECK_EQ(av::fake_vulkan.fills, 0u);
   CHECK(video.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_level_the_enum_does_not_list_is_read_as_a_number_and_held_as_a_primary)
+{ Rig rig;
+  const std::uint64_t odd = rig.allocate(rig.pool(0u), 0x80000000u);
+  CHECK(odd != 0u);
+  CHECK(rig.backend().knows_handle(odd, av::VulkanObjectKind::command_buffer));
+  CHECK(rig.execute(rig.recorder(0u), odd));
+  CHECK_EQ(queue_driver.executes, 0u);
+  CHECK(rig.backend().lost()); }
 
 TEST(vulkan_queue_gate, a_secondary_command_buffer_submitted_to_a_queue_never_reaches_the_driver)
 { Rig rig;

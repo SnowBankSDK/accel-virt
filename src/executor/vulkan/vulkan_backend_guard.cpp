@@ -2,6 +2,7 @@
 #include "core/log/driver_log.hpp"
 #include "core/log/log_line.hpp"
 #include "core/trace/function_scope.hpp"
+#include "proto/generated/vulkan/vk_serialize.h"
 
 namespace av {
 
@@ -301,7 +302,7 @@ VkResult VulkanBackend::on_vkAllocateCommandBuffers(VkDevice device, const VkCom
     AV_SCOPE("VulkanBackend::on_vkAllocateCommandBuffers");
     const VkResult made = RealVulkanDispatch::on_vkAllocateCommandBuffers(device, pAllocateInfo, pCommandBuffers);
     if (made != VK_SUCCESS) return made;
-    const VulkanObjectKind level = pAllocateInfo->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY
+    const VulkanObjectKind level = vkproto::as_number(pAllocateInfo->level) == VK_COMMAND_BUFFER_LEVEL_SECONDARY
                                        ? VulkanObjectKind::secondary_command_buffer
                                        : VulkanObjectKind::command_buffer;
     made_through(number(pAllocateInfo->commandPool));
