@@ -11,6 +11,24 @@
 using av::ClPointerUses;
 using av::Status;
 
+namespace av {
+struct ClPointerUsesProbe {
+    static ClPointerUses::Tally &tally(ClPointerUses &uses, std::uint64_t memory) { return *uses.tallies_.find(memory); }
+    static void overcounted(ClPointerUses &uses, std::uint64_t memory) { tally(uses, memory).uses_++; }
+    static void undercounted(ClPointerUses &uses, std::uint64_t memory) { tally(uses, memory).uses_--; }
+    static void newest_past_the_end(ClPointerUses &uses, std::uint64_t memory) { tally(uses, memory).newest_ = uses.uses_.size(); }
+    static void newest_of_another(ClPointerUses &uses, std::uint64_t memory, std::uint32_t index) { tally(uses, memory).newest_ = index; }
+    static void an_empty_tally(ClPointerUses &uses, std::uint64_t memory)
+    { std::uint32_t slot = 0u;
+      CHECK_STATUS(uses.tallies_.insert(memory, ClPointerUses::Tally{0u, ClPointerUses::no_use}, slot), Status::ok); }
+    static void an_untallied_use(ClPointerUses &uses, std::uint64_t memory)
+    { CHECK_STATUS(uses.uses_.append(ClPointerUses::Use{memory, nullptr, nullptr, ClPointerUses::no_use}), Status::ok); }
+    static void nothing_staged(ClPointerUses &uses) { uses.staged_ = 0u; }
+    static void staged_past_the_end(ClPointerUses &uses) { uses.staged_ = uses.uses_.size() + 1u; }
+    static void a_use_of_no_memory(ClPointerUses &uses) { uses.uses_.at(0u).memory_ = 0u; }
+};
+}
+
 namespace {
 
 constexpr std::uint32_t fake_count = 8u;
@@ -303,3 +321,96 @@ TEST(cl_pointer_uses, the_destructor_lets_go_of_what_is_left)
     CHECK_EQ(driver.events[0].references, 2); }
   CHECK_EQ(driver.events[0].references, 1);
   CHECK_EQ(held(0), 0); }
+
+TEST(cl_pointer_uses, memory_reached_by_an_out_of_order_queue_is_in_use_until_its_last_command_has_run_in_any_order)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  rig.used(block_b, 1u);
+  rig.used(block_a, 2u);
+  rig.used(block_a, 3u);
+  fake(event(2)).status = CL_COMPLETE;
+  fake(event(1)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  CHECK(!rig.uses.in_use(block_b));
+  CHECK_EQ(rig.uses.count(), 2u);
+  CHECK(rig.uses.invariants_hold());
+  cl_uint         count = 0u;
+  const cl_event *joined = nullptr;
+  CHECK_STATUS(rig.uses.behind(block_a, 0u, nullptr, count, joined), Status::ok);
+  CHECK_EQ(count, 2u);
+  CHECK(joined[0] == event(0));
+  CHECK(joined[1] == event(3));
+  rig.used(block_b, 4u);
+  fake(event(3)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  CHECK_STATUS(rig.uses.behind(block_a, 0u, nullptr, count, joined), Status::ok);
+  CHECK_EQ(count, 1u);
+  CHECK(joined[0] == event(0));
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(!rig.uses.in_use(block_a));
+  CHECK(rig.uses.in_use(block_b));
+  CHECK_EQ(fake(event(0)).references, 1);
+  CHECK_EQ(fake(event(2)).references, 1);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, an_abandoned_command_leaves_each_memory_waiting_for_exactly_what_it_did_before)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  CHECK(rig.uses.stage(block_a, nullptr));
+  CHECK(rig.uses.stage(block_b, nullptr));
+  CHECK(rig.uses.stage(block_a, nullptr));
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.abandon();
+  CHECK(rig.uses.invariants_hold());
+  cl_uint         count = 0u;
+  const cl_event *joined = nullptr;
+  CHECK_STATUS(rig.uses.behind(block_a, 0u, nullptr, count, joined), Status::ok);
+  CHECK_EQ(count, 1u);
+  CHECK(joined[0] == event(0));
+  rig.used(block_b, 1u);
+  CHECK_STATUS(rig.uses.behind(block_b, 0u, nullptr, count, joined), Status::ok);
+  CHECK_EQ(count, 1u);
+  CHECK(joined[0] == event(1)); }
+
+TEST(cl_pointer_uses, a_use_with_no_room_to_grow_into_leaves_its_memory_as_it_was)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  rig.blocks.fail_from(rig.blocks.requests() + 1u);
+  std::uint32_t kept = 1u;
+  while (rig.uses.stage(block_a, nullptr)) kept++;
+  CHECK_EQ(rig.uses.count(), kept);
+  CHECK(rig.uses.invariants_hold());
+  CHECK(!rig.uses.stage(block_b, buffer(0)));
+  CHECK(!rig.uses.in_use(block_b));
+  CHECK_EQ(held(0), 0);
+  CHECK_EQ(rig.uses.count(), kept);
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.abandon();
+  CHECK_EQ(rig.uses.count(), 1u);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, the_invariant_catches_a_tally_that_is_not_the_uses_of_its_memory)
+{ const auto broken = [](void (*corrupt)(ClPointerUses &)) {
+      Rig rig;
+      rig.used(block_a, 0u);
+      rig.used(block_b, 1u);
+      rig.used(block_a, 2u);
+      CHECK(rig.uses.invariants_hold());
+      corrupt(rig.uses);
+      const bool holds = rig.uses.invariants_hold();
+      rig.uses.release_all();
+      return holds;
+  };
+  using Probe = av::ClPointerUsesProbe;
+  CHECK(!broken([](ClPointerUses &uses) { Probe::overcounted(uses, block_a); }));
+  CHECK(!broken([](ClPointerUses &uses) { Probe::undercounted(uses, block_a); }));
+  CHECK(!broken([](ClPointerUses &uses) { Probe::newest_past_the_end(uses, block_a); }));
+  CHECK(!broken([](ClPointerUses &uses) { Probe::newest_of_another(uses, block_a, 1u); }));
+  CHECK(!broken([](ClPointerUses &uses) { Probe::an_empty_tally(uses, 0x7F00'0001'0000ull); }));
+  CHECK(!broken([](ClPointerUses &uses) { Probe::an_untallied_use(uses, block_b); }));
+  CHECK(!broken(Probe::nothing_staged));
+  CHECK(!broken(Probe::staged_past_the_end));
+  CHECK(!broken(Probe::a_use_of_no_memory)); }

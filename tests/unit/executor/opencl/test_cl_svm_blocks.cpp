@@ -12,6 +12,19 @@ using av::ClKernelArguments;
 using av::ClPointerUses;
 using av::ClSvmBlocks;
 
+namespace av {
+struct ClSvmBlocksProbe {
+    static std::uint32_t slot(const ClSvmBlocks &kept, void *block)
+    { return kept.blocks_.slot_of(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(block))); }
+    static void newest_is(ClSvmBlocks &kept, void *block) { kept.newest_ = slot(kept, block); }
+    static void newest_is_no_block(ClSvmBlocks &kept) { kept.newest_ = 999u; }
+    static void miscounted(ClSvmBlocks &kept) { kept.let_go_++; }
+    static void older_is_itself(ClSvmBlocks &kept) { kept.blocks_.at(kept.newest_)->older_ = kept.newest_; }
+    static void newer_is_lost(ClSvmBlocks &kept, void *block) { kept.blocks_.at(slot(kept, block))->newer_ = ClSvmBlocks::no_slot; }
+    static void unmarked(ClSvmBlocks &kept, void *block) { kept.blocks_.at(slot(kept, block))->let_go_ = false; }
+};
+}
+
 namespace {
 
 constexpr std::uint32_t fake_contexts = 8u;
@@ -39,6 +52,15 @@ cl_kernel  kernel(std::uintptr_t value) { return reinterpret_cast<cl_kernel>(0x7
 int        references(cl_context named) { return driver.references[slot_of(named)]; }
 cl_event   command(std::uintptr_t value) { return reinterpret_cast<cl_event>(0x5000u + value * 0x10u); }
 std::uint64_t key(void *named) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(named)); }
+
+void *unheld(const ClSvmBlocks &kept)
+{
+    void *found = nullptr;
+    kept.for_each_let_go([&kept, &found](void *block) {
+        if (found == nullptr && !kept.held(block)) found = block;
+    });
+    return found;
+}
 
 struct Rig {
     Rig() : blocks(), arguments(blocks), uses(blocks), kept(blocks, arguments, uses) { driver = Driver{}; }
@@ -147,13 +169,13 @@ TEST(cl_svm_blocks, a_block_an_argument_names_is_held_back_from_the_guest_s_free
   rig.name(block(1));
   CHECK(!rig.kept.let_go(block(1)));
   CHECK_EQ(rig.kept.held_back(), 1u);
-  CHECK(rig.kept.unheld() == nullptr);
+  CHECK(unheld(rig.kept) == nullptr);
   rig.arguments.name_block(kernel(1), 0u, block(2));
-  CHECK(rig.kept.unheld() == block(1));
-  rig.kept.free(rig.kept.unheld());
+  CHECK(unheld(rig.kept) == block(1));
+  rig.kept.free(unheld(rig.kept));
   CHECK(driver.freed == block(1));
   CHECK(driver.freed_through == context(1));
-  CHECK(rig.kept.unheld() == nullptr);
+  CHECK(unheld(rig.kept) == nullptr);
   CHECK_EQ(rig.kept.held_back(), 0u);
   CHECK_EQ(rig.kept.count(), 1u); }
 
@@ -163,7 +185,7 @@ TEST(cl_svm_blocks, a_free_the_guest_names_for_a_block_never_kept_frees_nothing)
   rig.kept.free(block(4));
   CHECK_EQ(driver.frees, 0);
   CHECK(rig.kept.any() == nullptr);
-  CHECK(rig.kept.unheld() == nullptr); }
+  CHECK(unheld(rig.kept) == nullptr); }
 
 TEST(cl_svm_blocks, every_block_is_reached_by_any_whether_or_not_the_guest_freed_it)
 { Rig rig;
@@ -190,14 +212,14 @@ TEST(cl_svm_blocks, a_block_a_command_still_to_run_reached_is_held_back_until_it
   CHECK(!rig.kept.let_go(block(1)));
   CHECK_EQ(rig.kept.held_back(), 1u);
   CHECK(rig.kept.awaits_work());
-  CHECK(rig.kept.unheld() == nullptr);
+  CHECK(unheld(rig.kept) == nullptr);
   rig.uses.settle();
-  CHECK(rig.kept.unheld() == nullptr);
+  CHECK(unheld(rig.kept) == nullptr);
   driver.event_status = CL_COMPLETE;
   rig.uses.settle();
   CHECK(!rig.kept.awaits_work());
-  CHECK(rig.kept.unheld() == block(1));
-  rig.kept.free(rig.kept.unheld());
+  CHECK(unheld(rig.kept) == block(1));
+  rig.kept.free(unheld(rig.kept));
   CHECK(driver.freed == block(1));
   CHECK(rig.kept.invariants_hold()); }
 
@@ -211,7 +233,7 @@ TEST(cl_svm_blocks, a_block_an_argument_names_waits_for_the_argument_and_not_for
   CHECK(!rig.kept.awaits_work());
   rig.arguments.forget(kernel(1));
   CHECK(rig.kept.awaits_work());
-  CHECK(rig.kept.unheld() == nullptr); }
+  CHECK(unheld(rig.kept) == nullptr); }
 
 TEST(cl_svm_blocks, a_use_of_another_block_holds_nothing_back)
 { Rig rig;
@@ -220,3 +242,62 @@ TEST(cl_svm_blocks, a_use_of_another_block_holds_nothing_back)
   rig.uses.commit(command(1));
   CHECK(rig.kept.let_go(block(1)));
   CHECK(!rig.kept.awaits_work()); }
+
+TEST(cl_svm_blocks, only_the_blocks_let_go_of_are_visited_newest_first_and_each_may_be_freed_as_it_is_visited)
+{ Rig rig;
+  for (std::uintptr_t made = 1u; made <= 5u; made++) {
+      CHECK_STATUS(rig.kept.make_room(), av::Status::ok);
+      CHECK(rig.kept.keep(context(1), block(made)));
+  }
+  CHECK(rig.uses.stage(key(block(3)), nullptr));
+  rig.uses.commit(command(1));
+  CHECK(rig.kept.let_go(block(1)));
+  CHECK(!rig.kept.let_go(block(3)));
+  CHECK(rig.kept.let_go(block(5)));
+  CHECK(rig.kept.let_go(block(5)));
+  CHECK_EQ(rig.kept.held_back(), 3u);
+  CHECK(rig.kept.invariants_hold());
+  void         *seen[4] = {};
+  std::uint32_t visits = 0u;
+  rig.kept.for_each_let_go([&rig, &seen, &visits](void *block_let_go) {
+      seen[visits++ & 3u] = block_let_go;
+      if (!rig.kept.held(block_let_go)) rig.kept.free(block_let_go);
+  });
+  CHECK_EQ(visits, 3u);
+  CHECK(seen[0] == block(5));
+  CHECK(seen[1] == block(3));
+  CHECK(seen[2] == block(1));
+  CHECK_EQ(driver.frees, 2);
+  CHECK_EQ(rig.kept.held_back(), 1u);
+  CHECK_EQ(rig.kept.count(), 3u);
+  CHECK(rig.kept.invariants_hold());
+  rig.kept.free(block(2));
+  CHECK(rig.kept.invariants_hold());
+  CHECK(rig.kept.let_go(block(4)));
+  rig.kept.free(block(4));
+  CHECK(rig.kept.invariants_hold());
+  driver.event_status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(unheld(rig.kept) == block(3));
+  rig.kept.free(block(3));
+  CHECK_EQ(rig.kept.held_back(), 0u);
+  CHECK(unheld(rig.kept) == nullptr);
+  CHECK(rig.kept.invariants_hold()); }
+
+TEST(cl_svm_blocks, the_invariant_catches_a_chain_of_blocks_let_go_of_that_is_not_the_blocks_let_go_of)
+{ const auto broken = [](void (*corrupt)(ClSvmBlocks &)) {
+      Rig rig;
+      for (std::uintptr_t made = 1u; made <= 3u; made++) CHECK(rig.kept.keep(context(1), block(made)));
+      CHECK(rig.kept.let_go(block(1)));
+      CHECK(rig.kept.let_go(block(2)));
+      CHECK(rig.kept.invariants_hold());
+      corrupt(rig.kept);
+      return rig.kept.invariants_hold();
+  };
+  CHECK(!broken([](ClSvmBlocks &kept) { av::ClSvmBlocksProbe::newest_is(kept, block(3)); }));
+  CHECK(!broken([](ClSvmBlocks &kept) { av::ClSvmBlocksProbe::newest_is(kept, block(1)); }));
+  CHECK(!broken(av::ClSvmBlocksProbe::newest_is_no_block));
+  CHECK(!broken(av::ClSvmBlocksProbe::miscounted));
+  CHECK(!broken(av::ClSvmBlocksProbe::older_is_itself));
+  CHECK(!broken([](ClSvmBlocks &kept) { av::ClSvmBlocksProbe::newer_is_lost(kept, block(1)); }));
+  CHECK(!broken([](ClSvmBlocks &kept) { av::ClSvmBlocksProbe::unmarked(kept, block(1)); })); }

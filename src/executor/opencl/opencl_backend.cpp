@@ -1076,7 +1076,9 @@ void OpenClBackend::on_clSVMFree(cl_context, void *svm_pointer)
 void OpenClBackend::free_released_blocks()
 {
     AV_SCOPE("OpenClBackend::free_released_blocks");
-    for (void *block = svm_blocks_.unheld(); block != nullptr; block = svm_blocks_.unheld()) free_block(block);
+    svm_blocks_.for_each_let_go([this](void *block) {
+        if (!svm_blocks_.held(block)) free_block(block);
+    });
 }
 
 void OpenClBackend::free_block(void *block)

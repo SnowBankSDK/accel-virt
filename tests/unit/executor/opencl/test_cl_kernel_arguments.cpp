@@ -10,6 +10,29 @@
 using av::ClKernelArguments;
 using av::clproto::HandleKind;
 
+namespace av {
+struct ClKernelArgumentsProbe {
+    static std::uint64_t kernel_key(cl_kernel kernel) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(kernel)); }
+    static ClKernelArguments::Reach &reach(ClKernelArguments &arguments, cl_kernel kernel)
+    { return *arguments.widths_.find(kernel_key(kernel)); }
+    static std::uint32_t slot(ClKernelArguments &arguments, cl_kernel kernel, std::uint32_t index)
+    { return arguments.named_.slot_of((kernel_key(kernel) << 16u) | index); }
+    static void newest_is(ClKernelArguments &arguments, cl_kernel kernel, cl_kernel owner, std::uint32_t index)
+    { reach(arguments, kernel).newest_ = slot(arguments, owner, index); }
+    static void newest_is_no_argument(ClKernelArguments &arguments, cl_kernel kernel) { reach(arguments, kernel).newest_ = 999u; }
+    static void older_is_itself(ClKernelArguments &arguments, cl_kernel kernel)
+    { arguments.named_.at(reach(arguments, kernel).newest_)->older_ = reach(arguments, kernel).newest_; }
+    static void skips_one(ClKernelArguments &arguments, cl_kernel kernel)
+    { reach(arguments, kernel).newest_ = arguments.named_.at(reach(arguments, kernel).newest_)->older_; }
+    static void newer_is_lost(ClKernelArguments &arguments, cl_kernel kernel, std::uint32_t index)
+    { arguments.named_.at(slot(arguments, kernel, index))->newer_ = ClKernelArguments::no_slot; }
+    static void miscounted(ClKernelArguments &arguments, void *block)
+    { (*arguments.blocks_named_.find(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(block))))++; }
+    static void uncounted(ClKernelArguments &arguments, void *block)
+    { static_cast<void>(arguments.blocks_named_.erase(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(block)))); }
+};
+}
+
 namespace {
 
 constexpr std::uint32_t fake_objects = 16u;
@@ -259,3 +282,67 @@ TEST(cl_kernel_arguments, a_launch_with_no_room_for_its_uses_says_so)
   CHECK(!rig.arguments.stage_launch(kernel(1), rig.uses));
   rig.uses.abandon();
   CHECK_EQ(rig.uses.count(), 0u); }
+
+TEST(cl_kernel_arguments, a_block_is_named_while_any_argument_of_any_kernel_names_it)
+{ Rig rig;
+  CHECK(rig.arguments.room_for(kernel(1), 0u));
+  CHECK(rig.arguments.room_for(kernel(1), 1u));
+  CHECK(rig.arguments.room_for(kernel(2), 0u));
+  rig.arguments.name_block(kernel(1), 0u, block(1));
+  rig.arguments.name_block(kernel(1), 1u, block(1));
+  rig.arguments.name_block(kernel(2), 0u, block(1));
+  CHECK(rig.arguments.invariants_hold());
+  rig.arguments.name_block(kernel(1), 0u, block(1));
+  rig.arguments.name_block(kernel(1), 1u, nullptr);
+  CHECK(rig.arguments.names_block(block(1)));
+  rig.arguments.forget(kernel(2));
+  CHECK(rig.arguments.names_block(block(1)));
+  rig.arguments.name(kernel(1), 0u, HandleKind::mem, memory(1));
+  CHECK(!rig.arguments.names_block(block(1)));
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  CHECK(!rig.uses.staged());
+  rig.arguments.forget_all(); }
+
+TEST(cl_kernel_arguments, a_launch_stages_one_use_for_each_argument_naming_a_block_whatever_order_they_were_named_in)
+{ Rig rig;
+  for (cl_uint index = 0u; index < 4u; index++) CHECK(rig.arguments.room_for(kernel(1), index));
+  rig.arguments.name_block(kernel(1), 2u, block(2));
+  rig.arguments.name_block(kernel(1), 0u, block(0));
+  rig.arguments.name_block(kernel(1), 3u, block(3));
+  rig.arguments.name_block(kernel(1), 1u, block(1));
+  rig.arguments.name_block(kernel(1), 0u, nullptr);
+  rig.arguments.name_block(kernel(1), 3u, nullptr);
+  rig.arguments.name_block(kernel(1), 1u, nullptr);
+  rig.arguments.name_block(kernel(1), 3u, block(3));
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  CHECK_EQ(rig.uses.count(), 2u);
+  CHECK(rig.uses.in_use(key(block(2))));
+  CHECK(rig.uses.in_use(key(block(3))));
+  rig.uses.abandon(); }
+
+TEST(cl_kernel_arguments, the_invariant_catches_a_chain_or_a_count_that_is_not_what_the_arguments_name)
+{ const auto broken = [](void (*corrupt)(ClKernelArguments &)) {
+      Rig rig;
+      for (cl_uint index = 0u; index < 3u; index++) CHECK(rig.arguments.room_for(kernel(1), index));
+      CHECK(rig.arguments.room_for(kernel(2), 0u));
+      rig.arguments.name_block(kernel(1), 0u, block(1));
+      rig.arguments.name_block(kernel(1), 1u, block(2));
+      rig.arguments.name(kernel(1), 2u, HandleKind::mem, memory(1));
+      rig.arguments.name_block(kernel(2), 0u, block(1));
+      CHECK(rig.arguments.invariants_hold());
+      corrupt(rig.arguments);
+      const bool holds = rig.arguments.invariants_hold();
+      rig.arguments.forget_all();
+      return holds;
+  };
+  using Probe = av::ClKernelArgumentsProbe;
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::newest_is(arguments, kernel(1), kernel(1), 2u); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::newest_is(arguments, kernel(1), kernel(2), 0u); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::newest_is_no_argument(arguments, kernel(1)); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::older_is_itself(arguments, kernel(1)); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::skips_one(arguments, kernel(1)); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::newer_is_lost(arguments, kernel(1), 0u); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::miscounted(arguments, block(1)); }));
+  CHECK(!broken([](ClKernelArguments &arguments) { Probe::uncounted(arguments, block(2)); })); }
