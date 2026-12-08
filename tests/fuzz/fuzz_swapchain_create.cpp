@@ -81,8 +81,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     if (made == VK_SUCCESS) {
         if (count != info.minImageCount || host.images() != info.minImageCount) __builtin_trap();
         std::uint32_t index = 0u;
-        if (chain.acquire(0u, index) != VK_SUCCESS || index >= count) __builtin_trap();
-        static_cast<void>(chain.present(host.queue(), index, 0u, nullptr));
+        const VkResult got = chain.acquire(0u, index);
+        const bool     left = info.imageExtent.width != width || info.imageExtent.height != height;
+        if (got != (left ? VK_ERROR_OUT_OF_DATE_KHR : VK_SUCCESS)) __builtin_trap();
+        if (got == VK_SUCCESS) {
+            if (index >= count) __builtin_trap();
+            static_cast<void>(chain.present(host.queue(), index));
+        }
         if (!chain.invariants_hold()) __builtin_trap();
     } else if (count != 0u || host.images() != 0u || host.memories() != 0u || memory.live_allocations() != 0u) {
         __builtin_trap();
