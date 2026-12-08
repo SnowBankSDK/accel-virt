@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 
+struct ID3D11Resource;
 struct IUnknown;
 
 namespace av {
@@ -19,7 +20,8 @@ namespace av {
 
 enum class D3dObjectKind : uint8_t {
     none,
-    resource,
+    texture,
+    buffer,
     shader_resource_view,
     render_target_view,
     depth_stencil_view,
@@ -76,6 +78,7 @@ public:
     template <typename T>
     T                 *find_as(uint32_t id, D3dObjectKind kind) const;
     IUnknown          *find_any(uint32_t id, D3dObjectKind &kind) const;
+    ID3D11Resource    *find_resource(uint32_t id) const;
     IUnknown          *find_view(uint32_t id) const;
     IUnknown          *exchange(uint32_t id, D3dObjectKind kind, IUnknown *object);
     uint32_t           next_used(uint32_t from) const;

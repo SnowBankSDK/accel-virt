@@ -256,7 +256,7 @@ TEST(d3d9_session_shut_down, lets_go_of_direct3d_9_objects_and_keeps_the_rest)
 {
     FreshSession fresh;
     Counted      eleven, nine;
-    CHECK_STATUS(fresh.table().insert(5u, av::D3dObjectKind::resource, &eleven), av::Status::ok);
+    CHECK_STATUS(fresh.table().insert(5u, av::D3dObjectKind::texture, &eleven), av::Status::ok);
     CHECK_STATUS(fresh.table().insert(6u, av::D3dObjectKind::texture9, &nine), av::Status::ok);
     fresh.session().shut_down();
     CHECK_EQ(nine.references, 0u);
@@ -272,10 +272,10 @@ TEST(d3d9_session_on_Destroy9, removes_only_direct3d_9_objects)
 {
     FreshSession fresh;
     Counted      eleven, nine;
-    CHECK_STATUS(fresh.table().insert(31u, av::D3dObjectKind::resource, &eleven), av::Status::ok);
+    CHECK_STATUS(fresh.table().insert(31u, av::D3dObjectKind::texture, &eleven), av::Status::ok);
     CHECK_STATUS(fresh.table().insert(32u, av::D3dObjectKind::surface9, &nine), av::Status::ok);
     CHECK(!fresh.session().on_Destroy9(31u));
-    CHECK(fresh.table().find(31u, av::D3dObjectKind::resource) == &eleven);
+    CHECK(fresh.table().find(31u, av::D3dObjectKind::texture) == &eleven);
     CHECK(fresh.session().on_Destroy9(32u));
     CHECK(fresh.table().find(32u, av::D3dObjectKind::surface9) == nullptr);
     CHECK_EQ(nine.references, 0u);

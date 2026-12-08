@@ -469,7 +469,7 @@ void D3dBackend::retire_slices(const SourceMemory &memory)
     if (locked) device11_->lock(nullptr);
     slices_.retire(memory);
     slices_.take_all_bound_to(memory, [this](const SliceBindings::Binding &bound) {
-        ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(bound.resource_, D3dObjectKind::resource);
+        ID3D11Resource *const found = objects_.find_resource(bound.resource_);
         if (found != nullptr) device11_->context()->DiscardResource(found);
         else d3d9_.discard_slice(bound);
     });
@@ -573,7 +573,7 @@ bool D3dBackend::export_object(uint32_t kind, uint64_t wire_handle, uint32_t &ha
     handle_kind = 0u;
     if (device11_ == nullptr || kind != AV_SHARED_MEMORY || wire_handle == 0u || wire_handle > UINT32_MAX)
         return false;
-    ID3D11Resource *const resource = objects_.find_as<ID3D11Resource>(static_cast<uint32_t>(wire_handle), D3dObjectKind::resource);
+    ID3D11Resource *const resource = objects_.find_resource(static_cast<uint32_t>(wire_handle));
     ID3D11Texture2D *texture = nullptr;
     if (resource == nullptr ||
         FAILED(resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&texture))))
@@ -750,19 +750,19 @@ bool D3dBackend::on_RotateResources11(uint32_t count, const uint32_t *resources)
     if (count < 2u) return true;
     IUnknown *textures[max_rotation] = {};
     for (uint32_t index = 0u; index < count; index++) {
-        textures[index] = objects_.find(resources[index], D3dObjectKind::resource);
+        textures[index] = objects_.find(resources[index], D3dObjectKind::texture);
         if (textures[index] == nullptr) return false;
         for (uint32_t other = 0u; other < index; other++)
             if (textures[other] == textures[index]) return false;
     }
     uint64_t surfaces[max_rotation] = {};
     for (uint32_t index = 0u; index < count; index++) {
-        ID3D11Resource *const rotated = objects_.find_as<ID3D11Resource>(resources[index], D3dObjectKind::resource);
+        ID3D11Resource *const rotated = objects_.find_resource(resources[index]);
         surfaces[index] = rotated != nullptr ? SurfaceIdentity(rotated).surface() : 0u;
     }
     flip_chains_.rotated(surfaces, count);
     for (uint32_t index = 0u; index < count; index++)
-        static_cast<void>(objects_.exchange(resources[index], D3dObjectKind::resource, textures[(index + 1u) % count]));
+        static_cast<void>(objects_.exchange(resources[index], D3dObjectKind::texture, textures[(index + 1u) % count]));
     return remake_views(textures, count) == Status::ok;
 }
 
@@ -1029,7 +1029,8 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
                 .write();
         return true;
     }
-    if (objects_.keep(id, D3dObjectKind::resource, made) != Status::ok) return false;
+    const D3dObjectKind kind = desc.dimension == dimension_buffer ? D3dObjectKind::buffer : D3dObjectKind::texture;
+    if (objects_.keep(id, kind, made) != Status::ok) return false;
     leased_.assign(id);
     ID3D11DeviceChild *child = nullptr;
     if (shared_key != 0u &&
@@ -1119,7 +1120,9 @@ bool D3dBackend::on_OpenResource(uint32_t id, uint64_t shared_key, uint32_t &fou
         desc.misc_flags = buffer.MiscFlags;
         desc.structure_stride = buffer.StructureByteStride;
     }
-    if (objects_.keep(id, D3dObjectKind::resource, resource) != Status::ok) return false;
+    const D3dObjectKind kind =
+        dimension == D3D11_RESOURCE_DIMENSION_BUFFER ? D3dObjectKind::buffer : D3dObjectKind::texture;
+    if (objects_.keep(id, kind, resource) != Status::ok) return false;
     found = 1u;
     return true;
 }
@@ -1141,7 +1144,7 @@ bool D3dBackend::refused_view(uint32_t id, HRESULT result)
 bool D3dBackend::on_CreateShaderResourceView(uint32_t id, const d3dproto::ViewDesc &desc)
 {
     AV_SCOPE("D3dBackend::on_CreateShaderResourceView");
-    ID3D11Resource *const resource = objects_.find_as<ID3D11Resource>(desc.resource, D3dObjectKind::resource);
+    ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known()) return false;
@@ -1161,7 +1164,7 @@ bool D3dBackend::on_CreateShaderResourceView(uint32_t id, const d3dproto::ViewDe
 bool D3dBackend::on_CreateRenderTargetView(uint32_t id, const d3dproto::ViewDesc &desc)
 {
     AV_SCOPE("D3dBackend::on_CreateRenderTargetView");
-    ID3D11Resource *const resource = objects_.find_as<ID3D11Resource>(desc.resource, D3dObjectKind::resource);
+    ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known() || desc.dimension > D3D11_RTV_DIMENSION_TEXTURE3D)
@@ -1179,7 +1182,7 @@ bool D3dBackend::on_CreateRenderTargetView(uint32_t id, const d3dproto::ViewDesc
 bool D3dBackend::on_CreateDepthStencilView(uint32_t id, const d3dproto::ViewDesc &desc)
 {
     AV_SCOPE("D3dBackend::on_CreateDepthStencilView");
-    ID3D11Resource *const resource = objects_.find_as<ID3D11Resource>(desc.resource, D3dObjectKind::resource);
+    ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known() || desc.dimension > D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY)
@@ -1198,7 +1201,7 @@ bool D3dBackend::on_CreateDepthStencilView(uint32_t id, const d3dproto::ViewDesc
 bool D3dBackend::on_CreateUnorderedAccessView(uint32_t id, const d3dproto::ViewDesc &desc)
 {
     AV_SCOPE("D3dBackend::on_CreateUnorderedAccessView");
-    ID3D11Resource *const resource = objects_.find_as<ID3D11Resource>(desc.resource, D3dObjectKind::resource);
+    ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known() || desc.dimension > D3D11_UAV_DIMENSION_TEXTURE3D)
@@ -1490,7 +1493,7 @@ bool D3dBackend::on_SetConstantBuffers(uint32_t stage, uint32_t start, uint32_t 
     UINT first[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
     UINT counts[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
     for (uint32_t index = 0u; index < count; index++) {
-        bound[index] = objects_.find_as<ID3D11Buffer>(buffers[index].buffer, D3dObjectKind::resource);
+        bound[index] = objects_.find_as<ID3D11Buffer>(buffers[index].buffer, D3dObjectKind::buffer);
         if (buffers[index].buffer != 0u && bound[index] == nullptr) return false;
         first[index] = buffers[index].first_constant;
         counts[index] = buffers[index].num_constants == 0u ? D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT
@@ -1613,7 +1616,7 @@ bool D3dBackend::on_SetVertexBuffers(uint32_t start, uint32_t count, const d3dpr
     UINT strides[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     UINT offsets[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     for (uint32_t index = 0u; index < count; index++) {
-        bound[index] = objects_.find_as<ID3D11Buffer>(buffers[index].buffer, D3dObjectKind::resource);
+        bound[index] = objects_.find_as<ID3D11Buffer>(buffers[index].buffer, D3dObjectKind::buffer);
         if (buffers[index].buffer != 0u && bound[index] == nullptr) return false;
         strides[index] = buffers[index].stride;
         offsets[index] = buffers[index].offset;
@@ -1625,7 +1628,7 @@ bool D3dBackend::on_SetVertexBuffers(uint32_t start, uint32_t count, const d3dpr
 bool D3dBackend::on_SetIndexBuffer(uint32_t buffer, uint32_t format, uint32_t offset)
 {
     AV_SCOPE("D3dBackend::on_SetIndexBuffer");
-    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::resource);
+    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::buffer);
     if (!ready() || (buffer != 0u && found == nullptr) || !DxgiFormatLayout(format).known()) return false;
     device11_->context()->IASetIndexBuffer(found, static_cast<DXGI_FORMAT>(format), offset);
     return true;
@@ -1696,7 +1699,7 @@ bool D3dBackend::on_SetStreamOutTargets(uint32_t count, const d3dproto::StreamOu
     ID3D11Buffer *bound[4] = {};
     UINT offsets[4] = {};
     for (uint32_t index = 0u; index < count; index++) {
-        bound[index] = objects_.find_as<ID3D11Buffer>(targets[index].buffer, D3dObjectKind::resource);
+        bound[index] = objects_.find_as<ID3D11Buffer>(targets[index].buffer, D3dObjectKind::buffer);
         if (targets[index].buffer != 0u && bound[index] == nullptr) return false;
         offsets[index] = targets[index].offset;
     }
@@ -1726,7 +1729,7 @@ bool D3dBackend::on_SetPredication(uint32_t query, uint32_t value)
 bool D3dBackend::on_SetResourceMinLod(uint32_t resource, float min_lod)
 {
     AV_SCOPE("D3dBackend::on_SetResourceMinLod");
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     if (!ready() || found == nullptr) return false;
     device11_->context()->SetResourceMinLOD(found, min_lod);
     return true;
@@ -1777,7 +1780,7 @@ bool D3dBackend::on_DrawAuto()
 bool D3dBackend::on_DrawInstancedIndirect(uint32_t buffer, uint32_t offset)
 {
     AV_SCOPE("D3dBackend::on_DrawInstancedIndirect");
-    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::resource);
+    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::buffer);
     if (!ready() || found == nullptr) return false;
     device11_->context()->DrawInstancedIndirect(found, offset);
     return true;
@@ -1786,7 +1789,7 @@ bool D3dBackend::on_DrawInstancedIndirect(uint32_t buffer, uint32_t offset)
 bool D3dBackend::on_DrawIndexedInstancedIndirect(uint32_t buffer, uint32_t offset)
 {
     AV_SCOPE("D3dBackend::on_DrawIndexedInstancedIndirect");
-    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::resource);
+    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::buffer);
     if (!ready() || found == nullptr) return false;
     device11_->context()->DrawIndexedInstancedIndirect(found, offset);
     return true;
@@ -1803,7 +1806,7 @@ bool D3dBackend::on_Dispatch(uint32_t x, uint32_t y, uint32_t z)
 bool D3dBackend::on_DispatchIndirect(uint32_t buffer, uint32_t offset)
 {
     AV_SCOPE("D3dBackend::on_DispatchIndirect");
-    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::resource);
+    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::buffer);
     if (!ready() || found == nullptr) return false;
     device11_->context()->DispatchIndirect(found, offset);
     return true;
@@ -1868,7 +1871,7 @@ bool D3dBackend::on_Discard(uint32_t id, uint32_t rect_count, const d3dproto::Re
     D3dObjectKind kind = D3dObjectKind::none;
     IUnknown *const found = objects_.find_any(id, kind);
     if (!ready() || found == nullptr) return false;
-    if (kind == D3dObjectKind::resource) {
+    if (kind == D3dObjectKind::texture || kind == D3dObjectKind::buffer) {
         drop_slice(id);
         device11_->context()->DiscardResource(static_cast<ID3D11Resource *>(static_cast<void *>(found)));
         return true;
@@ -1885,8 +1888,8 @@ bool D3dBackend::on_Discard(uint32_t id, uint32_t rect_count, const d3dproto::Re
 bool D3dBackend::on_CopyResource(uint32_t destination, uint32_t source)
 {
     AV_SCOPE("D3dBackend::on_CopyResource");
-    ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
-    ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
+    ID3D11Resource *const to = objects_.find_resource(destination);
+    ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr) return false;
     if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
@@ -1905,8 +1908,8 @@ bool D3dBackend::on_CopySubresourceRegion(uint32_t destination, uint32_t destina
                                           uint32_t has_box, const d3dproto::Box &box, uint32_t copy_flags)
 {
     AV_SCOPE("D3dBackend::on_CopySubresourceRegion");
-    ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
-    ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
+    ID3D11Resource *const to = objects_.find_resource(destination);
+    ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr) return false;
     if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     if ((copy_flags & D3D11_COPY_DISCARD) != 0u) drop_slice(destination);
@@ -1939,8 +1942,8 @@ bool D3dBackend::on_BltResource(uint32_t destination, uint32_t destination_subre
                                 uint32_t source_top, uint32_t source_right, uint32_t source_bottom)
 {
     AV_SCOPE("D3dBackend::on_BltResource");
-    ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
-    ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
+    ID3D11Resource *const to = objects_.find_resource(destination);
+    ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr) return false;
     D3D11_RESOURCE_DIMENSION into_dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     D3D11_RESOURCE_DIMENSION from_dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
@@ -2039,8 +2042,8 @@ bool D3dBackend::on_ResolveSubresource(uint32_t destination, uint32_t destinatio
                                        uint32_t source_subresource, uint32_t format)
 {
     AV_SCOPE("D3dBackend::on_ResolveSubresource");
-    ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
-    ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
+    ID3D11Resource *const to = objects_.find_resource(destination);
+    ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr || !DxgiFormatLayout(format).known()) return false;
     device11_->context()->ResolveSubresource(to, destination_subresource, from, source_subresource,
                                              static_cast<DXGI_FORMAT>(format));
@@ -2059,7 +2062,7 @@ bool D3dBackend::on_GenerateMips(uint32_t view)
 bool D3dBackend::on_CopyStructureCount(uint32_t destination, uint32_t offset, uint32_t source_view)
 {
     AV_SCOPE("D3dBackend::on_CopyStructureCount");
-    ID3D11Buffer *const to = objects_.find_as<ID3D11Buffer>(destination, D3dObjectKind::resource);
+    ID3D11Buffer *const to = objects_.find_as<ID3D11Buffer>(destination, D3dObjectKind::buffer);
     ID3D11UnorderedAccessView *const from =
         objects_.find_as<ID3D11UnorderedAccessView>(source_view, D3dObjectKind::unordered_access_view);
     if (!ready() || to == nullptr || from == nullptr) return false;
@@ -2072,7 +2075,7 @@ bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, u
                                       uint32_t copy_flags, const uint8_t *data, uint64_t data_size)
 {
     AV_SCOPE("D3dBackend::on_UpdateSubresource");
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     if (!ready() || found == nullptr || data == nullptr) return false;
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
@@ -2198,7 +2201,7 @@ bool D3dBackend::on_BindBufferSlice(uint32_t resource, uint64_t memory, uint64_t
 {
     AV_SCOPE("D3dBackend::on_BindBufferSlice");
     if (memory == 0u) return detach_buffer_slice(resource, offset, bytes);
-    ID3D11Resource *const     found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const     found = objects_.find_resource(resource);
     SourceMemory *const       store = imports_ != nullptr ? imports_->named(memory) : nullptr;
     uint8_t *const            slice = store != nullptr ? store->at(offset, bytes) : nullptr;
     if (!ready() || found == nullptr || !device11_->slices() || mark_refused_ || !dynamic_buffer(found) || offset % 4u != 0u)
@@ -2228,7 +2231,7 @@ bool D3dBackend::on_BindBufferSlice(uint32_t resource, uint64_t memory, uint64_t
 bool D3dBackend::detach_buffer_slice(uint32_t resource, uint64_t offset, uint64_t bytes)
 {
     AV_SCOPE("D3dBackend::detach_buffer_slice");
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     if (!ready() || found == nullptr || offset != 0u || bytes != 0u || !dynamic_buffer(found)) return false;
     SliceBindings::Binding was = {};
     if (!slices_.bound(resource, was)) return true;
@@ -2313,7 +2316,7 @@ HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRES
 bool D3dBackend::on_PresentPoint(uint32_t resource, uint32_t subresource, uint32_t point)
 {
     AV_SCOPE("D3dBackend::on_PresentPoint");
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     if (!ready() || found == nullptr) return false;
     const SurfacePoint frame(SurfaceIdentity(found).surface(), point);
     must_signal_ = true;
@@ -2379,7 +2382,7 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
     depth_pitch = 0u;
     data_size = 0u;
     total = 0u;
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     if (ready() && found == nullptr && refused_creates_.holds(resource)) {
         hresult = refused_creates_.hresult_of(resource);
         return true;

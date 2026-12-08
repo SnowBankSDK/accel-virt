@@ -54,11 +54,11 @@ TEST(d3d_object_table_insert, an_id_answers_for_the_kind_it_was_made_as_and_noth
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted buffer, view;
-  CHECK_STATUS(table.insert(7u, D3dObjectKind::resource, &buffer), Status::ok);
+  CHECK_STATUS(table.insert(7u, D3dObjectKind::texture, &buffer), Status::ok);
   CHECK_STATUS(table.insert(8u, D3dObjectKind::shader_resource_view, &view), Status::ok);
-  CHECK(table.find(7u, D3dObjectKind::resource) == &buffer);
+  CHECK(table.find(7u, D3dObjectKind::texture) == &buffer);
   CHECK(table.find(7u, D3dObjectKind::shader_resource_view) == nullptr);
-  CHECK(table.find(9u, D3dObjectKind::resource) == nullptr);
+  CHECK(table.find(9u, D3dObjectKind::texture) == nullptr);
   CHECK(table.find(0u, D3dObjectKind::none) == nullptr);
   CHECK_EQ(table.count(), 2u);
   CHECK_EQ(buffer.references, 1u);
@@ -69,12 +69,12 @@ TEST(d3d_object_table_insert, refuses_id_zero_a_kind_of_none_no_object_and_an_id
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted one, two;
-  CHECK_STATUS(table.insert(0u, D3dObjectKind::resource, &one), Status::invalid_parameter);
+  CHECK_STATUS(table.insert(0u, D3dObjectKind::texture, &one), Status::invalid_parameter);
   CHECK_STATUS(table.insert(1u, D3dObjectKind::none, &one), Status::invalid_parameter);
-  CHECK_STATUS(table.insert(1u, D3dObjectKind::resource, nullptr), Status::invalid_parameter);
-  CHECK_STATUS(table.insert(1u, D3dObjectKind::resource, &one), Status::ok);
+  CHECK_STATUS(table.insert(1u, D3dObjectKind::texture, nullptr), Status::invalid_parameter);
+  CHECK_STATUS(table.insert(1u, D3dObjectKind::texture, &one), Status::ok);
   CHECK_STATUS(table.insert(1u, D3dObjectKind::sampler, &two), Status::conflict);
-  CHECK(table.find(1u, D3dObjectKind::resource) == &one);
+  CHECK(table.find(1u, D3dObjectKind::texture) == &one);
   CHECK_EQ(table.count(), 1u);
   CHECK_EQ(two.references, 1u);
   table.release_all(); }
@@ -101,7 +101,7 @@ TEST(d3d_object_table_find_view, answers_each_view_kind_and_nothing_else)
   const D3dObjectKind kinds[4] = {D3dObjectKind::shader_resource_view, D3dObjectKind::render_target_view,
                                   D3dObjectKind::depth_stencil_view, D3dObjectKind::unordered_access_view};
   for (std::uint32_t index = 0u; index < 4u; index++) CHECK_STATUS(table.insert(index + 1u, kinds[index], &views[index]), Status::ok);
-  CHECK_STATUS(table.insert(9u, D3dObjectKind::resource, &buffer), Status::ok);
+  CHECK_STATUS(table.insert(9u, D3dObjectKind::texture, &buffer), Status::ok);
   for (std::uint32_t index = 0u; index < 4u; index++) CHECK(table.find_view(index + 1u) == &views[index]);
   CHECK(table.find_view(9u) == nullptr);
   CHECK(table.find_view(10u) == nullptr);
@@ -176,7 +176,7 @@ TEST(d3d_object_table_views, lists_every_view_slot_and_only_those)
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted objects[6];
-  CHECK_STATUS(table.insert(1u, D3dObjectKind::resource, &objects[0]), Status::ok);
+  CHECK_STATUS(table.insert(1u, D3dObjectKind::texture, &objects[0]), Status::ok);
   CHECK_STATUS(table.insert(2u, D3dObjectKind::shader_resource_view, &objects[1]), Status::ok);
   CHECK_STATUS(table.insert(3u, D3dObjectKind::render_target_view, &objects[2]), Status::ok);
   CHECK_STATUS(table.insert(4u, D3dObjectKind::depth_stencil_view, &objects[3]), Status::ok);
@@ -274,7 +274,7 @@ TEST(d3d_object_table_insert, a_table_that_cannot_grow_refuses_and_changes_nothi
   CHECK_EQ(table.views(), 0u);
   CHECK(table.find_view(1u) == nullptr);
   platform.fail_allocation_at(1u);
-  CHECK_STATUS(table.insert(2u, D3dObjectKind::resource, &resource), Status::no_memory);
+  CHECK_STATUS(table.insert(2u, D3dObjectKind::texture, &resource), Status::no_memory);
   CHECK_EQ(table.count(), 0u);
   CHECK(table.invariants_hold());
   platform.fail_allocation_at(2u);
@@ -283,7 +283,7 @@ TEST(d3d_object_table_insert, a_table_that_cannot_grow_refuses_and_changes_nothi
   CHECK_EQ(table.count(), 0u);
   CHECK(table.invariants_hold());
   platform.fail_allocation_at(1u);
-  CHECK_STATUS(table.keep(3u, D3dObjectKind::resource, &made), Status::no_memory);
+  CHECK_STATUS(table.keep(3u, D3dObjectKind::texture, &made), Status::no_memory);
   CHECK_EQ(made.released, 1u);
   CHECK_EQ(view.references, 1u);
   CHECK_EQ(resource.references, 1u);
@@ -296,13 +296,13 @@ TEST(d3d_object_table_keep, keeps_what_was_made_or_releases_it)
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted made, twin;
-  CHECK_STATUS(table.keep(5u, D3dObjectKind::resource, nullptr), Status::invalid_parameter);
-  CHECK_STATUS(table.keep(5u, D3dObjectKind::resource, &made), Status::ok);
+  CHECK_STATUS(table.keep(5u, D3dObjectKind::texture, nullptr), Status::invalid_parameter);
+  CHECK_STATUS(table.keep(5u, D3dObjectKind::texture, &made), Status::ok);
   CHECK_EQ(made.released, 0u);
-  CHECK(table.find(5u, D3dObjectKind::resource) == &made);
-  CHECK_STATUS(table.keep(5u, D3dObjectKind::resource, &twin), Status::conflict);
+  CHECK(table.find(5u, D3dObjectKind::texture) == &made);
+  CHECK_STATUS(table.keep(5u, D3dObjectKind::texture, &twin), Status::conflict);
   CHECK_EQ(twin.released, 1u);
-  CHECK(table.find(5u, D3dObjectKind::resource) == &made);
+  CHECK(table.find(5u, D3dObjectKind::texture) == &made);
   CHECK(table.invariants_hold());
   table.release_all(); }
 
@@ -310,8 +310,8 @@ TEST(d3d_object_table_find_as, answers_the_object_as_the_interface_its_kind_is_k
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted buffer;
-  CHECK_STATUS(table.insert(3u, D3dObjectKind::resource, &buffer), Status::ok);
-  CHECK(table.find_as<Counted>(3u, D3dObjectKind::resource) == &buffer);
+  CHECK_STATUS(table.insert(3u, D3dObjectKind::texture, &buffer), Status::ok);
+  CHECK(table.find_as<Counted>(3u, D3dObjectKind::texture) == &buffer);
   CHECK(table.find_as<Counted>(3u, D3dObjectKind::shader_resource_view) == nullptr);
   table.release_all(); }
 
@@ -319,7 +319,7 @@ TEST(d3d_object_table_kinds, count_and_remove_a_range_of_kinds_only)
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted resource, surface, query;
-  CHECK_STATUS(table.insert(1u, D3dObjectKind::resource, &resource), Status::ok);
+  CHECK_STATUS(table.insert(1u, D3dObjectKind::texture, &resource), Status::ok);
   CHECK_STATUS(table.insert(2u, D3dObjectKind::surface9, &surface), Status::ok);
   CHECK_STATUS(table.insert(3u, D3dObjectKind::query9, &query), Status::ok);
   CHECK_EQ(table.count_kinds(D3dObjectKind::surface9, D3dObjectKind::query9), 2u);
@@ -335,19 +335,19 @@ TEST(d3d_object_table_kinds, count_and_remove_a_range_of_kinds_only)
   CHECK_EQ(query.released, 1u);
   CHECK_EQ(resource.released, 0u);
   CHECK_EQ(table.count(), 1u);
-  CHECK(table.find(1u, D3dObjectKind::resource) == &resource);
+  CHECK(table.find(1u, D3dObjectKind::texture) == &resource);
   CHECK(table.invariants_hold());
   table.release_all(); }
 
 TEST(d3d_object_table_clear, an_empty_table_holds_nothing_and_a_clear_gives_everything_back)
 { MockPlatform   platform;
   D3dObjectTable table(platform);
-  CHECK(table.find(1u, D3dObjectKind::resource) == nullptr);
-  D3dObjectKind kind = D3dObjectKind::resource;
+  CHECK(table.find(1u, D3dObjectKind::texture) == nullptr);
+  D3dObjectKind kind = D3dObjectKind::texture;
   CHECK(table.find_any(1u, kind) == nullptr);
   CHECK(kind == D3dObjectKind::none);
   Counted object, view;
-  CHECK(table.exchange(1u, D3dObjectKind::resource, &object) == nullptr);
+  CHECK(table.exchange(1u, D3dObjectKind::texture, &object) == nullptr);
   CHECK_EQ(table.next_used(0u), D3dObjectTable::no_slot);
   CHECK_EQ(table.view_slot(0u), D3dObjectTable::no_slot);
   table.note_viewed(0u, &object);
@@ -356,10 +356,10 @@ TEST(d3d_object_table_clear, an_empty_table_holds_nothing_and_a_clear_gives_ever
   CHECK(table.at(0u, id, kind) == nullptr);
   CHECK_EQ(id, 0u);
   table.remove(1u);
-  table.remove_kinds(D3dObjectKind::resource, D3dObjectKind::query9);
-  CHECK_EQ(table.count_kinds(D3dObjectKind::resource, D3dObjectKind::query9), 0u);
+  table.remove_kinds(D3dObjectKind::texture, D3dObjectKind::query9);
+  CHECK_EQ(table.count_kinds(D3dObjectKind::texture, D3dObjectKind::query9), 0u);
   CHECK_EQ(platform.live_allocations(), 0u);
-  CHECK_STATUS(table.insert(1u, D3dObjectKind::resource, &object), Status::ok);
+  CHECK_STATUS(table.insert(1u, D3dObjectKind::texture, &object), Status::ok);
   CHECK_STATUS(table.insert(2u, D3dObjectKind::shader_resource_view, &view), Status::ok);
   table.note_viewed(table.view_slot(0u), &object);
   table.release_all();
@@ -376,7 +376,7 @@ TEST(d3d_object_table_invariants, catch_a_view_list_or_an_entry_out_of_step)
       MockPlatform   platform;
       D3dObjectTable table(platform);
       Counted        resource, first, second;
-      CHECK_STATUS(table.insert(1u, D3dObjectKind::resource, &resource), Status::ok);
+      CHECK_STATUS(table.insert(1u, D3dObjectKind::texture, &resource), Status::ok);
       CHECK_STATUS(table.insert(2u, D3dObjectKind::shader_resource_view, &first), Status::ok);
       CHECK_STATUS(table.insert(3u, D3dObjectKind::render_target_view, &second), Status::ok);
       CHECK(table.invariants_hold());
@@ -392,28 +392,55 @@ TEST(d3d_object_table_missed, names_the_id_the_last_failed_lookup_asked_for)
 { MockPlatform   platform;
   D3dObjectTable table(platform);
   Counted texture;
-  CHECK_STATUS(table.insert(40u, D3dObjectKind::resource, &texture), Status::ok);
+  CHECK_STATUS(table.insert(40u, D3dObjectKind::texture, &texture), Status::ok);
   CHECK_EQ(table.missed(), 0u);
-  CHECK(table.find(40u, D3dObjectKind::resource) == &texture);
+  CHECK(table.find(40u, D3dObjectKind::texture) == &texture);
   CHECK_EQ(table.missed(), 0u);
-  CHECK(table.find(41u, D3dObjectKind::resource) == nullptr);
+  CHECK(table.find(41u, D3dObjectKind::texture) == nullptr);
   CHECK_EQ(table.missed(), 41u);
   D3dObjectKind kind = D3dObjectKind::none;
   CHECK(table.find_any(42u, kind) == nullptr);
   CHECK_EQ(table.missed(), 42u);
   CHECK(table.find_view(43u) == nullptr);
   CHECK_EQ(table.missed(), 43u);
-  CHECK(table.find(40u, D3dObjectKind::resource) == &texture);
+  CHECK(table.find(40u, D3dObjectKind::texture) == &texture);
   CHECK_EQ(table.missed(), 43u);
   table.release_all(); }
 
 TEST(d3d_object_table_forget_miss, leaves_no_id_named_until_a_lookup_fails_again)
 { MockPlatform   platform;
   D3dObjectTable table(platform);
-  CHECK(table.find(7u, D3dObjectKind::resource) == nullptr);
+  CHECK(table.find(7u, D3dObjectKind::texture) == nullptr);
   CHECK_EQ(table.missed(), 7u);
   table.forget_miss();
   CHECK_EQ(table.missed(), 0u);
   CHECK(table.find(8u, D3dObjectKind::query) == nullptr);
   CHECK_EQ(table.missed(), 8u);
   table.release_all(); }
+
+TEST(d3d_object_table_find_resource, answers_a_buffer_or_a_texture_and_never_one_as_the_other)
+{ MockPlatform   platform;
+  D3dObjectTable table(platform);
+  Counted buffer, texture, view, surface;
+  CHECK_STATUS(table.insert(1u, D3dObjectKind::buffer, &buffer), Status::ok);
+  CHECK_STATUS(table.insert(2u, D3dObjectKind::texture, &texture), Status::ok);
+  CHECK_STATUS(table.insert(3u, D3dObjectKind::shader_resource_view, &view), Status::ok);
+  CHECK_STATUS(table.insert(4u, D3dObjectKind::surface9, &surface), Status::ok);
+  CHECK(table.find_as<Counted>(1u, D3dObjectKind::buffer) == &buffer);
+  CHECK(table.find(1u, D3dObjectKind::texture) == nullptr);
+  CHECK(table.find(2u, D3dObjectKind::buffer) == nullptr);
+  CHECK(table.find_as<Counted>(2u, D3dObjectKind::texture) == &texture);
+  table.forget_miss();
+  CHECK(static_cast<void *>(table.find_resource(1u)) == static_cast<void *>(&buffer));
+  CHECK(static_cast<void *>(table.find_resource(2u)) == static_cast<void *>(&texture));
+  CHECK_EQ(table.missed(), 0u);
+  CHECK(table.find_resource(3u) == nullptr);
+  CHECK_EQ(table.missed(), 3u);
+  CHECK(table.find_resource(4u) == nullptr);
+  CHECK_EQ(table.missed(), 4u);
+  CHECK(table.find_resource(5u) == nullptr);
+  CHECK_EQ(table.missed(), 5u);
+  CHECK(table.invariants_hold());
+  table.release_all();
+  CHECK_EQ(buffer.released, 1u);
+  CHECK_EQ(texture.released, 1u); }

@@ -52,7 +52,7 @@ bool D3d11Tiles::tiling(ID3D11Device5 &device, uint32_t resource, uint32_t &tile
     tiles = 0u;
     packed_mips = 0u;
     packed_tiles = 0u;
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     if (found == nullptr) return false;
     D3D11_PACKED_MIP_DESC packed = {};
     UINT                  entire = 0u;
@@ -69,9 +69,9 @@ bool D3d11Tiles::update_mappings(ID3D11DeviceContext4 &context, uint32_t resourc
                                  const d3dproto::TileRange *ranges, uint32_t flags) const
 {
     AV_SCOPE("D3d11Tiles::update_mappings");
-    ID3D11Resource *const found = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const found = objects_.find_resource(resource);
     ID3D11Buffer *const   tile_pool =
-        pool == 0u ? nullptr : objects_.find_as<ID3D11Buffer>(pool, D3dObjectKind::resource);
+        pool == 0u ? nullptr : objects_.find_as<ID3D11Buffer>(pool, D3dObjectKind::buffer);
     if (found == nullptr || (pool != 0u && tile_pool == nullptr)) return false;
     if (region_count == 0u || range_count == 0u || region_count > most_pieces || range_count > most_pieces)
         return false;
@@ -102,8 +102,8 @@ bool D3d11Tiles::copy_mappings(ID3D11DeviceContext4 &context, uint32_t destinati
                                uint32_t flags) const
 {
     AV_SCOPE("D3d11Tiles::copy_mappings");
-    ID3D11Resource *const to = objects_.find_as<ID3D11Resource>(destination, D3dObjectKind::resource);
-    ID3D11Resource *const from = objects_.find_as<ID3D11Resource>(source, D3dObjectKind::resource);
+    ID3D11Resource *const to = objects_.find_resource(destination);
+    ID3D11Resource *const from = objects_.find_resource(source);
     if (to == nullptr || from == nullptr || size.tiles == 0u || !box_matches(size)) return false;
     const D3D11_TILED_RESOURCE_COORDINATE into = coordinate_of(destination_start);
     const D3D11_TILED_RESOURCE_COORDINATE out_of = coordinate_of(source_start);
@@ -116,8 +116,8 @@ bool D3d11Tiles::copy(ID3D11DeviceContext4 &context, uint32_t resource, const d3
                       const d3dproto::TileSize &size, uint32_t buffer, uint64_t buffer_offset, uint32_t flags) const
 {
     AV_SCOPE("D3d11Tiles::copy");
-    ID3D11Resource *const tiled = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
-    ID3D11Buffer *const   linear = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::resource);
+    ID3D11Resource *const tiled = objects_.find_resource(resource);
+    ID3D11Buffer *const   linear = objects_.find_as<ID3D11Buffer>(buffer, D3dObjectKind::buffer);
     if (tiled == nullptr || linear == nullptr || size.tiles == 0u || !box_matches(size)) return false;
     const D3D11_TILED_RESOURCE_COORDINATE at = coordinate_of(start);
     const D3D11_TILE_REGION_SIZE          region = size_of(size);
@@ -131,7 +131,7 @@ bool D3d11Tiles::update(ID3D11DeviceContext4 &context, uint32_t resource, const 
                         uint64_t data_size) const
 {
     AV_SCOPE("D3d11Tiles::update");
-    ID3D11Resource *const tiled = objects_.find_as<ID3D11Resource>(resource, D3dObjectKind::resource);
+    ID3D11Resource *const tiled = objects_.find_resource(resource);
     if (tiled == nullptr || size.tiles == 0u || !box_matches(size) ||
         data_size < uint64_t{size.tiles} * tile_bytes)
         return false;
@@ -144,7 +144,7 @@ bool D3d11Tiles::update(ID3D11DeviceContext4 &context, uint32_t resource, const 
 bool D3d11Tiles::resize(ID3D11DeviceContext4 &context, uint32_t pool, uint64_t bytes) const
 {
     AV_SCOPE("D3d11Tiles::resize");
-    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(pool, D3dObjectKind::resource);
+    ID3D11Buffer *const found = objects_.find_as<ID3D11Buffer>(pool, D3dObjectKind::buffer);
     if (found == nullptr) return false;
     static_cast<void>(context.ResizeTilePool(found, bytes));
     return true;

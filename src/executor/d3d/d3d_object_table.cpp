@@ -68,6 +68,16 @@ IUnknown *D3dObjectTable::find_any(uint32_t id, D3dObjectKind &kind) const
     return entry != nullptr ? entry->object_ : nullptr;
 }
 
+ID3D11Resource *D3dObjectTable::find_resource(uint32_t id) const
+{
+    AV_SCOPE("D3dObjectTable::find_resource");
+    D3dObjectKind      kind = D3dObjectKind::none;
+    const Entry *const entry = objects_.find_any(id, kind);
+    const bool         resource = entry != nullptr && (kind == D3dObjectKind::texture || kind == D3dObjectKind::buffer);
+    if (!resource) missed_ = id;
+    return resource ? static_cast<ID3D11Resource *>(entry->object_) : nullptr;
+}
+
 IUnknown *D3dObjectTable::find_view(uint32_t id) const
 {
     AV_SCOPE("D3dObjectTable::find_view");
@@ -201,7 +211,7 @@ uint32_t D3dObjectTable::count_kinds(D3dObjectKind first, D3dObjectKind last) co
 void D3dObjectTable::release_all()
 {
     AV_SCOPE("D3dObjectTable::release_all");
-    remove_kinds(D3dObjectKind::resource, D3dObjectKind::query9);
+    remove_kinds(D3dObjectKind::texture, D3dObjectKind::query9);
     objects_.forget_all();
     views_.clear();
 }

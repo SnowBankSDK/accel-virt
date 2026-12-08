@@ -338,6 +338,57 @@ void create_target(av::D3dLoopback &wire, const ReadTarget &target, std::uint32_
 
 }
 
+TEST(d3d_backend_device, a_texture_named_where_a_buffer_belongs_never_reaches_the_host_as_a_buffer)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t texture = 1u;
+    constexpr std::uint32_t vertex_buffer = 3u;
+    constexpr std::uint32_t constant_buffer = 4u;
+    constexpr std::uint32_t format_r16_uint = 57u;
+
+    std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    make_triangle(wire);
+    const VertexBufferBinding vertices = {vertex_buffer, sizeof(Vertex), 0u};
+    CHECK(av_d3d_SetVertexBuffers(wire, 0u, 1u, &vertices));
+    const ConstantBufferBinding constants = {constant_buffer, 0u, 0u};
+    CHECK(av_d3d_SetConstantBuffers(wire, 4u, 0u, 1u, &constants));
+    CHECK(av_d3d_SetIndexBuffer(wire, vertex_buffer, format_r16_uint, 0u));
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+
+    const VertexBufferBinding textured_vertices = {texture, 16u, 0u};
+    const ConstantBufferBinding textured_constants = {texture, 0u, 0u};
+    for (std::uint32_t misuse = 0u; misuse < 5u; misuse++) {
+        CHECK(av_d3d_CreateDevice11(wire, 10u + misuse, 0u, 0u, &hresult, &level));
+        CHECK_EQ(hresult, 0u);
+        if (misuse == 0u) CHECK(av_d3d_SetVertexBuffers(wire, 0u, 1u, &textured_vertices));
+        if (misuse == 1u) CHECK(av_d3d_SetConstantBuffers(wire, 0u, 0u, 1u, &textured_constants));
+        if (misuse == 2u) CHECK(av_d3d_SetIndexBuffer(wire, texture, format_r16_uint, 0u));
+        if (misuse == 3u) CHECK(av_d3d_DrawInstancedIndirect(wire, texture, 0u));
+        if (misuse == 4u) CHECK(av_d3d_DrawIndexedInstancedIndirect(wire, texture, 0u));
+        CHECK(av_d3d_Finish11(wire, &removed));
+        CHECK_EQ(removed, driver_internal_error);
+    }
+    CHECK_EQ(wire.refused(), 0u);
+    av::D3dObjectTable &objects = av::D3dBackendProbe::objects(backend);
+    CHECK(objects.find(texture, av::D3dObjectKind::buffer) == nullptr);
+    CHECK(objects.find(texture, av::D3dObjectKind::texture) != nullptr);
+    CHECK(objects.find(vertex_buffer, av::D3dObjectKind::buffer) != nullptr);
+    CHECK(objects.find(vertex_buffer, av::D3dObjectKind::texture) == nullptr);
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
 TEST(d3d_backend_device, a_read_returns_what_its_resource_holds_now_at_every_shape_and_in_two_pieces)
 {
     av::ExecutorLogRig rig;

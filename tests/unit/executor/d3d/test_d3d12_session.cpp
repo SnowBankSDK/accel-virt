@@ -322,7 +322,7 @@ TEST(d3d12_session_objects, are_its_own_kinds_in_the_shared_table)
 { Counted eleven, twelve;
   { FreshSession fresh;
     D3d12Session &session = fresh.session();
-    CHECK_STATUS(objects.insert(41u, av::D3dObjectKind::resource, &eleven), av::Status::ok);
+    CHECK_STATUS(objects.insert(41u, av::D3dObjectKind::texture, &eleven), av::Status::ok);
     CHECK(session.invariants_hold());
     CHECK(!session.on_Destroy12(41u));
     CHECK_STATUS(objects.insert(42u, av::D3dObjectKind::query_heap12, &twelve), av::Status::ok);
@@ -332,7 +332,7 @@ TEST(d3d12_session_objects, are_its_own_kinds_in_the_shared_table)
     CHECK_STATUS(objects.insert(43u, av::D3dObjectKind::query9, &twelve), av::Status::ok);
     CHECK(!session.on_Destroy12(43u));
     objects.remove(43u); }
-  CHECK(objects.find(41u, av::D3dObjectKind::resource) == &eleven);
+  CHECK(objects.find(41u, av::D3dObjectKind::texture) == &eleven);
   objects.remove(41u);
   CHECK_EQ(eleven.references, 0u); }
 
