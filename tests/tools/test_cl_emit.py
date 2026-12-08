@@ -323,6 +323,18 @@ class CommittedTreeCarriesThem(unittest.TestCase):
         self.assertIn("virtual bool declared_argument(cl_kernel kernel, cl_uint index, KernelArgument& argument) = 0;",
                       header)
 
+    def test_a_kernel_argument_hands_the_server_the_object_it_names_to_keep(self):
+        server = (ROOT / "src" / "proto" / "generated" / "opencl" / "cl_dispatch_server.cpp").read_text()
+        self.assertIn("const cl_int ret = s.set_kernel_argument(kernel, arg_index, arg_size, arg_value, named_kind, named);",
+                      server)
+        self.assertNotIn("ret = s.on_clSetKernelArg(", server)
+        self.assertIn("    named = object;", server)
+        header = (ROOT / "src" / "proto" / "generated" / "opencl" / "cl_dispatch_server.h").read_text()
+        self.assertIn("virtual cl_int set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void* value,",
+                      header)
+        default = (ROOT / "src" / "proto" / "generated" / "opencl" / "cl_default_dispatch.h").read_text()
+        self.assertIn("return on_clSetKernelArg(kernel, index, size, value);", default)
+
 
 if __name__ == "__main__":
     unittest.main()

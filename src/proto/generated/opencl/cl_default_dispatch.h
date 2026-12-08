@@ -1363,6 +1363,10 @@ public:
         return CL_SUCCESS;
     }
     bool declared_argument(cl_kernel, cl_uint, KernelArgument&) override { return false; }
+    cl_int set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void* value,
+                               HandleKind, void*) override {
+        return on_clSetKernelArg(kernel, index, size, value);
+    }
 
 protected:
     virtual void called(uint32_t command_id) = 0;

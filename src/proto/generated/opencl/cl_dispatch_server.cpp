@@ -272,16 +272,21 @@ static bool plain_data(ServerDispatch& s, ::av::WireArena& arena, cl_kernel kern
 }
 
 // A kernel argument the ICD will read as an object must be one this
-// server made, of that kind, and is handed over as the object resolved;
-// one it cannot classify may not be the width of an object at all. A
-// null buffer is the API's own, and a local argument has no value. False
-// only when the arena has no room; `accepted` says whether the host may be
-// handed the argument, and one that may not is answered CL_INVALID_ARG_VALUE
-// - a well-formed command naming an argument this server cannot vouch for.
+// server made, of that kind, and is handed over as the object resolved,
+// which `named` (of `kind`) gives the server to keep for as long as the
+// argument names it; one it cannot classify may not be the width of an
+// object at all. A null buffer is the API's own, and a local argument
+// has no value. False only when the arena has no room; `accepted` says
+// whether the host may be handed the argument, and one that may not is
+// answered CL_INVALID_ARG_VALUE - a well-formed command naming an
+// argument this server cannot vouch for.
 static bool resolve_kernel_argument(ServerDispatch& s, ::av::WireArena& arena, cl_kernel kernel,
-                                    cl_uint index, size_t size, const void*& value, bool& accepted) {
+                                    cl_uint index, size_t size, const void*& value, bool& accepted,
+                                    HandleKind& kind, void*& named) {
     KernelArgument argument = KernelArgument::unknown;
     accepted = false;
+    kind = HandleKind::mem;
+    named = nullptr;
     if (!kernel_argument(s, arena, kernel, index, argument)) return false;
     if (argument == KernelArgument::data) return plain_data(s, arena, kernel, index, size, value, accepted);
     if (argument == KernelArgument::local) accepted = value == nullptr;
@@ -297,13 +302,14 @@ static bool resolve_kernel_argument(ServerDispatch& s, ::av::WireArena& arena, c
         accepted = argument == KernelArgument::memory;
         return true;
     }
-    void* object = s.handle_for(argument == KernelArgument::sampler ? HandleKind::sampler : HandleKind::mem,
-                                wire_handle);
+    kind = argument == KernelArgument::sampler ? HandleKind::sampler : HandleKind::mem;
+    void* object = s.handle_for(kind, wire_handle);
     auto* resolved = arena.allocate<void*>(1);
     if (resolved == nullptr) { return false; }
     if (object == nullptr) return true;
     *resolved = object;
     value = resolved;
+    named = object;
     accepted = true;
     return true;
 }
@@ -3223,12 +3229,15 @@ static bool decode_clSetKernelArg(ServerDispatch& s, ::av::WireReader& r,
     }
     if (arg_value != nullptr && arg_value_count < static_cast<uint64_t>(arg_size)) return false;
     bool accepted = false;
-    if (!resolve_kernel_argument(s, arena, kernel, arg_index, arg_size, arg_value, accepted)) return false;
+    HandleKind named_kind = HandleKind::mem;
+    void* named = nullptr;
+    if (!resolve_kernel_argument(s, arena, kernel, arg_index, arg_size, arg_value, accepted,
+                                 named_kind, named)) return false;
     if (!accepted) {
         reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(CL_INVALID_ARG_VALUE)));
         return true;
     }
-    const cl_int ret = s.on_clSetKernelArg(kernel, arg_index, arg_size, arg_value);
+    const cl_int ret = s.set_kernel_argument(kernel, arg_index, arg_size, arg_value, named_kind, named);
     reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(ret)));
     return true;
 }

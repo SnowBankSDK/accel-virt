@@ -94,14 +94,26 @@ void HostSvmRanges::forget_all()
 void *HostSvmRanges::resolve(uint64_t address, uint64_t bytes) const
 {
     AV_SCOPE("HostSvmRanges::resolve");
+    return holding(address, bytes) != nullptr ? reinterpret_cast<void *>(static_cast<uintptr_t>(address)) : nullptr;
+}
+
+void *HostSvmRanges::base_of(uint64_t address) const
+{
+    AV_SCOPE("HostSvmRanges::base_of");
+    const Range *const range = holding(address, 0u);
+    return range != nullptr ? reinterpret_cast<void *>(static_cast<uintptr_t>(range->base_)) : nullptr;
+}
+
+const HostSvmRanges::Range *HostSvmRanges::holding(uint64_t address, uint64_t bytes) const
+{
+    AV_SCOPE("HostSvmRanges::holding");
     if (address == 0u) return nullptr;
     if (bytes > ~uint64_t{0} - address) return nullptr;
     const uint64_t last = address + bytes;
     for (uint32_t index = above(address); index != 0u; index--) {
         const Range &range = ranges_.at(index - 1u);
         if (address - range.base_ >= widest_) break;
-        if (address - range.base_ < range.size_ && last - range.base_ <= range.size_)
-            return reinterpret_cast<void *>(static_cast<uintptr_t>(address));
+        if (address - range.base_ < range.size_ && last - range.base_ <= range.size_) return &range;
     }
     return nullptr;
 }

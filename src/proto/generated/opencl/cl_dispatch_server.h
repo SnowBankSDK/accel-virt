@@ -80,6 +80,13 @@ public:
     // will not say - a program from IL, whose argument types a host
     // need not keep: false when the server knows no better either.
     virtual bool declared_argument(cl_kernel kernel, cl_uint index, KernelArgument& argument) = 0;
+    // clSetKernelArg, with `object` (of `kind`) the memory object or
+    // sampler the argument names when it was resolved from the guest's
+    // handle, and null otherwise. A host need not keep alive what a
+    // kernel argument names, so the server keeps `object` for as long
+    // as the argument names it.
+    virtual cl_int set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void* value,
+                                       HandleKind kind, void* object) = 0;
 
     virtual cl_int on_clGetPlatformIDs(cl_uint num_entries, cl_platform_id* platforms, cl_uint* num_platforms) = 0;
     virtual cl_int on_clGetPlatformInfo(cl_platform_id platform, cl_platform_info param_name, size_t param_value_size, void* param_value, size_t* param_value_size_ret) = 0;

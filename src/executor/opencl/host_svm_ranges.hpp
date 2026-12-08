@@ -25,6 +25,7 @@ public:
     void                 forget_all();
 
     void    *resolve(uint64_t address, uint64_t bytes) const;
+    void    *base_of(uint64_t address) const;
     uint32_t count() const;
 
     bool invariants_hold() const;
@@ -39,7 +40,8 @@ private:
         uint32_t holds_;
     };
 
-    uint32_t above(uint64_t address) const;
+    uint32_t     above(uint64_t address) const;
+    const Range *holding(uint64_t address, uint64_t bytes) const;
 
     GrowableArray<Range> ranges_;
     uint64_t             widest_;

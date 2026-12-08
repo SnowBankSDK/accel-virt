@@ -22,6 +22,7 @@
 #include "executor/host_object_registry.hpp"
 #include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
+#include "executor/opencl/cl_kernel_arguments.hpp"
 #include "executor/opencl/host_svm_ranges.hpp"
 #include "executor/opencl/kernel_pacer.hpp"
 #include "executor/monotonic_clock.hpp"
@@ -207,6 +208,10 @@ public:
     cl_int     on_clSetKernelExecInfo(cl_kernel kernel, cl_kernel_exec_info param_name, size_t param_value_size,
                                       const void *param_value) override;
     bool       declared_argument(cl_kernel kernel, cl_uint index, clproto::KernelArgument &argument) override;
+    cl_int     set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void *value,
+                                   clproto::HandleKind kind, void *object) override;
+    cl_int     on_clSetKernelArgSVMPointer(cl_kernel kernel, cl_uint arg_index, const void *arg_value) override;
+    cl_kernel  on_clCloneKernel(cl_kernel source_kernel, cl_int *errcode_ret) override;
 
     cl_mem on_clCreateFromGLBuffer(cl_context context, cl_mem_flags flags, cl_GLuint bufobj,
                                    cl_int *errcode_ret) override;
@@ -252,6 +257,7 @@ private:
     [[nodiscard]] Status hold_for_share(cl_mem named, uint64_t detail);
     [[nodiscard]] bool   held_by_share(cl_mem memobj);
     void                 forget_memory(cl_mem memobj);
+    void                 free_released_blocks();
     void                 let_go(clproto::HandleKind kind, void *object, uint32_t times);
 
     cl_uint program_binary_sizes(cl_program program, size_t *sizes);
@@ -304,6 +310,7 @@ private:
     KeyedSlots<uint64_t, uint64_t> shares_;
     HostSvmRanges    svm_;
     HostSvmRanges    mapped_;
+    ClKernelArguments kernel_arguments_;
     ClDeviceMemory   device_memory_;
     GuestBytes       guest_;
     GuestRegion      arena_;

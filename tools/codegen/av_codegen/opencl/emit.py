@@ -260,8 +260,10 @@ def _refusals(cmd: Command) -> list[str]:
             raise ValueError(f"{cmd.name}.{n}: bytes in with no size the server can check")
     if cmd.name == "clSetKernelArg":
         out.append("    bool accepted = false;")
-        out.append("    if (!resolve_kernel_argument(s, arena, kernel, arg_index, arg_size, arg_value, accepted)) "
-                   "return false;")
+        out.append("    HandleKind named_kind = HandleKind::mem;")
+        out.append("    void* named = nullptr;")
+        out.append("    if (!resolve_kernel_argument(s, arena, kernel, arg_index, arg_size, arg_value, accepted,")
+        out.append("                                 named_kind, named)) return false;")
         out.append("    if (!accepted) {")
         out.append("        reply.write_varint(static_cast<uint64_t>(static_cast<int64_t>(CL_INVALID_ARG_VALUE)));")
         out.append("        return true;")
@@ -536,16 +538,21 @@ SIZE_HELPERS = [
     "}",
     "",
     "// A kernel argument the ICD will read as an object must be one this",
-    "// server made, of that kind, and is handed over as the object resolved;",
-    "// one it cannot classify may not be the width of an object at all. A",
-    "// null buffer is the API's own, and a local argument has no value. False",
-    "// only when the arena has no room; `accepted` says whether the host may be",
-    "// handed the argument, and one that may not is answered CL_INVALID_ARG_VALUE",
-    "// - a well-formed command naming an argument this server cannot vouch for.",
+    "// server made, of that kind, and is handed over as the object resolved,",
+    "// which `named` (of `kind`) gives the server to keep for as long as the",
+    "// argument names it; one it cannot classify may not be the width of an",
+    "// object at all. A null buffer is the API's own, and a local argument",
+    "// has no value. False only when the arena has no room; `accepted` says",
+    "// whether the host may be handed the argument, and one that may not is",
+    "// answered CL_INVALID_ARG_VALUE - a well-formed command naming an",
+    "// argument this server cannot vouch for.",
     "static bool resolve_kernel_argument(ServerDispatch& s, ::av::WireArena& arena, cl_kernel kernel,",
-    "                                    cl_uint index, size_t size, const void*& value, bool& accepted) {",
+    "                                    cl_uint index, size_t size, const void*& value, bool& accepted,",
+    "                                    HandleKind& kind, void*& named) {",
     "    KernelArgument argument = KernelArgument::unknown;",
     "    accepted = false;",
+    "    kind = HandleKind::mem;",
+    "    named = nullptr;",
     "    if (!kernel_argument(s, arena, kernel, index, argument)) return false;",
     "    if (argument == KernelArgument::data) return plain_data(s, arena, kernel, index, size, value, accepted);",
     "    if (argument == KernelArgument::local) accepted = value == nullptr;",
@@ -561,12 +568,13 @@ SIZE_HELPERS = [
     "        accepted = argument == KernelArgument::memory;",
     "        return true;",
     "    }",
-    "    void* object = s.handle_for(argument == KernelArgument::sampler ? HandleKind::sampler : HandleKind::mem,",
-    "                                wire_handle);",
+    "    kind = argument == KernelArgument::sampler ? HandleKind::sampler : HandleKind::mem;",
+    "    void* object = s.handle_for(kind, wire_handle);",
     "    auto* resolved = arena.allocate<void*>(1);",
     "    if (object == nullptr) return true;",
     "    *resolved = object;",
     "    value = resolved;",
+    "    named = object;",
     "    accepted = true;",
     "    return true;",
     "}",
@@ -1420,6 +1428,13 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
           "    // will not say - a program from IL, whose argument types a host",
           "    // need not keep: false when the server knows no better either.",
           "    virtual bool declared_argument(cl_kernel kernel, cl_uint index, KernelArgument& argument) = 0;",
+          "    // clSetKernelArg, with `object` (of `kind`) the memory object or",
+          "    // sampler the argument names when it was resolved from the guest's",
+          "    // handle, and null otherwise. A host need not keep alive what a",
+          "    // kernel argument names, so the server keeps `object` for as long",
+          "    // as the argument names it.",
+          "    virtual cl_int set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void* value,",
+          "                                       HandleKind kind, void* object) = 0;",
           ""]
     c = [HEADER, '#include "cl_dispatch_server.h"', "",
          "#include <stddef.h>", "#include <stdint.h>", "",
@@ -1538,6 +1553,8 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         room = ("s.room_for(" + " + ".join(f"static_cast<uint64_t>({t})" for t in room_terms) + ")"
                 if room_terms else None)
         call = f"s.on_{cmd.name}({args})"
+        if cmd.name == "clSetKernelArg":
+            call = f"s.set_kernel_argument({args}, named_kind, named)"
         if cmd.returns_void:
             c.append(f"    if ({room}) {call};" if room else f"    {call};")
         elif room is None:
@@ -1725,6 +1742,10 @@ def emit_default_dispatch(reg: Registry, out_dir: Path) -> None:
         out.extend(_default_body(reg, cmd))
         out.append("    }")
     out += ["    bool declared_argument(cl_kernel, cl_uint, KernelArgument&) override { return false; }",
+            "    cl_int set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void* value,",
+            "                               HandleKind, void*) override {",
+            "        return on_clSetKernelArg(kernel, index, size, value);",
+            "    }",
             "", "protected:",
             "    virtual void called(uint32_t command_id) = 0;",
             "    virtual void handed(HandleKind kind, void* object) = 0;",

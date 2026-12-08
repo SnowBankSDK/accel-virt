@@ -61,6 +61,18 @@ TEST(host_svm_ranges, an_address_inside_one_resolves_because_a_kernel_argument_m
   CHECK(ranges.resolve(base + bytes - 1u, 1u) == at(base + bytes - 1u));
   CHECK(ranges.invariants_hold()); }
 
+TEST(host_svm_ranges, an_address_anywhere_inside_an_allocation_has_that_allocation_s_base)
+{ MockPlatform platform;
+  HostSvmRanges ranges(platform);
+  CHECK_STATUS(ranges.remember(at(base), bytes, 0u), Status::ok);
+  CHECK_STATUS(ranges.remember(at(base + 2u * bytes), bytes, 0u), Status::ok);
+  CHECK(ranges.base_of(base) == at(base));
+  CHECK(ranges.base_of(base + bytes - 1u) == at(base));
+  CHECK(ranges.base_of(base + 2u * bytes + 7u) == at(base + 2u * bytes));
+  CHECK(ranges.base_of(base + bytes) == nullptr);
+  CHECK(ranges.base_of(base - 1u) == nullptr);
+  CHECK(ranges.base_of(0u) == nullptr); }
+
 TEST(host_svm_ranges, an_extent_that_runs_past_the_end_is_refused)
 { MockPlatform platform;
   HostSvmRanges ranges(platform);

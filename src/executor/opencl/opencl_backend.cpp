@@ -89,7 +89,7 @@ OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
       direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_, guest_wait_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
-       svm_(blocks), mapped_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
+       svm_(blocks), mapped_(blocks), kernel_arguments_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");
@@ -330,10 +330,58 @@ cl_int OpenClBackend::on_clSetKernelExecInfo(cl_kernel kernel, cl_kernel_exec_in
         if (param_value == nullptr || param_value_size != sizeof wanted) return CL_INVALID_VALUE;
         __builtin_memcpy(&wanted, param_value, sizeof wanted);
         if (wanted != CL_FALSE) return CL_INVALID_OPERATION;
-    } else if (param_name != CL_KERNEL_EXEC_INFO_SVM_PTRS) {
-        return CL_INVALID_VALUE;
+        return RealDispatch::on_clSetKernelExecInfo(kernel, param_name, param_value_size, param_value);
     }
-    return RealDispatch::on_clSetKernelExecInfo(kernel, param_name, param_value_size, param_value);
+    if (param_name != CL_KERNEL_EXEC_INFO_SVM_PTRS) return CL_INVALID_VALUE;
+    const size_t count = param_value != nullptr ? param_value_size / sizeof(void *) : 0u;
+    if (count > ClKernelArguments::most_pointers ||
+        !kernel_arguments_.room_for_pointers(kernel, static_cast<uint32_t>(count)))
+        return CL_OUT_OF_HOST_MEMORY;
+    const cl_int set = RealDispatch::on_clSetKernelExecInfo(kernel, param_name, param_value_size, param_value);
+    if (set != CL_SUCCESS) return set;
+    for (uint32_t pointer = 0u; pointer < count; pointer++) {
+        uint64_t address = 0u;
+        __builtin_memcpy(&address, static_cast<const uint8_t *>(param_value) + pointer * sizeof(void *), sizeof address);
+        kernel_arguments_.name_pointer(kernel, pointer, svm_.base_of(address));
+    }
+    kernel_arguments_.end_pointers(kernel, static_cast<uint32_t>(count));
+    free_released_blocks();
+    return set;
+}
+
+cl_int OpenClBackend::set_kernel_argument(cl_kernel kernel, cl_uint index, size_t size, const void *value,
+                                          clproto::HandleKind kind, void *object)
+{
+    AV_SCOPE("OpenClBackend::set_kernel_argument");
+    if (!kernel_arguments_.room_for(kernel, index)) return CL_OUT_OF_HOST_MEMORY;
+    const cl_int set = RealDispatch::on_clSetKernelArg(kernel, index, size, value);
+    if (set != CL_SUCCESS) return set;
+    kernel_arguments_.name(kernel, index, kind, object);
+    free_released_blocks();
+    return set;
+}
+
+cl_int OpenClBackend::on_clSetKernelArgSVMPointer(cl_kernel kernel, cl_uint arg_index, const void *arg_value)
+{
+    AV_SCOPE("OpenClBackend::on_clSetKernelArgSVMPointer");
+    if (!kernel_arguments_.room_for(kernel, arg_index)) return CL_OUT_OF_HOST_MEMORY;
+    const cl_int set = RealDispatch::on_clSetKernelArgSVMPointer(kernel, arg_index, arg_value);
+    if (set != CL_SUCCESS) return set;
+    kernel_arguments_.name_block(kernel, arg_index, svm_.base_of(number_of(arg_value)));
+    free_released_blocks();
+    return set;
+}
+
+// A clone takes its source's argument values, so it names the same objects and holds its own reference on each.
+cl_kernel OpenClBackend::on_clCloneKernel(cl_kernel source_kernel, cl_int *errcode_ret)
+{
+    AV_SCOPE("OpenClBackend::on_clCloneKernel");
+    cl_kernel const made = RealDispatch::on_clCloneKernel(source_kernel, errcode_ret);
+    if (made == nullptr || kernel_arguments_.copy(source_kernel, made)) return made;
+    kernel_arguments_.forget(made);
+    static_cast<void>(::clReleaseKernel(made));
+    if (errcode_ret != nullptr) *errcode_ret = CL_OUT_OF_HOST_MEMORY;
+    return nullptr;
 }
 
 bool OpenClBackend::declared_argument(cl_kernel kernel, cl_uint index, clproto::KernelArgument &argument)
@@ -592,6 +640,9 @@ void OpenClBackend::released(clproto::HandleKind kind, void *object)
     AV_SCOPE("OpenClBackend::released");
     const bool last = handles_.release(number_of(object), kind);
     if (last && kind == clproto::HandleKind::mem && gl_ != nullptr) gl_->forget(static_cast<cl_mem>(object));
+    if (!last || kind != clproto::HandleKind::kernel) return;
+    kernel_arguments_.forget(static_cast<cl_kernel>(object));
+    free_released_blocks();
 }
 
 Status OpenClBackend::hold(clproto::HandleKind kind, void *object)
@@ -737,6 +788,8 @@ void OpenClBackend::shut_down()
     copied_.release_staging();
     binaries_.release();
     shares_.clear();
+    kernel_arguments_.forget_all();
+    free_released_blocks();
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t, clproto::HandleKind kind, void *object, uint32_t times) {
                              let_go(kind, object, times);
@@ -896,9 +949,21 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
 void OpenClBackend::on_clSVMFree(cl_context context, void *svm_pointer)
 {
     AV_SCOPE("OpenClBackend::on_clSVMFree");
-    if (!svm_.forget(svm_pointer)) return;
+    if (!svm_.forget(svm_pointer) || kernel_arguments_.hold_free(context, svm_pointer)) return;
     fresh_.freed(device_memory_.forget_svm(svm_pointer));
     ::clSVMFree(context, svm_pointer);
+}
+
+// A block the guest freed while a kernel still named it is freed once nothing names it any more.
+void OpenClBackend::free_released_blocks()
+{
+    AV_SCOPE("OpenClBackend::free_released_blocks");
+    cl_context context = nullptr;
+    for (void *block = kernel_arguments_.released_block(context); block != nullptr;
+         block = kernel_arguments_.released_block(context)) {
+        fresh_.freed(device_memory_.forget_svm(block));
+        ::clSVMFree(context, block);
+    }
 }
 
 cl_mem OpenClBackend::kept_mem(cl_mem made, uint64_t claimed, cl_int *errcode_ret)
