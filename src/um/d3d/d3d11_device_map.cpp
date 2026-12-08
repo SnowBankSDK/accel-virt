@@ -1,6 +1,7 @@
 #include "core/log/log_line.hpp"
 #include "core/trace/function_scope.hpp"
 #include "core/log/keyed_log.hpp"
+#include "icd/d3d/map_intent.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 #include "um/d3d/d3d11_device.hpp"
 #include "um/d3d/device_call.hpp"
@@ -9,8 +10,6 @@
 namespace av::d3d11 {
 
 namespace {
-constexpr uint32_t copy_no_overwrite = 0x1u;
-constexpr uint32_t copy_discard = 0x2u;
 constexpr uint32_t map_do_not_wait = 0x00100000u;
 
 }
@@ -25,12 +24,12 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
         set_error(E_INVALIDARG);
         return;
     }
-    if ((map_flags & map_do_not_wait) != 0u && (type == D3D10_DDI_MAP_READ || type == D3D10_DDI_MAP_READWRITE) &&
-        staging_pending(resource)) {
+    const d3d::MapIntent intent(type);
+    if ((map_flags & map_do_not_wait) != 0u && intent.reads_back() && staging_pending(resource)) {
         still_drawing();
         return;
     }
-    if (parent_ != nullptr && type == D3D10_DDI_MAP_WRITE_DISCARD && !leave_immediate_slice(resource)) {
+    if (parent_ != nullptr && intent.discards() && !leave_immediate_slice(resource)) {
         set_error(E_OUTOFMEMORY);
         return;
     }
@@ -38,7 +37,7 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
         set_error(E_OUTOFMEMORY);
         return;
     }
-    if (resource.on_slice != 0u && type == D3D10_DDI_MAP_WRITE_DISCARD && !rename_slice(resource)) {
+    if (resource.on_slice != 0u && intent.discards() && !rename_slice(resource)) {
         lines_.once("no slice free for a discarding map: the buffer is copied from then on");
         if (!leave_slice_for_copies(resource)) {
             set_error(E_OUTOFMEMORY);
@@ -52,20 +51,18 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
         return;
     }
     if (resource.dimension == D3D10DDIRESOURCE_BUFFER && (resource.cpu_access & D3D10_DDI_CPU_ACCESS_WRITE) != 0u &&
-        type != D3D10_DDI_MAP_READ && !slices_.available())
+        intent.writes() && !slices_.available())
         wire().note(ChannelCounter::copied_mappings, 1u);
-    const uint32_t flags = type == D3D10_DDI_MAP_WRITE_DISCARD      ? copy_discard
-                           : type == D3D10_DDI_MAP_WRITE_NOOVERWRITE ? copy_no_overwrite
-                                                                     : 0u;
+    const uint32_t flags = intent.copy_flags();
     const size_t   offset = subresource_offset(resource, subresource);
     uint8_t *const at = resource.shadow + offset;
     const size_t   bytes = subresource_bytes(resource, subresource);
-    if (type != D3D10_DDI_MAP_READ && !open_map(resource, subresource, offset, bytes, flags)) {
+    if (intent.writes() && !open_map(resource, subresource, offset, bytes, flags)) {
         lines_.once("a map the device had no memory to hold open for writing");
         set_error(E_OUTOFMEMORY);
         return;
     }
-    if ((type == D3D10_DDI_MAP_READ || type == D3D10_DDI_MAP_READWRITE) && !read_back(resource, subresource, at, bytes)) {
+    if (intent.reads_back() && !read_back(resource, subresource, at, bytes)) {
         LogLine(lines_)
             .text("a map could not read back ")
             .number(bytes)
@@ -75,7 +72,7 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
         lost(__func__);
         return;
     }
-    if ((type == D3D10_DDI_MAP_READ || type == D3D10_DDI_MAP_READWRITE) && resource.shadow_watched != 0u)
+    if (intent.reads_back() && resource.shadow_watched != 0u)
         shadows_.forget_writes(at, bytes);
     uint32_t width = 0u, height = 0u, depth = 0u;
     extent(resource, subresource, width, height, depth);
@@ -128,7 +125,7 @@ bool D3d11Device::upload_written(const ResourceRecord &resource, uint32_t flags)
     for (uint32_t index = 0u; index < written_.count(); index++) {
         const icd::WrittenRuns::Run run = written_.run(index);
         const D3D10_DDI_BOX box = {static_cast<LONG>(run.offset_), 0, 0, static_cast<LONG>(run.offset_ + run.bytes_), 1, 1};
-        upload(resource, 0u, &box, resource.shadow + run.offset_, 0u, 0u, index == 0u ? flags : flags & ~copy_discard);
+        upload(resource, 0u, &box, resource.shadow + run.offset_, 0u, 0u, index == 0u ? flags : flags & ~d3d::MapIntent::copy_discard);
     }
     return true;
 }

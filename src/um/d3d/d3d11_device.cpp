@@ -181,7 +181,9 @@ void D3d11Device::note_gpu_write(D3D10DDI_HRESOURCE handle)
     AV_SCOPE("D3d11Device::note_gpu_write");
     if (parent_ != nullptr) return;
     ResourceRecord &resource = record(handle);
-    if ((resource.cpu_access & D3D10_DDI_CPU_ACCESS_READ) == 0u) return;
+    // A read, write or read-write map starts from what the GPU last wrote to the resource (MapIntent::reads_back), so
+    // the GPU's writes to any resource the CPU maps are what its maps wait for.
+    if ((resource.cpu_access & (D3D10_DDI_CPU_ACCESS_READ | D3D10_DDI_CPU_ACCESS_WRITE)) == 0u) return;
     resource.gpu_wrote = session_.shared_memory().gpu_fence();
     resource.write_order = watermark_.stamp_write();
 }
