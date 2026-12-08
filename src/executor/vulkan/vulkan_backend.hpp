@@ -23,6 +23,7 @@
 #include "executor/vulkan/vulkan_park_host.hpp"
 #include "executor/vulkan/vulkan_parked_submits.hpp"
 #include "executor/vulkan/vulkan_object_kind.hpp"
+#include "executor/vulkan/vulkan_pipeline_kind.hpp"
 #include "executor/vulkan/vulkan_queue_families.hpp"
 #include "executor/vulkan/vulkan_robust_access.hpp"
 #include "executor/vulkan/vulkan_submit_progress.hpp"
@@ -480,6 +481,8 @@ public:
     void on_vkCmdClearAttachments(VkCommandBuffer commandBuffer, uint32_t attachmentCount,
                                   const VkClearAttachment *pAttachments, uint32_t rectCount,
                                   const VkClearRect *pRects) override;
+    void on_vkCmdBindPipeline(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
+                              VkPipeline pipeline) override;
     void on_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
                                     VkPipelineLayout layout, uint32_t firstSet, uint32_t descriptorSetCount,
                                     const VkDescriptorSet *pDescriptorSets, uint32_t dynamicOffsetCount,
@@ -527,6 +530,8 @@ public:
                                  uint32_t queryCount) override;
     VkResult on_vkGetRayTracingShaderGroupHandlesKHR(VkDevice device, VkPipeline pipeline, uint32_t firstGroup,
                                                      uint32_t groupCount, size_t dataSize, void *pData) override;
+    VkDeviceSize on_vkGetRayTracingShaderGroupStackSizeKHR(VkDevice device, VkPipeline pipeline, uint32_t group,
+                                                           VkShaderGroupShaderKHR groupShader) override;
     VkResult on_vkCopyMemoryToImageEXT(VkDevice device, const VkCopyMemoryToImageInfo *pCopyMemoryToImageInfo) override;
     VkResult on_vkCopyImageToMemoryEXT(VkDevice device, const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo) override;
     VkResult on_vkCopyImageToImageEXT(VkDevice device, const VkCopyImageToImageInfo *pCopyImageToImageInfo) override;
@@ -539,6 +544,8 @@ public:
     VkResult on_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT *pCreateInfos,
                                    const VkAllocationCallbacks *pAllocator, VkShaderEXT *pShaders) override;
     VkResult on_vkGetShaderBinaryDataEXT(VkDevice device, VkShaderEXT shader, size_t *pDataSize, void *pData) override;
+    void     on_vkCmdBindShadersEXT(VkCommandBuffer commandBuffer, uint32_t stageCount, const VkShaderStageFlagBits *pStages,
+                                    const VkShaderEXT *pShaders) override;
     void     on_vkDestroyShaderEXT(VkDevice device, VkShaderEXT shader, const VkAllocationCallbacks *pAllocator) override;
     VkResult on_vkCreatePipelineBinariesKHR(VkDevice device, const VkPipelineBinaryCreateInfoKHR *pCreateInfo,
                                             const VkAllocationCallbacks *pAllocator,
@@ -781,6 +788,11 @@ private:
     VkResult         stage_verdicts(VkDevice device, const VkPipelineShaderStageCreateInfo *stages, uint32_t count);
     VkResult         pipeline_verdicts(VkDevice device, const VkPipelineCreateInfoKHR *info);
     VkResult         graphics_verdict(VkDevice device, const VkGraphicsPipelineCreateInfo &create);
+    VkResult         ray_tracing_verdict(VkDevice device, const VkRayTracingPipelineCreateInfoKHR &create);
+    VkResult         library_verdict(const VkPipelineLibraryCreateInfoKHR *linked, VulkanPipelineKind kind);
+    void             keep_with(vkproto::HandleKind kind, uint64_t raw, uint64_t detail);
+    [[nodiscard]] bool held_with(vkproto::HandleKind kind, uint64_t raw, uint64_t detail) const;
+    [[nodiscard]] bool pipeline_is(VkPipeline pipeline, VulkanPipelineKind kind) const;
     void             learn_ray_limits(VkPhysicalDevice physical);
     bool             refuse_addresses(const char *what);
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,

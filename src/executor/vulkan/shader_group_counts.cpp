@@ -57,6 +57,13 @@ bool ShaderGroupCounts::admits(uint64_t pipeline, uint32_t first, uint32_t count
            uint64_t{first} + count <= known->groups_ && uint64_t{count} * handle_size_ <= bytes;
 }
 
+bool ShaderGroupCounts::holds(uint64_t pipeline, uint32_t group) const
+{
+    AV_SCOPE("ShaderGroupCounts::holds");
+    const Groups *const known = pipelines_.find(pipeline);
+    return known != nullptr && group < known->groups_;
+}
+
 uint32_t ShaderGroupCounts::count() const
 {
     AV_SCOPE("ShaderGroupCounts::count");

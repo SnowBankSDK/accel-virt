@@ -152,7 +152,8 @@ VkResult VulkanBackend::keep_groups(VkDevice device, bool deferred, VkResult mad
                             libraries != nullptr ? libraries->libraryCount : 0u) == Status::ok;
     }
     if (kept) return made == VK_SUCCESS && deferred ? VK_OPERATION_NOT_DEFERRED_KHR : made;
-    lines_.write("a ray tracing pipeline's shader groups could not be kept: a library this device never made, or no memory; refused");
+    lines_.write("a ray tracing pipeline's shader groups could not be kept: they count past 32 bits with its libraries', or "
+                 "no memory; refused");
     for (uint32_t at = 0u; at < count; at++) {
         if (pipelines[at] == VK_NULL_HANDLE) continue;
         groups_.forget(number(pipelines[at]));
@@ -173,6 +174,20 @@ VkResult VulkanBackend::on_vkGetRayTracingShaderGroupHandlesKHR(VkDevice device,
     }
     return RealVulkanDispatch::on_vkGetRayTracingShaderGroupHandlesKHR(device, pipeline, firstGroup, groupCount, dataSize,
                                                                        pData);
+}
+
+// The driver reads the group's entry of the pipeline as a ray tracing one, with the guest's index and whatever the
+// pipeline is (VUID-vkGetRayTracingShaderGroupStackSizeKHR-group-03608); only ray tracing pipelines have groups here.
+VkDeviceSize VulkanBackend::on_vkGetRayTracingShaderGroupStackSizeKHR(VkDevice device, VkPipeline pipeline, uint32_t group,
+                                                                      VkShaderGroupShaderKHR groupShader)
+{
+    AV_SCOPE("VulkanBackend::on_vkGetRayTracingShaderGroupStackSizeKHR");
+    if (!groups_.holds(number(pipeline), group)) {
+        refuse_addresses("a shader group stack size names a group its pipeline does not have, or a pipeline that is not "
+                         "a ray tracing one; the device is lost");
+        return 0u;
+    }
+    return RealVulkanDispatch::on_vkGetRayTracingShaderGroupStackSizeKHR(device, pipeline, group, groupShader);
 }
 
 VkResult VulkanBackend::specialization_verdict(VkDevice device, const VkSpecializationInfo *info)

@@ -33,6 +33,22 @@ TEST(shader_group_counts, a_read_of_groups_the_pipeline_has_into_room_for_each_h
   CHECK(!groups.admits(pipeline + 1u, 0u, 1u, handle));
   CHECK(groups.invariants_hold()); }
 
+TEST(shader_group_counts, a_pipeline_holds_each_group_below_its_count_and_its_libraries_and_no_other)
+{ av::MockPlatform platform;
+  ShaderGroupCounts groups(platform);
+  CHECK_STATUS(groups.take(library, device, 2u, nullptr, 0u), av::Status::ok);
+  const VkPipeline libraries[1] = {as_pipeline(library)};
+  CHECK_STATUS(groups.take(pipeline, device, 1u, libraries, 1u), av::Status::ok);
+  CHECK(groups.holds(pipeline, 0u));
+  CHECK(groups.holds(pipeline, 2u));
+  CHECK(!groups.holds(pipeline, 3u));
+  CHECK(!groups.holds(pipeline, 0xFFFFFFFFu));
+  CHECK(groups.holds(library, 1u));
+  CHECK(!groups.holds(library, 2u));
+  CHECK(!groups.holds(pipeline + 1u, 0u));
+  groups.forget(pipeline);
+  CHECK(!groups.holds(pipeline, 0u)); }
+
 TEST(shader_group_counts, a_handle_size_never_learnt_admits_nothing)
 { av::MockPlatform platform;
   ShaderGroupCounts groups(platform);

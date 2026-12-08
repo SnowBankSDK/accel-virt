@@ -1,6 +1,7 @@
 #include "executor/vulkan/vulkan_backend.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "proto/generated/vulkan/vk_serialize.h"
 
 namespace av {
 
@@ -28,6 +29,17 @@ uint64_t number(const void *handle)
     return reinterpret_cast<uint64_t>(handle);
 }
 
+VulkanPipelineKind bound_kind(VkPipelineBindPoint point)
+{
+    AV_SCOPE("bound_kind");
+    switch (vkproto::as_number(point)) {
+    case VK_PIPELINE_BIND_POINT_GRAPHICS: return VulkanPipelineKind::graphics;
+    case VK_PIPELINE_BIND_POINT_COMPUTE: return VulkanPipelineKind::compute;
+    case VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR: return VulkanPipelineKind::ray_tracing;
+    default: return VulkanPipelineKind::none;
+    }
+}
+
 const VkPipelineLayoutCreateInfo *layout_chained(const void *next)
 {
     AV_SCOPE("layout_chained");
@@ -37,6 +49,21 @@ const VkPipelineLayoutCreateInfo *layout_chained(const void *next)
     return nullptr;
 }
 
+}
+
+// The driver casts a bound pipeline to the kind its bind point names without looking (radv_pipeline_to_compute and its
+// siblings), so a pipeline binds only at the bind point of what it was made as, and a library never binds
+// (VUID-vkCmdBindPipeline-pipelineBindPoint-00777, -00778, -02392, VUID-vkCmdBindPipeline-pipeline-03382).
+void VulkanBackend::on_vkCmdBindPipeline(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
+                                         VkPipeline pipeline)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdBindPipeline");
+    if (!pipeline_is(pipeline, bound_kind(pipelineBindPoint))) {
+        refuse_addresses("a pipeline was bound at another bind point than the one of what it was made as, or is a "
+                         "library; the device is lost");
+        return;
+    }
+    RealVulkanDispatch::on_vkCmdBindPipeline(commandBuffer, pipelineBindPoint, pipeline);
 }
 
 bool VulkanBackend::sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,

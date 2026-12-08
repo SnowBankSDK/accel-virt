@@ -247,6 +247,26 @@ void VulkanBackend::keep(uint64_t raw, VulkanObjectKind kind, uint64_t bytes)
     }
 }
 
+void VulkanBackend::keep_with(vkproto::HandleKind kind, uint64_t raw, uint64_t detail)
+{
+    AV_SCOPE("VulkanBackend::keep_with");
+    keep(raw, object_kind(kind), detail);
+}
+
+bool VulkanBackend::held_with(vkproto::HandleKind kind, uint64_t raw, uint64_t detail) const
+{
+    AV_SCOPE("VulkanBackend::held_with");
+    const uint64_t *const held = handles_.find(raw, object_kind(kind));
+    return held != nullptr && *held == detail;
+}
+
+bool VulkanBackend::pipeline_is(VkPipeline pipeline, VulkanPipelineKind kind) const
+{
+    AV_SCOPE("VulkanBackend::pipeline_is");
+    return kind != VulkanPipelineKind::none &&
+           held_with(vkproto::HandleKind::pipeline, reinterpret_cast<uint64_t>(pipeline), static_cast<uint64_t>(kind));
+}
+
 void VulkanBackend::made_through(uint64_t parent)
 {
     AV_SCOPE("VulkanBackend::made_through");

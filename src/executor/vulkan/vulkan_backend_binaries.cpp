@@ -2,6 +2,7 @@
 
 #include "core/log/driver_log.hpp"
 #include "core/trace/function_scope.hpp"
+#include "proto/generated/vulkan/vk_serialize.h"
 
 namespace av {
 
@@ -29,11 +30,9 @@ VkResult VulkanBackend::pipeline_verdicts(VkDevice device, const VkPipelineCreat
         case VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO:
             verdict = stage_verdicts(device, &reinterpret_cast<const VkComputePipelineCreateInfo *>(link)->stage, 1u);
             break;
-        case VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR: {
-            const auto *const create = reinterpret_cast<const VkRayTracingPipelineCreateInfoKHR *>(link);
-            verdict = stage_verdicts(device, create->pStages, create->stageCount);
+        case VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR:
+            verdict = ray_tracing_verdict(device, *reinterpret_cast<const VkRayTracingPipelineCreateInfoKHR *>(link));
             break;
-        }
         default: break;
         }
         if (verdict != VK_SUCCESS) return verdict;
@@ -65,7 +64,28 @@ VkResult VulkanBackend::on_vkCreateShadersEXT(VkDevice device, uint32_t createIn
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pShaders[clear] = VK_NULL_HANDLE;
         return verdict;
     }
-    return RealVulkanDispatch::on_vkCreateShadersEXT(device, createInfoCount, pCreateInfos, nullptr, pShaders);
+    const VkResult made = RealVulkanDispatch::on_vkCreateShadersEXT(device, createInfoCount, pCreateInfos, nullptr, pShaders);
+    if (made < 0) return made;
+    made_through(number(device));
+    for (uint32_t at = 0u; at < createInfoCount; at++)
+        keep_with(vkproto::HandleKind::shader_ext, number(pShaders[at]), vkproto::as_number(pCreateInfos[at].stage));
+    return made;
+}
+
+// The driver files a bound shader object under the stage it is bound at and runs it as that stage's shader, so a
+// shader object binds only at the stage it was made for (VUID-vkCmdBindShadersEXT-pShaders-08469).
+void VulkanBackend::on_vkCmdBindShadersEXT(VkCommandBuffer commandBuffer, uint32_t stageCount,
+                                           const VkShaderStageFlagBits *pStages, const VkShaderEXT *pShaders)
+{
+    AV_SCOPE("VulkanBackend::on_vkCmdBindShadersEXT");
+    for (uint32_t at = 0u; pShaders != nullptr && at < stageCount; at++) {
+        if (pShaders[at] == VK_NULL_HANDLE ||
+            held_with(vkproto::HandleKind::shader_ext, number(pShaders[at]), vkproto::as_number(pStages[at])))
+            continue;
+        refuse_addresses("a shader object was bound at another stage than the one it was made for; the device is lost");
+        return;
+    }
+    RealVulkanDispatch::on_vkCmdBindShadersEXT(commandBuffer, stageCount, pStages, pShaders);
 }
 
 VkResult VulkanBackend::on_vkGetShaderBinaryDataEXT(VkDevice device, VkShaderEXT shader, size_t *pDataSize, void *pData)

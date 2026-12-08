@@ -289,7 +289,7 @@ struct Rig : av::VulkanWireRig {
     }
 
     VkResult ray_tracing(std::uint32_t groups, const VkPipeline *libraries, std::uint32_t library_count, VkPipeline &made,
-                         VkDeferredOperationKHR deferred = VK_NULL_HANDLE)
+                         VkDeferredOperationKHR deferred = VK_NULL_HANDLE, VkPipelineCreateFlags flags = 0u)
     {
         VkPipelineLibraryCreateInfoKHR linked = {};
         linked.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
@@ -297,6 +297,7 @@ struct Rig : av::VulkanWireRig {
         linked.pLibraries = libraries;
         VkRayTracingPipelineCreateInfoKHR create = {};
         create.sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR;
+        create.flags = flags;
         create.groupCount = groups;
         create.pLibraryInfo = library_count != 0u ? &linked : nullptr;
         return backend().on_vkCreateRayTracingPipelinesKHR(as_device(), deferred, VK_NULL_HANDLE, 1u, &create, nullptr,
@@ -598,7 +599,7 @@ TEST(vulkan_guest_bounds, a_group_handle_read_with_too_small_a_buffer_never_reac
 TEST(vulkan_guest_bounds, a_group_handle_read_past_its_pipelines_groups_never_reaches_the_driver)
 { Rig rig;
   VkPipeline library = VK_NULL_HANDLE;
-  CHECK_EQ(rig.ray_tracing(2u, nullptr, 0u, library), VK_SUCCESS);
+  CHECK_EQ(rig.ray_tracing(2u, nullptr, 0u, library, VK_NULL_HANDLE, VK_PIPELINE_CREATE_LIBRARY_BIT_KHR), VK_SUCCESS);
   VkPipeline pipeline = VK_NULL_HANDLE;
   CHECK_EQ(rig.ray_tracing(1u, &library, 1u, pipeline), VK_SUCCESS);
   CHECK_EQ(rig.group_handles(pipeline, 2u, 1u, 256u), VK_SUCCESS);
@@ -606,12 +607,24 @@ TEST(vulkan_guest_bounds, a_group_handle_read_past_its_pipelines_groups_never_re
   CHECK_EQ(bounds.handle_reads, 1u);
   CHECK(rig.backend().lost()); }
 
-TEST(vulkan_guest_bounds, a_ray_tracing_pipeline_linking_a_library_never_made_is_destroyed_and_refused)
+TEST(vulkan_guest_bounds, a_ray_tracing_pipeline_linking_a_library_never_made_is_refused_before_the_driver_is_asked)
 { Rig rig;
   const VkPipeline stranger = reinterpret_cast<VkPipeline>(std::uintptr_t{0xBAD0});
   VkPipeline pipeline = VK_NULL_HANDLE;
   CHECK_EQ(rig.ray_tracing(1u, &stranger, 1u, pipeline), VK_ERROR_INITIALIZATION_FAILED);
   CHECK(pipeline == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.pipelines_made, 0u);
+  CHECK_EQ(bounds.pipelines_destroyed, 0u); }
+
+TEST(vulkan_guest_bounds, a_ray_tracing_pipeline_whose_groups_count_past_32_bits_with_its_library_is_destroyed_and_refused)
+{ Rig rig;
+  VkPipeline library = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(0xFFFFFFFFu, nullptr, 0u, library, VK_NULL_HANDLE, VK_PIPELINE_CREATE_LIBRARY_BIT_KHR),
+           VK_SUCCESS);
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  CHECK_EQ(rig.ray_tracing(1u, &library, 1u, pipeline), VK_ERROR_INITIALIZATION_FAILED);
+  CHECK(pipeline == VK_NULL_HANDLE);
+  CHECK_EQ(bounds.pipelines_made, 2u);
   CHECK_EQ(bounds.pipelines_destroyed, 1u); }
 
 TEST(vulkan_guest_bounds, a_deferred_ray_tracing_creation_is_made_at_once_and_answered_as_not_deferred)

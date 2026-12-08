@@ -6,6 +6,38 @@
 
 namespace av {
 
+namespace {
+
+uint64_t number(const void *handle)
+{
+    AV_SCOPE("number");
+    return reinterpret_cast<uint64_t>(handle);
+}
+
+// A VkPipelineCreateFlags2CreateInfoKHR in the chain replaces the create info's own flags (VK_KHR_maintenance5).
+template <typename Create>
+VulkanPipelineKind made_as(const Create &create, VulkanPipelineKind library, VulkanPipelineKind whole)
+{
+    AV_SCOPE("made_as");
+    for (auto *link = static_cast<const VkBaseInStructure *>(create.pNext); link != nullptr; link = link->pNext) {
+        if (link->sType != VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR) continue;
+        const VkPipelineCreateFlags2KHR flags = reinterpret_cast<const VkPipelineCreateFlags2CreateInfoKHR *>(link)->flags;
+        return (flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) != 0u ? library : whole;
+    }
+    return (create.flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) != 0u ? library : whole;
+}
+
+const VkPipelineLibraryCreateInfoKHR *libraries_chained(const void *next)
+{
+    AV_SCOPE("libraries_chained");
+    for (auto *link = static_cast<const VkBaseInStructure *>(next); link != nullptr; link = link->pNext)
+        if (link->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR)
+            return reinterpret_cast<const VkPipelineLibraryCreateInfoKHR *>(link);
+    return nullptr;
+}
+
+}
+
 VkResult VulkanBackend::shader_verdict(VkDevice device, const uint32_t *code, size_t bytes)
 {
     AV_SCOPE("VulkanBackend::shader_verdict");
@@ -37,6 +69,8 @@ VkResult VulkanBackend::stage_verdicts(VkDevice device, const VkPipelineShaderSt
 VkResult VulkanBackend::graphics_verdict(VkDevice device, const VkGraphicsPipelineCreateInfo &create)
 {
     AV_SCOPE("VulkanBackend::graphics_verdict");
+    const VkResult linked = library_verdict(libraries_chained(create.pNext), VulkanPipelineKind::graphics_library);
+    if (linked != VK_SUCCESS) return linked;
     const VkResult stages = stage_verdicts(device, create.pStages, create.stageCount);
     if (stages != VK_SUCCESS) return stages;
     learn_limits(reinterpret_cast<uint64_t>(device));
@@ -44,6 +78,27 @@ VkResult VulkanBackend::graphics_verdict(VkDevice device, const VkGraphicsPipeli
     lines_.write("a graphics pipeline's state names bindings, locations, viewports or attachments past the device's "
                  "limits, or leaves out an array it uses; refused");
     return VK_ERROR_INITIALIZATION_FAILED;
+}
+
+VkResult VulkanBackend::ray_tracing_verdict(VkDevice device, const VkRayTracingPipelineCreateInfoKHR &create)
+{
+    AV_SCOPE("VulkanBackend::ray_tracing_verdict");
+    const VkResult linked = library_verdict(create.pLibraryInfo, VulkanPipelineKind::ray_tracing_library);
+    if (linked != VK_SUCCESS) return linked;
+    return stage_verdicts(device, create.pStages, create.stageCount);
+}
+
+// The driver takes each linked pipeline as a library of its own pipeline's kind without looking at what it is
+// (VUID-VkPipelineLibraryCreateInfoKHR-pLibraries-03381, VUID-VkGraphicsPipelineCreateInfo-pLibraries-06627).
+VkResult VulkanBackend::library_verdict(const VkPipelineLibraryCreateInfoKHR *linked, VulkanPipelineKind kind)
+{
+    AV_SCOPE("VulkanBackend::library_verdict");
+    for (uint32_t at = 0u; linked != nullptr && at < linked->libraryCount; at++) {
+        if (pipeline_is(linked->pLibraries[at], kind)) continue;
+        lines_.write("a pipeline links a pipeline that was not made as a library of its own kind; refused");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    return VK_SUCCESS;
 }
 
 VkResult VulkanBackend::on_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *pCreateInfo,
@@ -68,8 +123,15 @@ VkResult VulkanBackend::on_vkCreateGraphicsPipelines(VkDevice device, VkPipeline
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pPipelines[clear] = VK_NULL_HANDLE;
         return verdict;
     }
-    return RealVulkanDispatch::on_vkCreateGraphicsPipelines(device, pipelineCache, createInfoCount, pCreateInfos, nullptr,
-                                                            pPipelines);
+    const VkResult made = RealVulkanDispatch::on_vkCreateGraphicsPipelines(device, pipelineCache, createInfoCount,
+                                                                           pCreateInfos, nullptr, pPipelines);
+    if (made < 0) return made;
+    made_through(number(device));
+    for (uint32_t at = 0u; at < createInfoCount; at++)
+        keep_with(vkproto::HandleKind::pipeline, number(pPipelines[at]),
+                  static_cast<uint64_t>(
+                      made_as(pCreateInfos[at], VulkanPipelineKind::graphics_library, VulkanPipelineKind::graphics)));
+    return made;
 }
 
 VkResult VulkanBackend::on_vkCreateComputePipelines(VkDevice device, VkPipelineCache pipelineCache,
@@ -84,8 +146,14 @@ VkResult VulkanBackend::on_vkCreateComputePipelines(VkDevice device, VkPipelineC
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pPipelines[clear] = VK_NULL_HANDLE;
         return verdict;
     }
-    return RealVulkanDispatch::on_vkCreateComputePipelines(device, pipelineCache, createInfoCount, pCreateInfos, nullptr,
-                                                           pPipelines);
+    const VkResult made = RealVulkanDispatch::on_vkCreateComputePipelines(device, pipelineCache, createInfoCount,
+                                                                          pCreateInfos, nullptr, pPipelines);
+    if (made < 0) return made;
+    made_through(number(device));
+    for (uint32_t at = 0u; at < createInfoCount; at++)
+        keep_with(vkproto::HandleKind::pipeline, number(pPipelines[at]),
+                  static_cast<uint64_t>(VulkanPipelineKind::compute));
+    return made;
 }
 
 VkResult VulkanBackend::on_vkCreateRayTracingPipelinesKHR(VkDevice device, VkDeferredOperationKHR deferredOperation,
@@ -95,7 +163,7 @@ VkResult VulkanBackend::on_vkCreateRayTracingPipelinesKHR(VkDevice device, VkDef
 {
     AV_SCOPE("VulkanBackend::on_vkCreateRayTracingPipelinesKHR");
     for (uint32_t at = 0u; at < createInfoCount; at++) {
-        const VkResult verdict = stage_verdicts(device, pCreateInfos[at].pStages, pCreateInfos[at].stageCount);
+        const VkResult verdict = ray_tracing_verdict(device, pCreateInfos[at]);
         if (verdict == VK_SUCCESS) continue;
         for (uint32_t clear = 0u; clear < createInfoCount; clear++) pPipelines[clear] = VK_NULL_HANDLE;
         return verdict;
@@ -110,7 +178,15 @@ VkResult VulkanBackend::on_vkCreateRayTracingPipelinesKHR(VkDevice device, VkDef
     const VkResult made = RealVulkanDispatch::on_vkCreateRayTracingPipelinesKHR(device, VK_NULL_HANDLE, pipelineCache,
                                                                                 createInfoCount, pCreateInfos, nullptr,
                                                                                 pPipelines);
-    return keep_groups(device, deferredOperation != VK_NULL_HANDLE, made, createInfoCount, pCreateInfos, pPipelines);
+    const VkResult kept = keep_groups(device, deferredOperation != VK_NULL_HANDLE, made, createInfoCount, pCreateInfos,
+                                      pPipelines);
+    if (kept < 0) return kept;
+    made_through(number(device));
+    for (uint32_t at = 0u; at < createInfoCount; at++)
+        keep_with(vkproto::HandleKind::pipeline, number(pPipelines[at]),
+                  static_cast<uint64_t>(made_as(pCreateInfos[at], VulkanPipelineKind::ray_tracing_library,
+                                                VulkanPipelineKind::ray_tracing)));
+    return kept;
 }
 
 VkResult VulkanBackend::on_vkDeferredOperationJoinKHR(VkDevice device, VkDeferredOperationKHR operation)

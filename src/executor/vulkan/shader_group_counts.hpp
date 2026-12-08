@@ -24,6 +24,7 @@ public:
     void                 forget(uint64_t pipeline);
     void                 forget_device(uint64_t device);
     bool                 admits(uint64_t pipeline, uint32_t first, uint32_t count, uint64_t bytes) const;
+    bool                 holds(uint64_t pipeline, uint32_t group) const;
     uint32_t             count() const;
     bool                 invariants_hold() const;
 
