@@ -50,11 +50,14 @@ struct FakeVulkanDriver {
     std::uint32_t fences_destroyed = 0u;
     std::uint32_t idles = 0u;
     std::uint32_t device_destroys = 0u;
+    VkDevice      destroyed_device[most_calls] = {};
     void        (*destroying_device)() = nullptr;
     VkResult      idle_result = VK_SUCCESS;
     VkResult      fence_status = VK_SUCCESS;
     VkResult      wait_result = VK_SUCCESS;
     std::uint32_t instance_destroys = 0u;
+    std::uint32_t devices_destroyed_before_instance = 0u;
+    std::uint32_t calls_after_instance = 0u;
 };
 
 inline FakeVulkanDriver fake_vulkan;
@@ -63,6 +66,19 @@ inline std::uint64_t fake_handle()
 {
     fake_vulkan.next_handle += 0x100u;
     return fake_vulkan.next_handle;
+}
+
+// A device-level call after its instance was destroyed, as the loader would make it through freed dispatch tables.
+inline void fake_device_call()
+{
+    if (fake_vulkan.instance_destroys != 0u) fake_vulkan.calls_after_instance++;
+}
+
+inline bool fake_device_destroyed(VkDevice device)
+{
+    for (std::uint32_t index = 0u; index < fake_vulkan.device_destroys && index < FakeVulkanDriver::most_calls; index++)
+        if (fake_vulkan.destroyed_device[index] == device) return true;
+    return false;
 }
 
 inline std::uint32_t fake_event_index(VkEvent event)
@@ -106,6 +122,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDe
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice, const VkCommandPoolCreateInfo *,
                                                           const VkAllocationCallbacks *, VkCommandPool *pool)
 {
+    av::fake_device_call();
     av::fake_vulkan.pools_made++;
     *pool = reinterpret_cast<VkCommandPool>(av::fake_handle());
     return VK_SUCCESS;
@@ -113,6 +130,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice, const VkCommandPool
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *)
 {
+    av::fake_device_call();
     av::fake_vulkan.pools_destroyed++;
 }
 
@@ -167,12 +185,14 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier2(VkCommandBuffer, const VkDepend
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetEventStatus(VkDevice, VkEvent event)
 {
+    av::fake_device_call();
     av::fake_vulkan.event_polls++;
     return av::fake_vulkan.event_status[av::fake_event_index(event)];
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkSetEvent(VkDevice, VkEvent event)
 {
+    av::fake_device_call();
     av::fake_vulkan.events_set++;
     av::fake_vulkan.event_status[av::fake_event_index(event)] = VK_EVENT_SET;
     return VK_SUCCESS;
@@ -180,12 +200,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkSetEvent(VkDevice, VkEvent event)
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyEvent(VkDevice, VkEvent, const VkAllocationCallbacks *)
 {
+    av::fake_device_call();
     av::fake_vulkan.events_destroyed++;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice, const VkFenceCreateInfo *, const VkAllocationCallbacks *,
                                              VkFence *fence)
 {
+    av::fake_device_call();
     av::fake_vulkan.fences_made++;
     *fence = reinterpret_cast<VkFence>(static_cast<std::uintptr_t>(av::fake_vulkan.fences_made));
     return VK_SUCCESS;
@@ -193,43 +215,59 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice, const VkFenceCreateInfo *
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice, VkFence, const VkAllocationCallbacks *)
 {
+    av::fake_device_call();
     av::fake_vulkan.fences_destroyed++;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(VkDevice, uint32_t, const VkFence *)
 {
+    av::fake_device_call();
     return VK_SUCCESS;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice, VkFence)
 {
+    av::fake_device_call();
     return av::fake_vulkan.fence_status;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t)
 {
+    av::fake_device_call();
     return av::fake_vulkan.wait_result;
 }
 
-VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice, const VkAllocationCallbacks *)
+VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *)
 {
+    av::fake_device_call();
+    if (av::fake_vulkan.device_destroys < av::FakeVulkanDriver::most_calls)
+        av::fake_vulkan.destroyed_device[av::fake_vulkan.device_destroys] = device;
     av::fake_vulkan.device_destroys++;
     if (av::fake_vulkan.destroying_device != nullptr) av::fake_vulkan.destroying_device();
 }
 
+VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance, const VkAllocationCallbacks *)
+{
+    av::fake_vulkan.instance_destroys++;
+    av::fake_vulkan.devices_destroyed_before_instance = av::fake_vulkan.device_destroys;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer, const VkCommandBufferBeginInfo *)
 {
+    av::fake_device_call();
     return VK_SUCCESS;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice)
 {
+    av::fake_device_call();
     av::fake_vulkan.idles++;
     return av::fake_vulkan.idle_result;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
 {
+    av::fake_device_call();
     av::FakeVulkanDriver &driver = av::fake_vulkan;
     if (count == 0u) return VK_SUCCESS;
     if (driver.submits < av::FakeVulkanDriver::most_calls) {

@@ -99,6 +99,7 @@ public:
     VkResult on_vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo,
                                  const VkAllocationCallbacks *pAllocator,
                                  VkInstance *pInstance) override;
+    void     on_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *pAllocator) override;
 
     VkResult on_vkCreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *pCreateInfo,
                                             const VkAllocationCallbacks *pAllocator,
@@ -762,6 +763,9 @@ private:
     void     forget_sets(uint64_t pool);
     bool     resolved(const VulkanTemplates::Reference &reference, uint64_t &handle) const;
     void let_go(uint64_t raw, VulkanObjectKind kind);
+    void     end_instance(uint64_t instance);
+    void     end_device(uint64_t device);
+    uint64_t device_under(uint64_t instance) const;
     [[nodiscard]] bool kept_on(const GuestDevice &device, uint64_t made);
     GuestDevice       *forgot(uint64_t made);
     bool               share_held(uint64_t memory) const;

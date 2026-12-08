@@ -1256,6 +1256,43 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     if (lifecycle_ != nullptr) lifecycle_->devices().give(slots);
 }
 
+// The guest may destroy an instance whose devices it never destroyed; the driver must not see that
+// (VUID-vkDestroyInstance-instance-00629), and each device's fences, guard and entry points call into the device until
+// it ends. So every device of the instance ends first, as its own vkDestroyDevice ends it.
+void VulkanBackend::on_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *)
+{
+    AV_SCOPE("VulkanBackend::on_vkDestroyInstance");
+    end_instance(reinterpret_cast<uint64_t>(instance));
+}
+
+// A device that could only be leaked is still the instance's child, so the instance is leaked with it.
+void VulkanBackend::end_instance(uint64_t instance)
+{
+    AV_SCOPE("VulkanBackend::end_instance");
+    for (uint64_t device = device_under(instance); device != 0u; device = device_under(instance)) end_device(device);
+    if (!devices_leaked_) RealVulkanDispatch::on_vkDestroyInstance(reinterpret_cast<VkInstance>(instance), nullptr);
+}
+
+void VulkanBackend::end_device(uint64_t device)
+{
+    AV_SCOPE("VulkanBackend::end_device");
+    on_vkDestroyDevice(reinterpret_cast<VkDevice>(device), nullptr);
+    ended(device);
+}
+
+// The server makes every device through a physical device, and every physical device through its instance.
+uint64_t VulkanBackend::device_under(uint64_t instance) const
+{
+    AV_SCOPE("VulkanBackend::device_under");
+    uint64_t found = 0u;
+    handles_.for_each_child(instance, [&](uint64_t physical) {
+        handles_.for_each_child(physical, [&](uint64_t child) {
+            if (found == 0u && handles_.find(child, VulkanObjectKind::device) != nullptr) found = child;
+        });
+    });
+    return found;
+}
+
 void VulkanBackend::on_vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *)
 {
     AV_SCOPE("VulkanBackend::on_vkFreeMemory");
@@ -1754,11 +1791,8 @@ bool VulkanBackend::lost() const
 void VulkanBackend::let_go(uint64_t raw, VulkanObjectKind kind)
 {
     AV_SCOPE("VulkanBackend::let_go");
-    if (kind == VulkanObjectKind::device) {
-        on_vkDestroyDevice(reinterpret_cast<VkDevice>(raw), nullptr);
-        return;
-    }
-    if (!devices_leaked_) ::vkDestroyInstance(reinterpret_cast<VkInstance>(raw), nullptr);
+    if (kind == VulkanObjectKind::device) end_device(raw);
+    else end_instance(raw);
 }
 
 void VulkanBackend::leave_device()
@@ -1795,9 +1829,9 @@ void VulkanBackend::shut_down()
     passes_.clear();
     bound_.clear();
     dynamic_ranges_.clear();
-    buffer_device_ = BufferDevice{};
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });
+    buffer_device_ = BufferDevice{};
     vram_.close();
     progress_.reset();
     timeline_waits_.clear();

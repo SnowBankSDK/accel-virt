@@ -52,7 +52,7 @@ public:
 
     // The rig's device served as vkCreateDevice serves one: its extension commands resolve through the test's
     // vkGetDeviceProcAddr, which a test calling this defines.
-    bool serve_device() { return VulkanBackendProbe(backend_).serve_device(device) == Status::ok; }
+    bool serve_device(std::uint32_t slots = 0u) { return VulkanBackendProbe(backend_).serve_device(device, slots) == Status::ok; }
 
     VulkanBackend &backend() { return backend_; }
     RecordingLog  &sink() { return sink_; }
@@ -248,6 +248,13 @@ public:
         WireWriter writer = frame();
         writer.write_pod(device);
         return send(vkproto::kCmd_vkDestroyDevice, writer);
+    }
+
+    bool destroy_instance()
+    {
+        WireWriter writer = frame();
+        writer.write_pod(instance);
+        return send(vkproto::kCmd_vkDestroyInstance, writer);
     }
 
     bool begin(std::uint64_t command_buffer_handle)
