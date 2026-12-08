@@ -92,15 +92,6 @@ struct ClientArrayStateProbe {
     static void unname_default(ClientArrayState &state) { static_cast<void>(state.elements_.erase(0u)); }
 };
 
-struct UniformShapesProbe {
-    static void plant_unshaped(UniformShapes &shapes)
-    {
-        uint32_t slot = 0u;
-        static_cast<void>(shapes.values_.insert(uint64_t{9u} << 32u, 0u, slot));
-    }
-    static void pull_unshaped(UniformShapes &shapes) { static_cast<void>(shapes.values_.erase(uint64_t{9u} << 32u)); }
-};
-
 struct WindowFramebuffersProbe {
     static void point_at(WindowFramebuffers &windows, BackBufferPresenter *presenter) { windows.current_ = presenter; }
 };
@@ -590,7 +581,6 @@ TEST(guest_gl_context, the_first_error_recorded_is_kept_until_taken)
   CHECK_EQ(context->debug().function(), 0x1000u);
   CHECK_EQ(context->debug().user(), 0x2000u);
   CHECK_EQ(context->arrays().attribute_pointer(0u), 0u);
-  CHECK_EQ(context->uniforms().held(), 0u);
   CHECK_EQ(context->options().major(), 0u); }
 
 TEST(guest_gl_context, a_host_newer_than_4_6_is_reported_as_4_6)
@@ -695,9 +685,6 @@ TEST(guest_gl_context_invariants, fail_when_a_made_context_or_its_client_state_i
   av::glicd::ClientArrayStateProbe::name_default(made->arrays());
   CHECK(!made->invariants_hold());
   av::glicd::ClientArrayStateProbe::unname_default(made->arrays());
-  av::glicd::UniformShapesProbe::plant_unshaped(made->uniforms());
-  CHECK(!made->invariants_hold());
-  av::glicd::UniformShapesProbe::pull_unshaped(made->uniforms());
   av::glicd::QueryShapesProbe::overflow(made->queries(), 0x80000000u);
   CHECK(!made->invariants_hold());
   av::glicd::QueryShapesProbe::overflow(made->queries(), 0u);

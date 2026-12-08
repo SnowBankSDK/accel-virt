@@ -1258,6 +1258,13 @@ BUFFER_TARGET_GROUPS = ("BufferTargetARB", "BufferStorageTarget", "CopyBufferSub
 # (GL_COLOR_WRITEMASK, GL_BLEND, a buffer binding), and the driver judges it.
 NOT_BUFFER_TARGETS = {"glGetBooleani_v.target", "glGetBooleanIndexedvEXT.target"}
 
+# Outputs only the driver knows the length of: the guest asks for the most there can be, and the server answers
+# with the values the driver wrote, counted by asking twice into storage filled two ways.
+MEASURED_ANSWERS = {
+    "glGetUniformfv.params", "glGetUniformiv.params", "glGetUniformuiv.params", "glGetUniformdv.params",
+    "glGetUniformi64vNV.params", "glGetUniformui64vNV.params",
+}
+
 REFUSED_COMMANDS = {
     "glFeedbackBuffer": "feedback mode writes into the buffer at every later draw",
     "glSelectBuffer": "selection mode writes its hits into the buffer at every later draw",
@@ -1343,6 +1350,7 @@ NULLABLE_OUTPUTS = {
 SERVER_BOUNDS = {
     "glGetProgramResourceiv.params": "count",
     "glGetSynciv.values": "kQuerySlack",
+    **{answer: "kQuerySlack" for answer in MEASURED_ANSWERS},
 }
 
 LIST_QUERIES = {
@@ -1410,7 +1418,7 @@ def _listed_values(cmd: Command, p: Param) -> list[str]:
 
 def _helper_elements(cmd: Command, p: Param, text: str) -> list[str]:
     n = p.name
-    if "pname_count(av_t," in text or "uniform_value_count(" in text:
+    if "pname_count(av_t," in text:
         return [f"    const uint64_t {n}_elements = kQuerySlack;"]
     if "uniform_block_value_count(" in text:
         return [f"    uint64_t {n}_elements = kQuerySlack;",
@@ -1599,6 +1607,27 @@ def _refusals(cmd: Command) -> list[str]:
     return out + late
 
 
+def _measured_answer(cmd: Command, p: Param) -> list[str]:
+    n = p.name
+    storage = _storage_type(p)
+    if any(q.role is not Role.SCALAR for q in cmd.params if q is not p):
+        raise ValueError(f"{cmd.name}.{n}: a measured answer is asked again, so every other argument must be a scalar")
+    probe = "av_probe" if storage == p.type.base else f"reinterpret_cast<{p.type.base}*>(av_probe)"
+    args = ", ".join(probe if q is p else q.name for q in cmd.params)
+    return [f"    if ({n}_answered) {{",
+            "        // Storage the driver did not write keeps its fill, which differs between the two calls.",
+            f"        {storage}* av_probe = av_arena.allocate<{storage}>({n}_storage_count);",
+            "        if (av_probe == nullptr) return false;",
+            f"        __builtin_memset(av_probe, 0x5A, {n}_storage_count * sizeof({storage}));",
+            f"        av_gl.{cmd.name}({args});",
+            "        size_t av_written = 0;",
+            f"        while (av_written < {n}_storage_count &&",
+            f"               __builtin_memcmp(&{n}_storage[av_written], &av_probe[av_written], sizeof({storage})) == 0)",
+            "            ++av_written;",
+            f"        if ({n}_bytes > av_written * sizeof({storage})) {n}_bytes = av_written * sizeof({storage});",
+            "    }"]
+
+
 def _output_room(cmd: Command, p: Param) -> list[str]:
     n = p.name
     storage = _storage_type(p)
@@ -1613,8 +1642,11 @@ def _output_room(cmd: Command, p: Param) -> list[str]:
             f"        if (av_room >= SIZE_MAX / sizeof({storage})) return false;",
             f"        {n}_storage_count = static_cast<size_t>(av_room) + 1;",
             f"        {n}_storage = av_arena.allocate<{storage}>({n}_storage_count);",
-            f"        if ({n}_storage == nullptr) return false;",
-            f"        for (size_t av_z = 0; av_z < {n}_storage_count; ++av_z) {{ {n}_storage[av_z] = {{}}; }}"]
+            f"        if ({n}_storage == nullptr) return false;"]
+    if f"{cmd.name}.{n}" in MEASURED_ANSWERS:
+        out.append(f"        __builtin_memset({n}_storage, 0xA5, {n}_storage_count * sizeof({storage}));")
+    else:
+        out.append(f"        for (size_t av_z = 0; av_z < {n}_storage_count; ++av_z) {{ {n}_storage[av_z] = {{}}; }}")
     if storage == p.type.base:
         out.append(f"        {n} = {n}_storage;")
     else:
@@ -1770,6 +1802,9 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
             c.append(f"    av_gl.{cmd.name}({call_args});")
         else:
             c.append(f"    const auto av_ret = av_gl.{cmd.name}({call_args});")
+        for p in cmd.params:
+            if f"{cmd.name}.{p.name}" in MEASURED_ANSWERS:
+                c.extend(_measured_answer(cmd, p))
         if cmd.name in TEXTURE_FOLLOWED:
             after = f"av_gl.av_after_{cmd.name}"
             c.append(f"    if ({after} != nullptr) {after}(av_gl.av_texture_user, {call_args});")

@@ -51,7 +51,6 @@ void check_nothing_answers(av::ClientTransport &wire)
     glicd::client_attributes_reset(1u);
     glicd::vertex_array_elements(1u, 1u);
     CHECK_EQ(glproto::pname_count(wire, max_viewport_dims), 2u);
-    CHECK_EQ(glproto::uniform_value_count(wire, 1u, 0), 0u);
     CHECK_EQ(glproto::uniform_block_value_count(wire, 1u, 0u, uniform_block_binding), 0u);
     av::icd::payload_dropped("gl", "glNothing", 9u);
 }
@@ -126,8 +125,6 @@ TEST(gl_hooks, answer_from_the_current_context)
   glicd::forget_bindings();
   CHECK(!glicd::skip_bind_texture(texture_2d, 5u));
   CHECK_EQ(glproto::pname_count(wire, max_viewport_dims), 2u);
-  CHECK_STATUS(context.uniforms().remember(7u, 2, 0x8B5Cu ), av::Status::ok);
-  CHECK_EQ(glproto::uniform_value_count(wire, 7u, 2), 16u);
   CHECK_EQ(glproto::uniform_block_value_count(wire, 7u, 0u, uniform_block_binding), 1u);
   av::glicd::BufferShadows &shadows = context.shadows();
   std::uint8_t              bytes[8] = {};

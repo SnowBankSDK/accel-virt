@@ -13,7 +13,6 @@ class ClientTransport;
 namespace av::glproto {
 
 size_t   pname_count(ClientTransport &transport, uint32_t pname) noexcept;
-size_t   uniform_value_count(ClientTransport &transport, GLuint program, GLint location) noexcept;
 size_t   uniform_block_value_count(ClientTransport &transport, GLuint program, GLuint block, GLenum pname) noexcept;
 size_t   map_value_count(ClientTransport &transport, GLenum target, GLenum query) noexcept;
 size_t   map_point_values(GLenum target) noexcept;

@@ -8514,7 +8514,7 @@ void av_glGetUniformdv(::av::ClientTransport& av_t, GLuint program, GLint locati
     const ::av::SyncCallScope av_call{av_t};
     av_b.write_varint(static_cast<uint64_t>(program));
     av_b.write_varint(static_cast<uint64_t>(location));
-    const size_t params_want = params != nullptr ? (static_cast<size_t>(::av::glproto::uniform_value_count(av_t, program, location)) * sizeof(GLdouble)) : 0u;
+    const size_t params_want = params != nullptr ? (16 * sizeof(GLdouble)) : 0u;
     av_b.write_pod<uint8_t>(params != nullptr ? 1 : 0);
     if (params != nullptr) {
         av_b.write_varint(static_cast<uint64_t>(params_want));
@@ -8545,7 +8545,7 @@ void av_glGetUniformfv(::av::ClientTransport& av_t, GLuint program, GLint locati
     const ::av::SyncCallScope av_call{av_t};
     av_b.write_varint(static_cast<uint64_t>(program));
     av_b.write_varint(static_cast<uint64_t>(location));
-    const size_t params_want = params != nullptr ? (static_cast<size_t>(::av::glproto::uniform_value_count(av_t, program, location)) * sizeof(GLfloat)) : 0u;
+    const size_t params_want = params != nullptr ? (16 * sizeof(GLfloat)) : 0u;
     av_b.write_pod<uint8_t>(params != nullptr ? 1 : 0);
     if (params != nullptr) {
         av_b.write_varint(static_cast<uint64_t>(params_want));
@@ -8576,7 +8576,7 @@ void av_glGetUniformiv(::av::ClientTransport& av_t, GLuint program, GLint locati
     const ::av::SyncCallScope av_call{av_t};
     av_b.write_varint(static_cast<uint64_t>(program));
     av_b.write_varint(static_cast<uint64_t>(location));
-    const size_t params_want = params != nullptr ? (static_cast<size_t>(::av::glproto::uniform_value_count(av_t, program, location)) * sizeof(GLint)) : 0u;
+    const size_t params_want = params != nullptr ? (16 * sizeof(GLint)) : 0u;
     av_b.write_pod<uint8_t>(params != nullptr ? 1 : 0);
     if (params != nullptr) {
         av_b.write_varint(static_cast<uint64_t>(params_want));
@@ -8607,7 +8607,7 @@ void av_glGetUniformuiv(::av::ClientTransport& av_t, GLuint program, GLint locat
     const ::av::SyncCallScope av_call{av_t};
     av_b.write_varint(static_cast<uint64_t>(program));
     av_b.write_varint(static_cast<uint64_t>(location));
-    const size_t params_want = params != nullptr ? (static_cast<size_t>(::av::glproto::uniform_value_count(av_t, program, location)) * sizeof(GLuint)) : 0u;
+    const size_t params_want = params != nullptr ? (16 * sizeof(GLuint)) : 0u;
     av_b.write_pod<uint8_t>(params != nullptr ? 1 : 0);
     if (params != nullptr) {
         av_b.write_varint(static_cast<uint64_t>(params_want));
@@ -32954,7 +32954,7 @@ void av_glGetUniformui64vNV(::av::ClientTransport& av_t, GLuint program, GLint l
     const ::av::SyncCallScope av_call{av_t};
     av_b.write_varint(static_cast<uint64_t>(program));
     av_b.write_varint(static_cast<uint64_t>(location));
-    const size_t params_want = params != nullptr ? (static_cast<size_t>(::av::glproto::uniform_value_count(av_t, program, location)) * sizeof(GLuint64EXT)) : 0u;
+    const size_t params_want = params != nullptr ? (16 * sizeof(GLuint64EXT)) : 0u;
     av_b.write_pod<uint8_t>(params != nullptr ? 1 : 0);
     if (params != nullptr) {
         av_b.write_varint(static_cast<uint64_t>(params_want));
@@ -33707,7 +33707,7 @@ void av_glGetUniformi64vNV(::av::ClientTransport& av_t, GLuint program, GLint lo
     const ::av::SyncCallScope av_call{av_t};
     av_b.write_varint(static_cast<uint64_t>(program));
     av_b.write_varint(static_cast<uint64_t>(location));
-    const size_t params_want = params != nullptr ? (static_cast<size_t>(::av::glproto::uniform_value_count(av_t, program, location)) * sizeof(GLint64EXT)) : 0u;
+    const size_t params_want = params != nullptr ? (16 * sizeof(GLint64EXT)) : 0u;
     av_b.write_pod<uint8_t>(params != nullptr ? 1 : 0);
     if (params != nullptr) {
         av_b.write_varint(static_cast<uint64_t>(params_want));

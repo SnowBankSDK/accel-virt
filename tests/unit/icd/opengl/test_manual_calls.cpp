@@ -394,57 +394,30 @@ TEST(manual_calls, flush_wait_and_program_calls_reach_the_host)
   CHECK_EQ(current.sent(), 5u);
   for (std::uint32_t index = 0u; index < 5u; index++) CHECK_EQ(current.sent_since(index), expected[index]); }
 
-TEST(manual_calls, a_uniform_location_learns_its_shape)
+TEST(manual_calls, a_uniform_location_is_one_round_trip_that_asks_nothing_of_the_uniform_s_type)
 { Current current;
   current.rig().host().gl_varint(4u);
-  current.rig().host().gl_varint(0u);
-  current.rig().host().gl_resource_property(0x8B5C );
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 16u);
-  const std::uint32_t expected[] = {ids::kCmd_glGetUniformLocation, ids::kCmd_glGetProgramResourceIndex,
-                                    ids::kCmd_glGetProgramResourceiv};
-  for (std::uint32_t index = 0u; index < 3u; index++) CHECK_EQ(current.sent_since(index), expected[index]);
-  gen::Wrap_glLinkProgram(5u);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 0u);
+  CHECK_EQ(current.sent(), 1u);
+  CHECK_EQ(current.sent_since(0u), ids::kCmd_glGetUniformLocation);
   current.rig().host().gl_varint(static_cast<std::uint64_t>(-1));
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "missing"), -1);
-  current.rig().host().gl_varint(6u);
-  current.rig().host().gl_varint(0xFFFFFFFFu);
-  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "hidden"), 6);
-  CHECK_EQ(current.context().uniforms().values(5u, 6), 0u);
-  current.rig().host().gl_varint(7u);
-  current.rig().host().gl_varint(1u);
-  const std::uint8_t nothing[1] = {0};
-  current.rig().host().gl_bytes(nothing, 0u);
-  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "unshaped"), 7);
-  CHECK_EQ(current.context().uniforms().values(5u, 7), 0u);
-  current.rig().host().gl_varint(8u);
-  current.rig().host().gl_varint(0u);
-  current.rig().host().gl_resource_property(0x1406);
-  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "scale"), 8);
-  gen::Wrap_glDeleteProgram(5u);
-  CHECK_EQ(current.context().uniforms().values(5u, 8), 0u); }
+  CHECK_EQ(current.sent(), 2u);
+  CHECK_EQ(current.context().take_error(), 0u); }
 
 TEST(manual_calls, a_uniform_location_asked_again_costs_no_round_trip_until_its_program_links_again)
 { Current current;
   av::ScriptedHost &host = current.rig().host();
   host.gl_varint(4u);
-  host.gl_varint(0u);
-  host.gl_resource_property(0x8B5C);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
   std::uint32_t sent = current.sent();
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
   CHECK_EQ(current.sent(), sent);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 16u);
   gen::Wrap_glLinkProgram(5u);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 0u);
   host.gl_varint(6u);
-  host.gl_varint(0u);
-  host.gl_resource_property(0x8B5C);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 6);
-  CHECK_EQ(current.context().uniforms().values(5u, 6), 16u);
-  CHECK_EQ(current.sent(), sent + 4u);
+  CHECK_EQ(current.sent(), sent + 2u);
   sent = current.sent();
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 6);
   CHECK_EQ(current.sent(), sent);
@@ -457,23 +430,17 @@ TEST(manual_calls, a_program_given_a_binary_or_deleted_as_an_object_asks_for_its
 { Current current;
   av::ScriptedHost &host = current.rig().host();
   host.gl_varint(4u);
-  host.gl_varint(0xFFFFFFFFu);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
   host.gl_varint(2u);
-  host.gl_varint(0u);
-  host.gl_resource_property(0x1406);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(6u, "scale"), 2);
   const std::uint8_t binary[4] = {1u, 2u, 3u, 4u};
   gen::Wrap_glProgramBinary(5u, 0x8741u, binary, 4);
   std::uint32_t sent = current.sent();
   host.gl_varint(9u);
-  host.gl_varint(0xFFFFFFFFu);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 9);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(6u, "scale"), 2);
-  CHECK_EQ(current.context().uniforms().values(6u, 2), 1u);
-  CHECK_EQ(current.sent(), sent + 2u);
+  CHECK_EQ(current.sent(), sent + 1u);
   gen::Wrap_glDeleteObjectARB(6u);
-  CHECK_EQ(current.context().uniforms().values(6u, 2), 0u);
   sent = current.sent();
   host.gl_varint(static_cast<std::uint64_t>(-1));
   CHECK_EQ(gen::Wrap_glGetUniformLocation(6u, "scale"), -1);
@@ -490,24 +457,62 @@ TEST(manual_calls, an_absent_uniform_or_one_on_a_context_that_shares_its_names_i
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "missing"), -1);
   CHECK_EQ(current.sent(), sent + 1u);
   host.gl_varint(4u);
-  host.gl_varint(0xFFFFFFFFu);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
   current.context().lend();
   sent = current.sent();
   host.gl_varint(7u);
-  host.gl_varint(0xFFFFFFFFu);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 7);
-  CHECK_EQ(current.sent(), sent + 2u); }
+  CHECK_EQ(current.sent(), sent + 1u); }
 
-TEST(manual_calls, a_uniform_shape_with_no_memory_to_keep_it_is_out_of_memory)
+TEST(manual_calls, a_uniform_location_with_no_memory_to_keep_it_is_asked_again_and_is_no_error)
 { Current current;
-  current.rig().host().gl_varint(4u);
-  current.rig().host().gl_varint(0u);
-  current.rig().host().gl_resource_property(0x8B5C );
+  av::ScriptedHost &host = current.rig().host();
+  host.gl_varint(4u);
   current.rig().platform().fail_allocation_at(1u);
   CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 0u);
-  CHECK_EQ(current.context().take_error(), 0x0505u ); }
+  CHECK_EQ(current.context().take_error(), 0u);
+  const std::uint32_t sent = current.sent();
+  host.gl_varint(4u);
+  CHECK_EQ(gen::Wrap_glGetUniformLocation(5u, "transform"), 4);
+  CHECK_EQ(current.sent(), sent + 1u); }
+
+TEST(manual_calls, a_uniform_query_asks_for_the_largest_uniform_and_writes_only_the_values_the_host_answers)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  const float value = 2.5f;
+  host.gl_bytes(reinterpret_cast<const std::uint8_t *>(&value), sizeof value);
+  float scalar[17];
+  for (float &slot : scalar) slot = -1.0f;
+  gen::Wrap_glGetUniformfv(5u, 3, scalar);
+  CHECK_EQ(current.sent_since(0u), ids::kCmd_glGetUniformfv);
+  CHECK_EQ(current.argument_since(0u, 3u), 16u * sizeof(float));
+  CHECK(scalar[0] == 2.5f);
+  for (std::uint32_t at = 1u; at < 17u; at++) CHECK(scalar[at] == -1.0f);
+  float matrix[16];
+  for (std::uint32_t at = 0u; at < 16u; at++) matrix[at] = static_cast<float>(at);
+  host.gl_bytes(reinterpret_cast<const std::uint8_t *>(matrix), sizeof matrix);
+  float whole[17];
+  for (float &slot : whole) slot = -1.0f;
+  gen::Wrap_glGetUniformfv(5u, 0, whole);
+  for (std::uint32_t at = 0u; at < 16u; at++) CHECK(whole[at] == static_cast<float>(at));
+  CHECK(whole[16] == -1.0f);
+  host.gl_bytes(nullptr, 0u);
+  float none = -1.0f;
+  gen::Wrap_glGetUniformfv(5u, 9, &none);
+  CHECK(none == -1.0f);
+  const std::uint8_t past[sizeof(float) * 17u] = {1u};
+  host.gl_bytes(past, sizeof past);
+  float overlong[18];
+  for (float &slot : overlong) slot = -1.0f;
+  gen::Wrap_glGetUniformfv(5u, 0, overlong);
+  for (const float slot : overlong) CHECK(slot == -1.0f);
+  const double precise = 0.125;
+  host.gl_bytes(reinterpret_cast<const std::uint8_t *>(&precise), sizeof precise);
+  double wide[2] = {-1.0, -1.0};
+  gen::Wrap_glGetUniformdv(5u, 1, wide);
+  CHECK_EQ(current.argument_since(4u, 3u), 16u * sizeof(double));
+  CHECK(wide[0] == 0.125);
+  CHECK(wide[1] == -1.0); }
 
 TEST(manual_calls, a_vertex_array_with_no_memory_to_keep_is_out_of_memory)
 { Current current;
@@ -1107,22 +1112,16 @@ TEST(manual_calls, a_program_replaced_without_a_link_asks_for_its_locations_agai
   ManualCalls      &calls = current.rig().root().manual();
   av::ScriptedHost &host = current.rig().host();
   host.gl_varint(4u);
-  host.gl_varint(0u);
-  host.gl_resource_property(0x8B5C);
   CHECK_EQ(calls.uniform_location(5u, "transform"), 4);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 16u);
   const std::uint32_t sent = current.sent();
   calls.program_replaced(5u);
   CHECK_EQ(current.sent(), sent);
-  CHECK_EQ(current.context().uniforms().values(5u, 4), 0u);
   host.gl_varint(6u);
-  host.gl_varint(0u);
-  host.gl_resource_property(0x8B5C);
   CHECK_EQ(calls.uniform_location(5u, "transform"), 6);
-  CHECK_EQ(current.sent(), sent + 3u);
+  CHECK_EQ(current.sent(), sent + 1u);
   calls.program_replaced(8u);
   CHECK_EQ(calls.uniform_location(5u, "transform"), 6);
-  CHECK_EQ(current.sent(), sent + 3u); }
+  CHECK_EQ(current.sent(), sent + 1u); }
 
 TEST(manual_calls, with_nothing_current_nothing_is_sent_or_answered)
 { GlIcdRig rig;

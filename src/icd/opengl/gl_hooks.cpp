@@ -456,13 +456,6 @@ size_t pname_count(ClientTransport &, uint32_t pname) noexcept
     return context != nullptr ? context->queries().values(pname) : glproto::pname_count(pname);
 }
 
-size_t uniform_value_count(ClientTransport &, GLuint program, GLint location) noexcept
-{
-    AV_SCOPE("uniform_value_count");
-    glicd::GuestGlContext *const context = glicd::current_context();
-    return context != nullptr ? context->uniforms().values(program, location) : 0u;
-}
-
 size_t uniform_block_value_count(ClientTransport &, GLuint, GLuint, GLenum pname) noexcept
 {
     AV_SCOPE("uniform_block_value_count");

@@ -1144,7 +1144,6 @@ void ManualCalls::link_program(uint32_t program)
     AV_SCOPE("ManualCalls::link_program");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    context->uniforms().forget(program);
     context->locations().forget(program);
     glproto::av_glLinkProgram(*context->wire(), program);
 }
@@ -1154,7 +1153,6 @@ void ManualCalls::delete_program(uint32_t program)
     AV_SCOPE("ManualCalls::delete_program");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    context->uniforms().forget(program);
     context->locations().forget(program);
     glproto::av_glDeleteProgram(*context->wire(), program);
 }
@@ -1164,7 +1162,6 @@ void ManualCalls::program_replaced(uint32_t program)
     AV_SCOPE("ManualCalls::program_replaced");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    context->uniforms().forget(program);
     context->locations().forget(program);
 }
 
@@ -1182,21 +1179,9 @@ int32_t ManualCalls::uniform_location(uint32_t program, const char *name)
     if (context == nullptr) return -1;
     int32_t known = -1;
     if (context->locations().find(program, name, known)) return known;
-    ClientTransport &wire = *context->wire();
-    const int32_t    location = glproto::av_glGetUniformLocation(wire, program, name);
-    if (location < 0) return location;
-    const uint32_t index = glproto::av_glGetProgramResourceIndex(wire, program, gl_uniform, name);
-    bool           shaped = true;
-    if (index != gl_invalid_index) {
-        const uint32_t property = gl_type;
-        int32_t        written = 0;
-        int32_t        type = 0;
-        glproto::av_glGetProgramResourceiv(wire, program, gl_uniform, index, 1, &property, 1, &written, &type);
-        shaped = written != 1 || context->uniforms().remember(program, location, static_cast<uint32_t>(type)) == Status::ok;
-        if (!shaped) context->record(GuestGlContext::gl_out_of_memory);
-    }
-    // Only a location whose shape is kept too is kept, and one the cache has no room for is asked again next time.
-    if (shaped) static_cast<void>(context->locations().remember(program, name, location));
+    const int32_t location = glproto::av_glGetUniformLocation(*context->wire(), program, name);
+    // A location the cache has no room for is asked again next time.
+    if (location >= 0) static_cast<void>(context->locations().remember(program, name, location));
     return location;
 }
 

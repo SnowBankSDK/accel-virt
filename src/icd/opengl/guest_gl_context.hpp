@@ -26,7 +26,6 @@
 #include "icd/opengl/query_shapes.hpp"
 #include "icd/opengl/sliced_buffers.hpp"
 #include "icd/opengl/uniform_locations.hpp"
-#include "icd/opengl/uniform_shapes.hpp"
 #include "icd/opengl/window_framebuffers.hpp"
 #include "proto/context/gl_context_options.hpp"
 
@@ -104,7 +103,6 @@ public:
     ClientArrayState &arrays();
     ClientVertexState &vertex();
     PinnedBuffers    &pinned();
-    UniformShapes    &uniforms();
     UniformLocations &locations();
     bool              known_integer(uint32_t pname, int32_t &value) const;
     QueryShapes      &queries();
@@ -168,7 +166,6 @@ private:
     ReportedGlErrors               reported_;
     ClientArrayState               arrays_;
     ClientVertexState              vertex_;
-    UniformShapes                  uniforms_;
     UniformLocations               locations_;
     QueryShapes                    queries_;
     GrantedProfile                 profile_;

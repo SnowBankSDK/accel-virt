@@ -396,20 +396,22 @@ len = "::av::glproto::pname_count(av_t, value)"
 [params."glGetIntegerui64i_vNV.result"]
 len = "::av::glproto::pname_count(av_t, value)"
 
+# glGetUniform*v asks for the most values one uniform holds (a dmat4); the host answers with as many as the driver
+# wrote at that location, which only the driver knows.
 [params."glGetUniformfv.params"]
-len = "::av::glproto::uniform_value_count(av_t, program, location)"
+len = "16"
 
 [params."glGetUniformiv.params"]
-len = "::av::glproto::uniform_value_count(av_t, program, location)"
+len = "16"
 
 [params."glGetUniformuiv.params"]
-len = "::av::glproto::uniform_value_count(av_t, program, location)"
+len = "16"
 
 [params."glGetUniformui64vNV.params"]
-len = "::av::glproto::uniform_value_count(av_t, program, location)"
+len = "16"
 
 [params."glGetUniformi64vNV.params"]
-len = "::av::glproto::uniform_value_count(av_t, program, location)"
+len = "16"
 
 [params."glGetActiveUniformsiv.params"]
 len = "uniformCount"
@@ -629,7 +631,7 @@ role = "string_in"
 role = "string_in"
 
 [params."glGetUniformdv.params"]
-len = "::av::glproto::uniform_value_count(av_t, program, location)"
+len = "16"
 
 [params."glTextureSubImage1D.pixels"]
 role = "pixels_in"

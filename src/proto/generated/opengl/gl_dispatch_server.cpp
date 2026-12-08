@@ -12353,11 +12353,23 @@ static bool decode_glGetUniformdv(const RealGl& av_gl, ::av::WireReader& av_r, :
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLdouble>(params_storage_count);
         if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLdouble));
         params = params_storage;
     }
     if (av_gl.glGetUniformdv == nullptr) return false;
     av_gl.glGetUniformdv(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLdouble* av_probe = av_arena.allocate<GLdouble>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLdouble));
+        av_gl.glGetUniformdv(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLdouble)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLdouble)) params_bytes = av_written * sizeof(GLdouble);
+    }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
         if (params_bytes != 0) av_reply.write(params, params_bytes);
@@ -12397,11 +12409,23 @@ static bool decode_glGetUniformfv(const RealGl& av_gl, ::av::WireReader& av_r, :
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLfloat>(params_storage_count);
         if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLfloat));
         params = params_storage;
     }
     if (av_gl.glGetUniformfv == nullptr) return false;
     av_gl.glGetUniformfv(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLfloat* av_probe = av_arena.allocate<GLfloat>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLfloat));
+        av_gl.glGetUniformfv(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLfloat)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLfloat)) params_bytes = av_written * sizeof(GLfloat);
+    }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
         if (params_bytes != 0) av_reply.write(params, params_bytes);
@@ -12441,11 +12465,23 @@ static bool decode_glGetUniformiv(const RealGl& av_gl, ::av::WireReader& av_r, :
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLint>(params_storage_count);
         if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLint));
         params = params_storage;
     }
     if (av_gl.glGetUniformiv == nullptr) return false;
     av_gl.glGetUniformiv(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLint* av_probe = av_arena.allocate<GLint>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLint));
+        av_gl.glGetUniformiv(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLint)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLint)) params_bytes = av_written * sizeof(GLint);
+    }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
         if (params_bytes != 0) av_reply.write(params, params_bytes);
@@ -12485,11 +12521,23 @@ static bool decode_glGetUniformuiv(const RealGl& av_gl, ::av::WireReader& av_r, 
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLuint>(params_storage_count);
         if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLuint));
         params = params_storage;
     }
     if (av_gl.glGetUniformuiv == nullptr) return false;
     av_gl.glGetUniformuiv(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLuint* av_probe = av_arena.allocate<GLuint>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLuint));
+        av_gl.glGetUniformuiv(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLuint)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLuint)) params_bytes = av_written * sizeof(GLuint);
+    }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
         if (params_bytes != 0) av_reply.write(params, params_bytes);
@@ -39819,11 +39867,23 @@ static bool decode_glGetUniformui64vNV(const RealGl& av_gl, ::av::WireReader& av
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLuint64EXT>(params_storage_count);
         if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLuint64EXT));
         params = params_storage;
     }
     if (av_gl.glGetUniformui64vNV == nullptr) return false;
     av_gl.glGetUniformui64vNV(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLuint64EXT* av_probe = av_arena.allocate<GLuint64EXT>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLuint64EXT));
+        av_gl.glGetUniformui64vNV(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLuint64EXT)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLuint64EXT)) params_bytes = av_written * sizeof(GLuint64EXT);
+    }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
         if (params_bytes != 0) av_reply.write(params, params_bytes);
@@ -40718,11 +40778,23 @@ static bool decode_glGetUniformi64vNV(const RealGl& av_gl, ::av::WireReader& av_
         params_storage_count = static_cast<size_t>(av_room) + 1;
         params_storage = av_arena.allocate<GLint64EXT>(params_storage_count);
         if (params_storage == nullptr) return false;
-        for (size_t av_z = 0; av_z < params_storage_count; ++av_z) { params_storage[av_z] = {}; }
+        __builtin_memset(params_storage, 0xA5, params_storage_count * sizeof(GLint64EXT));
         params = params_storage;
     }
     if (av_gl.glGetUniformi64vNV == nullptr) return false;
     av_gl.glGetUniformi64vNV(program, location, params);
+    if (params_answered) {
+        // Storage the driver did not write keeps its fill, which differs between the two calls.
+        GLint64EXT* av_probe = av_arena.allocate<GLint64EXT>(params_storage_count);
+        if (av_probe == nullptr) return false;
+        __builtin_memset(av_probe, 0x5A, params_storage_count * sizeof(GLint64EXT));
+        av_gl.glGetUniformi64vNV(program, location, av_probe);
+        size_t av_written = 0;
+        while (av_written < params_storage_count &&
+               __builtin_memcmp(&params_storage[av_written], &av_probe[av_written], sizeof(GLint64EXT)) == 0)
+            ++av_written;
+        if (params_bytes > av_written * sizeof(GLint64EXT)) params_bytes = av_written * sizeof(GLint64EXT);
+    }
     if (params_answered) {
         av_reply.write_varint(static_cast<uint64_t>(params_bytes));
         if (params_bytes != 0) av_reply.write(params, params_bytes);

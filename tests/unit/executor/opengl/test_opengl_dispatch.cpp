@@ -7,6 +7,7 @@
 #include "proto/wire/wire_writer.hpp"
 
 #include <cstdint>
+#include <cstring>
 
 using av::RecordingGl;
 using av::WireArena;
@@ -326,6 +327,29 @@ void counted_data(GLenum, GLsizeiptr, const void *, GLenum) { driver_buffer_call
 void counted_storage(GLenum, GLsizeiptr, const void *, GLbitfield) { driver_buffer_calls++; }
 void counted_copy(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr) { driver_buffer_calls++; }
 void indexed_boolean(GLenum, GLuint, GLboolean *data) { driver_buffer_calls++; data[0] = 1u; }
+
+constexpr std::uint32_t first_fill = 0xA5A5A5A5u;
+
+void uniform_floats(GLuint, GLint location, GLfloat *params)
+{
+    const std::uint32_t written = location == 1 ? 16u : (location == 2 ? 0u : 1u);
+    for (std::uint32_t at = 0u; at < written; at++) params[at] = static_cast<GLfloat>(at + 1u);
+    if (location == 3) std::memcpy(params, &first_fill, sizeof first_fill);
+}
+
+void uniform_doubles(GLuint, GLint, GLdouble *params)
+{
+    for (std::uint32_t at = 0u; at < 9u; at++) params[at] = static_cast<GLdouble>(at) * 0.5;
+}
+
+std::uint64_t answered_bytes(const GlSession &session)
+{
+    WireReader reader(session.reply(), session.answered());
+    std::uint64_t bytes = 0u;
+    CHECK(reader.read_varint(bytes));
+    CHECK_EQ(session.answered() - reader.offset(), bytes);
+    return bytes;
+}
 
 Frame upload(bool specifies, std::int64_t width, std::int64_t height)
 {
@@ -724,3 +748,28 @@ TEST(opengl_dispatch, an_indexed_boolean_query_s_target_is_any_state_and_reaches
   CHECK(send_to(session, table, av::glproto::kCmd_glGetBooleani_v, Frame().varint(color_writemask).varint(0u).room(4u)));
   CHECK_EQ(driver_buffer_calls, 1u);
   CHECK_EQ(session.gl().errors(), 0u); }
+
+TEST(opengl_dispatch, a_uniform_query_answers_with_the_values_the_driver_wrote_and_no_more_than_was_asked)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glGetUniformfv = uniform_floats;
+  table.glGetUniformdv = uniform_doubles;
+  const std::uint32_t floats = av::glproto::kCmd_glGetUniformfv;
+  CHECK(send_to(session, table, floats, Frame().varint(5u).varint(0u).room(64u)));
+  CHECK_EQ(answered_bytes(session), sizeof(GLfloat));
+  GLfloat first = 0.0f;
+  std::memcpy(&first, session.reply() + 1u, sizeof first);
+  CHECK(first == 1.0f);
+  CHECK(send_to(session, table, floats, Frame().varint(5u).varint(1u).room(64u)));
+  CHECK_EQ(answered_bytes(session), 16u * sizeof(GLfloat));
+  CHECK(send_to(session, table, floats, Frame().varint(5u).varint(2u).room(64u)));
+  CHECK_EQ(answered_bytes(session), 0u);
+  CHECK(send_to(session, table, floats, Frame().varint(5u).varint(3u).room(64u)));
+  CHECK_EQ(answered_bytes(session), sizeof(GLfloat));
+  CHECK(send_to(session, table, floats, Frame().varint(5u).varint(1u).room(8u)));
+  CHECK_EQ(answered_bytes(session), 8u);
+  CHECK(send_to(session, table, floats, Frame().varint(5u).varint(1u).room(0u)));
+  CHECK_EQ(answered_bytes(session), 0u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetUniformdv, Frame().varint(5u).varint(4u).room(128u)));
+  CHECK_EQ(answered_bytes(session), 9u * sizeof(GLdouble));
+  CHECK_EQ(session.gl().strays(), 0u); }
