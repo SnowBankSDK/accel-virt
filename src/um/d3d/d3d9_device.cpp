@@ -25,6 +25,8 @@ using Kind = d3d::D3d9StateEntry::Kind;
 namespace {
 
 constexpr uint32_t stage_vertex = 0u;
+constexpr uint32_t vertex_ring_bytes = 4u << 20u;
+constexpr uint32_t index_ring_bytes = 1u << 20u;
 constexpr HRESULT  out_of_video_memory = static_cast<HRESULT>(0x8876017cu);
 constexpr uint32_t stage_pixel = 1u;
 constexpr uint32_t components = 4u;
@@ -59,7 +61,7 @@ D3d9Device::D3d9Device(d3d::D3dSession &session, BlockSource &memory, KeyedLog &
       present_order_(), lane_(), lender_(session), resources_(memory), queries_(memory), blocks_(memory), recording_(nullptr), batch_(), shadow_(),
       callbacks_{}, kernel_(), clock_(), allocations_(kernel_, lines_, clock_), context_(nullptr), viewport_{}, z_range_{0.0f, 1.0f}, scissor_{},
       scissor_set_(false), streams_{}, bound_{}, indices_(nullptr), index_stride_(0u), user_indices_(nullptr),
-      user_index_bytes_(0u), bound_indices_(0u), vertex_ring_{}, index16_ring_{}, index32_ring_{},
+      user_index_bytes_(0u), bound_indices_(0u), vertex_ring_(vertex_ring_bytes), index16_ring_(index_ring_bytes), index32_ring_(index_ring_bytes),
       readback_(nullptr), readback_bytes_(0u), trace_(trace), context_number_(trace.number_context()),
       call_began_(0u), busy_(0u), calls_(0u), draws_{}, rebased_(0u), null_shaders_(0u), written_(0u), slices_(),
       device_leased_(0u)
@@ -77,11 +79,11 @@ D3d9Device::~D3d9Device()
     }
     const bool joined = channel_.constructed();
     if (joined) {
-        const Ring *const rings[] = {&vertex_ring_, &index16_ring_, &index32_ring_};
-        for (const Ring *ring : rings) {
-            if (ring->id == 0u) continue;
-            static_cast<void>(d3d9proto::av_d3d9_Destroy9(wire(), ring->id));
-            uint64_t leased = ResourceFootprint(ring->bytes, 0u).bytes();
+        const d3d::D3d9UploadRing *const rings[] = {&vertex_ring_, &index16_ring_, &index32_ring_};
+        for (const d3d::D3d9UploadRing *ring : rings) {
+            if (ring->id() == 0u) continue;
+            static_cast<void>(d3d9proto::av_d3d9_Destroy9(wire(), ring->id()));
+            uint64_t leased = ResourceFootprint(ring->bytes(), 0u).bytes();
             give_lease(leased);
         }
         static_cast<void>(channel_.object().close9());

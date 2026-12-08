@@ -10,8 +10,6 @@ namespace av::d3d9 {
 
 namespace {
 
-constexpr uint32_t vertex_ring_bytes = 4u << 20u;
-constexpr uint32_t index_ring_bytes = 1u << 20u;
 constexpr uint32_t ring_alignment = 16u;
 constexpr uint32_t ring_usage = 0x8u | 0x200u;
 constexpr uint32_t write_discard = 0x2000u;
@@ -40,35 +38,43 @@ uint32_t D3d9Device::vertices_of(D3DPRIMITIVETYPE type, uint32_t primitives) con
     }
 }
 
-bool D3d9Device::ring_write(Ring &ring, bool index_buffer, uint32_t format, const void *data, uint32_t bytes,
-                            uint32_t alignment, uint32_t &offset)
+HRESULT D3d9Device::ring_write(d3d::D3d9UploadRing &ring, bool index_buffer, uint32_t format, const void *data,
+                               uint64_t bytes, uint32_t alignment, uint32_t &offset)
 {
     AV_SCOPE("D3d9Device::ring_write");
-    const uint32_t capacity = index_buffer ? index_ring_bytes : vertex_ring_bytes;
-    if (bytes == 0u || bytes > capacity) return false;
-    if (ring.id == 0u) {
-        uint64_t leased = ResourceFootprint(capacity, 0u).bytes();
-        if (!lease(leased)) return false;
-        const uint32_t id = next_id();
-        const bool     made = index_buffer
-                                  ? d3d9proto::av_d3d9_CreateIndexBuffer9(wire(), id, capacity, ring_usage, format, 0u)
-                                  : d3d9proto::av_d3d9_CreateVertexBuffer9(wire(), id, capacity, ring_usage, 0u, 0u);
-        if (!made) {
-            give_lease(leased);
-            return false;
-        }
-        ring = Ring{id, capacity, capacity};
+    if (!ring.holds(bytes)) return E_OUTOFMEMORY;
+    if (ring.outgrown_by(bytes)) {
+        const HRESULT grown = grow_ring(ring, index_buffer, format, bytes);
+        if (FAILED(grown)) return grown;
     }
-    uint32_t at = (ring.at + alignment - 1u) / alignment * alignment;
-    uint32_t flags = write_no_overwrite;
-    if (at > ring.bytes || bytes > ring.bytes - at) {
-        at = 0u;
-        flags = write_discard;
-    }
-    if (FAILED(write_buffer(ring.id, at, data, bytes, flags))) return false;
-    ring.at = at + bytes;
+    bool           discard = false;
+    const uint32_t at = ring.place(static_cast<uint32_t>(bytes), alignment, discard);
+    const HRESULT  written = write_buffer(ring.id(), at, data, static_cast<uint32_t>(bytes),
+                                          discard ? write_discard : write_no_overwrite);
+    if (FAILED(written)) return written;
     offset = at;
-    return true;
+    return S_OK;
+}
+
+HRESULT D3d9Device::grow_ring(d3d::D3d9UploadRing &ring, bool index_buffer, uint32_t format, uint64_t bytes)
+{
+    AV_SCOPE("D3d9Device::grow_ring");
+    const uint32_t capacity = ring.grown_size(bytes);
+    uint64_t       leased = ResourceFootprint(capacity, 0u).bytes();
+    if (!lease(leased)) return E_OUTOFMEMORY;
+    const uint32_t id = next_id();
+    const bool     made = index_buffer
+                              ? d3d9proto::av_d3d9_CreateIndexBuffer9(wire(), id, capacity, ring_usage, format, 0u)
+                              : d3d9proto::av_d3d9_CreateVertexBuffer9(wire(), id, capacity, ring_usage, 0u, 0u);
+    if (!made) {
+        give_lease(leased);
+        return lost(__func__);
+    }
+    const uint32_t outgrown = ring.id();
+    uint64_t       given = outgrown != 0u ? ResourceFootprint(ring.bytes(), 0u).bytes() : 0u;
+    ring.replace(id, capacity);
+    give_lease(given);
+    return outgrown == 0u || d3d9proto::av_d3d9_Destroy9(wire(), outgrown) ? S_OK : lost(__func__);
 }
 
 HRESULT D3d9Device::send_locked(D3d9Resource &buffer)
@@ -119,10 +125,11 @@ HRESULT D3d9Device::prepare_streams(uint32_t first_vertex, uint32_t vertex_count
         Bound wanted = {0u, 0u, 0u};
         if (memory != nullptr && source.stride != 0u) {
             uint32_t at = 0u;
-            if (!ring_write(vertex_ring_, false, 0u, memory + extra + size_t{first_vertex} * source.stride,
-                            vertex_count * source.stride, ring_alignment, at))
-                return lost(__func__);
-            wanted = Bound{vertex_ring_.id, at, source.stride};
+            const HRESULT written =
+                ring_write(vertex_ring_, false, 0u, memory + extra + size_t{first_vertex} * source.stride,
+                           uint64_t{vertex_count} * source.stride, ring_alignment, at);
+            if (FAILED(written)) return written;
+            wanted = Bound{vertex_ring_.id(), at, source.stride};
         } else if (source.buffer != nullptr && source.buffer->kind == D3d9Resource::Kind::vertex_buffer) {
             const HRESULT current = send_locked(*source.buffer);
             if (FAILED(current)) return current;
@@ -152,11 +159,12 @@ HRESULT D3d9Device::prepare_indices(const void *user, uint32_t index_bytes, uint
     start = first_index;
     if (memory != nullptr) {
         const bool wide = index_bytes != index16_bytes;
-        Ring      &ring = wide ? index32_ring_ : index16_ring_;
-        uint32_t   at = 0u;
-        if (!ring_write(ring, true, wide ? index32 : index16, memory, count * index_bytes, ring_alignment, at))
-            return lost(__func__);
-        id = ring.id;
+        d3d::D3d9UploadRing &ring = wide ? index32_ring_ : index16_ring_;
+        uint32_t             at = 0u;
+        const HRESULT        written = ring_write(ring, true, wide ? index32 : index16, memory, uint64_t{count} * index_bytes,
+                                                  ring_alignment, at);
+        if (FAILED(written)) return written;
+        id = ring.id();
         start = at / index_bytes;
     }
     if (id == bound_indices_) return S_OK;

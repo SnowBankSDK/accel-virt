@@ -10,6 +10,7 @@
 #include "icd/d3d/d3d9_state_batch.hpp"
 #include "icd/d3d/d3d9_state_block.hpp"
 #include "icd/d3d/d3d9_state_shadow.hpp"
+#include "icd/d3d/d3d9_upload_ring.hpp"
 #include "icd/d3d/d3d_device_channel.hpp"
 #include "icd/d3d/upload_sink.hpp"
 #include "proto/escape/next_point_record.hpp"
@@ -96,11 +97,6 @@ private:
         uint32_t offset;
         uint32_t stride;
     };
-    struct Ring {
-        uint32_t id;
-        uint32_t bytes;
-        uint32_t at;
-    };
 
     d3d::D3dDeviceChannel &wire();
     uint32_t               next_id();
@@ -162,8 +158,9 @@ private:
                             uint32_t &start);
     HRESULT bind(uint32_t stream, const Bound &wanted);
     HRESULT send_locked(D3d9Resource &buffer);
-    [[nodiscard]] bool ring_write(Ring &ring, bool index_buffer, uint32_t format, const void *data, uint32_t bytes,
-                                  uint32_t alignment, uint32_t &offset);
+    HRESULT ring_write(d3d::D3d9UploadRing &ring, bool index_buffer, uint32_t format, const void *data, uint64_t bytes,
+                       uint32_t alignment, uint32_t &offset);
+    HRESULT grow_ring(d3d::D3d9UploadRing &ring, bool index_buffer, uint32_t format, uint64_t bytes);
     uint32_t vertices_of(D3DPRIMITIVETYPE type, uint32_t primitives) const;
 
     HRESULT allocate(D3d9Resource &resource);
@@ -219,9 +216,9 @@ private:
     const void                          *user_indices_;
     uint32_t                             user_index_bytes_;
     uint32_t                             bound_indices_;
-    Ring                                 vertex_ring_;
-    Ring                                 index16_ring_;
-    Ring                                 index32_ring_;
+    d3d::D3d9UploadRing                  vertex_ring_;
+    d3d::D3d9UploadRing                  index16_ring_;
+    d3d::D3d9UploadRing                  index32_ring_;
     uint8_t                             *readback_;
     size_t                               readback_bytes_;
     d3d::D3dCallTrace                   &trace_;
