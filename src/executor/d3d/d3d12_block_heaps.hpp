@@ -31,6 +31,7 @@ public:
     [[nodiscard]] bool attach(uint32_t resource, uint32_t heap);
     void               detach(uint32_t resource);
     D3d12BlockHeap    *pin(uint32_t resource);
+    D3d12BlockHeap    *pin_window(uint32_t heap);
     void               release_heap(uint32_t heap);
     void               abandon(const SourceMemory &store);
     void               reclaim();

@@ -98,3 +98,30 @@ TEST(d3d12_address_map_insert, a_range_that_finds_no_memory_changes_nothing)
   CHECK(map.invariants_hold());
   CHECK_STATUS(map.insert(0x1000u, 0x100u, 0xA000u, 1u), Status::ok);
   CHECK(map.translate(0x1010u, 0u) == 0xA010u); }
+
+TEST(d3d12_address_map_insert, an_owner_has_one_range_and_removing_the_owner_leaves_none_of_it)
+{ MockPlatform platform;
+  D3d12AddressMap map(platform);
+  CHECK_STATUS(map.insert(0x10000u, 0x10000u, 0xA0000000u, 7u), Status::ok);
+  CHECK_STATUS(map.insert(0x40000u, 0x10000u, 0xB0000000u, 7u), Status::conflict);
+  CHECK_EQ(map.count(), 1u);
+  CHECK(map.translate(0x40000u, 0u) == 0u);
+  CHECK_STATUS(map.insert(0x40000u, 0x10000u, 0xB0000000u, 8u), Status::ok);
+  map.remove(7u);
+  CHECK_EQ(map.count(), 1u);
+  CHECK(map.translate(0x10000u, 0u) == 0u);
+  CHECK(map.translate(0x40010u, 0u) == 0xB0000010u);
+  CHECK_STATUS(map.insert(0x20000u, 0x100u, 0xC0000000u, 7u), Status::ok);
+  CHECK(map.invariants_hold()); }
+
+TEST(d3d12_address_map_insert, an_owner_that_finds_no_memory_to_be_named_keeps_no_range)
+{ MockPlatform platform;
+  D3d12AddressMap map(platform);
+  platform.fail_allocation_at(2u);
+  CHECK_STATUS(map.insert(0x1000u, 0x100u, 0xA000u, 1u), Status::no_memory);
+  CHECK_EQ(map.count(), 0u);
+  CHECK(map.translate(0x1000u, 0u) == 0u);
+  CHECK(map.invariants_hold());
+  CHECK_STATUS(map.insert(0x1000u, 0x100u, 0xA000u, 1u), Status::ok);
+  CHECK(map.translate(0x1010u, 0u) == 0xA010u);
+  CHECK(map.invariants_hold()); }

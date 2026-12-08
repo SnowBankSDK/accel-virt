@@ -218,9 +218,10 @@ private:
                                            uint64_t &placed);
     bool                       decide_placement() const;
     bool                       kept(uint32_t id, D3dObjectKind kind, IUnknown *made);
-    bool                       placed(uint32_t resource, ID3D12Heap *in, uint64_t offset,
-                                      const d3d12proto::ResourceDesc &desc, uint32_t state,
-                                      const d3d12proto::ClearValue &clear, uint64_t address);
+    ID3D12Resource            *placed(ID3D12Heap *in, uint64_t offset, const d3d12proto::ResourceDesc &desc,
+                                      uint32_t state, const d3d12proto::ClearValue &clear);
+    bool                       place_in_heap(uint32_t id, ID3D12Resource *made, uint32_t heap, uint64_t offset,
+                                             uint64_t extent, uint64_t address);
     bool                       copy_location(const d3d12proto::CopyLocation &location,
                                              D3D12_TEXTURE_COPY_LOCATION &made) const;
     bool                       copy_bounds_hold(const d3d12proto::CopyLocation &location,
@@ -262,10 +263,12 @@ private:
     bool                       retain_object(uint32_t list, uint32_t id, D3dObjectKind kind);
     bool                       retain_resource(uint32_t list, uint32_t resource);
     bool                       retain_address(uint32_t list, uint64_t address);
+    IUnknown                  *backing_of(uint64_t address, uint32_t &owner, D3dObjectKind &kind) const;
     void                       release_holds(uint32_t list);
     void                       retire(IUnknown *object);
     bool                       noted(const d3d12proto::DescriptorRef &at, uint32_t resource, uint32_t counter);
     bool                       noted_address(const d3d12proto::DescriptorRef &at, uint64_t address);
+    bool                       noted_view(const d3d12proto::DescriptorRef &at, const D3d12DescriptorHolds::View &view);
     bool                       follow_queue(uint32_t queue, ID3D12CommandQueue *on, IUnknown *first, IUnknown *second);
     ID3D12PipelineState       *pipeline(uint32_t id);
     D3d12PipelineJob          *vacant_job();

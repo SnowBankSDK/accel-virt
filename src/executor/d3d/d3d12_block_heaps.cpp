@@ -111,6 +111,16 @@ D3d12BlockHeap *D3d12BlockHeaps::pin(uint32_t resource)
     return *found;
 }
 
+// A placed buffer's address names its heap's memory, so a hold taken through the address pins the heap's block.
+D3d12BlockHeap *D3d12BlockHeaps::pin_window(uint32_t heap)
+{
+    AV_SCOPE("D3d12BlockHeaps::pin_window");
+    Window *const found = windows_.find(heap);
+    if (found == nullptr) return nullptr;
+    found->block_->took_resource();
+    return found->block_;
+}
+
 void D3d12BlockHeaps::release_heap(uint32_t heap)
 {
     AV_SCOPE("D3d12BlockHeaps::release_heap");

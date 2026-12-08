@@ -346,8 +346,7 @@ bool D3d12Session::place(uint32_t id, IUnknown *made, uint64_t address, uint64_t
     AV_SCOPE("D3d12Session::place");
     ID3D12Resource *const resource = static_cast<ID3D12Resource *>(static_cast<void *>(made));
     const uint64_t        host = resource->GetGPUVirtualAddress();
-    const bool            within = address != 0u && addresses_.translate(address, width) == host;
-    const bool            registering = address != 0u && !within;
+    const bool            registering = address != 0u;
     D3dObjectKind  taken = D3dObjectKind::none;
     const bool     named = objects_.find_any(id, taken) != nullptr;
     const Status   registered = named ? Status::conflict
@@ -363,6 +362,30 @@ bool D3d12Session::place(uint32_t id, IUnknown *made, uint64_t address, uint64_t
     if (kept(id, D3dObjectKind::resource12, made)) return true;
     if (registering) addresses_.remove(id);
     return false;
+}
+
+// A placed buffer's address is its heap's plus its offset, on the guest as on the host, so buffers placed over one
+// another in a heap alias as Direct3D 12 lets them. The mapping is the heap's: the first buffer placed in a heap
+// registers the heap's range under the heap's id, every later one must land in it where its own memory lies, and the
+// range goes with the heap, not with any buffer, which may be destroyed before another that overlaps it.
+bool D3d12Session::place_in_heap(uint32_t id, ID3D12Resource *made, uint32_t heap, uint64_t offset, uint64_t extent,
+                                 uint64_t address)
+{
+    AV_SCOPE("D3d12Session::place_in_heap");
+    const uint64_t host = made->GetGPUVirtualAddress();
+    D3dObjectKind  taken = D3dObjectKind::none;
+    Status         mapped = objects_.find_any(id, taken) != nullptr ? Status::conflict : Status::ok;
+    if (mapped == Status::ok && addresses_.translate(address, made->GetDesc().Width) != host)
+        mapped = address < offset || host < offset ? Status::invalid_parameter
+                                                   : addresses_.insert(address - offset, extent, host - offset, heap);
+    if (mapped != Status::ok) {
+        LogLine(lines_).text("a placed buffer's address kept nowhere: id ").number(id).text(" at guest address ")
+            .hex(address, 16u).text(", offset ").number(offset).text(" in heap ").number(heap).text(", status ")
+            .number(static_cast<uint32_t>(mapped)).write();
+        made->Release();
+        return false;
+    }
+    return kept(id, D3dObjectKind::resource12, made);
 }
 
 bool D3d12Session::kept(uint32_t id, D3dObjectKind kind, IUnknown *made)
@@ -429,9 +452,22 @@ bool D3d12Session::retain_address(uint32_t list, uint64_t address)
 {
     AV_SCOPE("D3d12Session::retain_address");
     if (address == 0u) return true;
-    uint64_t       offset = 0u;
-    const uint32_t owner = addresses_.owner(address, offset);
-    return owner != 0u && retain_resource(list, owner);
+    uint32_t        owner = 0u;
+    D3dObjectKind   kind = D3dObjectKind::none;
+    IUnknown *const backing = backing_of(address, owner, kind);
+    if (backing == nullptr) return false;
+    if (kind == D3dObjectKind::heap12) return retain(list, backing, block_heaps_.pin_window(owner));
+    return retain_resource(list, owner);
+}
+
+// The object whose memory an address lies in: the buffer it was registered for, or the heap of a placed buffer.
+IUnknown *D3d12Session::backing_of(uint64_t address, uint32_t &owner, D3dObjectKind &kind) const
+{
+    AV_SCOPE("D3d12Session::backing_of");
+    uint64_t offset = 0u;
+    owner = addresses_.owner(address, offset);
+    kind = D3dObjectKind::none;
+    return owner == 0u ? nullptr : objects_.find_any(owner, kind);
 }
 
 void D3d12Session::release_holds(uint32_t list)
@@ -448,8 +484,14 @@ bool D3d12Session::noted(const d3d12proto::DescriptorRef &at, uint32_t resource,
     AV_SCOPE("D3d12Session::noted");
     IUnknown *const viewed = resource == 0u ? nullptr : objects_.find(resource, D3dObjectKind::resource12);
     IUnknown *const counted = counter == 0u ? nullptr : objects_.find(counter, D3dObjectKind::resource12);
-    const D3d12DescriptorHolds::View view = {viewed, counted, viewed == nullptr ? nullptr : block_heaps_.pin(resource),
-                                             counted == nullptr ? nullptr : block_heaps_.pin(counter)};
+    return noted_view(at, D3d12DescriptorHolds::View{viewed, counted,
+                                                     viewed == nullptr ? nullptr : block_heaps_.pin(resource),
+                                                     counted == nullptr ? nullptr : block_heaps_.pin(counter)});
+}
+
+bool D3d12Session::noted_view(const d3d12proto::DescriptorRef &at, const D3d12DescriptorHolds::View &view)
+{
+    AV_SCOPE("D3d12Session::noted_view");
     const Status    kept = descriptors_.note(at.heap, at.index, view, progress_.marked(),
                                              [this]() { return progress_.reached_this_poll(); });
     if (kept == Status::ok) return true;
@@ -461,8 +503,11 @@ bool D3d12Session::noted(const d3d12proto::DescriptorRef &at, uint32_t resource,
 bool D3d12Session::noted_address(const d3d12proto::DescriptorRef &at, uint64_t address)
 {
     AV_SCOPE("D3d12Session::noted_address");
-    uint64_t offset = 0u;
-    return noted(at, address == 0u ? 0u : addresses_.owner(address, offset), 0u);
+    uint32_t        owner = 0u;
+    D3dObjectKind   kind = D3dObjectKind::none;
+    IUnknown *const backing = address == 0u ? nullptr : backing_of(address, owner, kind);
+    if (kind != D3dObjectKind::heap12) return noted(at, owner, 0u);
+    return noted_view(at, D3d12DescriptorHolds::View{backing, nullptr, block_heaps_.pin_window(owner), nullptr});
 }
 
 void D3d12Session::retire(IUnknown *object)
@@ -603,6 +648,7 @@ bool D3d12Session::on_Destroy12(uint32_t id)
         block_heaps_.detach(id);
     }
     if (kind == D3dObjectKind::heap12) {
+        addresses_.remove(id);
         block_heaps_.release_heap(id);
         if (source_ != nullptr && imports_ != nullptr) source_->drop_placed(reinterpret_cast<uint64_t>(imports_), id);
     }
@@ -1011,13 +1057,16 @@ bool D3d12Session::on_CreatePlacedResource12(uint32_t resource, uint32_t heap, u
         return false;
     }
     if (windowed && !block_heaps_.attach(resource, heap)) return false;
-    const bool made = placed(resource, in, base + offset, desc, state, clear, address);
-    if (windowed && !made) block_heaps_.detach(resource);
-    return made;
+    ID3D12Resource *const made = placed(in, base + offset, desc, state, clear);
+    const bool kept_made = made != nullptr && (buffer && address != 0u
+                                                   ? place_in_heap(resource, made, heap, offset, extent, address)
+                                                   : place(resource, made, 0u, desc.width));
+    if (windowed && !kept_made) block_heaps_.detach(resource);
+    return kept_made;
 }
 
-bool D3d12Session::placed(uint32_t resource, ID3D12Heap *in, uint64_t offset, const d3d12proto::ResourceDesc &desc,
-                          uint32_t state, const d3d12proto::ClearValue &clear, uint64_t address)
+ID3D12Resource *D3d12Session::placed(ID3D12Heap *in, uint64_t offset, const d3d12proto::ResourceDesc &desc,
+                                     uint32_t state, const d3d12proto::ClearValue &clear)
 {
     AV_SCOPE("D3d12Session::placed");
     const D3D12_RESOURCE_DESC made_desc = host_desc(desc);
@@ -1036,9 +1085,9 @@ bool D3d12Session::placed(uint32_t resource, ID3D12Heap *in, uint64_t offset, co
             .text(" flags ").hex(desc.flags, 8u).text(" alignment ").number(desc.alignment).text(" at ").number(offset)
             .text(" of a heap of ").number(heap_desc.SizeInBytes).text(" type ").number(heap_desc.Properties.Type)
             .text(" flags ").hex(heap_desc.Flags, 8u).write();
-        return false;
+        return nullptr;
     }
-    return place(resource, made, desc.dimension == buffer_dimension ? address : 0u, desc.width);
+    return made;
 }
 
 bool D3d12Session::on_CreateDescriptorHeap12(uint32_t heap, uint32_t type, uint32_t count, uint32_t flags)

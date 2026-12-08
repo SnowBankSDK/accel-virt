@@ -2,6 +2,7 @@
 #define AV_D3D12_ADDRESS_MAP_HPP
 
 #include "core/support/growable_array.hpp"
+#include "core/support/keyed_slots.hpp"
 #include "core/support/status.hpp"
 #include "executor/gpu_range_table.hpp"
 
@@ -36,8 +37,9 @@ private:
 
     uint32_t below(uint64_t guest) const;
 
-    GrowableArray<Range> ranges_;
-    uint32_t             version_;
+    GrowableArray<Range>           ranges_;
+    KeyedSlots<uint32_t, uint64_t> starts_;
+    uint32_t                       version_;
 };
 
 }

@@ -1098,6 +1098,101 @@ TEST(d3d12_session_device, a_buffer_placed_inside_a_spanning_buffer_is_taken_and
     backend.shut_down();
 }
 
+TEST(d3d12_session_device, buffers_placed_over_one_another_in_a_heap_alias_and_each_outlives_the_other)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    constexpr std::uint64_t heap_size = 1u << 20u, piece = 64u * 1024u, base = 0x300000000ull;
+    constexpr std::uint32_t heap = 1u, outer = 2u, inner = 3u, straddling = 4u, smaller_first = 5u, larger_after = 6u;
+    constexpr std::uint32_t views = 7u, descriptors_cbv_srv_uav = 0u;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d12_OpenDevice12(wire, 0u, &hresult));
+    CHECK(av_d3d12_CreateDescriptorHeap12(wire, views, descriptors_cbv_srv_uav, 4u, 0u));
+    CHECK(av_d3d12_CreateHeap12(wire, heap, heap_of(heap_default), 0u, heap_size, piece, 0u, 0u));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, outer, heap, 0u, buffer_of(2u * piece), 0u, ClearValue{}, base));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, inner, heap, 0u, buffer_of(256u), 0u, ClearValue{}, base));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, straddling, heap, piece, buffer_of(2u * piece), 0u, ClearValue{},
+                                           base + piece));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, smaller_first, heap, 4u * piece, buffer_of(256u), 0u, ClearValue{},
+                                           base + 4u * piece));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, larger_after, heap, 4u * piece, buffer_of(2u * piece), 0u,
+                                           ClearValue{}, base + 4u * piece));
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK(backend.invariants_hold());
+
+    CHECK(av_d3d12_Destroy12(wire, outer));
+    CHECK(av_d3d12_Destroy12(wire, smaller_first));
+    CHECK(av_d3d12_CreateConstantBufferView12(wire, DescriptorRef{views, 0u}, base, 256u));
+    CHECK(av_d3d12_CreateConstantBufferView12(wire, DescriptorRef{views, 1u}, base + 2u * piece, 256u));
+    CHECK(av_d3d12_CreateConstantBufferView12(wire, DescriptorRef{views, 2u}, base + 5u * piece, 256u));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK(backend.invariants_hold());
+
+    CHECK(av_d3d12_Destroy12(wire, inner));
+    CHECK(av_d3d12_Destroy12(wire, straddling));
+    CHECK(av_d3d12_Destroy12(wire, larger_after));
+    CHECK(av_d3d12_Destroy12(wire, heap));
+    CHECK(av_d3d12_CreateConstantBufferView12(wire, DescriptorRef{views, 3u}, base, 256u));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, driver_internal_error);
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
+TEST(d3d12_session_device, a_view_of_a_buffer_placed_in_a_heap_window_holds_the_window_after_the_buffer_is_gone)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    constexpr std::uint64_t base = 0x400000000ull;
+    constexpr std::uint32_t window = 1u, outer = 2u, inner = 3u, views = 4u, descriptors_cbv_srv_uav = 0u;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d12_OpenDevice12(wire, 0u, &hresult));
+    const std::uint64_t memory = wire.open_memory(upload_memory, heap_bytes);
+    CHECK(memory != 0u);
+    CHECK(av_d3d12_CreateHeap12(wire, window, heap_of(heap_upload), 0u, heap_bytes, 0u, memory, 0u));
+    CHECK(av_d3d12_CreateDescriptorHeap12(wire, views, descriptors_cbv_srv_uav, 1u, 0u));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, outer, window, 0u, buffer_of(heap_bytes), state_generic_read,
+                                           ClearValue{}, base));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, inner, window, 0u, buffer_of(256u), state_generic_read,
+                                           ClearValue{}, base));
+    CHECK(av_d3d12_Destroy12(wire, outer));
+    // The view's hold on the address goes through D3d12BlockHeaps::pin_window, the heap's, not the buffer's.
+    CHECK(av_d3d12_CreateConstantBufferView12(wire, DescriptorRef{views, 0u}, base, 256u));
+    CHECK(av_d3d12_Destroy12(wire, inner));
+    CHECK(av_d3d12_Destroy12(wire, window));
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK(backend.invariants_hold());
+    CHECK(av_d3d12_Destroy12(wire, views));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK(backend.invariants_hold());
+    wire.close_memory(memory);
+    backend.shut_down();
+}
+
 TEST(d3d12_session_device, a_placed_resource_past_its_heap_of_a_denied_kind_or_an_id_in_use_is_refused)
 {
     av::ExecutorLogRig rig;
@@ -2065,7 +2160,7 @@ TEST(d3d12_session_device, a_committed_resource_takes_every_heap_flag_combinatio
         if (hresult != 0u) std::fprintf(stderr, "heap %s: %08x\n", one.name, hresult);
         CHECK_EQ(hresult, 0u);
         CHECK(av_d3d12_CreatePlacedResource12(wire, id + 1u, id, 0u, one.desc, 0u, ClearValue{},
-                                               one.desc.dimension == dimension_buffer ? 0x600000000ull + id * 0x10000ull : 0u));
+                                               one.desc.dimension == dimension_buffer ? 0x600000000ull + id * 0x100000ull : 0u));
         id += 2u;
     }
     judge_healthy(wire);
