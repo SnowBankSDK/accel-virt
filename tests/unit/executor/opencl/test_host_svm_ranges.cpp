@@ -125,7 +125,7 @@ TEST(host_svm_ranges, a_freed_allocation_resolves_no_longer)
 { MockPlatform platform;
   HostSvmRanges ranges(platform);
   CHECK_STATUS(ranges.remember(at(base), bytes, 0u), Status::ok);
-  CHECK(ranges.forget(at(base)));
+  CHECK(ranges.forget(at(base), 0u));
   CHECK_EQ(ranges.count(), 0u);
   CHECK(ranges.resolve(base, 1u) == nullptr);
   CHECK(ranges.resolve(base + 8u, 1u) == nullptr);
@@ -135,9 +135,10 @@ TEST(host_svm_ranges, freeing_what_was_never_allocated_changes_nothing)
 { MockPlatform platform;
   HostSvmRanges ranges(platform);
   CHECK_STATUS(ranges.remember(at(base), bytes, 0u), Status::ok);
-  CHECK(!ranges.forget(at(base + 8u)));
-  CHECK(!ranges.forget(at(base + bytes)));
-  CHECK(!ranges.forget(nullptr));
+  CHECK(!ranges.forget(at(base + 8u), 0u));
+  CHECK(!ranges.forget(at(base + bytes), 0u));
+  CHECK(!ranges.forget(nullptr, 0u));
+  CHECK(!ranges.forget(at(base), 7u));
   CHECK_EQ(ranges.count(), 1u);
   CHECK(ranges.resolve(base, 1u) == at(base));
   CHECK(ranges.invariants_hold()); }
@@ -148,7 +149,7 @@ TEST(host_svm_ranges, the_same_allocation_twice_is_held_once)
   CHECK_STATUS(ranges.remember(at(base), bytes, 0u), Status::ok);
   CHECK_STATUS(ranges.remember(at(base), bytes, 0u), Status::ok);
   CHECK_EQ(ranges.count(), 1u);
-  CHECK(ranges.forget(at(base)));
+  CHECK(ranges.forget(at(base), 0u));
   CHECK_EQ(ranges.count(), 0u);
   CHECK(ranges.invariants_hold()); }
 
@@ -158,27 +159,52 @@ TEST(host_svm_ranges, a_pointer_mapped_twice_resolves_until_its_last_unmap)
   CHECK_STATUS(ranges.share(at(base), bytes, 7u), Status::ok);
   CHECK_STATUS(ranges.share(at(base), 16u, 7u), Status::ok);
   CHECK_EQ(ranges.count(), 1u);
-  CHECK(ranges.forget(at(base)));
+  CHECK(!ranges.forget(at(base), 0u));
+  CHECK(ranges.forget(at(base), 7u));
   CHECK(ranges.resolve(base, bytes) == at(base));
-  CHECK(ranges.forget(at(base)));
+  CHECK(ranges.forget(at(base), 7u));
   CHECK(ranges.resolve(base, 1u) == nullptr);
-  CHECK(!ranges.forget(at(base)));
+  CHECK(!ranges.forget(at(base), 7u));
   CHECK(ranges.invariants_hold()); }
 
-TEST(host_svm_ranges, a_pointer_shared_by_another_buffer_is_taken_over)
+TEST(host_svm_ranges, a_pointer_two_buffers_mapped_is_kept_for_each_until_its_own_unmap)
+{ MockPlatform platform;
+  HostSvmRanges ranges(platform);
+  CHECK_STATUS(ranges.share(at(base), bytes, 8u), Status::ok);
+  CHECK_STATUS(ranges.share(at(base), 16u, 7u), Status::ok);
+  CHECK_STATUS(ranges.share(at(base), 16u, 9u), Status::ok);
+  CHECK_STATUS(ranges.share(at(base), 16u, 7u), Status::ok);
+  CHECK_EQ(ranges.count(), 3u);
+  CHECK(ranges.invariants_hold());
+  CHECK(ranges.starts(at(base), 7u));
+  CHECK(ranges.starts(at(base), 8u));
+  CHECK(ranges.forget(at(base), 8u));
+  CHECK(!ranges.starts(at(base), 8u));
+  CHECK(ranges.resolve(base, 16u) == at(base));
+  CHECK(ranges.resolve(base, 17u) == nullptr);
+  CHECK(ranges.forget(at(base), 7u));
+  CHECK(ranges.starts(at(base), 7u));
+  CHECK(ranges.forget(at(base), 7u));
+  CHECK(ranges.forget(at(base), 9u));
+  CHECK(ranges.resolve(base, 1u) == nullptr);
+  CHECK(ranges.invariants_hold()); }
+
+TEST(host_svm_ranges, only_the_address_a_range_starts_at_is_its_owner_s_to_end)
 { MockPlatform platform;
   HostSvmRanges ranges(platform);
   CHECK_STATUS(ranges.share(at(base), bytes, 7u), Status::ok);
-  CHECK_STATUS(ranges.share(at(base), 16u, 8u), Status::ok);
-  CHECK(ranges.forget(at(base)));
-  CHECK(ranges.resolve(base, 1u) == nullptr);
-  CHECK(ranges.invariants_hold()); }
+  CHECK(ranges.starts(at(base), 7u));
+  CHECK(!ranges.starts(at(base + 1u), 7u));
+  CHECK(!ranges.starts(at(base), 8u));
+  CHECK(!ranges.starts(nullptr, 0u));
+  CHECK(!ranges.forget(at(base + 1u), 7u));
+  CHECK_EQ(ranges.count(), 1u); }
 
 TEST(host_svm_ranges, an_allocation_reused_at_the_same_address_takes_its_new_size)
 { MockPlatform platform;
   HostSvmRanges ranges(platform);
   CHECK_STATUS(ranges.remember(at(base), bytes, 0u), Status::ok);
-  CHECK(ranges.forget(at(base)));
+  CHECK(ranges.forget(at(base), 0u));
   CHECK_STATUS(ranges.remember(at(base), 16u, 0u), Status::ok);
   CHECK(ranges.resolve(base, 16u) == at(base));
   CHECK(ranges.resolve(base, 17u) == nullptr);
@@ -192,7 +218,7 @@ TEST(host_svm_ranges, ranges_beside_each_other_do_not_answer_for_one_another)
   CHECK_EQ(ranges.count(), 2u);
   CHECK(ranges.resolve(base + bytes - 8u, 16u) == nullptr);
   CHECK(ranges.resolve(base + bytes, bytes) == at(base + bytes));
-  CHECK(ranges.forget(at(base)));
+  CHECK(ranges.forget(at(base), 0u));
   CHECK(ranges.resolve(base + bytes, 1u) == at(base + bytes));
   CHECK(ranges.invariants_hold()); }
 
@@ -210,7 +236,7 @@ TEST(host_svm_ranges, holds_twenty_thousand_ranges_far_past_the_old_table)
       CHECK(ranges.resolve(base + 2u * slot * bytes + 5u, 8u) == at(base + 2u * slot * bytes + 5u));
       CHECK(ranges.resolve(base + (2u * slot + 1u) * bytes, 1u) == nullptr);
   }
-  for (uint32_t slot = 0u; slot < held; slot += 2u) CHECK(ranges.forget(at(base + 2u * slot * bytes)));
+  for (uint32_t slot = 0u; slot < held; slot += 2u) CHECK(ranges.forget(at(base + 2u * slot * bytes), 0u));
   CHECK_EQ(ranges.count(), held / 2u);
   CHECK(ranges.resolve(base, 1u) == nullptr);
   CHECK(ranges.resolve(base + 2u * bytes, 1u) == at(base + 2u * bytes));
@@ -246,7 +272,8 @@ TEST(host_svm_ranges, overlapping_ranges_each_answer_for_what_they_hold)
   CHECK(ranges.resolve(base + 10u * bytes, bytes) == at(base + 10u * bytes));
   CHECK(ranges.resolve(base + 16u * bytes - 1u, 1u) == at(base + 16u * bytes - 1u));
   CHECK(ranges.resolve(base + 16u * bytes, 1u) == nullptr);
-  CHECK(ranges.forget(at(base)));
+  CHECK(!ranges.forget(at(base), 0u));
+  CHECK(ranges.forget(at(base), 1u));
   CHECK(ranges.resolve(base + 10u * bytes, 1u) == nullptr);
   CHECK(ranges.resolve(base + bytes + 4u, 4u) == at(base + bytes + 4u));
   CHECK(ranges.invariants_hold()); }
@@ -300,13 +327,28 @@ TEST(host_svm_ranges, a_released_buffer_forgets_its_mappings_and_no_one_elses)
   CHECK_EQ(ranges.count(), 2u);
   CHECK(ranges.invariants_hold()); }
 
-TEST(host_svm_ranges, an_address_anywhere_inside_a_range_names_the_range_s_owner)
+TEST(host_svm_ranges, an_extent_names_the_owner_of_every_range_that_holds_it_and_no_other)
 { MockPlatform platform;
   HostSvmRanges ranges(platform);
-  CHECK_STATUS(ranges.remember(at(base), bytes, 7u), Status::ok);
+  CHECK_STATUS(ranges.remember(at(base), 4u * bytes, 7u), Status::ok);
+  CHECK_STATUS(ranges.share(at(base), bytes, 8u), Status::ok);
   CHECK_STATUS(ranges.share(at(base + 2u * bytes), bytes, 9u), Status::ok);
-  CHECK_EQ(ranges.owner_of(base), 7u);
-  CHECK_EQ(ranges.owner_of(base + bytes - 1u), 7u);
-  CHECK_EQ(ranges.owner_of(base + 2u * bytes + 5u), 9u);
-  CHECK_EQ(ranges.owner_of(base + bytes), 0u);
-  CHECK_EQ(ranges.owner_of(0u), 0u); }
+  CHECK_STATUS(ranges.share(at(base + 8u * bytes), bytes, 10u), Status::ok);
+  const auto owners = [&ranges](std::uint64_t address, std::uint64_t extent) {
+      std::uint64_t named = 0u;
+      std::uint32_t times = 0u;
+      ranges.for_each_owner(address, extent, [&named, &times](std::uint64_t owner) {
+          named |= std::uint64_t{1} << owner;
+          times++;
+      });
+      return named | (std::uint64_t{times} << 32u);
+  };
+  constexpr std::uint64_t once = std::uint64_t{1} << 32u;
+  CHECK_EQ(owners(base, 16u), (1u << 7u | 1u << 8u) + 2u * once);
+  CHECK_EQ(owners(base + bytes - 8u, 16u), (1u << 7u) + once);
+  CHECK_EQ(owners(base + 2u * bytes + 5u, 8u), (1u << 7u | 1u << 9u) + 2u * once);
+  CHECK_EQ(owners(base + 8u * bytes, bytes), (1u << 10u) + once);
+  CHECK_EQ(owners(base + 4u * bytes, 1u), 0u);
+  CHECK_EQ(owners(base + 8u * bytes, bytes + 1u), 0u);
+  CHECK_EQ(owners(0u, 1u), 0u);
+  CHECK_EQ(owners(base, ~std::uint64_t{0}), 0u); }

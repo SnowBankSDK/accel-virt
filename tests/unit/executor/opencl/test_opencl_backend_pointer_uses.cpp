@@ -407,8 +407,10 @@ TEST(opencl_backend_pointer_uses, a_copy_through_a_mapping_holds_its_buffer_and_
   copied.status = CL_COMPLETE;
   rig.backend().end_batch();
   CHECK_EQ(references(buffer), 0);
-  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), buffer, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
-  CHECK_EQ(fake.unmap_waits, 0u); }
+  fake.unmap_waits = 99u;
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), buffer, mapped, 0u, nullptr, nullptr),
+           CL_INVALID_VALUE);
+  CHECK_EQ(fake.unmap_waits, 99u); }
 
 TEST(opencl_backend_pointer_uses, an_unmap_behind_a_copy_it_cannot_wait_for_is_refused_and_the_mapping_kept)
 { Rig rig;
@@ -426,3 +428,73 @@ TEST(opencl_backend_pointer_uses, an_unmap_behind_a_copy_it_cannot_wait_for_is_r
            CL_OUT_OF_RESOURCES);
   CHECK_EQ(fake.unmap_waits, 99u);
   CHECK(rig.backend().mapping_for(reinterpret_cast<std::uintptr_t>(mapped), 1u) == mapped); }
+
+TEST(opencl_backend_pointer_uses, an_unmap_of_a_pointer_its_buffer_did_not_map_is_refused_and_reaches_no_driver)
+{ Rig rig;
+  cl_mem const buffer = static_cast<cl_mem>(made());
+  cl_mem const other = static_cast<cl_mem>(made());
+  rig.backend().made(HandleKind::mem, buffer);
+  rig.backend().made(HandleKind::mem, other);
+  cl_int            error = CL_INVALID_VALUE;
+  std::uint8_t *const mapped = static_cast<std::uint8_t *>(rig.backend().on_clEnqueueMapBuffer(
+      rig.queue(), buffer, CL_TRUE, CL_MAP_READ, 0u, map_bytes, 0u, nullptr, nullptr, &error));
+  CHECK(mapped == fake.mapping);
+  fake.unmap_waits = 99u;
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), other, mapped, 0u, nullptr, nullptr),
+           CL_INVALID_VALUE);
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), buffer, mapped + 1, 0u, nullptr, nullptr),
+           CL_INVALID_VALUE);
+  CHECK_EQ(fake.unmap_waits, 99u);
+  CHECK(rig.backend().mapping_for(reinterpret_cast<std::uintptr_t>(mapped), 1u) == mapped);
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), buffer, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK(rig.backend().mapping_for(reinterpret_cast<std::uintptr_t>(mapped), 1u) == nullptr); }
+
+TEST(opencl_backend_pointer_uses, a_copy_through_a_pointer_two_buffers_mapped_holds_both_and_each_unmap_waits_for_it)
+{ Rig rig;
+  cl_mem const buffer = static_cast<cl_mem>(made());
+  cl_mem const sub = static_cast<cl_mem>(made());
+  rig.backend().made(HandleKind::mem, buffer);
+  rig.backend().made(HandleKind::mem, sub);
+  cl_int      error = CL_INVALID_VALUE;
+  void *const mapped = rig.backend().on_clEnqueueMapBuffer(rig.queue(), buffer, CL_TRUE, CL_MAP_READ, 0u, map_bytes,
+                                                           0u, nullptr, nullptr, &error);
+  CHECK(rig.backend().on_clEnqueueMapBuffer(rig.queue(), sub, CL_TRUE, CL_MAP_READ, 0u, map_bytes / 2u, 0u, nullptr,
+                                            nullptr, &error) == mapped);
+  void *const block = rig.block();
+  CHECK_EQ(rig.backend().on_clEnqueueSVMMemcpy(rig.queue(), CL_FALSE, block, mapped, 64u, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  FakeEvent &copied = last_event();
+  CHECK_EQ(references(buffer), 2);
+  CHECK_EQ(references(sub), 2);
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), sub, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(fake.unmap_waits, 1u);
+  CHECK(fake.unmap_waited[0] == event_of(copied));
+  CHECK(rig.backend().mapping_for(reinterpret_cast<std::uintptr_t>(mapped), map_bytes) == mapped);
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), sub, mapped, 0u, nullptr, nullptr), CL_INVALID_VALUE);
+  fake.unmap_waits = 0u;
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), buffer, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(fake.unmap_waits, 1u);
+  CHECK(fake.unmap_waited[0] == event_of(copied));
+  copied.status = CL_COMPLETE;
+  rig.backend().end_batch();
+  CHECK_EQ(references(buffer), 1);
+  CHECK_EQ(references(sub), 1); }
+
+TEST(opencl_backend_pointer_uses, a_copy_through_a_pointer_only_one_buffer_mapped_holds_that_buffer_alone)
+{ Rig rig;
+  cl_mem const buffer = static_cast<cl_mem>(made());
+  cl_mem const sub = static_cast<cl_mem>(made());
+  rig.backend().made(HandleKind::mem, buffer);
+  rig.backend().made(HandleKind::mem, sub);
+  cl_int               error = CL_INVALID_VALUE;
+  std::uint8_t *const mapped = static_cast<std::uint8_t *>(rig.backend().on_clEnqueueMapBuffer(
+      rig.queue(), buffer, CL_TRUE, CL_MAP_READ, 0u, map_bytes, 0u, nullptr, nullptr, &error));
+  CHECK(rig.backend().on_clEnqueueMapBuffer(rig.queue(), sub, CL_TRUE, CL_MAP_READ, 0u, 16u, 0u, nullptr, nullptr,
+                                            &error) == mapped);
+  void *const block = rig.block();
+  CHECK_EQ(rig.backend().on_clEnqueueSVMMemcpy(rig.queue(), CL_FALSE, mapped + 32, block, 64u, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK_EQ(references(buffer), 2);
+  CHECK_EQ(references(sub), 1);
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), sub, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(fake.unmap_waits, 0u); }

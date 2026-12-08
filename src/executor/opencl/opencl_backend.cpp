@@ -865,7 +865,7 @@ cl_int OpenClBackend::on_clEnqueueSVMMemcpy(cl_command_queue command_queue, cl_b
                                             const cl_event *event_wait_list, cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueSVMMemcpy");
-    if (!stage_use(dst_ptr) || !stage_use(src_ptr)) {
+    if (!stage_use(dst_ptr, size) || !stage_use(src_ptr, size)) {
         uses_.abandon();
         return CL_OUT_OF_HOST_MEMORY;
     }
@@ -880,7 +880,7 @@ cl_int OpenClBackend::on_clEnqueueSVMMemFill(cl_command_queue command_queue, voi
                                              const cl_event *event_wait_list, cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueSVMMemFill");
-    if (!stage_use(svm_ptr)) return CL_OUT_OF_HOST_MEMORY;
+    if (!stage_use(svm_ptr, size)) return CL_OUT_OF_HOST_MEMORY;
     cl_event made = nullptr;
     return enqueued(::clEnqueueSVMMemFill(command_queue, svm_ptr, pattern, pattern_size, size, num_events_in_wait_list,
                                           event_wait_list, tracked(event, made)),
@@ -892,7 +892,7 @@ cl_int OpenClBackend::on_clEnqueueSVMMap(cl_command_queue command_queue, cl_bool
                                          const cl_event *event_wait_list, cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueSVMMap");
-    if (!stage_use(svm_ptr)) return CL_OUT_OF_HOST_MEMORY;
+    if (!stage_use(svm_ptr, size)) return CL_OUT_OF_HOST_MEMORY;
     cl_event made = nullptr;
     return enqueued(::clEnqueueSVMMap(command_queue, blocking_map, flags, svm_ptr, size, num_events_in_wait_list,
                                       event_wait_list, tracked(event, made)),
@@ -904,23 +904,27 @@ cl_int OpenClBackend::on_clEnqueueSVMUnmap(cl_command_queue command_queue, void 
                                            cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueSVMUnmap");
-    if (!stage_use(svm_ptr)) return CL_OUT_OF_HOST_MEMORY;
+    if (!stage_use(svm_ptr, 0u)) return CL_OUT_OF_HOST_MEMORY;
     cl_event made = nullptr;
     return enqueued(
         ::clEnqueueSVMUnmap(command_queue, svm_ptr, num_events_in_wait_list, event_wait_list, tracked(event, made)),
         made, event);
 }
 
-// A command that reaches memory by a raw pointer is a use of the block it lands in, or of the buffer whose mapping it
-// lands in, held until the command has run. Nothing else a pointer may name is the executor's to hold.
-bool OpenClBackend::stage_use(const void *pointer)
+// A command that reaches memory by a raw pointer is a use of the block it lands in, or of every buffer whose mapping
+// it lands in - a buffer and a sub-buffer may both be mapped over it - held until the command has run, so an unmap of
+// any of them waits for it. Nothing else a pointer may name is the executor's to hold.
+bool OpenClBackend::stage_use(const void *pointer, uint64_t bytes)
 {
     AV_SCOPE("OpenClBackend::stage_use");
     const uint64_t address = number_of(pointer);
     void *const    block = svm_.base_of(address);
     if (block != nullptr) return uses_.stage(number_of(block), nullptr);
-    const uint64_t owner = mapped_.owner_of(address);
-    return uses_.stage(owner, reinterpret_cast<cl_mem>(static_cast<uintptr_t>(owner)));
+    bool staged = true;
+    mapped_.for_each_owner(address, bytes, [this, &staged](uint64_t owner) {
+        staged = staged && uses_.stage(owner, reinterpret_cast<cl_mem>(static_cast<uintptr_t>(owner)));
+    });
+    return staged;
 }
 
 // A command with uses staged gets an event of the executor's own, whether or not the guest asked for one.
@@ -1053,7 +1057,7 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
         (bound_ != nullptr &&
          !fresh_.zero_svm(context, static_cast<cl_device_id>(bound_->device()), allocated, size))) {
         device_memory_.forget_svm(allocated);
-        static_cast<void>(svm_.forget(allocated));
+        static_cast<void>(svm_.forget(allocated, 0u));
         if (svm_blocks_.let_go(allocated)) svm_blocks_.free(allocated);
         return nullptr;
     }
@@ -1065,7 +1069,7 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
 void OpenClBackend::on_clSVMFree(cl_context, void *svm_pointer)
 {
     AV_SCOPE("OpenClBackend::on_clSVMFree");
-    if (!svm_.forget(svm_pointer) || !svm_blocks_.let_go(svm_pointer)) return;
+    if (!svm_.forget(svm_pointer, 0u) || !svm_blocks_.let_go(svm_pointer)) return;
     free_block(svm_pointer);
 }
 
@@ -1286,13 +1290,16 @@ void *OpenClBackend::on_clEnqueueMapBuffer(cl_command_queue command_queue, cl_me
     return mapped;
 }
 
-// An unmap may run ahead of a copy another queue made through the mapping, so it waits for every copy through the
-// buffer's mappings still to run.
+// Only a pointer a map of this buffer answered may be unmapped through it: the decoder resolves any address inside
+// any mapping, and the copies an unmap waits for are those of the buffer that owns the mapping. No buffer at all is
+// the driver's to refuse, as CL_INVALID_MEM_OBJECT. An unmap may run ahead of a copy another queue made through the
+// mapping, so it waits for every copy through the buffer's mappings still to run.
 cl_int OpenClBackend::on_clEnqueueUnmapMemObject(cl_command_queue command_queue, cl_mem memobj,
                                                  void *mapped_ptr, cl_uint num_events_in_wait_list,
                                                  const cl_event *event_wait_list, cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueUnmapMemObject");
+    if (memobj != nullptr && !mapped_.starts(mapped_ptr, number_of(memobj))) return CL_INVALID_VALUE;
     uses_.settle();
     cl_uint         waits = 0u;
     const cl_event *wait_list = nullptr;
@@ -1300,7 +1307,7 @@ cl_int OpenClBackend::on_clEnqueueUnmapMemObject(cl_command_queue command_queue,
         uses_.behind(number_of(memobj), num_events_in_wait_list, event_wait_list, waits, wait_list);
     if (joined != Status::ok) return joined == Status::no_memory ? CL_OUT_OF_HOST_MEMORY : CL_OUT_OF_RESOURCES;
     const cl_int unmapped = ::clEnqueueUnmapMemObject(command_queue, memobj, mapped_ptr, waits, wait_list, event);
-    if (unmapped == CL_SUCCESS) static_cast<void>(mapped_.forget(mapped_ptr));
+    if (unmapped == CL_SUCCESS) static_cast<void>(mapped_.forget(mapped_ptr, number_of(memobj)));
     return unmapped;
 }
 

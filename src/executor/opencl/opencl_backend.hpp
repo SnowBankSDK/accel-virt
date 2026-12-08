@@ -272,7 +272,7 @@ private:
     [[nodiscard]] bool   held_by_share(cl_mem memobj);
     void                 forget_memory(cl_mem memobj);
     void                 free_released_blocks();
-    [[nodiscard]] bool   stage_use(const void *pointer);
+    [[nodiscard]] bool   stage_use(const void *pointer, uint64_t bytes);
     cl_event            *tracked(cl_event *event, cl_event &made) const;
     cl_int               enqueued(cl_int status, cl_event made, cl_event *event);
     void                 free_block(void *block);
