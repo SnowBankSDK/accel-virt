@@ -53,6 +53,7 @@ class Param:
     length_param: str | None = None
     has_lengths: bool = False
     object_class: str = ""
+    group: str = ""
 
     @property
     def is_out(self) -> bool:
@@ -109,3 +110,4 @@ class Registry:
     tier_major: int = 1
     tier_minor: int = 0
     carried_extensions: list[str] = field(default_factory=list)
+    buffer_targets: list[str] = field(default_factory=list)

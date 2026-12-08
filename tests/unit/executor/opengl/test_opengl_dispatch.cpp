@@ -26,6 +26,7 @@ constexpr std::uint64_t floating = 0x1406u;
 constexpr std::uint64_t pack_alignment = 0x0D05u;
 constexpr std::uint64_t pack_skip_rows = 0x0D03u;
 constexpr std::uint64_t pixel_pack_buffer = 0x88EBu;
+constexpr std::uint32_t invalid_enum = 0x0500u;
 constexpr std::uint32_t invalid_value = 0x0501u;
 constexpr std::uint8_t  inline_bytes = 1u;
 constexpr std::uint8_t  buffer_offset = 2u;
@@ -36,15 +37,22 @@ public:
 
     bool run(std::uint32_t command, const WireWriter &frame, const std::uint8_t *bytes)
     {
+        return run_on(gl_.table(), command, frame, bytes);
+    }
+
+    bool run_on(const av::glproto::RealGl &table, std::uint32_t command, const WireWriter &frame,
+                const std::uint8_t *bytes)
+    {
         arena_.reset();
         WireReader payload(bytes, frame.offset());
         WireWriter answer(reply_, sizeof reply_);
-        const bool ran = av::glproto::dispatch_command(gl_.table(), command, payload, answer, arena_);
+        const bool ran = av::glproto::dispatch_command(table, command, payload, answer, arena_);
         answered_ = answer.offset();
         return ran;
     }
 
     std::size_t answered() const { return answered_; }
+    const std::uint8_t *reply() const { return reply_; }
 
     bool read(std::int64_t width, std::int64_t height, std::uint64_t format, std::uint64_t type,
               std::uint64_t room)
@@ -305,6 +313,19 @@ bool send(GlSession &session, std::uint32_t command, const Frame &frame)
 {
     return session.run(command, frame.writer(), frame.bytes());
 }
+
+bool send_to(GlSession &session, const av::glproto::RealGl &table, std::uint32_t command, const Frame &frame)
+{
+    return session.run_on(table, command, frame.writer(), frame.bytes());
+}
+
+std::uint32_t driver_buffer_calls = 0u;
+
+void counted_bind(GLenum, GLuint) { driver_buffer_calls++; }
+void counted_data(GLenum, GLsizeiptr, const void *, GLenum) { driver_buffer_calls++; }
+void counted_storage(GLenum, GLsizeiptr, const void *, GLbitfield) { driver_buffer_calls++; }
+void counted_copy(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr) { driver_buffer_calls++; }
+void indexed_boolean(GLenum, GLuint, GLboolean *data) { driver_buffer_calls++; data[0] = 1u; }
 
 Frame upload(bool specifies, std::int64_t width, std::int64_t height)
 {
@@ -665,3 +686,41 @@ TEST(opengl_dispatch, a_refused_output_answers_zero_bytes_whatever_room_the_gues
   CHECK_EQ(session.answered(), 1u);
   CHECK_EQ(session.gl().errors(), 2u);
   CHECK_EQ(session.gl().strays(), 0u); }
+
+TEST(opengl_dispatch, a_target_no_buffer_is_bound_to_never_reaches_the_driver_and_is_an_invalid_enum)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glBindBuffer = counted_bind;
+  table.glBufferData = counted_data;
+  table.glBufferStorage = counted_storage;
+  table.glCopyBufferSubData = counted_copy;
+  driver_buffer_calls = 0u;
+  constexpr std::uint64_t pinned_memory = 0x9160u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glBindBuffer, Frame().varint(pinned_memory).varint(3u)));
+  CHECK(send_to(session, table, av::glproto::kCmd_glBufferData,
+                Frame().varint(pinned_memory).varint(64u).run(64u).varint(0x88E4u)));
+  CHECK(send_to(session, table, av::glproto::kCmd_glBufferStorage,
+                Frame().varint(pinned_memory).varint(64u).run(64u).varint(0u)));
+  CHECK(send_to(session, table, av::glproto::kCmd_glCopyBufferSubData,
+                Frame().varint(array_buffer).varint(pinned_memory).varint(0u).varint(0u).varint(4u)));
+  CHECK_EQ(driver_buffer_calls, 0u);
+  CHECK_EQ(session.gl().errors(), 4u);
+  CHECK_EQ(session.gl().last_error(), invalid_enum);
+  const std::uint64_t targets[] = {0x80EEu, 0x8892u, 0x8893u, 0x88EBu, 0x88ECu, 0x8A11u, 0x8C2Au, 0x8C8Eu,
+                                   0x8F36u, 0x8F37u, 0x8F3Fu, 0x90D2u, 0x90EEu, 0x9192u, 0x92C0u};
+  for (const std::uint64_t target : targets)
+      CHECK(send_to(session, table, av::glproto::kCmd_glBindBuffer, Frame().varint(target).varint(0u)));
+  CHECK(send_to(session, table, av::glproto::kCmd_glBufferData,
+                Frame().varint(0x8C2Au).varint(64u).none().varint(0x88E4u)));
+  CHECK_EQ(driver_buffer_calls, 16u);
+  CHECK_EQ(session.gl().errors(), 4u); }
+
+TEST(opengl_dispatch, an_indexed_boolean_query_s_target_is_any_state_and_reaches_the_driver)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glGetBooleani_v = indexed_boolean;
+  driver_buffer_calls = 0u;
+  constexpr std::uint64_t color_writemask = 0x0C23u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glGetBooleani_v, Frame().varint(color_writemask).varint(0u).room(4u)));
+  CHECK_EQ(driver_buffer_calls, 1u);
+  CHECK_EQ(session.gl().errors(), 0u); }

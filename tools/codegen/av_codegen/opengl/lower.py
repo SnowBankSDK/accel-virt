@@ -141,7 +141,8 @@ def _lower_command(raw: RawCommand, prof: Profile, tier: str) -> Command:
             length = Length(LengthKind.STRING)
         param = Param(name=raw_param.name, type=raw_param.type, role=role,
                       length=length, element=raw_param.type.base,
-                      object_class=raw_param.object_class or "")
+                      object_class=raw_param.object_class or "",
+                      group=raw_param.group or "")
         if role is Role.STRING_ARRAY_IN:
             param.has_lengths = any(other.name == "length"
                                     for other in raw.params)
@@ -164,6 +165,9 @@ def lower(raw: RawRegistry, prof: Profile) -> Registry:
                    reads_window=set(prof.reads_window),
                    reads_buffers=set(prof.reads_buffers),
                    orders_mappings=set(prof.orders_mappings))
+    reg.buffer_targets = sorted(raw.groups.get("BufferTargetARB", set()))
+    if not reg.buffer_targets:
+        raise LoweringError("the registry has no BufferTargetARB group to say which enums name a buffer target")
     wanted: list[tuple[str, str]] = []
     seen: set[str] = set()
     for tier, features in prof.tiers.items():

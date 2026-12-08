@@ -94,4 +94,28 @@ namespace av::glproto {
     }
 }
 
+// The state the buffer bound to a target is read back through, or 0 for an enum that is no
+// buffer target. Every BufferTargetARB enum is here, each with its own _BINDING; the decoder
+// refuses a target this does not name, and the executor reads bound buffers through it.
+[[nodiscard]] inline uint32_t buffer_target_binding(uint32_t target) noexcept {
+    switch (target) {
+        case 0x80EE: return 0x80EFu;  // GL_PARAMETER_BUFFER
+        case 0x8892: return 0x8894u;  // GL_ARRAY_BUFFER
+        case 0x8893: return 0x8895u;  // GL_ELEMENT_ARRAY_BUFFER
+        case 0x88EB: return 0x88EDu;  // GL_PIXEL_PACK_BUFFER
+        case 0x88EC: return 0x88EFu;  // GL_PIXEL_UNPACK_BUFFER
+        case 0x8A11: return 0x8A28u;  // GL_UNIFORM_BUFFER
+        case 0x8C2A: return 0x8C2Au;  // GL_TEXTURE_BUFFER
+        case 0x8C8E: return 0x8C8Fu;  // GL_TRANSFORM_FEEDBACK_BUFFER
+        case 0x8F36: return 0x8F36u;  // GL_COPY_READ_BUFFER
+        case 0x8F37: return 0x8F37u;  // GL_COPY_WRITE_BUFFER
+        case 0x8F3F: return 0x8F43u;  // GL_DRAW_INDIRECT_BUFFER
+        case 0x90D2: return 0x90D3u;  // GL_SHADER_STORAGE_BUFFER
+        case 0x90EE: return 0x90EFu;  // GL_DISPATCH_INDIRECT_BUFFER
+        case 0x9192: return 0x9193u;  // GL_QUERY_BUFFER
+        case 0x92C0: return 0x92C1u;  // GL_ATOMIC_COUNTER_BUFFER
+        default: return 0u;
+    }
+}
+
 }  // namespace av::glproto

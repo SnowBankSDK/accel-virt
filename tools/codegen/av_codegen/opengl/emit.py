@@ -258,9 +258,31 @@ def emit_sizes(reg: Registry, out_dir: Path) -> None:
             "        default: return 4;",
             "    }",
             "}",
-            "",
-            "}  // namespace av::glproto", ""]
+            ""]
+    out += _buffer_target_bindings(reg)
+    out += ["}  // namespace av::glproto", ""]
     write(out_dir / "gl_sizes.h", "\n".join(out))
+
+
+def _buffer_target_bindings(reg: Registry) -> list[str]:
+    named: dict[int, list[str]] = {}
+    for name in reg.buffer_targets:
+        named.setdefault(_enum_value(name), []).append(name)
+    if 0 in named:
+        raise AssertionError(f"{named[0][0]}: a buffer target with no value in the registry")
+    out = ["// The state the buffer bound to a target is read back through, or 0 for an enum that is no",
+           "// buffer target. Every BufferTargetARB enum is here, each with its own _BINDING; the decoder",
+           "// refuses a target this does not name, and the executor reads bound buffers through it.",
+           "[[nodiscard]] inline uint32_t buffer_target_binding(uint32_t target) noexcept {",
+           "    switch (target) {"]
+    for value, names in sorted(named.items()):
+        bound = [name for name in sorted(names) if f"{name}_BINDING" in _ENUM_VALUES]
+        if not bound:
+            raise AssertionError(f"{names[0]}: a buffer target with no {names[0]}_BINDING to read its buffer back through")
+        binding = _ENUM_VALUES[f"{bound[0]}_BINDING"]
+        out.append(f"        case 0x{value:04X}: return 0x{binding:04X}u;  // {bound[0]}")
+    out += ["        default: return 0u;", "    }", "}", ""]
+    return out
 
 
 _ENUM_VALUES: dict[str, int] = {}
@@ -1216,6 +1238,7 @@ def _pixels_out_checks(cmd: Command, p: Param) -> list[str]:
     return out
 
 
+GL_INVALID_ENUM = "0x0500"
 GL_INVALID_VALUE = "0x0501"
 GL_ARRAY_BUFFER_BINDING = "0x8894"
 GL_ELEMENT_ARRAY_BUFFER_BINDING = "0x8895"
@@ -1225,6 +1248,15 @@ GL_PARAMETER_BUFFER_BINDING = "0x80EF"
 
 SIGNED_SCALARS = {"GLint", "GLsizei", "GLsizeiptr", "GLintptr", "GLshort", "GLbyte",
                   "GLint64", "GLint64EXT", "GLsizeiptrARB", "GLintptrARB"}
+
+# Groups whose enum is the target a buffer is bound to. Every one is judged against BufferTargetARB, the group of
+# every buffer target GL has: a target outside it (GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD, whose glBufferData makes
+# the driver keep the data pointer as the buffer's storage) never reaches the driver.
+BUFFER_TARGET_GROUPS = ("BufferTargetARB", "BufferStorageTarget", "CopyBufferSubDataTarget")
+
+# The registry files these indexed state queries' target under BufferTargetARB, but it is any indexed state enum
+# (GL_COLOR_WRITEMASK, GL_BLEND, a buffer binding), and the driver judges it.
+NOT_BUFFER_TARGETS = {"glGetBooleani_v.target", "glGetBooleanIndexedvEXT.target"}
 
 REFUSED_COMMANDS = {
     "glFeedbackBuffer": "feedback mode writes into the buffer at every later draw",
@@ -1520,6 +1552,10 @@ def _refusals(cmd: Command) -> list[str]:
     late: list[str] = []
     for p in cmd.params:
         n = p.name
+        if (p.role is Role.SCALAR and p.group in BUFFER_TARGET_GROUPS and
+                f"{cmd.name}.{n}" not in NOT_BUFFER_TARGETS):
+            out.append(f"    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>({n})) == 0u) "
+                       f"return av_refuse({GL_INVALID_ENUM});")
         if p.role is Role.ARRAY_IN:
             out += _array_in_checks(cmd, p)
         elif p.role is Role.PIXELS_IN:

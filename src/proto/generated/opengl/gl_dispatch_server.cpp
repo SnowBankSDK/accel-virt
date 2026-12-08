@@ -414,6 +414,11 @@ static bool decode_glBindBuffer(const RealGl& av_gl, ::av::WireReader& av_r, ::a
     GLuint buffer{};
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       buffer = static_cast<GLuint>(av_v); }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.glBindBuffer == nullptr) return false;
     av_gl.glBindBuffer(target, buffer);
     return true;
@@ -431,6 +436,11 @@ static bool decode_glBindBufferBase(const RealGl& av_gl, ::av::WireReader& av_r,
     GLuint buffer{};
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       buffer = static_cast<GLuint>(av_v); }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.glBindBufferBase == nullptr) return false;
     av_gl.glBindBufferBase(target, index, buffer);
     return true;
@@ -454,6 +464,11 @@ static bool decode_glBindBufferRange(const RealGl& av_gl, ::av::WireReader& av_r
     GLsizeiptr size{};
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       size = static_cast<GLsizeiptr>(av_v); }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.glBindBufferRange == nullptr) return false;
     av_gl.glBindBufferRange(target, index, buffer, offset, size);
     return true;
@@ -503,6 +518,7 @@ static bool decode_glBindBuffersBase(const RealGl& av_gl, ::av::WireReader& av_r
         if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
         return true;
     };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (count < 0) return av_refuse(0x0501);
     const uint64_t buffers_elements = static_cast<uint64_t>(count);
     uint64_t buffers_needed = 0;
@@ -613,6 +629,7 @@ static bool decode_glBindBuffersRange(const RealGl& av_gl, ::av::WireReader& av_
         if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
         return true;
     };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (count < 0) return av_refuse(0x0501);
     const uint64_t buffers_elements = static_cast<uint64_t>(count);
     uint64_t buffers_needed = 0;
@@ -1413,6 +1430,7 @@ static bool decode_glBufferData(const RealGl& av_gl, ::av::WireReader& av_r, ::a
         if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
         return true;
     };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (size < 0) return av_refuse(0x0501);
     const uint64_t data_elements = static_cast<uint64_t>(size);
     uint64_t data_needed = 0;
@@ -1471,6 +1489,7 @@ static bool decode_glBufferStorage(const RealGl& av_gl, ::av::WireReader& av_r, 
         if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
         return true;
     };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (size < 0) return av_refuse(0x0501);
     const uint64_t data_elements = static_cast<uint64_t>(size);
     uint64_t data_needed = 0;
@@ -1529,6 +1548,7 @@ static bool decode_glBufferSubData(const RealGl& av_gl, ::av::WireReader& av_r, 
         if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
         return true;
     };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (size < 0) return av_refuse(0x0501);
     const uint64_t data_elements = static_cast<uint64_t>(size);
     uint64_t data_needed = 0;
@@ -1648,6 +1668,11 @@ static bool decode_glClearBufferData(const RealGl& av_gl, ::av::WireReader& av_r
             data = data_storage;
         }
     }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (data_is_offset) {
         if (true) return false;
     } else if (data == nullptr) {
@@ -1718,6 +1743,11 @@ static bool decode_glClearBufferSubData(const RealGl& av_gl, ::av::WireReader& a
             data = data_storage;
         }
     }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (data_is_offset) {
         if (true) return false;
     } else if (data == nullptr) {
@@ -3397,6 +3427,12 @@ static bool decode_glCopyBufferSubData(const RealGl& av_gl, ::av::WireReader& av
     GLsizeiptr size{};
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       size = static_cast<GLsizeiptr>(av_v); }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(readTarget)) == 0u) return av_refuse(0x0500);
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(writeTarget)) == 0u) return av_refuse(0x0500);
     if (av_gl.glCopyBufferSubData == nullptr) return false;
     av_gl.glCopyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size);
     return true;
@@ -7345,6 +7381,12 @@ static bool decode_glGetBufferParameteri64v(const RealGl& av_gl, ::av::WireReade
             params_bytes = static_cast<size_t>(av_bytes);
         }
     }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        if (params_answered) av_reply.write_varint(0);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     uint64_t params_elements = kQuerySlack;
     if (true) {
         uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLint64));
@@ -7389,6 +7431,12 @@ static bool decode_glGetBufferParameteriv(const RealGl& av_gl, ::av::WireReader&
             params_bytes = static_cast<size_t>(av_bytes);
         }
     }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        if (params_answered) av_reply.write_varint(0);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     uint64_t params_elements = kQuerySlack;
     if (true) {
         uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLint));
@@ -7441,6 +7489,7 @@ static bool decode_glGetBufferSubData(const RealGl& av_gl, ::av::WireReader& av_
         if (data_answered) av_reply.write_varint(0);
         return true;
     };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (size < 0) return av_refuse(0x0501);
     const uint64_t data_elements = static_cast<uint64_t>(size);
     if (true) {
@@ -38706,6 +38755,11 @@ static bool decode_glBufferStorageMemEXT(const RealGl& av_gl, ::av::WireReader& 
     GLuint64 offset{};
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       offset = static_cast<GLuint64>(av_v); }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.glBufferStorageMemEXT == nullptr) return false;
     if (av_gl.av_hook_glBufferStorageMemEXT != nullptr && !av_gl.av_hook_glBufferStorageMemEXT(av_gl.av_hook_user, target, size, memory, offset)) return true;
     av_gl.glBufferStorageMemEXT(target, size, memory, offset);
@@ -39557,6 +39611,12 @@ static bool decode_glGetBufferParameterui64vNV(const RealGl& av_gl, ::av::WireRe
             params_bytes = static_cast<size_t>(av_bytes);
         }
     }
+    auto av_refuse = [&](uint32_t av_code) -> bool {
+        if (av_gl.av_record_error != nullptr) av_gl.av_record_error(av_gl.av_error_user, av_code);
+        if (params_answered) av_reply.write_varint(0);
+        return true;
+    };
+    if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     uint64_t params_elements = kQuerySlack;
     if (true) {
         uint64_t av_room = static_cast<uint64_t>(params_bytes / sizeof(GLuint64EXT));
