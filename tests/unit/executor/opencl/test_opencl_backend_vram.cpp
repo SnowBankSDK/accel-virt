@@ -292,6 +292,30 @@ TEST(opencl_backend_vram, every_image_entry_point_is_counted_by_its_bytes_and_re
   CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
   CHECK_EQ(rig.ledger().used(), 3 * one); }
 
+TEST(opencl_backend_vram, an_image_is_charged_the_dimensions_its_type_has_and_one_too_large_to_count_never_reaches_the_driver)
+{ Rig rig;
+  cl_int error = CL_SUCCESS;
+  cl_image_format format = {CL_RGBA, CL_FLOAT};
+  cl_image_desc desc = {};
+  desc.image_type = CL_MEM_OBJECT_IMAGE2D;
+  desc.image_width = 16384u;
+  desc.image_height = 16384u;
+  desc.image_depth = 16384u;
+  desc.image_array_size = 64u;
+  CHECK(rig.backend().on_clCreateImage(nullptr, CL_MEM_READ_WRITE, &format, &desc, nullptr, &error) != nullptr);
+  CHECK_EQ(rig.ledger().used(), 16384ull * 16384ull * 16u);
+  CHECK(rig.backend().on_clCreateImageWithProperties(nullptr, nullptr, CL_MEM_READ_WRITE, &format, &desc, nullptr,
+                                                    &error) != nullptr);
+  CHECK_EQ(rig.ledger().used(), 2u * 16384ull * 16384ull * 16u);
+  CHECK_EQ(fake.creates, 2u);
+  desc.image_type = CL_MEM_OBJECT_IMAGE3D;
+  desc.image_width = std::size_t{1} << 24;
+  desc.image_height = std::size_t{1} << 24;
+  CHECK(rig.backend().on_clCreateImage(nullptr, CL_MEM_READ_WRITE, &format, &desc, nullptr, &error) == nullptr);
+  CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(fake.creates, 2u);
+  CHECK_EQ(rig.ledger().used(), 2u * 16384ull * 16384ull * 16u); }
+
 TEST(opencl_backend_vram, a_pipe_is_counted_by_its_packets_refused_past_the_cap_and_given_back_at_its_last_release)
 { Rig rig;
   cl_int error = CL_SUCCESS;

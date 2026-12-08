@@ -42,19 +42,21 @@ void ClDeviceMemory::share(ClFreedMemory *freed)
     __atomic_store_n(&freed_, freed, __ATOMIC_RELEASE);
 }
 
+// A size from host_bit up cannot be written in a claim, and is more than any budget holds: a bound account refuses it
+// as it refuses any take past its room, where it once let it through uncharged.
 cl_int ClDeviceMemory::claim(cl_mem_flags flags, uint64_t bytes, uint64_t &claimed)
 {
     AV_SCOPE("ClDeviceMemory::claim");
     claimed = 0u;
-    if (bytes == 0u || bytes >= host_bit) return CL_SUCCESS;
+    if (bytes == 0u) return CL_SUCCESS;
     if ((flags & host_resident) != 0u) {
         if (!host_.bound()) return CL_SUCCESS;
-        if (!host_.take(bytes)) return CL_OUT_OF_HOST_MEMORY;
+        if (bytes >= host_bit || !host_.take(bytes)) return CL_OUT_OF_HOST_MEMORY;
         claimed = bytes | host_bit;
         return CL_SUCCESS;
     }
     if (!account_.bound()) return CL_SUCCESS;
-    if (!account_.take(bytes)) return CL_MEM_OBJECT_ALLOCATION_FAILURE;
+    if (bytes >= host_bit || !account_.take(bytes)) return CL_MEM_OBJECT_ALLOCATION_FAILURE;
     claimed = bytes;
     return CL_SUCCESS;
 }

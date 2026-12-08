@@ -64,15 +64,44 @@ uint32_t ClImageBytes::texel_bytes() const
     return channel_count(format_->image_channel_order) * channel_bytes(format_->image_channel_data_type);
 }
 
+// A dimension of 0 the type uses counts as one, as the driver refuses it rather than making less.
+bool ClImageBytes::extent(uint64_t &height, uint64_t &depth, uint64_t &layers) const
+{
+    AV_SCOPE("ClImageBytes::extent");
+    const uint64_t rows = desc_->image_height != 0u ? desc_->image_height : 1u;
+    const uint64_t slices = desc_->image_depth != 0u ? desc_->image_depth : 1u;
+    const uint64_t array = desc_->image_array_size != 0u ? desc_->image_array_size : 1u;
+    height = 1u;
+    depth = 1u;
+    layers = 1u;
+    switch (desc_->image_type) {
+    case CL_MEM_OBJECT_IMAGE1D:
+    case CL_MEM_OBJECT_IMAGE1D_BUFFER: return true;
+    case CL_MEM_OBJECT_IMAGE1D_ARRAY: layers = array; return true;
+    case CL_MEM_OBJECT_IMAGE2D: height = rows; return true;
+    case CL_MEM_OBJECT_IMAGE2D_ARRAY:
+        height = rows;
+        layers = array;
+        return true;
+    case CL_MEM_OBJECT_IMAGE3D:
+        height = rows;
+        depth = slices;
+        return true;
+    default: return false;
+    }
+}
+
 uint64_t ClImageBytes::bytes() const
 {
     AV_SCOPE("ClImageBytes::bytes");
     if (desc_ == nullptr || desc_->mem_object != nullptr) return 0u;
-    const uint64_t height = desc_->image_height != 0u ? desc_->image_height : 1u;
-    const uint64_t depth = desc_->image_depth != 0u ? desc_->image_depth : 1u;
-    const uint64_t layers = desc_->image_array_size != 0u ? desc_->image_array_size : 1u;
-    uint64_t       total = static_cast<uint64_t>(desc_->image_width) * height * depth * layers * texel_bytes();
-    if (desc_->num_mip_levels > 1u) total += total / 3u;
+    uint64_t height = 0u, depth = 0u, layers = 0u, total = 0u;
+    if (!extent(height, depth, layers) ||
+        __builtin_mul_overflow(static_cast<uint64_t>(desc_->image_width), height, &total) ||
+        __builtin_mul_overflow(total, depth, &total) || __builtin_mul_overflow(total, layers, &total) ||
+        __builtin_mul_overflow(total, uint64_t{texel_bytes()}, &total))
+        return unrepresentable;
+    if (desc_->num_mip_levels > 1u && __builtin_add_overflow(total, total / 3u, &total)) return unrepresentable;
     return total;
 }
 

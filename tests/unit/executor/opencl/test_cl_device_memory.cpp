@@ -293,3 +293,21 @@ TEST(cl_device_memory_host_ram, without_a_host_ledger_host_resident_memory_stays
   std::uint64_t claimed = 7u;
   CHECK_EQ(rig.memory.claim(CL_MEM_ALLOC_HOST_PTR, 40 * gib, claimed), CL_SUCCESS);
   CHECK_EQ(claimed, 0u); }
+
+TEST(cl_device_memory, a_size_no_claim_can_hold_is_refused_by_a_bound_account_and_charges_nothing)
+{ Rig rig;
+  std::uint64_t claimed = 7u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, ClDeviceMemory::host_bit, claimed), CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(claimed, 0u);
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, ~std::uint64_t{0}, claimed), CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(claimed, 0u);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory_host_ram, a_host_size_no_claim_can_hold_is_out_of_host_memory_and_charges_nothing)
+{ HostRig fixture;
+  std::uint64_t claimed = 7u;
+  CHECK_EQ(fixture.rig.memory.claim(CL_MEM_ALLOC_HOST_PTR, ~std::uint64_t{0}, claimed), CL_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(claimed, 0u);
+  CHECK_EQ(fixture.host.used(), 0u);
+  CHECK(fixture.rig.memory.invariants_hold()); }
