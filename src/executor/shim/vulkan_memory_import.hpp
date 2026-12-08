@@ -1,6 +1,8 @@
 #ifndef AV_VULKAN_MEMORY_IMPORT_HPP
 #define AV_VULKAN_MEMORY_IMPORT_HPP
 
+#include "core/support/file_identity.hpp"
+
 #include <stdint.h>
 #include <vulkan/vulkan_core.h>
 
@@ -38,7 +40,10 @@ public:
     uint32_t held() const;
 
 private:
+    const FileIdentity &payload_file();
+
     const VulkanDeviceTable &table_;
+    FileIdentity             payload_file_;
     uint32_t                 held_;
 };
 

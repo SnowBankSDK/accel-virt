@@ -6,7 +6,7 @@
 
 namespace av {
 
-VulkanMemoryImport::VulkanMemoryImport(const VulkanDeviceTable &table) : table_(table), held_(0u)
+VulkanMemoryImport::VulkanMemoryImport(const VulkanDeviceTable &table) : table_(table), payload_file_(), held_(0u)
 {
     AV_SCOPE("VulkanMemoryImport::VulkanMemoryImport");
 }
@@ -169,6 +169,10 @@ void VulkanMemoryImport::destroy_semaphore(uint64_t semaphore)
     held_--;
 }
 
+// Handed a descriptor that is no semaphore payload, NVIDIA 620 refuses it and then every later semaphore import of
+// the device until the semaphore it was refused into is destroyed. The specification lets an OPAQUE_FD import take
+// only a payload a driver exported, so a descriptor not opened on the file this driver's own payloads are opened on
+// never reaches it.
 bool VulkanMemoryImport::import_semaphore_payload(int fd, uint64_t semaphore)
 {
     AV_SCOPE("VulkanMemoryImport::import_semaphore_payload");
@@ -176,12 +180,29 @@ bool VulkanMemoryImport::import_semaphore_payload(int fd, uint64_t semaphore)
     if (semaphore == 0u || !copy.hold_copy(fd)) return false;
     const auto into = reinterpret_cast<VkSemaphore>(semaphore);
     const FileIdentity before = copy.identity();
+    if (!before.same(payload_file())) return false;
     if (!table_.import_semaphore_fd(into, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, copy.fd())) {
         copy.settle_failed_import(before);
         return false;
     }
     static_cast<void>(copy.take());
     return true;
+}
+
+const FileIdentity &VulkanMemoryImport::payload_file()
+{
+    AV_SCOPE("VulkanMemoryImport::payload_file");
+    if (payload_file_.known()) return payload_file_;
+    const VkExportSemaphoreCreateInfo exportable = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr,
+                                                    VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT};
+    VkSemaphore probe = VK_NULL_HANDLE;
+    if (!table_.create_semaphore(&exportable, probe)) return payload_file_;
+    int        fd = -1;
+    const bool exported = table_.semaphore_fd(probe, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, fd);
+    const OwnedFd payload(fd);
+    if (exported) payload_file_ = payload.identity();
+    table_.destroy_semaphore(probe);
+    return payload_file_;
 }
 
 uint32_t VulkanMemoryImport::held() const
