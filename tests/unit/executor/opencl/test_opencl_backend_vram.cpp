@@ -111,6 +111,10 @@ CL_API_ENTRY cl_mem CL_API_CALL clCreateBufferWithProperties(cl_context, const c
                                                              size_t, void *, cl_int *errcode_ret)
 { return fake_made(errcode_ret); }
 
+CL_API_ENTRY cl_mem CL_API_CALL clCreatePipe(cl_context, cl_mem_flags, cl_uint, cl_uint, const cl_pipe_properties *,
+                                             cl_int *errcode_ret)
+{ return fake_made(errcode_ret); }
+
 CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem)
 { fake.releases++;
   return CL_SUCCESS; }
@@ -221,6 +225,29 @@ TEST(opencl_backend_vram, every_image_entry_point_is_counted_by_its_bytes_and_re
                                           &error) == nullptr);
   CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
   CHECK_EQ(rig.ledger().used(), 3 * one); }
+
+TEST(opencl_backend_vram, a_pipe_is_counted_by_its_packets_refused_past_the_cap_and_given_back_at_its_last_release)
+{ Rig rig;
+  cl_int error = CL_SUCCESS;
+  constexpr cl_uint packet = 4096u;
+  cl_mem const pipe = rig.backend().on_clCreatePipe(nullptr, CL_MEM_READ_WRITE, packet, 1u << 20, nullptr, &error);
+  CHECK(pipe != nullptr);
+  CHECK_EQ(error, CL_SUCCESS);
+  CHECK_EQ(rig.ledger().used(), 4 * gib);
+  CHECK(rig.backend().on_clCreatePipe(nullptr, CL_MEM_READ_WRITE, packet, 3u << 20, nullptr, &error) == nullptr);
+  CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(fake.creates, 1u);
+  CHECK_EQ(rig.ledger().used(), 4 * gib);
+  CHECK_EQ(rig.backend().on_clReleaseMemObject(pipe), CL_SUCCESS);
+  CHECK_EQ(rig.ledger().used(), 0u); }
+
+TEST(opencl_backend_vram, a_pipe_the_driver_refuses_gives_its_claim_back)
+{ Rig rig;
+  fake.create_error = CL_INVALID_PIPE_SIZE;
+  cl_int error = CL_SUCCESS;
+  CHECK(rig.backend().on_clCreatePipe(nullptr, CL_MEM_READ_WRITE, 4096u, 1u << 20, nullptr, &error) == nullptr);
+  CHECK_EQ(error, CL_INVALID_PIPE_SIZE);
+  CHECK_EQ(rig.ledger().used(), 0u); }
 
 TEST(opencl_backend_vram, a_buffer_with_properties_but_no_blob_is_counted_like_any_buffer)
 { Rig rig;

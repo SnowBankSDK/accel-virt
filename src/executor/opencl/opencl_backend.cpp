@@ -86,7 +86,7 @@ OpenClBackend::OpenClBackend(DriverLog &lines) : OpenClBackend(heap_, lines)
 OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
     : clproto::RealDispatch(guest_), heap_(), blocks_(blocks), bound_(nullptr), lifecycle_(nullptr), envelope_(), arguments_(), binaries_(), il_(), argument_kinds_(),
       vehicle_(), import_(), buffers_(), renderbuffer_textures_(), object_bytes_(),
-      direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_),
+      direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
        svm_(blocks), mapped_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), clock_(), queue_wait_(clock_), fresh_(queue_wait_), pacer_(), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
@@ -1030,6 +1030,22 @@ cl_mem OpenClBackend::on_clCreateImage3D(cl_context context, cl_mem_flags flags,
                                                                   image_slice_pitch, host_ptr, errcode_ret),
                                  claimed, errcode_ret),
                         errcode_ret);
+}
+
+cl_mem OpenClBackend::on_clCreatePipe(cl_context context, cl_mem_flags flags, cl_uint pipe_packet_size,
+                                      cl_uint pipe_max_packets, const cl_pipe_properties *properties,
+                                      cl_int *errcode_ret)
+{
+    AV_SCOPE("OpenClBackend::on_clCreatePipe");
+    uint64_t     claimed = 0u;
+    const cl_int admitted = device_memory_.claim(flags, uint64_t{pipe_packet_size} * pipe_max_packets, claimed);
+    if (admitted != CL_SUCCESS) {
+        if (errcode_ret != nullptr) *errcode_ret = admitted;
+        return nullptr;
+    }
+    return kept_mem(RealDispatch::on_clCreatePipe(context, flags, pipe_packet_size, pipe_max_packets, properties,
+                                                  errcode_ret),
+                    claimed, errcode_ret);
 }
 
 cl_int OpenClBackend::on_clRetainMemObject(cl_mem memobj)

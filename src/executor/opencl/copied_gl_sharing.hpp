@@ -10,6 +10,7 @@
 namespace av {
 
 class ByteLedger;
+class ClDeviceMemory;
 
 class GlClTarget;
 class GlLevel;
@@ -18,7 +19,8 @@ class GlRenderbufferTexture;
 
 class CopiedGlSharing final : public GlSharing {
 public:
-    CopiedGlSharing(BlockSource &blocks, GlObjectBytes &objects, GlRenderbufferTexture &textures);
+    CopiedGlSharing(BlockSource &blocks, GlObjectBytes &objects, GlRenderbufferTexture &textures,
+                    ClDeviceMemory &memory);
 
     cl_context make_context(const cl_context_properties *properties, cl_uint num_devices,
                             const cl_device_id *devices, cl_int *errcode_ret) override;
@@ -44,13 +46,14 @@ public:
 private:
     cl_mem image_of(cl_context context, cl_mem_flags flags, const GlClTarget &target, GlLevel level,
                     uint32_t object_type, uint32_t name, void *image, cl_int *errcode_ret);
-    cl_mem held(cl_mem made, const GlMirror &mirror, cl_int *errcode_ret);
+    cl_mem held(cl_mem made, const GlMirror &mirror, uint64_t claimed, cl_int *errcode_ret);
     cl_int judged(cl_uint count, const cl_mem *objects);
     cl_int copy_in(cl_command_queue queue, GlMirror &mirror);
     cl_int copy_out(cl_command_queue queue, GlMirror &mirror);
 
     GlObjectBytes         &objects_;
     GlRenderbufferTexture &textures_;
+    ClDeviceMemory        &memory_;
     ClGlMirrors            mirrors_;
     StagingBytes           staging_;
 };

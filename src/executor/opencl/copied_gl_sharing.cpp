@@ -2,6 +2,7 @@
 
 #include "core/support/untestable.hpp"
 #include "core/trace/function_scope.hpp"
+#include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/gl_cl_format.hpp"
 #include "executor/opencl/gl_cl_target.hpp"
 #include "executor/shim/gl_level.hpp"
@@ -16,8 +17,9 @@ constexpr uint32_t renderbuffer_dimensions = 2u;
 
 }
 
-CopiedGlSharing::CopiedGlSharing(BlockSource &blocks, GlObjectBytes &objects, GlRenderbufferTexture &textures)
-    : objects_(objects), textures_(textures), mirrors_(blocks), staging_()
+CopiedGlSharing::CopiedGlSharing(BlockSource &blocks, GlObjectBytes &objects, GlRenderbufferTexture &textures,
+                                 ClDeviceMemory &memory)
+    : objects_(objects), textures_(textures), memory_(memory), mirrors_(blocks), staging_()
 {
     AV_SCOPE("CopiedGlSharing::CopiedGlSharing");
 }
@@ -36,14 +38,17 @@ cl_mem CopiedGlSharing::from_buffer(cl_context context, cl_mem_flags flags, cl_G
     cl_int   refused = CL_INVALID_VALUE;
     for (const cl_mem_flags access : access_flags)
         if (flags == access) refused = objects_.buffer_size(buffer, bytes) ? CL_SUCCESS : CL_INVALID_GL_OBJECT;
+    uint64_t claimed = 0u;
+    if (refused == CL_SUCCESS) refused = memory_.claim(flags, bytes, claimed);
     cl_mem const made = refused == CL_SUCCESS
                             ? ::clCreateBuffer(context, flags, static_cast<size_t>(bytes), nullptr, &refused)
                             : nullptr;
     if (made == nullptr) {
+        memory_.unclaim(claimed);
         if (errcode_ret != nullptr) *errcode_ret = refused;
         return nullptr;
     }
-    return held(made, GlMirror(made, buffer, bytes, flags != CL_MEM_READ_ONLY), errcode_ret);
+    return held(made, GlMirror(made, buffer, bytes, flags != CL_MEM_READ_ONLY), claimed, errcode_ret);
 }
 
 cl_mem CopiedGlSharing::from_texture(cl_context context, cl_mem_flags flags, cl_GLenum target, cl_GLint level,
@@ -91,6 +96,8 @@ cl_mem CopiedGlSharing::image_of(cl_context context, cl_mem_flags flags, const G
     const GlClFormat format(internal);
     if (refused == CL_SUCCESS && !format.known()) refused = CL_INVALID_IMAGE_FORMAT_DESCRIPTOR;
     const uint64_t bytes = uint64_t{width} * height * depth * format.texel_bytes();
+    uint64_t       claimed = 0u;
+    if (refused == CL_SUCCESS) refused = memory_.claim(flags, bytes, claimed);
     cl_mem         made = nullptr;
     if (refused == CL_SUCCESS) {
         level.moves_as(format.transfer_format(), format.transfer_type(), width, height, depth);
@@ -101,21 +108,24 @@ cl_mem CopiedGlSharing::image_of(cl_context context, cl_mem_flags flags, const G
         made = ::clCreateImage(context, flags, &named, &described, nullptr, &refused);
     }
     if (made == nullptr) {
+        memory_.unclaim(claimed);
         if (errcode_ret != nullptr) *errcode_ret = refused;
         return nullptr;
     }
     const uint32_t texture_target = object_type == CL_GL_OBJECT_RENDERBUFFER ? 0u : target.image_target();
     return held(made,
                 GlMirror(made, object_type, name, texture_target, level, bytes, image, flags != CL_MEM_READ_ONLY),
-                errcode_ret);
+                claimed, errcode_ret);
 }
 
-cl_mem CopiedGlSharing::held(cl_mem made, const GlMirror &mirror, cl_int *errcode_ret)
+cl_mem CopiedGlSharing::held(cl_mem made, const GlMirror &mirror, uint64_t claimed, cl_int *errcode_ret)
 {
     AV_SCOPE("CopiedGlSharing::held");
-    const bool remembered = mirrors_.remember(mirror) == Status::ok;
+    const bool kept = memory_.keep(made, claimed);
+    const bool remembered = kept && mirrors_.remember(mirror) == Status::ok;
     if (errcode_ret != nullptr) *errcode_ret = remembered ? CL_SUCCESS : CL_OUT_OF_HOST_MEMORY;
     if (remembered) return made;
+    if (kept) static_cast<void>(memory_.forget(made));
     static_cast<void>(::clReleaseMemObject(made));
     return nullptr;
 }

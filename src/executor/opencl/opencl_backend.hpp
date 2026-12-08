@@ -132,6 +132,9 @@ public:
     cl_mem on_clCreateImage3D(cl_context context, cl_mem_flags flags, const cl_image_format *image_format,
                               size_t image_width, size_t image_height, size_t image_depth, size_t image_row_pitch,
                               size_t image_slice_pitch, void *host_ptr, cl_int *errcode_ret) override;
+    cl_mem on_clCreatePipe(cl_context context, cl_mem_flags flags, cl_uint pipe_packet_size,
+                           cl_uint pipe_max_packets, const cl_pipe_properties *properties,
+                           cl_int *errcode_ret) override;
     void  *on_clEnqueueMapBuffer(cl_command_queue command_queue, cl_mem buffer, cl_bool blocking_map,
                                  cl_map_flags map_flags, size_t offset, size_t size,
                                  cl_uint num_events_in_wait_list, const cl_event *event_wait_list,

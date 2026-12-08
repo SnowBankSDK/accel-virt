@@ -1,4 +1,6 @@
+#include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/copied_gl_sharing.hpp"
+#include "executor/vram_ledger.hpp"
 #include "executor/opengl/gl_context_attributes.hpp"
 #include "executor/shim/gl_context.hpp"
 #include "executor/shim/gl_object_bytes.hpp"
@@ -101,7 +103,8 @@ TEST(copied_gl_sharing_device, a_buffer_s_bytes_cross_at_the_acquire_and_come_ba
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) { std::fprintf(stderr, "no OpenCL and EGL GPU here\n"); return; }
   av::MockPlatform platform;
-  CopiedGlSharing sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   static std::uint8_t bytes[buffer_bytes];
   fill(bytes, sizeof bytes, 1u);
   const std::uint32_t name = rig.buffer(bytes, sizeof bytes);
@@ -153,7 +156,8 @@ TEST(copied_gl_sharing_device, only_what_opencl_may_have_written_is_copied_back)
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   static std::uint8_t bytes[buffer_bytes], seen[buffer_bytes];
   fill(bytes, sizeof bytes, 3u);
   const std::uint32_t read_only = rig.buffer(bytes, sizeof bytes);
@@ -199,7 +203,8 @@ TEST(copied_gl_sharing_device, a_buffer_that_cannot_be_mirrored_is_refused_as_th
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const std::uint32_t name = rig.buffer(nullptr, 64u);
   const cl_mem_flags  bad_flags[] = {0u, CL_MEM_READ_WRITE | CL_MEM_READ_ONLY, CL_MEM_USE_HOST_PTR,
                                      CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR};
@@ -223,12 +228,52 @@ TEST(copied_gl_sharing_device, a_buffer_that_cannot_be_mirrored_is_refused_as_th
   rig.delete_buffer(empty);
   rig.delete_buffer(name); }
 
+TEST(copied_gl_sharing_device, a_mirror_is_claimed_from_the_card_s_budget_before_it_is_made_and_refused_past_it)
+{ HostGlRig rig;
+  Vehicle   vehicle(rig);
+  if (!rig.ready() || !vehicle.ready()) return;
+  av::MockPlatform   platform;
+  av::VramLedger     ledger;
+  ledger.learn(16ull << 30);
+  av::ClDeviceMemory memory(platform);
+  memory.bind(&ledger, nullptr);
+  CopiedGlSharing    sharing(platform, vehicle.objects(), vehicle.textures(), memory);
+  static std::uint8_t bytes[buffer_bytes];
+  const std::uint32_t buffer = rig.buffer(bytes, sizeof bytes);
+  const std::uint32_t texture =
+      rig.texture(gl_texture_2d, 0, gl_rgba8, gl_rgba, gl_unsigned_byte, 16u, 8u, 1u, bytes);
+  cl_int       error = CL_INVALID_VALUE;
+  cl_mem const mirrored = sharing.from_buffer(rig.context(), CL_MEM_READ_WRITE, buffer, &error);
+  CHECK(mirrored != nullptr);
+  CHECK_EQ(ledger.used(), buffer_bytes);
+  cl_mem const imaged = sharing.from_texture(rig.context(), CL_MEM_READ_WRITE, gl_texture_2d, 0, texture, &error);
+  CHECK(imaged != nullptr);
+  CHECK_EQ(ledger.used(), buffer_bytes + 16u * 8u * 4u);
+  const std::uint64_t held = ledger.used();
+  CHECK(ledger.take(ledger.admissible()));
+  CHECK(sharing.from_buffer(rig.context(), CL_MEM_READ_WRITE, buffer, &error) == nullptr);
+  CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  error = CL_SUCCESS;
+  CHECK(sharing.from_texture(rig.context(), CL_MEM_READ_WRITE, gl_texture_2d, 0, texture, &error) == nullptr);
+  CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(sharing.mirrors(), 2u);
+  ledger.give(ledger.used() - held);
+  CHECK_EQ(memory.forget(mirrored), buffer_bytes);
+  CHECK_EQ(memory.forget(imaged), 16u * 8u * 4u);
+  CHECK_EQ(ledger.used(), 0u);
+  sharing.forget_all();
+  ::clReleaseMemObject(mirrored);
+  ::clReleaseMemObject(imaged);
+  rig.delete_texture(texture);
+  rig.delete_buffer(buffer); }
+
 TEST(copied_gl_sharing_device, a_table_holds_past_its_old_bound_and_one_that_cannot_grow_refuses_the_next_mirror)
 { HostGlRig rig;
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform    platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory  memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const std::uint32_t name = rig.buffer(nullptr, 64u);
   constexpr std::uint32_t many = 2100u;
   constexpr std::uint32_t most = 4300u;
@@ -279,7 +324,8 @@ TEST(copied_gl_sharing_device, a_texture_pool_past_256_is_held_acquired_and_rele
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing         sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing         sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   constexpr std::uint32_t pool = 320u;
   static std::uint32_t    names[pool];
   static cl_mem           mems[pool];
@@ -338,7 +384,8 @@ TEST(copied_gl_sharing_device, an_acquire_or_release_of_what_is_no_mirror_copies
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const std::uint32_t name = rig.buffer(nullptr, 64u);
   cl_mem const        mem = sharing.from_buffer(rig.context(), CL_MEM_READ_WRITE, name, nullptr);
   cl_int              error = CL_SUCCESS;
@@ -366,7 +413,8 @@ TEST(copied_gl_sharing_device, a_gl_object_gone_or_a_copy_the_host_refuses_is_an
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const std::uint32_t kept = rig.buffer(nullptr, 64u);
   const std::uint32_t doomed = rig.buffer(nullptr, 64u);
   cl_mem const        mem = sharing.from_buffer(rig.context(), CL_MEM_READ_WRITE, kept, nullptr);
@@ -422,7 +470,8 @@ TEST(copied_gl_sharing_device, each_kind_of_texture_level_crosses_both_ways_byte
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const Level     levels[] = {
       {gl_texture_2d, 0, gl_rgba8, gl_rgba, gl_unsigned_byte, 16u, 8u, 1u, 4u, CL_GL_OBJECT_TEXTURE2D},
       {gl_texture_2d, 1, gl_rgba32f, gl_rgba, gl_float, 8u, 4u, 1u, 16u, CL_GL_OBJECT_TEXTURE2D},
@@ -487,7 +536,8 @@ TEST(copied_gl_sharing_device, a_level_redefined_larger_after_it_was_mirrored_is
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing  sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing  sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   constexpr std::uint32_t mirrored = 2u, redefined = 2048u;
   static std::uint8_t sent[mirrored * mirrored * 4u], larger[redefined * redefined * 4u], seen[sizeof sent];
   fill(sent, sizeof sent, 3u);
@@ -531,7 +581,8 @@ TEST(copied_gl_sharing_device, a_texture_question_is_answered_as_clGetGLTextureI
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const std::uint32_t name = rig.texture(gl_texture_2d, 0, gl_rgba8, gl_rgba, gl_unsigned_byte, 4u, 4u, 1u, nullptr);
   cl_mem const        mem = sharing.from_texture(rig.context(), CL_MEM_READ_ONLY, gl_texture_2d, 0, name, nullptr);
   CHECK(mem != nullptr);
@@ -556,7 +607,8 @@ TEST(copied_gl_sharing_device, a_texture_that_cannot_be_mirrored_is_refused_as_t
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const std::uint32_t name = rig.texture(gl_texture_2d, 0, gl_rgba8, gl_rgba, gl_unsigned_byte, 4u, 4u, 1u, nullptr);
   const std::uint32_t rgb = rig.texture(gl_texture_2d, 0, gl_rgb8, gl_rgb, gl_unsigned_byte, 4u, 4u, 1u, nullptr);
   struct Case {
@@ -596,7 +648,8 @@ TEST(copied_gl_sharing_device, a_renderbuffer_crosses_through_a_texture_of_its_s
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const float         red[4] = {0.8f, 0.1f, 0.3f, 1.0f};
   const std::uint32_t renderbuffer = rig.renderbuffer(gl_rgba8, 16u, 16u, red);
   cl_int              error = CL_INVALID_VALUE;
@@ -646,7 +699,8 @@ TEST(copied_gl_sharing_device, a_renderbuffer_that_cannot_be_mirrored_is_refused
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing     sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   const float         grey[4] = {0.5f, 0.5f, 0.5f, 1.0f};
   const std::uint32_t rgba = rig.renderbuffer(gl_rgba8, 4u, 4u, grey);
   const std::uint32_t rgb = rig.renderbuffer(gl_rgb8, 4u, 4u, grey);
@@ -667,7 +721,8 @@ TEST(copied_gl_sharing_device, the_guest_s_context_is_made_as_it_asked)
   Vehicle   vehicle(rig);
   if (!rig.ready() || !vehicle.ready()) return;
   av::MockPlatform platform;
-  CopiedGlSharing             sharing(platform, vehicle.objects(), vehicle.textures());
+  av::ClDeviceMemory memory(platform);
+  CopiedGlSharing             sharing(platform, vehicle.objects(), vehicle.textures(), memory);
   cl_device_id const          device = static_cast<cl_device_id>(rig.device().device());
   const cl_context_properties properties[] = {
       CL_CONTEXT_PLATFORM, reinterpret_cast<cl_context_properties>(rig.device().platform()), 0};
