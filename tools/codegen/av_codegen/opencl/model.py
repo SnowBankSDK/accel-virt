@@ -40,6 +40,9 @@ class Param:
     lent: bool = False
     element: str = ""
     len_bytes: bool = False
+    # What an svm_pointer may name: "svm", an allocation the server answered;
+    # "mapping", a region a map of a buffer answered; "host", either.
+    reach: str = "svm"
 
     @property
     def is_out(self) -> bool:

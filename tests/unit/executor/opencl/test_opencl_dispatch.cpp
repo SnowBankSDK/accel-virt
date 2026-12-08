@@ -1347,6 +1347,119 @@ TEST(opencl_dispatch, a_kernel_argument_may_point_into_the_middle_of_an_allocati
       CHECK_EQ(session.dispatch().calls(), before + (item.runs ? 1u : 0u));
   } }
 
+TEST(opencl_dispatch, a_mapping_is_not_svm_so_no_svm_command_or_kernel_argument_reaches_it)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint64_t mapping = session.dispatch().make_mapping(64u);
+  CHECK(mapping != 0u);
+  const std::uint32_t before = session.dispatch().calls();
+  std::uint8_t bytes[frame_bytes];
+  { WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(context);
+    frame.write_pod<std::uint64_t>(mapping);
+    CHECK(!session.run(av::clproto::kCmd_clSVMFree, frame, bytes)); }
+  { WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(queue);
+    frame.write_varint(1u);
+    frame.write_varint(1u);
+    frame.write_pod<std::uint64_t>(mapping);
+    frame.write_varint(64u);
+    frame.write_varint(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    CHECK(!session.run(av::clproto::kCmd_clEnqueueSVMMap, frame, bytes)); }
+  { WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(queue);
+    frame.write_pod<std::uint64_t>(mapping);
+    frame.write_varint(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    CHECK(!session.run(av::clproto::kCmd_clEnqueueSVMUnmap, frame, bytes)); }
+  { WireWriter frame(bytes, sizeof bytes);
+    const std::uint8_t pattern[4] = {1u, 2u, 3u, 4u};
+    frame.write_pod<std::uint64_t>(queue);
+    frame.write_pod<std::uint64_t>(mapping);
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write_varint(sizeof pattern);
+    frame.write(pattern, sizeof pattern);
+    frame.write_varint(sizeof pattern);
+    frame.write_varint(64u);
+    frame.write_varint(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    frame.write_pod<std::uint8_t>(0u);
+    CHECK(!session.run(av::clproto::kCmd_clEnqueueSVMMemFill, frame, bytes)); }
+  { WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(0u);
+    frame.write_varint(0u);
+    frame.write_pod<std::uint64_t>(mapping);
+    CHECK(!session.run(av::clproto::kCmd_clSetKernelArgSVMPointer, frame, bytes)); }
+  { WireWriter frame(bytes, sizeof bytes);
+    frame.write_pod<std::uint64_t>(0u);
+    frame.write_varint(CL_KERNEL_EXEC_INFO_SVM_PTRS);
+    frame.write_varint(8u);
+    frame.write_pod<std::uint8_t>(1u);
+    frame.write_varint(8u);
+    frame.write_pod<std::uint64_t>(mapping);
+    CHECK(!session.run(av::clproto::kCmd_clSetKernelExecInfo, frame, bytes)); }
+  CHECK_EQ(session.dispatch().calls(), before); }
+
+TEST(opencl_dispatch, a_copy_reaches_a_mapping_on_either_side_within_its_extent)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint64_t mapping = session.dispatch().make_mapping(64u);
+  const std::uint64_t allocated = session.dispatch().make_svm(64u);
+  CHECK(mapping != 0u);
+  CHECK(allocated != 0u);
+
+  struct Case { std::uint64_t destination; std::uint64_t source; std::uint64_t size; bool runs; };
+  const Case cases[] = {{allocated, mapping, 64u, true}, {mapping, allocated, 64u, true},
+                        {mapping + 32u, allocated, 32u, true}, {mapping, allocated, 65u, false},
+                        {allocated, mapping + 1u, 64u, false}, {allocated, 0x7F0000001000u, 16u, false}};
+  for (const Case &item : cases) {
+      const std::uint32_t before = session.dispatch().calls();
+      std::uint8_t bytes[frame_bytes];
+      WireWriter frame(bytes, sizeof bytes);
+      frame.write_pod<std::uint64_t>(queue);
+      frame.write_varint(1u);
+      frame.write_pod<std::uint64_t>(item.destination);
+      frame.write_pod<std::uint64_t>(item.source);
+      frame.write_varint(item.size);
+      frame.write_varint(0u);
+      frame.write_pod<std::uint8_t>(0u);
+      frame.write_pod<std::uint8_t>(0u);
+      CHECK_EQ(session.run(av::clproto::kCmd_clEnqueueSVMMemcpy, frame, bytes), item.runs);
+      CHECK_EQ(session.dispatch().calls(), before + (item.runs ? 1u : 0u));
+  }
+  CHECK_EQ(session.dispatch().strangers(), 0u); }
+
+TEST(opencl_dispatch, an_unmap_reaches_a_mapping_and_nothing_else)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint64_t mapping = session.dispatch().make_mapping(64u);
+  const std::uint64_t allocated = session.dispatch().make_svm(64u);
+  CHECK(mapping != 0u);
+  CHECK(allocated != 0u);
+
+  struct Case { std::uint64_t address; bool runs; };
+  const Case cases[] = {{mapping, true}, {mapping + 63u, true}, {allocated, false}, {0x7F0000001000u, false}};
+  for (const Case &item : cases) {
+      const std::uint32_t before = session.dispatch().calls();
+      std::uint8_t bytes[frame_bytes];
+      WireWriter frame(bytes, sizeof bytes);
+      frame.write_pod<std::uint64_t>(queue);
+      frame.write_pod<std::uint64_t>(0u);
+      frame.write_pod<std::uint64_t>(item.address);
+      frame.write_varint(0u);
+      frame.write_pod<std::uint8_t>(0u);
+      frame.write_pod<std::uint8_t>(0u);
+      CHECK_EQ(session.run(av::clproto::kCmd_clEnqueueUnmapMemObject, frame, bytes), item.runs);
+      CHECK_EQ(session.dispatch().calls(), before + (item.runs ? 1u : 0u));
+  }
+  CHECK_EQ(session.dispatch().strangers(), 0u); }
+
 TEST(opencl_dispatch, a_null_svm_address_is_the_apis_own_error_and_not_a_refusal)
 { ClSession session;
   std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;

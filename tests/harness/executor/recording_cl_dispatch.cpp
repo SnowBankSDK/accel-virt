@@ -45,7 +45,7 @@ cl_int answer_info(const void *answer, std::size_t bytes, std::size_t room, void
 }
 
 RecordingClDispatch::RecordingClDispatch(const std::uint8_t *block, const WireArena &arena)
-    : clproto::DefaultDispatch(guest_), platform_(), block_(block), arena_(arena), guest_(), bound_(nullptr), lent_(nullptr), lent_bytes_(0u), handles_(platform_), svm_(platform_), shared_(), shared_used_(0u), objects_{}, produced_(0u), calls_(0u),
+    : clproto::DefaultDispatch(guest_), platform_(), block_(block), arena_(arena), guest_(), bound_(nullptr), lent_(nullptr), lent_bytes_(0u), handles_(platform_), svm_(platform_), mapped_(platform_), shared_(), shared_used_(0u), objects_{}, produced_(0u), calls_(0u),
       last_called_(0u), strangers_(0u), arguments_set_(0u), strays_(0u), refused_(0u), builds_without_argument_info_(0u),
       answer_pending_(false), answer_result_(CL_SUCCESS), answer_reported_(0u), logged_{}, image_element_(0u),
       image_type_(0u)
@@ -158,6 +158,11 @@ void *RecordingClDispatch::svm_for(std::uint64_t address, std::uint64_t bytes) c
     return svm_.resolve(address, bytes);
 }
 
+void *RecordingClDispatch::mapping_for(std::uint64_t address, std::uint64_t bytes) const
+{
+    return mapped_.resolve(address, bytes);
+}
+
 void RecordingClDispatch::lend(std::uint8_t *block, std::size_t bytes)
 {
     lent_ = block;
@@ -175,18 +180,32 @@ bool RecordingClDispatch::inside_lent(const void *bytes, std::size_t length) con
            length <= lent_bytes_ - (start - first);
 }
 
-void RecordingClDispatch::from_svm(const void *pointer, std::uint64_t bytes) const
+void RecordingClDispatch::from(const HostSvmRanges &ranges, const HostSvmRanges *other, const void *pointer,
+                               std::uint64_t bytes) const
 {
     if (pointer == nullptr) return;
-    if (svm_.resolve(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer)), bytes) == nullptr)
+    const std::uint64_t address = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer));
+    if (ranges.resolve(address, bytes) == nullptr && (other == nullptr || other->resolve(address, bytes) == nullptr))
         ++strangers_;
+}
+
+void RecordingClDispatch::from_svm(const void *pointer, std::uint64_t bytes) const { from(svm_, nullptr, pointer, bytes); }
+
+void RecordingClDispatch::from_mapping(const void *pointer, std::uint64_t bytes) const
+{
+    from(mapped_, nullptr, pointer, bytes);
+}
+
+void RecordingClDispatch::from_either(const void *pointer, std::uint64_t bytes) const
+{
+    from(svm_, &mapped_, pointer, bytes);
 }
 
 cl_int RecordingClDispatch::on_clEnqueueUnmapMemObject(cl_command_queue command_queue, cl_mem memobj,
                                                        void *mapped_ptr, cl_uint num_events_in_wait_list,
                                                        const cl_event *event_wait_list, cl_event *event)
 {
-    from_svm(mapped_ptr, 0u);
+    from_mapping(mapped_ptr, 0u);
     return DefaultDispatch::on_clEnqueueUnmapMemObject(command_queue, memobj, mapped_ptr,
                                                        num_events_in_wait_list, event_wait_list, event);
 }
@@ -221,8 +240,8 @@ cl_int RecordingClDispatch::on_clEnqueueSVMMemcpy(cl_command_queue command_queue
                                                   cl_uint num_events_in_wait_list,
                                                   const cl_event *event_wait_list, cl_event *event)
 {
-    from_svm(dst_ptr, static_cast<std::uint64_t>(size));
-    from_svm(src_ptr, static_cast<std::uint64_t>(size));
+    from_either(dst_ptr, static_cast<std::uint64_t>(size));
+    from_either(src_ptr, static_cast<std::uint64_t>(size));
     return DefaultDispatch::on_clEnqueueSVMMemcpy(command_queue, blocking_copy, dst_ptr, src_ptr, size,
                                                   num_events_in_wait_list, event_wait_list, event);
 }
@@ -254,11 +273,15 @@ cl_int RecordingClDispatch::on_clSetKernelExecInfo(cl_kernel kernel, cl_kernel_e
     return DefaultDispatch::on_clSetKernelExecInfo(kernel, param_name, param_value_size, param_value);
 }
 
-std::uint64_t RecordingClDispatch::make_svm(std::size_t bytes)
+std::uint64_t RecordingClDispatch::make_svm(std::size_t bytes) { return carve(svm_, bytes); }
+
+std::uint64_t RecordingClDispatch::make_mapping(std::size_t bytes) { return carve(mapped_, bytes); }
+
+std::uint64_t RecordingClDispatch::carve(HostSvmRanges &ranges, std::size_t bytes)
 {
     if (bytes == 0u || bytes > max_shared - shared_used_) return 0u;
     unsigned char *const allocated = &shared_[shared_used_];
-    if (svm_.remember(allocated, static_cast<std::uint64_t>(bytes), 0u) != Status::ok) return 0u;
+    if (ranges.remember(allocated, static_cast<std::uint64_t>(bytes), 0u) != Status::ok) return 0u;
     shared_used_ += bytes;
     return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(allocated));
 }

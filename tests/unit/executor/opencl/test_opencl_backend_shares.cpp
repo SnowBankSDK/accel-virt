@@ -143,15 +143,15 @@ TEST(opencl_backend_shares, closing_a_share_forgets_the_host_address_a_map_of_it
   CHECK_STATUS((av::OpenClBackendProbe{backend}.share(imported(), gl_objects)), av::Status::ok);
   void *const at = mapped(backend, imported());
   CHECK(at == mapping);
-  CHECK(backend.svm_for(address_of(at), map_bytes) == at);
-  CHECK(backend.svm_for(address_of(at) + map_bytes / 2u, 16u) == mapping + map_bytes / 2u);
+  CHECK(backend.mapping_for(address_of(at), map_bytes) == at);
+  CHECK(backend.mapping_for(address_of(at) + map_bytes / 2u, 16u) == mapping + map_bytes / 2u);
 
   backend.release_object(AV_SHARED_MEMORY, address_of(imported()), gl_objects);
   CHECK(backend.handle_for(av::clproto::HandleKind::mem, address_of(imported())) == nullptr);
   CHECK_EQ(fake.gl_releases, 1u);
   CHECK_EQ(fake.releases, 1u);
-  CHECK(backend.svm_for(address_of(at), 1u) == nullptr);
-  CHECK(backend.svm_for(address_of(at) + map_bytes - 1u, 1u) == nullptr);
+  CHECK(backend.mapping_for(address_of(at), 1u) == nullptr);
+  CHECK(backend.mapping_for(address_of(at) + map_bytes - 1u, 1u) == nullptr);
   backend.shut_down(); }
 
 TEST(opencl_backend_shares, a_close_naming_other_objects_than_the_share_holds_keeps_its_maps)
@@ -161,10 +161,10 @@ TEST(opencl_backend_shares, a_close_naming_other_objects_than_the_share_holds_ke
   CHECK_STATUS((av::OpenClBackendProbe{backend}.share(imported(), gl_objects)), av::Status::ok);
   void *const at = mapped(backend, imported());
   backend.release_object(AV_SHARED_MEMORY, address_of(imported()), gl_objects + 1u);
-  CHECK(backend.svm_for(address_of(at), map_bytes) == at);
+  CHECK(backend.mapping_for(address_of(at), map_bytes) == at);
   CHECK_EQ(fake.releases, 0u);
   backend.release_object(AV_SHARED_MEMORY, address_of(imported()), gl_objects);
-  CHECK(backend.svm_for(address_of(at), map_bytes) == nullptr);
+  CHECK(backend.mapping_for(address_of(at), map_bytes) == nullptr);
   backend.shut_down(); }
 
 TEST(opencl_backend_shares, the_guest_s_release_of_its_own_memory_forgets_its_maps_as_closing_a_share_does)
@@ -173,9 +173,9 @@ TEST(opencl_backend_shares, the_guest_s_release_of_its_own_memory_forgets_its_ma
   OpenClBackend backend(lines.log);
   backend.made(av::clproto::HandleKind::mem, guest_s());
   void *const at = mapped(backend, guest_s());
-  CHECK(backend.svm_for(address_of(at), map_bytes) == at);
+  CHECK(backend.mapping_for(address_of(at), map_bytes) == at);
   CHECK_EQ(backend.on_clReleaseMemObject(guest_s()), CL_SUCCESS);
-  CHECK(backend.svm_for(address_of(at), 1u) == nullptr);
+  CHECK(backend.mapping_for(address_of(at), 1u) == nullptr);
   backend.released(av::clproto::HandleKind::mem, guest_s());
   backend.shut_down(); }
 

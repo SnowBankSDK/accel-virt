@@ -5,6 +5,8 @@ from .parse import RawCommand, RawRegistry
 
 _COUNT_PREFIXES = ("num_", "count", "n_")
 
+REACHES = ("svm", "mapping", "host")
+
 _PROPERTY_TYPES = {
     "cl_context_properties",
     "cl_queue_properties",
@@ -151,6 +153,13 @@ def lower(raw: RawRegistry, profile) -> Registry:
                     param.lent = bool(override["lent"])
                 if "len_bytes" in override:
                     param.len_bytes = bool(override["len_bytes"])
+                if "reach" in override:
+                    param.reach = override["reach"]
+            if param.reach not in REACHES:
+                raise ValueError(f"{name}.{param.name} reaches {param.reach!r}, "
+                                 f"not one of {', '.join(REACHES)}")
+            if param.reach != "svm" and param.role != Role.SVM_POINTER:
+                raise ValueError(f"{name}.{param.name} has a reach but is not an svm_pointer")
             if param.lent and param.role not in (Role.BYTES_IN, Role.BYTES_OUT):
                 raise ValueError(f"{name}.{param.name} is lent but is not bytes")
             if _needs_len(param):

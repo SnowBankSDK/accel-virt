@@ -299,3 +299,14 @@ TEST(host_svm_ranges, a_released_buffer_forgets_its_mappings_and_no_one_elses)
   CHECK_EQ(ranges.forget_owned(buffer), 0u);
   CHECK_EQ(ranges.count(), 2u);
   CHECK(ranges.invariants_hold()); }
+
+TEST(host_svm_ranges, an_address_anywhere_inside_a_range_names_the_range_s_owner)
+{ MockPlatform platform;
+  HostSvmRanges ranges(platform);
+  CHECK_STATUS(ranges.remember(at(base), bytes, 7u), Status::ok);
+  CHECK_STATUS(ranges.share(at(base + 2u * bytes), bytes, 9u), Status::ok);
+  CHECK_EQ(ranges.owner_of(base), 7u);
+  CHECK_EQ(ranges.owner_of(base + bytes - 1u), 7u);
+  CHECK_EQ(ranges.owner_of(base + 2u * bytes + 5u), 9u);
+  CHECK_EQ(ranges.owner_of(base + bytes), 0u);
+  CHECK_EQ(ranges.owner_of(0u), 0u); }

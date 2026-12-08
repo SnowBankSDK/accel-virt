@@ -8,11 +8,12 @@
 namespace av {
 
 class ClFreedMemory;
+class ClPointerUses;
 class ClQueueWait;
 
 class ClFreshBytes {
 public:
-    explicit ClFreshBytes(ClQueueWait &wait);
+    ClFreshBytes(ClQueueWait &wait, ClPointerUses &uses);
     ~ClFreshBytes();
     ClFreshBytes(const ClFreshBytes &) = delete;
     ClFreshBytes &operator=(const ClFreshBytes &) = delete;
@@ -39,6 +40,7 @@ private:
     bool             may_hold_others(uint64_t bytes) const;
 
     ClQueueWait     &wait_;
+    ClPointerUses   &uses_;
     cl_context       context_;
     cl_device_id     device_;
     cl_command_queue queue_;

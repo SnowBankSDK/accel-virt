@@ -162,8 +162,8 @@ static const char* with_kernel_arg_info(::av::WireArena& arena, const char* opti
 }
 
 // CL_KERNEL_EXEC_INFO_SVM_PTRS' value: a whole number of addresses, each
-// inside an allocation or a mapping this server answered, handed on as
-// the pointers they resolve to, in the arena.
+// inside an SVM allocation this server answered, handed on as the
+// pointers they resolve to, in the arena.
 static bool resolve_svm_pointers(ServerDispatch& s, ::av::WireArena& arena, size_t size,
                                  const void*& value) {
     if (value == nullptr || size == 0 || size % sizeof(uint64_t) != 0) return false;
@@ -7235,7 +7235,7 @@ static bool decode_clEnqueueUnmapMemObject(ServerDispatch& s, ::av::WireReader& 
     }
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     if (mapped_ptr_wire != 0) {
-        mapped_ptr = static_cast<void*>(s.svm_for(mapped_ptr_wire, 0u));
+        mapped_ptr = static_cast<void*>(s.mapping_for(mapped_ptr_wire, 0u));
         if (mapped_ptr == nullptr) return false;
     }
     cl_event event_storage = nullptr;
@@ -7527,10 +7527,12 @@ static bool decode_clEnqueueSVMMemcpy(ServerDispatch& s, ::av::WireReader& r,
     if (event_wait_list != nullptr && event_wait_list_count < static_cast<uint64_t>(num_events_in_wait_list)) return false;
     if (dst_ptr_wire != 0) {
         dst_ptr = static_cast<void*>(s.svm_for(dst_ptr_wire, static_cast<uint64_t>(size)));
+        if (dst_ptr == nullptr) dst_ptr = static_cast<void*>(s.mapping_for(dst_ptr_wire, static_cast<uint64_t>(size)));
         if (dst_ptr == nullptr) return false;
     }
     if (src_ptr_wire != 0) {
         src_ptr = static_cast<const void*>(s.svm_for(src_ptr_wire, static_cast<uint64_t>(size)));
+        if (src_ptr == nullptr) src_ptr = static_cast<const void*>(s.mapping_for(src_ptr_wire, static_cast<uint64_t>(size)));
         if (src_ptr == nullptr) return false;
     }
     cl_event event_storage = nullptr;

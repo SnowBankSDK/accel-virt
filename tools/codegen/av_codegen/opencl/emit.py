@@ -432,8 +432,8 @@ SIZE_HELPERS = [
     "}",
     "",
     "// CL_KERNEL_EXEC_INFO_SVM_PTRS' value: a whole number of addresses, each",
-    "// inside an allocation or a mapping this server answered, handed on as",
-    "// the pointers they resolve to, in the arena.",
+    "// inside an SVM allocation this server answered, handed on as the",
+    "// pointers they resolve to, in the arena.",
     "static bool resolve_svm_pointers(ServerDispatch& s, ::av::WireArena& arena, size_t size,",
     "                                 const void*& value) {",
     "    if (value == nullptr || size == 0 || size % sizeof(uint64_t) != 0) return false;",
@@ -582,6 +582,10 @@ SIZE_HELPERS = [
 ]
 
 
+_RESOLVERS = {"svm": ("svm_for",), "mapping": ("mapping_for",),
+              "host": ("svm_for", "mapping_for")}
+
+
 def _resolve_addresses(cmd: Command) -> list[str]:
     out: list[str] = []
     for p in cmd.params:
@@ -589,8 +593,10 @@ def _resolve_addresses(cmd: Command) -> list[str]:
             continue
         extent = f"static_cast<uint64_t>({p.len_param})" if p.len_param else "0u"
         out.append(f"    if ({p.name}_wire != 0) {{")
-        out.append(f"        {p.name} = static_cast<{p.type.cpp()}>("
-                   f"s.svm_for({p.name}_wire, {extent}));")
+        for index, resolver in enumerate(_RESOLVERS[p.reach]):
+            guard = f"if ({p.name} == nullptr) " if index else ""
+            out.append(f"        {guard}{p.name} = static_cast<{p.type.cpp()}>("
+                       f"s.{resolver}({p.name}_wire, {extent}));")
         out.append(f"        if ({p.name} == nullptr) return false;")
         out.append("    }")
     return out
@@ -1415,10 +1421,13 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
           "    virtual void released(HandleKind kind, void* object) = 0;",
           "    // The address a guest names, as a pointer, or null for one that",
           "    // does not lie - with the `bytes` the command will read or write",
-          "    // from it - inside a range this server handed out. Unlike a",
-          "    // handle it need not name the start of one: a kernel argument",
-          "    // may point into the middle of an allocation.",
+          "    // from it - inside an SVM allocation this server handed out.",
+          "    // Unlike a handle it need not name the start of one: a kernel",
+          "    // argument may point into the middle of an allocation.",
           "    virtual void* svm_for(uint64_t address, uint64_t bytes) const = 0;",
+          "    // The same for a region a map of a buffer handed out. A mapping is",
+          "    // not SVM: only the parameters the profile lets reach one take it.",
+          "    virtual void* mapping_for(uint64_t address, uint64_t bytes) const = 0;",
           "    // The guest's own memory at this offset of its context's blob",
           "    // arena, `bytes` long, as a pointer, or null for a span that is not",
           "    // wholly inside it. A lent parameter names this instead of carrying",

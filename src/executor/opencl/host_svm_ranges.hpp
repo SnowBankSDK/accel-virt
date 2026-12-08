@@ -26,6 +26,7 @@ public:
 
     void    *resolve(uint64_t address, uint64_t bytes) const;
     void    *base_of(uint64_t address) const;
+    uint64_t owner_of(uint64_t address) const;
     uint32_t count() const;
 
     bool invariants_hold() const;

@@ -2,12 +2,13 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/opencl/cl_freed_memory.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
 #include "executor/opencl/cl_queue_wait.hpp"
 
 namespace av {
 
-ClFreshBytes::ClFreshBytes(ClQueueWait &wait)
-    : wait_(wait), context_(nullptr), device_(nullptr), queue_(nullptr), freed_(nullptr), own_(0u), zeroings_(0u), skipped_(0u), pattern_{}
+ClFreshBytes::ClFreshBytes(ClQueueWait &wait, ClPointerUses &uses)
+    : wait_(wait), uses_(uses), context_(nullptr), device_(nullptr), queue_(nullptr), freed_(nullptr), own_(0u), zeroings_(0u), skipped_(0u), pattern_{}
 {
     AV_SCOPE("ClFreshBytes::ClFreshBytes");
 }
@@ -102,6 +103,8 @@ bool ClFreshBytes::zero_buffer(cl_context context, cl_device_id device, cl_mem b
     return true;
 }
 
+// The fill reaches the block by its address, so it is a use of the block: a block whose fill did not finish in time is
+// freed only once the fill has run.
 bool ClFreshBytes::zero_svm(cl_context context, cl_device_id device, void *memory, uint64_t bytes)
 {
     AV_SCOPE("ClFreshBytes::zero_svm");
@@ -111,10 +114,16 @@ bool ClFreshBytes::zero_svm(cl_context context, cl_device_id device, void *memor
         return true;
     }
     cl_command_queue const queue = queue_for(context, device);
-    if (queue == nullptr) return false;
-    if (::clEnqueueSVMMemFill(queue, memory, pattern_, static_cast<size_t>(pattern_bytes(bytes)),
-                              static_cast<size_t>(bytes), 0u, nullptr, nullptr) != CL_SUCCESS)
+    if (queue == nullptr || !uses_.stage(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(memory)), nullptr))
         return false;
+    cl_event filled = nullptr;
+    if (::clEnqueueSVMMemFill(queue, memory, pattern_, static_cast<size_t>(pattern_bytes(bytes)),
+                              static_cast<size_t>(bytes), 0u, nullptr, &filled) != CL_SUCCESS) {
+        uses_.abandon();
+        return false;
+    }
+    uses_.commit(filled);
+    if (filled != nullptr) static_cast<void>(::clReleaseEvent(filled));
     if (!finished()) return false;
     zeroings_++;
     return true;

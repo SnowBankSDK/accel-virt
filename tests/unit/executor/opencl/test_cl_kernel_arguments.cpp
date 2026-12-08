@@ -1,4 +1,5 @@
 #include "executor/opencl/cl_kernel_arguments.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
 
@@ -30,11 +31,14 @@ void *block(std::uintptr_t value) { return reinterpret_cast<void *>(0x90000u + v
 int held(cl_mem object) { return driver.memory[slot_of(object)]; }
 int held(cl_sampler object) { return driver.samplers[slot_of(object)]; }
 
+std::uint64_t key(void *named) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(named)); }
+
 struct Rig {
-    Rig() : blocks(), arguments(blocks) { driver = Driver{}; }
+    Rig() : blocks(), arguments(blocks), uses(blocks) { driver = Driver{}; }
 
     av::FailingBlocks blocks;
     ClKernelArguments arguments;
+    av::ClPointerUses uses;
 };
 
 }
@@ -192,3 +196,66 @@ TEST(cl_kernel_arguments, an_index_a_list_or_a_kernel_it_cannot_key_gets_no_room
   CHECK(!rig.arguments.room_for(kernel(1), 0u));
   CHECK(!rig.arguments.room_for_pointers(kernel(1), 1u));
   CHECK(rig.arguments.invariants_hold()); }
+
+TEST(cl_kernel_arguments, a_launch_uses_every_block_the_kernel_names_and_none_another_kernel_names)
+{ Rig rig;
+  CHECK(rig.arguments.room_for(kernel(1), 0u));
+  rig.arguments.name_block(kernel(1), 0u, block(1));
+  CHECK(rig.arguments.room_for(kernel(1), 1u));
+  rig.arguments.name(kernel(1), 1u, HandleKind::mem, memory(1));
+  CHECK(rig.arguments.room_for_pointers(kernel(1), 1u));
+  rig.arguments.name_pointer(kernel(1), 0u, block(2));
+  rig.arguments.end_pointers(kernel(1), 1u);
+  CHECK(rig.arguments.room_for(kernel(2), 0u));
+  rig.arguments.name_block(kernel(2), 0u, block(3));
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  CHECK(rig.uses.in_use(key(block(1))));
+  CHECK(rig.uses.in_use(key(block(2))));
+  CHECK(!rig.uses.in_use(key(block(3))));
+  CHECK_EQ(rig.uses.count(), 2u);
+  rig.uses.abandon(); }
+
+TEST(cl_kernel_arguments, a_launch_of_a_kernel_that_names_no_block_stages_nothing)
+{ Rig rig;
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  CHECK(rig.arguments.room_for(kernel(1), 0u));
+  rig.arguments.name(kernel(1), 0u, HandleKind::mem, memory(1));
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  rig.arguments.name_block(kernel(1), 0u, block(1));
+  rig.arguments.name_block(kernel(1), 0u, nullptr);
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  CHECK(!rig.uses.staged()); }
+
+TEST(cl_kernel_arguments, the_blocks_a_kernel_names_are_counted_through_every_change)
+{ Rig rig;
+  CHECK(rig.arguments.room_for(kernel(1), 0u));
+  rig.arguments.name_block(kernel(1), 0u, block(1));
+  rig.arguments.name_block(kernel(1), 0u, block(2));
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.room_for_pointers(kernel(1), 2u));
+  rig.arguments.name_pointer(kernel(1), 0u, block(3));
+  rig.arguments.name_pointer(kernel(1), 1u, block(4));
+  rig.arguments.end_pointers(kernel(1), 2u);
+  CHECK(rig.arguments.invariants_hold());
+  rig.arguments.end_pointers(kernel(1), 1u);
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.copy(kernel(1), kernel(2)));
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.stage_launch(kernel(2), rig.uses));
+  CHECK_EQ(rig.uses.count(), 2u);
+  rig.uses.abandon();
+  rig.arguments.forget(kernel(1));
+  CHECK(rig.arguments.invariants_hold());
+  CHECK(rig.arguments.stage_launch(kernel(1), rig.uses));
+  CHECK_EQ(rig.uses.count(), 0u); }
+
+TEST(cl_kernel_arguments, a_launch_with_no_room_for_its_uses_says_so)
+{ Rig rig;
+  CHECK(rig.arguments.room_for(kernel(1), 0u));
+  rig.arguments.name_block(kernel(1), 0u, block(1));
+  rig.blocks.fail_from(rig.blocks.requests() + 1u);
+  CHECK(!rig.arguments.stage_launch(kernel(1), rig.uses));
+  rig.uses.abandon();
+  CHECK_EQ(rig.uses.count(), 0u); }

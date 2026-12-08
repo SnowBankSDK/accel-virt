@@ -12,22 +12,25 @@ namespace av {
 
 class BlockSource;
 class ClKernelArguments;
+class ClPointerUses;
 
 // The SVM blocks a session allocated, each with the context that allocated it. A runtime frees a block only through
 // that context (the ICD loader returns at once on none, and NEO and rusticl look the block up in the context they are
 // handed), so the guest's clSVMFree names only the block: the executor frees it through its own context, on which it
-// holds a reference until then, whatever context the guest named or released. A block a kernel argument still names
-// is freed once nothing names it, and whatever the guest left allocated when the session ends.
+// holds a reference until then, whatever context the guest named or released. A block its owner let go of is freed
+// once nothing holds it - no kernel argument names it and no command that reached it is still to run - and whatever
+// the guest left allocated when the session ends.
 class ClSvmBlocks {
 public:
-    ClSvmBlocks(BlockSource &blocks, const ClKernelArguments &arguments);
+    ClSvmBlocks(BlockSource &blocks, const ClKernelArguments &arguments, const ClPointerUses &uses);
     ClSvmBlocks(const ClSvmBlocks &) = delete;
     ClSvmBlocks &operator=(const ClSvmBlocks &) = delete;
 
     [[nodiscard]] Status make_room();
     [[nodiscard]] bool   keep(cl_context context, void *block);
-    [[nodiscard]] bool   freed_by_guest(void *block);
-    void                *unnamed() const;
+    [[nodiscard]] bool   let_go(void *block);
+    void                *unheld() const;
+    bool                 awaits_work() const;
     void                *any() const;
     void                 free(void *block);
 
@@ -39,10 +42,13 @@ public:
 private:
     struct Block {
         cl_context context_;
-        bool       freed_by_guest_;
+        bool       let_go_;
     };
 
+    bool held(uint64_t key) const;
+
     const ClKernelArguments    &arguments_;
+    const ClPointerUses        &uses_;
     KeyedSlots<uint64_t, Block> blocks_;
 };
 

@@ -89,7 +89,7 @@ OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
       direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_, guest_wait_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
-       svm_(blocks), mapped_(blocks), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_, handles_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
+       svm_(blocks), mapped_(blocks), uses_(blocks), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_, uses_), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_, handles_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_, uses_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");
@@ -479,10 +479,14 @@ bool OpenClBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
     return true;
 }
 
+// A block the guest freed waits only for commands already enqueued, so the session is polled until they have run;
+// a buffer a use holds is let go at the next batch.
 bool OpenClBackend::poll()
 {
     AV_SCOPE("OpenClBackend::poll");
-    return false;
+    uses_.settle();
+    free_released_blocks();
+    return svm_blocks_.awaits_work();
 }
 
 void OpenClBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
@@ -505,6 +509,8 @@ bool OpenClBackend::drain(TeardownBudget &budget)
             !settled(static_cast<cl_command_queue>(*object), budget))
             drained = false;
     }
+    if (!uses_.drain(clock_, budget)) drained = false;
+    free_released_blocks();
     return drained;
 }
 
@@ -517,6 +523,8 @@ bool OpenClBackend::settled(cl_command_queue queue, TeardownBudget &budget)
 void OpenClBackend::end_batch()
 {
     AV_SCOPE("OpenClBackend::end_batch");
+    uses_.settle();
+    free_released_blocks();
 }
 
 bool OpenClBackend::lose_device()
@@ -789,6 +797,7 @@ void OpenClBackend::shut_down()
     binaries_.release();
     shares_.clear();
     kernel_arguments_.forget_all();
+    uses_.release_all();
     for (void *block = svm_blocks_.any(); block != nullptr; block = svm_blocks_.any()) free_block(block);
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t, clproto::HandleKind kind, void *object, uint32_t times) {
@@ -820,12 +829,18 @@ cl_int OpenClBackend::on_clEnqueueNDRangeKernel(cl_command_queue command_queue, 
                                                 const cl_event *event_wait_list, cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueNDRangeKernel");
-    const cl_int enqueued = RealDispatch::on_clEnqueueNDRangeKernel(command_queue, kernel, work_dim,
-                                                                    global_work_offset, global_work_size,
-                                                                    local_work_size, num_events_in_wait_list,
-                                                                    event_wait_list, event);
-    if (enqueued == CL_SUCCESS) pace(command_queue);
-    return enqueued;
+    if (!kernel_arguments_.stage_launch(kernel, uses_)) {
+        uses_.abandon();
+        return CL_OUT_OF_HOST_MEMORY;
+    }
+    cl_event     made = nullptr;
+    const cl_int launched = enqueued(
+        RealDispatch::on_clEnqueueNDRangeKernel(command_queue, kernel, work_dim, global_work_offset, global_work_size,
+                                                local_work_size, num_events_in_wait_list, event_wait_list,
+                                                tracked(event, made)),
+        made, event);
+    if (launched == CL_SUCCESS) pace(command_queue);
+    return launched;
 }
 
 cl_int OpenClBackend::on_clEnqueueTask(cl_command_queue command_queue, cl_kernel kernel,
@@ -833,10 +848,100 @@ cl_int OpenClBackend::on_clEnqueueTask(cl_command_queue command_queue, cl_kernel
                                        cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueTask");
-    const cl_int enqueued =
-        RealDispatch::on_clEnqueueTask(command_queue, kernel, num_events_in_wait_list, event_wait_list, event);
-    if (enqueued == CL_SUCCESS) pace(command_queue);
-    return enqueued;
+    if (!kernel_arguments_.stage_launch(kernel, uses_)) {
+        uses_.abandon();
+        return CL_OUT_OF_HOST_MEMORY;
+    }
+    cl_event     made = nullptr;
+    const cl_int launched = enqueued(RealDispatch::on_clEnqueueTask(command_queue, kernel, num_events_in_wait_list,
+                                                                    event_wait_list, tracked(event, made)),
+                                     made, event);
+    if (launched == CL_SUCCESS) pace(command_queue);
+    return launched;
+}
+
+cl_int OpenClBackend::on_clEnqueueSVMMemcpy(cl_command_queue command_queue, cl_bool blocking_copy, void *dst_ptr,
+                                            const void *src_ptr, size_t size, cl_uint num_events_in_wait_list,
+                                            const cl_event *event_wait_list, cl_event *event)
+{
+    AV_SCOPE("OpenClBackend::on_clEnqueueSVMMemcpy");
+    if (!stage_use(dst_ptr) || !stage_use(src_ptr)) {
+        uses_.abandon();
+        return CL_OUT_OF_HOST_MEMORY;
+    }
+    cl_event made = nullptr;
+    return enqueued(::clEnqueueSVMMemcpy(command_queue, blocking_copy, dst_ptr, src_ptr, size, num_events_in_wait_list,
+                                         event_wait_list, tracked(event, made)),
+                    made, event);
+}
+
+cl_int OpenClBackend::on_clEnqueueSVMMemFill(cl_command_queue command_queue, void *svm_ptr, const void *pattern,
+                                             size_t pattern_size, size_t size, cl_uint num_events_in_wait_list,
+                                             const cl_event *event_wait_list, cl_event *event)
+{
+    AV_SCOPE("OpenClBackend::on_clEnqueueSVMMemFill");
+    if (!stage_use(svm_ptr)) return CL_OUT_OF_HOST_MEMORY;
+    cl_event made = nullptr;
+    return enqueued(::clEnqueueSVMMemFill(command_queue, svm_ptr, pattern, pattern_size, size, num_events_in_wait_list,
+                                          event_wait_list, tracked(event, made)),
+                    made, event);
+}
+
+cl_int OpenClBackend::on_clEnqueueSVMMap(cl_command_queue command_queue, cl_bool blocking_map, cl_map_flags flags,
+                                         void *svm_ptr, size_t size, cl_uint num_events_in_wait_list,
+                                         const cl_event *event_wait_list, cl_event *event)
+{
+    AV_SCOPE("OpenClBackend::on_clEnqueueSVMMap");
+    if (!stage_use(svm_ptr)) return CL_OUT_OF_HOST_MEMORY;
+    cl_event made = nullptr;
+    return enqueued(::clEnqueueSVMMap(command_queue, blocking_map, flags, svm_ptr, size, num_events_in_wait_list,
+                                      event_wait_list, tracked(event, made)),
+                    made, event);
+}
+
+cl_int OpenClBackend::on_clEnqueueSVMUnmap(cl_command_queue command_queue, void *svm_ptr,
+                                           cl_uint num_events_in_wait_list, const cl_event *event_wait_list,
+                                           cl_event *event)
+{
+    AV_SCOPE("OpenClBackend::on_clEnqueueSVMUnmap");
+    if (!stage_use(svm_ptr)) return CL_OUT_OF_HOST_MEMORY;
+    cl_event made = nullptr;
+    return enqueued(
+        ::clEnqueueSVMUnmap(command_queue, svm_ptr, num_events_in_wait_list, event_wait_list, tracked(event, made)),
+        made, event);
+}
+
+// A command that reaches memory by a raw pointer is a use of the block it lands in, or of the buffer whose mapping it
+// lands in, held until the command has run. Nothing else a pointer may name is the executor's to hold.
+bool OpenClBackend::stage_use(const void *pointer)
+{
+    AV_SCOPE("OpenClBackend::stage_use");
+    const uint64_t address = number_of(pointer);
+    void *const    block = svm_.base_of(address);
+    if (block != nullptr) return uses_.stage(number_of(block), nullptr);
+    const uint64_t owner = mapped_.owner_of(address);
+    return uses_.stage(owner, reinterpret_cast<cl_mem>(static_cast<uintptr_t>(owner)));
+}
+
+// A command with uses staged gets an event of the executor's own, whether or not the guest asked for one.
+cl_event *OpenClBackend::tracked(cl_event *event, cl_event &made) const
+{
+    AV_SCOPE("OpenClBackend::tracked");
+    return uses_.staged() ? &made : event;
+}
+
+cl_int OpenClBackend::enqueued(cl_int status, cl_event made, cl_event *event)
+{
+    AV_SCOPE("OpenClBackend::enqueued");
+    if (status != CL_SUCCESS) {
+        uses_.abandon();
+        return status;
+    }
+    if (!uses_.staged()) return status;
+    uses_.commit(made);
+    if (event != nullptr) *event = made;
+    else if (made != nullptr) static_cast<void>(::clReleaseEvent(made));
+    return status;
 }
 
 cl_int OpenClBackend::on_clFlush(cl_command_queue command_queue)
@@ -913,8 +1018,12 @@ uint64_t OpenClBackend::ran() const
 void *OpenClBackend::svm_for(uint64_t address, uint64_t bytes) const
 {
     AV_SCOPE("OpenClBackend::svm_for");
-    void *const allocated = svm_.resolve(address, bytes);
-    if (allocated != nullptr) return allocated;
+    return svm_.resolve(address, bytes);
+}
+
+void *OpenClBackend::mapping_for(uint64_t address, uint64_t bytes) const
+{
+    AV_SCOPE("OpenClBackend::mapping_for");
     return mapped_.resolve(address, bytes);
 }
 
@@ -945,25 +1054,25 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
          !fresh_.zero_svm(context, static_cast<cl_device_id>(bound_->device()), allocated, size))) {
         device_memory_.forget_svm(allocated);
         static_cast<void>(svm_.forget(allocated));
-        svm_blocks_.free(allocated);
+        if (svm_blocks_.let_go(allocated)) svm_blocks_.free(allocated);
         return nullptr;
     }
     return allocated;
 }
 
 // The context the guest names is not the one the block is freed through: ClSvmBlocks holds the one that allocated it.
+// clSVMFree does not wait for the commands that use the block, so a block still in use is freed once they have run.
 void OpenClBackend::on_clSVMFree(cl_context, void *svm_pointer)
 {
     AV_SCOPE("OpenClBackend::on_clSVMFree");
-    if (!svm_.forget(svm_pointer) || !svm_blocks_.freed_by_guest(svm_pointer)) return;
+    if (!svm_.forget(svm_pointer) || !svm_blocks_.let_go(svm_pointer)) return;
     free_block(svm_pointer);
 }
 
-// A block the guest freed while a kernel still named it is freed once nothing names it any more.
 void OpenClBackend::free_released_blocks()
 {
     AV_SCOPE("OpenClBackend::free_released_blocks");
-    for (void *block = svm_blocks_.unnamed(); block != nullptr; block = svm_blocks_.unnamed()) free_block(block);
+    for (void *block = svm_blocks_.unheld(); block != nullptr; block = svm_blocks_.unheld()) free_block(block);
 }
 
 void OpenClBackend::free_block(void *block)
@@ -1142,7 +1251,7 @@ cl_int OpenClBackend::on_clReleaseMemObject(cl_mem memobj)
 }
 
 // Whichever owner lets a memory object go - the guest, or the share holding an import - drops at once the host
-// addresses its maps answered, which SVM commands would otherwise still resolve into the memory behind them. Its
+// addresses its maps answered, which a copy would otherwise still resolve into the memory behind them. Its
 // ledger claim is not this owner's to give back: the driver frees the memory when its own references are gone too,
 // and ClDeviceMemory gives the claim back then.
 void OpenClBackend::forget_memory(cl_mem memobj)
@@ -1177,13 +1286,20 @@ void *OpenClBackend::on_clEnqueueMapBuffer(cl_command_queue command_queue, cl_me
     return mapped;
 }
 
+// An unmap may run ahead of a copy another queue made through the mapping, so it waits for every copy through the
+// buffer's mappings still to run.
 cl_int OpenClBackend::on_clEnqueueUnmapMemObject(cl_command_queue command_queue, cl_mem memobj,
                                                  void *mapped_ptr, cl_uint num_events_in_wait_list,
                                                  const cl_event *event_wait_list, cl_event *event)
 {
     AV_SCOPE("OpenClBackend::on_clEnqueueUnmapMemObject");
-    const cl_int unmapped = ::clEnqueueUnmapMemObject(
-        command_queue, memobj, mapped_ptr, num_events_in_wait_list, event_wait_list, event);
+    uses_.settle();
+    cl_uint         waits = 0u;
+    const cl_event *wait_list = nullptr;
+    const Status    joined =
+        uses_.behind(number_of(memobj), num_events_in_wait_list, event_wait_list, waits, wait_list);
+    if (joined != Status::ok) return joined == Status::no_memory ? CL_OUT_OF_HOST_MEMORY : CL_OUT_OF_RESOURCES;
+    const cl_int unmapped = ::clEnqueueUnmapMemObject(command_queue, memobj, mapped_ptr, waits, wait_list, event);
     if (unmapped == CL_SUCCESS) static_cast<void>(mapped_.forget(mapped_ptr));
     return unmapped;
 }

@@ -67,10 +67,13 @@ public:
     virtual void released(HandleKind kind, void* object) = 0;
     // The address a guest names, as a pointer, or null for one that
     // does not lie - with the `bytes` the command will read or write
-    // from it - inside a range this server handed out. Unlike a
-    // handle it need not name the start of one: a kernel argument
-    // may point into the middle of an allocation.
+    // from it - inside an SVM allocation this server handed out.
+    // Unlike a handle it need not name the start of one: a kernel
+    // argument may point into the middle of an allocation.
     virtual void* svm_for(uint64_t address, uint64_t bytes) const = 0;
+    // The same for a region a map of a buffer handed out. A mapping is
+    // not SVM: only the parameters the profile lets reach one take it.
+    virtual void* mapping_for(uint64_t address, uint64_t bytes) const = 0;
     // The guest's own memory at this offset of its context's blob
     // arena, `bytes` long, as a pointer, or null for a span that is not
     // wholly inside it. A lent parameter names this instead of carrying

@@ -104,6 +104,13 @@ void *HostSvmRanges::base_of(uint64_t address) const
     return range != nullptr ? reinterpret_cast<void *>(static_cast<uintptr_t>(range->base_)) : nullptr;
 }
 
+uint64_t HostSvmRanges::owner_of(uint64_t address) const
+{
+    AV_SCOPE("HostSvmRanges::owner_of");
+    const Range *const range = holding(address, 0u);
+    return range != nullptr ? range->owner_ : 0u;
+}
+
 const HostSvmRanges::Range *HostSvmRanges::holding(uint64_t address, uint64_t bytes) const
 {
     AV_SCOPE("HostSvmRanges::holding");

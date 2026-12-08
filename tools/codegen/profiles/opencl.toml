@@ -415,6 +415,7 @@ len = "num_devices"
 
 [params."clEnqueueUnmapMemObject.mapped_ptr"]
 role = "svm_pointer"
+reach = "mapping"
 
 [params."clSVMFree.svm_pointer"]
 role = "svm_pointer"
@@ -426,13 +427,16 @@ len = "size"
 [params."clEnqueueSVMUnmap.svm_ptr"]
 role = "svm_pointer"
 
+# A copy may land on either side of a map the guest's driver staged its own memory through.
 [params."clEnqueueSVMMemcpy.dst_ptr"]
 role = "svm_pointer"
 len = "size"
+reach = "host"
 
 [params."clEnqueueSVMMemcpy.src_ptr"]
 role = "svm_pointer"
 len = "size"
+reach = "host"
 
 [params."clEnqueueSVMMemFill.svm_ptr"]
 role = "svm_pointer"

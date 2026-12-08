@@ -143,6 +143,7 @@ public:
     void  retained(HandleKind, void *) override {}
     void  released(HandleKind, void *) override {}
     void *svm_for(std::uint64_t, std::uint64_t) const override { return nullptr; }
+    void *mapping_for(std::uint64_t, std::uint64_t) const override { return nullptr; }
 
     cl_mem on_clCreateImage(cl_context, cl_mem_flags, const cl_image_format *, const cl_image_desc *image_desc,
                             void *, cl_int *errcode_ret) override

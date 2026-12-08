@@ -23,6 +23,7 @@
 #include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/cl_kernel_arguments.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
 #include "executor/opencl/cl_svm_blocks.hpp"
 #include "executor/opencl/host_svm_ranges.hpp"
 #include "executor/opencl/kernel_pacer.hpp"
@@ -93,6 +94,7 @@ public:
 
     void *handle_for(clproto::HandleKind kind, uint64_t wire) const override;
     void *svm_for(uint64_t address, uint64_t bytes) const override;
+    void *mapping_for(uint64_t address, uint64_t bytes) const override;
     void  made(clproto::HandleKind kind, void *object) override;
     bool  room_for(uint64_t objects) override;
     void  retained(clproto::HandleKind kind, void *object) override;
@@ -153,6 +155,17 @@ public:
                                      const size_t *global_work_offset, const size_t *global_work_size,
                                      const size_t *local_work_size, cl_uint num_events_in_wait_list,
                                      const cl_event *event_wait_list, cl_event *event) override;
+    cl_int on_clEnqueueSVMMemcpy(cl_command_queue command_queue, cl_bool blocking_copy, void *dst_ptr,
+                                 const void *src_ptr, size_t size, cl_uint num_events_in_wait_list,
+                                 const cl_event *event_wait_list, cl_event *event) override;
+    cl_int on_clEnqueueSVMMemFill(cl_command_queue command_queue, void *svm_ptr, const void *pattern,
+                                  size_t pattern_size, size_t size, cl_uint num_events_in_wait_list,
+                                  const cl_event *event_wait_list, cl_event *event) override;
+    cl_int on_clEnqueueSVMMap(cl_command_queue command_queue, cl_bool blocking_map, cl_map_flags flags,
+                              void *svm_ptr, size_t size, cl_uint num_events_in_wait_list,
+                              const cl_event *event_wait_list, cl_event *event) override;
+    cl_int on_clEnqueueSVMUnmap(cl_command_queue command_queue, void *svm_ptr, cl_uint num_events_in_wait_list,
+                                const cl_event *event_wait_list, cl_event *event) override;
     cl_int on_clEnqueueTask(cl_command_queue command_queue, cl_kernel kernel, cl_uint num_events_in_wait_list,
                             const cl_event *event_wait_list, cl_event *event) override;
     cl_int on_clFlush(cl_command_queue command_queue) override;
@@ -259,6 +272,9 @@ private:
     [[nodiscard]] bool   held_by_share(cl_mem memobj);
     void                 forget_memory(cl_mem memobj);
     void                 free_released_blocks();
+    [[nodiscard]] bool   stage_use(const void *pointer);
+    cl_event            *tracked(cl_event *event, cl_event &made) const;
+    cl_int               enqueued(cl_int status, cl_event made, cl_event *event);
     void                 free_block(void *block);
     void                 let_go(clproto::HandleKind kind, void *object, uint32_t times);
 
@@ -312,6 +328,7 @@ private:
     KeyedSlots<uint64_t, uint64_t> shares_;
     HostSvmRanges    svm_;
     HostSvmRanges    mapped_;
+    ClPointerUses    uses_;
     ClKernelArguments kernel_arguments_;
     ClSvmBlocks       svm_blocks_;
     ClDeviceMemory   device_memory_;

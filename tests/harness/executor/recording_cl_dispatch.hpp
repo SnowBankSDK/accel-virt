@@ -37,9 +37,11 @@ public:
     void *handle_for(clproto::HandleKind kind, std::uint64_t wire) const override;
     bool  declared_argument(cl_kernel kernel, cl_uint index, clproto::KernelArgument &argument) override;
     void *svm_for(std::uint64_t address, std::uint64_t bytes) const override;
+    void *mapping_for(std::uint64_t address, std::uint64_t bytes) const override;
     void  lend(std::uint8_t *block, std::size_t bytes);
 
     std::uint64_t make_svm(std::size_t bytes);
+    std::uint64_t make_mapping(std::size_t bytes);
     cl_int on_clGetPlatformIDs(cl_uint num_entries, cl_platform_id *platforms, cl_uint *num_platforms) override;
     cl_int on_clGetDeviceIDs(cl_platform_id platform, cl_device_type device_type, cl_uint num_entries,
                              cl_device_id *devices, cl_uint *num_devices) override;
@@ -113,6 +115,10 @@ private:
     void built(const char *options);
     cl_int argument_answer(cl_uint arg_index, std::size_t arg_size, const void *arg_value);
     void from_svm(const void *pointer, std::uint64_t bytes) const;
+    void from_mapping(const void *pointer, std::uint64_t bytes) const;
+    void from_either(const void *pointer, std::uint64_t bytes) const;
+    void from(const HostSvmRanges &ranges, const HostSvmRanges *other, const void *pointer, std::uint64_t bytes) const;
+    std::uint64_t carve(HostSvmRanges &ranges, std::size_t bytes);
     bool take_answer();
     cl_int scribble_ids(void *ids, cl_uint room, cl_uint *count);
 
@@ -127,6 +133,7 @@ private:
     std::size_t         lent_bytes_;
     HostObjectRegistry<std::uint64_t, clproto::HandleKind, void *> handles_;
     HostSvmRanges       svm_;
+    HostSvmRanges       mapped_;
     unsigned char       shared_[max_shared];
     std::size_t         shared_used_;
     unsigned char       objects_[max_objects];

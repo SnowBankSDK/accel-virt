@@ -1,0 +1,308 @@
+#include "core/platform/poll_clock.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
+#include "executor/teardown_budget.hpp"
+#include "harness/framework/test_registry.hpp"
+#include "harness/platform/failing_blocks.hpp"
+
+#include <CL/cl.h>
+
+#include <cstdint>
+
+using av::ClPointerUses;
+using av::Status;
+
+namespace {
+
+constexpr std::uint32_t fake_count = 8u;
+
+struct FakeEvent {
+    cl_int status = CL_QUEUED;
+    int    references = 1;
+    int    queries = 0;
+    bool   unreadable = false;
+};
+
+struct Driver {
+    FakeEvent events[fake_count];
+    int       buffers[fake_count] = {};
+    cl_int    event_retain = CL_SUCCESS;
+    cl_int    buffer_retain = CL_SUCCESS;
+};
+
+Driver driver;
+
+cl_event  event(std::uint32_t index) { return reinterpret_cast<cl_event>(&driver.events[index]); }
+FakeEvent &fake(cl_event named) { return *reinterpret_cast<FakeEvent *>(named); }
+cl_mem    buffer(std::uint32_t index) { return reinterpret_cast<cl_mem>(&driver.buffers[index]); }
+int       held(std::uint32_t index) { return driver.buffers[index]; }
+
+constexpr std::uint64_t block_a = 0x7F00'0000'1000ull;
+constexpr std::uint64_t block_b = 0x7F00'0000'8000ull;
+
+class StepClock final : public av::PollClock {
+public:
+    std::uint64_t now_nanoseconds() const override { return now_; }
+    void          pause(std::uint64_t nanoseconds) override { now_ += nanoseconds; pauses_++; }
+    std::uint64_t now_ = 1u;
+    int           pauses_ = 0;
+};
+
+struct Rig {
+    Rig() : blocks(), uses(blocks) { driver = Driver{}; }
+    void used(std::uint64_t memory, std::uint32_t command)
+    { CHECK(uses.stage(memory, nullptr));
+      uses.commit(event(command)); }
+
+    av::FailingBlocks blocks;
+    ClPointerUses     uses;
+};
+
+}
+
+extern "C" {
+
+CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event named, cl_event_info, size_t, void *value, size_t *)
+{ fake(named).queries++;
+  if (fake(named).unreadable) return CL_INVALID_EVENT;
+  *static_cast<cl_int *>(value) = fake(named).status;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clRetainEvent(cl_event named)
+{ if (driver.event_retain != CL_SUCCESS) return driver.event_retain;
+  fake(named).references++;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clReleaseEvent(cl_event named)
+{ fake(named).references--;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clRetainMemObject(cl_mem memobj)
+{ if (driver.buffer_retain != CL_SUCCESS) return driver.buffer_retain;
+  (*reinterpret_cast<int *>(memobj))++;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem memobj)
+{ (*reinterpret_cast<int *>(memobj))--;
+  return CL_SUCCESS; }
+
+}
+
+TEST(cl_pointer_uses, a_use_holds_the_event_of_its_command_until_settle_sees_it_run)
+{ Rig rig;
+  CHECK(rig.uses.stage(block_a, nullptr));
+  CHECK(rig.uses.staged());
+  CHECK(rig.uses.in_use(block_a));
+  rig.uses.commit(event(0));
+  CHECK(!rig.uses.staged());
+  CHECK_EQ(fake(event(0)).references, 2);
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  CHECK(!rig.uses.in_use(block_b));
+  fake(event(0)).status = CL_RUNNING;
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(!rig.uses.in_use(block_a));
+  CHECK_EQ(rig.uses.count(), 0u);
+  CHECK_EQ(fake(event(0)).references, 1);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_command_that_ended_in_an_error_has_run_as_far_as_it_will)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  fake(event(0)).status = CL_OUT_OF_RESOURCES;
+  rig.uses.settle();
+  CHECK(!rig.uses.in_use(block_a)); }
+
+TEST(cl_pointer_uses, an_event_the_driver_cannot_read_is_never_taken_to_have_run)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  fake(event(0)).status = CL_COMPLETE;
+  fake(event(0)).unreadable = true;
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  fake(event(0)).unreadable = false;
+  rig.uses.settle();
+  CHECK(!rig.uses.in_use(block_a)); }
+
+TEST(cl_pointer_uses, the_uses_of_one_command_ask_the_driver_once_and_each_hold_the_event)
+{ Rig rig;
+  CHECK(rig.uses.stage(block_a, nullptr));
+  CHECK(rig.uses.stage(block_b, nullptr));
+  rig.uses.commit(event(0));
+  CHECK_EQ(fake(event(0)).references, 3);
+  rig.used(block_a, 1u);
+  rig.uses.settle();
+  CHECK_EQ(fake(event(0)).queries, 1);
+  CHECK_EQ(fake(event(1)).queries, 1);
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK_EQ(fake(event(0)).queries, 2);
+  CHECK_EQ(fake(event(0)).references, 1);
+  CHECK(rig.uses.in_use(block_a));
+  CHECK(!rig.uses.in_use(block_b));
+  CHECK_EQ(rig.uses.count(), 1u); }
+
+TEST(cl_pointer_uses, a_use_whose_event_could_not_be_held_keeps_its_memory_for_good)
+{ Rig rig;
+  driver.event_retain = CL_OUT_OF_HOST_MEMORY;
+  rig.used(block_a, 0u);
+  CHECK_EQ(fake(event(0)).references, 1);
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  CHECK_EQ(fake(event(0)).queries, 0);
+  CHECK(rig.uses.stage(block_b, nullptr));
+  rig.uses.commit(nullptr);
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_b));
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_use_of_a_mapping_holds_its_buffer_until_its_command_has_run)
+{ Rig rig;
+  CHECK(rig.uses.stage(block_a, buffer(0)));
+  CHECK_EQ(held(0), 1);
+  rig.uses.commit(event(0));
+  rig.uses.settle();
+  CHECK_EQ(held(0), 1);
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK_EQ(held(0), 0); }
+
+TEST(cl_pointer_uses, an_abandoned_command_leaves_no_use_and_gives_back_what_it_held)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  CHECK(rig.uses.stage(block_b, buffer(1)));
+  CHECK(rig.uses.stage(block_a, nullptr));
+  rig.uses.abandon();
+  CHECK(!rig.uses.staged());
+  CHECK(!rig.uses.in_use(block_b));
+  CHECK_EQ(held(1), 0);
+  CHECK_EQ(rig.uses.count(), 1u);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_buffer_that_cannot_be_held_or_a_use_with_no_room_is_refused_and_holds_nothing)
+{ Rig rig;
+  driver.buffer_retain = CL_INVALID_MEM_OBJECT;
+  CHECK(!rig.uses.stage(block_a, buffer(0)));
+  CHECK_EQ(rig.uses.count(), 0u);
+  driver.buffer_retain = CL_SUCCESS;
+  rig.blocks.fail_from(rig.blocks.requests() + 1u);
+  CHECK(!rig.uses.stage(block_a, buffer(0)));
+  CHECK_EQ(held(0), 0);
+  CHECK_EQ(rig.uses.count(), 0u);
+  CHECK(!rig.uses.staged()); }
+
+TEST(cl_pointer_uses, no_memory_is_no_use)
+{ Rig rig;
+  CHECK(rig.uses.stage(0u, nullptr));
+  CHECK(!rig.uses.staged());
+  CHECK(!rig.uses.in_use(0u)); }
+
+TEST(cl_pointer_uses, a_settle_while_a_command_is_staged_keeps_it_staged_behind_what_it_kept)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  rig.used(block_b, 1u);
+  CHECK(rig.uses.stage(block_a, nullptr));
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(rig.uses.staged());
+  CHECK_EQ(rig.uses.count(), 2u);
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.commit(event(2));
+  CHECK(!rig.uses.staged());
+  CHECK_EQ(fake(event(2)).references, 2);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, behind_adds_the_event_of_every_use_still_to_run_after_the_guest_s_own)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  rig.used(block_b, 1u);
+  rig.used(block_a, 2u);
+  const cl_event listed[1] = {event(5)};
+  cl_uint         count = 0u;
+  const cl_event *joined = nullptr;
+  CHECK_STATUS(rig.uses.behind(block_a, 1u, listed, count, joined), Status::ok);
+  CHECK_EQ(count, 3u);
+  CHECK(joined[0] == event(5));
+  CHECK(joined[1] == event(0));
+  CHECK(joined[2] == event(2));
+  CHECK_STATUS(rig.uses.behind(block_b, 0u, nullptr, count, joined), Status::ok);
+  CHECK_EQ(count, 1u);
+  CHECK(joined[0] == event(1)); }
+
+TEST(cl_pointer_uses, behind_hands_the_guest_s_list_on_when_nothing_uses_the_memory_or_the_list_is_malformed)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  const cl_event listed[1] = {event(5)};
+  cl_uint         count = 0u;
+  const cl_event *joined = nullptr;
+  CHECK_STATUS(rig.uses.behind(block_b, 1u, listed, count, joined), Status::ok);
+  CHECK_EQ(count, 1u);
+  CHECK(joined == listed);
+  CHECK_STATUS(rig.uses.behind(block_a, 2u, nullptr, count, joined), Status::ok);
+  CHECK_EQ(count, 2u);
+  CHECK(joined == nullptr);
+  CHECK_STATUS(rig.uses.behind(block_a, 0u, listed, count, joined), Status::ok);
+  CHECK_EQ(count, 0u);
+  CHECK(joined == listed); }
+
+TEST(cl_pointer_uses, behind_refuses_while_a_use_has_no_event_to_wait_for)
+{ Rig rig;
+  driver.event_retain = CL_OUT_OF_HOST_MEMORY;
+  rig.used(block_a, 0u);
+  driver.event_retain = CL_SUCCESS;
+  cl_uint         count = 0u;
+  const cl_event *joined = nullptr;
+  CHECK_STATUS(rig.uses.behind(block_a, 0u, nullptr, count, joined), Status::invalid_state); }
+
+TEST(cl_pointer_uses, behind_with_no_room_for_the_joined_list_or_a_list_too_long_to_join_says_so)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  cl_uint         count = 0u;
+  const cl_event *joined = nullptr;
+  rig.blocks.fail_from(rig.blocks.requests() + 1u);
+  CHECK_STATUS(rig.uses.behind(block_a, 0u, nullptr, count, joined), Status::no_memory);
+  rig.blocks.heal();
+  const cl_event listed[1] = {event(5)};
+  CHECK_STATUS(rig.uses.behind(block_a, ~cl_uint{0}, listed, count, joined), Status::no_memory); }
+
+TEST(cl_pointer_uses, drain_waits_for_every_use_and_gives_up_at_the_budget)
+{ Rig rig;
+  StepClock clock;
+  rig.used(block_a, 0u);
+  av::TeardownBudget spent(clock, 1000000u);
+  CHECK(!rig.uses.drain(clock, spent));
+  CHECK(clock.pauses_ > 0);
+  CHECK(rig.uses.in_use(block_a));
+  fake(event(0)).status = CL_COMPLETE;
+  av::TeardownBudget none(clock, 0u);
+  CHECK(rig.uses.drain(clock, none));
+  CHECK_EQ(rig.uses.count(), 0u); }
+
+TEST(cl_pointer_uses, release_all_lets_go_of_every_event_and_buffer_it_held)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  CHECK(rig.uses.stage(block_b, buffer(0)));
+  rig.uses.commit(event(1));
+  CHECK(rig.uses.stage(block_b, buffer(1)));
+  rig.uses.release_all();
+  CHECK_EQ(rig.uses.count(), 0u);
+  CHECK(!rig.uses.staged());
+  CHECK_EQ(fake(event(0)).references, 1);
+  CHECK_EQ(fake(event(1)).references, 1);
+  CHECK_EQ(held(0), 0);
+  CHECK_EQ(held(1), 0);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, the_destructor_lets_go_of_what_is_left)
+{ driver = Driver{};
+  { av::FailingBlocks blocks;
+    ClPointerUses     uses(blocks);
+    CHECK(uses.stage(block_a, buffer(0)));
+    uses.commit(event(0));
+    CHECK_EQ(driver.events[0].references, 2); }
+  CHECK_EQ(driver.events[0].references, 1);
+  CHECK_EQ(held(0), 0); }

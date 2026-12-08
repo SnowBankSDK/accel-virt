@@ -760,10 +760,11 @@ TEST(opencl_backend_device, on_clReleaseMemObject_of_a_mapped_buffer_forgets_its
                                                     nullptr, &error);
   CHECK(gone != nullptr && stays != nullptr);
   const auto address = [](void *pointer) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer)); };
-  CHECK(backend.svm_for(address(gone), 1u) != nullptr);
-  CHECK_EQ(backend.on_clReleaseMemObject(released), CL_SUCCESS);
+  CHECK(backend.mapping_for(address(gone), 1u) != nullptr);
   CHECK(backend.svm_for(address(gone), 1u) == nullptr);
-  CHECK(backend.svm_for(address(stays), 1u) != nullptr);
+  CHECK_EQ(backend.on_clReleaseMemObject(released), CL_SUCCESS);
+  CHECK(backend.mapping_for(address(gone), 1u) == nullptr);
+  CHECK(backend.mapping_for(address(stays), 1u) != nullptr);
   CHECK_EQ(backend.on_clEnqueueUnmapMemObject(queue, kept, stays, 0u, nullptr, nullptr), CL_SUCCESS);
   ::clReleaseMemObject(kept);
   ::clReleaseCommandQueue(queue);

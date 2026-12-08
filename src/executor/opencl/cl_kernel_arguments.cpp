@@ -1,6 +1,7 @@
 #include "executor/opencl/cl_kernel_arguments.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
 
 namespace av {
 
@@ -53,12 +54,12 @@ bool ClKernelArguments::reserve(cl_kernel kernel, uint32_t index)
     if (index >= (uint32_t{1} << index_bits) || (number_of(kernel) >> (64u - index_bits)) != 0u) return false;
     uint32_t       slot = 0u;
     const uint64_t key = argument_key(kernel, index);
-    uint32_t *const width = widths_.find(number_of(kernel));
-    if (width == nullptr && widths_.insert(number_of(kernel), 0u, slot) != Status::ok) return false;
-    uint32_t *const reach = widths_.find(number_of(kernel));
+    if (widths_.find(number_of(kernel)) == nullptr && widths_.insert(number_of(kernel), Reach{0u, 0u}, slot) != Status::ok)
+        return false;
+    Reach *const reach = widths_.find(number_of(kernel));
     if (named_.find(key) == nullptr && named_.insert(key, Named{nullptr, nullptr, clproto::HandleKind::mem}, slot) != Status::ok)
         return false;
-    if (*reach <= index) *reach = index + 1u;
+    if (reach->width_ <= index) reach->width_ = index + 1u;
     return true;
 }
 
@@ -90,11 +91,13 @@ void ClKernelArguments::name_pointer(cl_kernel kernel, uint32_t pointer, void *b
 void ClKernelArguments::end_pointers(cl_kernel kernel, uint32_t count)
 {
     AV_SCOPE("ClKernelArguments::end_pointers");
-    const uint32_t *const width = widths_.find(number_of(kernel));
-    if (width == nullptr) return;
-    for (uint32_t index = most_arguments + count; index < *width; index++) {
+    Reach *const reach = widths_.find(number_of(kernel));
+    if (reach == nullptr) return;
+    for (uint32_t index = most_arguments + count; index < reach->width_; index++) {
         Named gone{};
-        if (named_.take(argument_key(kernel, index), gone)) let_go(gone);
+        if (!named_.take(argument_key(kernel, index), gone)) continue;
+        if (gone.block_ != nullptr) reach->blocks_--;
+        let_go(gone);
     }
 }
 
@@ -110,14 +113,16 @@ void ClKernelArguments::replace(cl_kernel kernel, uint32_t index, const Named &n
     }
     const Named before = *entry;
     *entry = next;
+    Reach *const reach = widths_.find(number_of(kernel));
+    reach->blocks_ = reach->blocks_ + (next.block_ != nullptr ? 1u : 0u) - (before.block_ != nullptr ? 1u : 0u);
     let_go(before);
 }
 
 bool ClKernelArguments::copy(cl_kernel from, cl_kernel to)
 {
     AV_SCOPE("ClKernelArguments::copy");
-    const uint32_t *const width = widths_.find(number_of(from));
-    const uint32_t        across = width != nullptr ? *width : 0u;
+    const Reach *const reach = widths_.find(number_of(from));
+    const uint32_t     across = reach != nullptr ? reach->width_ : 0u;
     for (uint32_t index = 0u; index < across; index++) {
         const Named *const named = named_.find(argument_key(from, index));
         if (named == nullptr || (named->object_ == nullptr && named->block_ == nullptr)) continue;
@@ -129,12 +134,25 @@ bool ClKernelArguments::copy(cl_kernel from, cl_kernel to)
     return true;
 }
 
+bool ClKernelArguments::stage_launch(cl_kernel kernel, ClPointerUses &uses) const
+{
+    AV_SCOPE("ClKernelArguments::stage_launch");
+    const Reach *const reach = widths_.find(number_of(kernel));
+    if (reach == nullptr || reach->blocks_ == 0u) return true;
+    bool staged = true;
+    named_.for_each([kernel, &uses, &staged](uint64_t key, const Named &entry) {
+        if (staged && entry.block_ != nullptr && (key >> index_bits) == number_of(kernel))
+            staged = uses.stage(number_of(entry.block_), nullptr);
+    });
+    return staged;
+}
+
 void ClKernelArguments::forget(cl_kernel kernel)
 {
     AV_SCOPE("ClKernelArguments::forget");
-    uint32_t width = 0u;
-    if (!widths_.take(number_of(kernel), width)) return;
-    for (uint32_t index = 0u; index < width; index++) {
+    Reach reach{};
+    if (!widths_.take(number_of(kernel), reach)) return;
+    for (uint32_t index = 0u; index < reach.width_; index++) {
         Named gone{};
         if (named_.take(argument_key(kernel, index), gone)) let_go(gone);
     }
@@ -180,8 +198,15 @@ bool ClKernelArguments::invariants_hold() const
     AV_SCOPE("ClKernelArguments::invariants_hold");
     bool covered = true;
     named_.for_each([this, &covered](uint64_t key, const Named &) {
-        const uint32_t *const width = widths_.find(key >> index_bits);
-        covered = covered && width != nullptr && *width > static_cast<uint32_t>(key & ((uint64_t{1} << index_bits) - 1u));
+        const Reach *const reach = widths_.find(key >> index_bits);
+        covered = covered && reach != nullptr && reach->width_ > static_cast<uint32_t>(key & ((uint64_t{1} << index_bits) - 1u));
+    });
+    widths_.for_each([this, &covered](uint64_t kernel, const Reach &reach) {
+        uint32_t blocks = 0u;
+        named_.for_each([kernel, &blocks](uint64_t key, const Named &entry) {
+            if ((key >> index_bits) == kernel && entry.block_ != nullptr) blocks++;
+        });
+        covered = covered && blocks == reach.blocks_;
     });
     return covered && named_.invariants_hold() && widths_.invariants_hold();
 }

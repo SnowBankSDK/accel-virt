@@ -66,6 +66,21 @@ class Emitted(unittest.TestCase):
                     cl_model.Param("svm_ptr", CType(base="void", pointer_depth=1),
                                    cl_model.Role.SVM_POINTER, len_param="size"),
                     cl_model.Param("size", CType(base="size_t"), cl_model.Role.SCALAR)])
+        registry.commands["clCopyTest"] = cl_model.Command(
+            name="clCopyTest",
+            return_type=CType(base="cl_int"),
+            cmd_id=0x20102,
+            since="CL_VERSION_2_0",
+            params=[cl_model.Param("dst_ptr", CType(base="void", pointer_depth=1),
+                                   cl_model.Role.SVM_POINTER, len_param="size", reach="host"),
+                    cl_model.Param("size", CType(base="size_t"), cl_model.Role.SCALAR)])
+        registry.commands["clUnmapTest"] = cl_model.Command(
+            name="clUnmapTest",
+            return_type=CType(base="cl_int"),
+            cmd_id=0x20103,
+            since="CL_VERSION_1_0",
+            params=[cl_model.Param("mapped_ptr", CType(base="void", pointer_depth=1),
+                                   cl_model.Role.SVM_POINTER, reach="mapping")])
         cl_emit.emit_client(registry, cls.out)
         cl_emit.emit_server(registry, cls.out)
         cl_emit.emit_default_dispatch(registry, cls.out)
@@ -121,6 +136,28 @@ class Emitted(unittest.TestCase):
     def test_svm_for_is_on_the_server_interface(self):
         self.assertRegex(self.server_header,
                          r"virtual void\s*\*\s*svm_for\(uint64_t address, uint64_t bytes\) const = 0;")
+
+    def test_mapping_for_is_on_the_server_interface(self):
+        self.assertRegex(self.server_header,
+                         r"virtual void\s*\*\s*mapping_for\(uint64_t address, uint64_t bytes\) const = 0;")
+
+    def test_an_svm_pointer_reaches_no_mapping(self):
+        body = function_body(self.server, "clFillTest")
+        self.assertNotIn("mapping_for(", body)
+
+    def test_a_mapping_reach_resolves_only_a_mapping(self):
+        body = function_body(self.server, "clUnmapTest")
+        self.assertIn("s.mapping_for(mapped_ptr_wire, 0u)", body)
+        self.assertNotIn("svm_for(", body)
+        self.assertRegex(body, r"if \(mapped_ptr == nullptr\) return false;")
+
+    def test_a_host_reach_tries_svm_then_a_mapping_then_refuses(self):
+        body = function_body(self.server, "clCopyTest")
+        svm = body.index("s.svm_for(dst_ptr_wire")
+        mapping = body.index("if (dst_ptr == nullptr) dst_ptr = static_cast<void*>(s.mapping_for(dst_ptr_wire")
+        refused = body.index("if (dst_ptr == nullptr) return false;")
+        self.assertLess(svm, mapping)
+        self.assertLess(mapping, refused)
 
 
 class LoweredFromTheRegistry(unittest.TestCase):
@@ -183,6 +220,32 @@ class LoweredFromTheRegistry(unittest.TestCase):
         for name in ("dst_ptr", "src_ptr"):
             self.assertEqual(params[name].role, cl_model.Role.SVM_POINTER, name)
             self.assertEqual(params[name].len_param, "size", name)
+
+    def test_only_a_copy_and_an_unmap_reach_a_mapping(self):
+        registry = cl_lower.lower(self.raw, self.profile)
+        reaches = {(cmd.name, p.name): p.reach for cmd in registry.commands.values()
+                   for p in cmd.params if p.role == cl_model.Role.SVM_POINTER}
+        self.assertEqual({key: reach for key, reach in reaches.items() if reach != "svm"}, {
+            ("clEnqueueUnmapMemObject", "mapped_ptr"): "mapping",
+            ("clEnqueueSVMMemcpy", "dst_ptr"): "host",
+            ("clEnqueueSVMMemcpy", "src_ptr"): "host",
+        })
+
+    def test_a_reach_the_generator_does_not_know_is_refused(self):
+        profile = cl_profile.load(
+            ROOT / "tools" / "codegen" / "profiles" / "opencl.toml",
+            ROOT / "tools" / "codegen" / "profiles" / "opencl_ids.toml")
+        profile.params["clSVMFree.svm_pointer"] = {"role": "svm_pointer", "reach": "anywhere"}
+        with self.assertRaisesRegex(ValueError, r"clSVMFree.svm_pointer reaches 'anywhere'"):
+            cl_lower.lower(self.raw, profile)
+
+    def test_a_reach_on_what_is_not_an_svm_pointer_is_refused(self):
+        profile = cl_profile.load(
+            ROOT / "tools" / "codegen" / "profiles" / "opencl.toml",
+            ROOT / "tools" / "codegen" / "profiles" / "opencl_ids.toml")
+        profile.params["clEnqueueSVMMemFill.pattern"] = {"role": "bytes_in", "len": "pattern_size", "reach": "host"}
+        with self.assertRaisesRegex(ValueError, r"clEnqueueSVMMemFill.pattern has a reach but is not an svm_pointer"):
+            cl_lower.lower(self.raw, profile)
 
     def test_a_fill_pattern_is_still_bytes_with_its_own_length(self):
         registry = cl_lower.lower(self.raw, self.profile)

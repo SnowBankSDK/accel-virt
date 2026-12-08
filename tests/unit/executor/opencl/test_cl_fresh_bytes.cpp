@@ -1,8 +1,10 @@
 #include "core/platform/poll_clock.hpp"
 #include "executor/opencl/cl_freed_memory.hpp"
 #include "executor/opencl/cl_fresh_bytes.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
 #include "executor/opencl/cl_queue_wait.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "harness/platform/failing_blocks.hpp"
 
 #include <CL/cl.h>
 #include <cstdint>
@@ -29,6 +31,8 @@ struct Fake {
     cl_mem         associated = nullptr;
     std::size_t    width = 4u, height = 5u, depth = 0u, layers = 0u;
     std::size_t    image_bytes = 0u;
+    int            events_retained = 0;
+    int            fill_references = 0;
 };
 
 Fake fake;
@@ -47,10 +51,15 @@ cl_context      context_b() { return reinterpret_cast<cl_context>(std::uintptr_t
 cl_device_id    device() { return reinterpret_cast<cl_device_id>(std::uintptr_t{0x30}); }
 cl_mem          memory() { return reinterpret_cast<cl_mem>(std::uintptr_t{0x40}); }
 
+cl_event        svm_fill() { return reinterpret_cast<cl_event>(std::uintptr_t{0x50}); }
+std::uint64_t   key_of_memory() { return std::uint64_t{0x40}; }
+
 struct Rig {
-    Rig() : clock(), wait(clock), fresh(wait) { reset(); }
+    Rig() : clock(), wait(clock), blocks(), uses(blocks), fresh(wait, uses) { reset(); }
     StepClock          clock;
     av::ClQueueWait    wait;
+    av::FailingBlocks  blocks;
+    av::ClPointerUses  uses;
     av::ClFreshBytes   fresh;
 };
 
@@ -81,11 +90,20 @@ CL_API_ENTRY cl_int CL_API_CALL clEnqueueFillBuffer(cl_command_queue, cl_mem, co
   return fake.fill_answer; }
 
 CL_API_ENTRY cl_int CL_API_CALL clEnqueueSVMMemFill(cl_command_queue, void *, const void *, size_t pattern_size,
-                                                    size_t size, cl_uint, const cl_event *, cl_event *)
+                                                    size_t size, cl_uint, const cl_event *, cl_event *event)
 { fake.svm_fills++;
   fake.fill_pattern = pattern_size;
   fake.fill_bytes = size;
+  if (event != nullptr && fake.fill_answer == CL_SUCCESS) {
+      *event = svm_fill();
+      fake.fill_references++;
+  }
   return fake.fill_answer; }
+
+CL_API_ENTRY cl_int CL_API_CALL clRetainEvent(cl_event event)
+{ fake.events_retained++;
+  if (event == svm_fill()) fake.fill_references++;
+  return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clEnqueueFillImage(cl_command_queue, cl_mem, const void *, const size_t *,
                                                    const size_t *region, cl_uint, const cl_event *, cl_event *)
@@ -121,7 +139,9 @@ CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event, cl_event_info, size_t, 
   *static_cast<cl_int *>(value) = fake.marker_polls > fake.marker_polls_until_done ? CL_COMPLETE : CL_RUNNING;
   return CL_SUCCESS; }
 
-CL_API_ENTRY cl_int CL_API_CALL clReleaseEvent(cl_event) { return CL_SUCCESS; }
+CL_API_ENTRY cl_int CL_API_CALL clReleaseEvent(cl_event event)
+{ if (event == svm_fill()) fake.fill_references--;
+  return CL_SUCCESS; }
 
 }
 
@@ -320,3 +340,40 @@ TEST(cl_fresh_bytes, an_image_whose_size_is_unknown_is_filled_when_anyone_else_f
   fake.image_bytes = 64u << 20;
   CHECK(rig.fresh.zero_image(context_a(), device(), memory()));
   CHECK_EQ(fake.image_fills, 1); }
+
+TEST(cl_fresh_bytes, an_svm_fill_that_did_not_finish_in_time_holds_its_block_until_it_has_run)
+{ Rig rig;
+  fake.marker_polls_until_done = 1 << 30;
+  CHECK(!rig.fresh.zero_svm(context_a(), device(), memory(), 4096u));
+  CHECK(rig.uses.in_use(key_of_memory()));
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(key_of_memory()));
+  fake.marker_polls_until_done = 0;
+  rig.uses.settle();
+  CHECK(!rig.uses.in_use(key_of_memory()));
+  CHECK_EQ(fake.events_retained, 1);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_fresh_bytes, an_svm_fill_that_finished_leaves_a_use_the_next_settle_forgets)
+{ Rig rig;
+  CHECK(rig.fresh.zero_svm(context_a(), device(), memory(), 4096u));
+  CHECK_EQ(rig.uses.count(), 1u);
+  CHECK_EQ(fake.fill_references, 1);
+  rig.uses.settle();
+  CHECK_EQ(rig.uses.count(), 0u);
+  CHECK_EQ(fake.fill_references, 0); }
+
+TEST(cl_fresh_bytes, an_svm_fill_with_no_room_for_its_use_is_never_enqueued)
+{ Rig rig;
+  rig.blocks.fail_from(rig.blocks.requests() + 1u);
+  CHECK(!rig.fresh.zero_svm(context_a(), device(), memory(), 4096u));
+  CHECK_EQ(fake.svm_fills, 0);
+  CHECK_EQ(rig.uses.count(), 0u); }
+
+TEST(cl_fresh_bytes, a_refused_svm_fill_leaves_no_use)
+{ Rig rig;
+  fake.fill_answer = CL_OUT_OF_RESOURCES;
+  CHECK(!rig.fresh.zero_svm(context_a(), device(), memory(), 4096u));
+  CHECK_EQ(fake.svm_fills, 1);
+  CHECK_EQ(rig.uses.count(), 0u);
+  CHECK(!rig.uses.staged()); }

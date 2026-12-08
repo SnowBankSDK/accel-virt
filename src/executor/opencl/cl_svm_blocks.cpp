@@ -2,6 +2,7 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/opencl/cl_kernel_arguments.hpp"
+#include "executor/opencl/cl_pointer_uses.hpp"
 
 namespace av {
 
@@ -21,8 +22,8 @@ void *block_at(uint64_t key)
 
 }
 
-ClSvmBlocks::ClSvmBlocks(BlockSource &blocks, const ClKernelArguments &arguments)
-    : arguments_(arguments), blocks_(blocks, Pool::paged)
+ClSvmBlocks::ClSvmBlocks(BlockSource &blocks, const ClKernelArguments &arguments, const ClPointerUses &uses)
+    : arguments_(arguments), uses_(uses), blocks_(blocks, Pool::paged)
 {
     AV_SCOPE("ClSvmBlocks::ClSvmBlocks");
 }
@@ -46,23 +47,43 @@ bool ClSvmBlocks::keep(cl_context context, void *block)
     return false;
 }
 
-bool ClSvmBlocks::freed_by_guest(void *block)
+// The guest's clSVMFree, or an allocation the executor gave up before answering it: true when nothing holds the block
+// any more, so it is freed now.
+bool ClSvmBlocks::let_go(void *block)
 {
-    AV_SCOPE("ClSvmBlocks::freed_by_guest");
+    AV_SCOPE("ClSvmBlocks::let_go");
     Block *const kept = blocks_.find(key_of(block));
     if (kept == nullptr) return false;
-    kept->freed_by_guest_ = true;
-    return !arguments_.names_block(block);
+    kept->let_go_ = true;
+    return !held(key_of(block));
 }
 
-void *ClSvmBlocks::unnamed() const
+bool ClSvmBlocks::held(uint64_t key) const
 {
-    AV_SCOPE("ClSvmBlocks::unnamed");
+    AV_SCOPE("ClSvmBlocks::held");
+    return arguments_.names_block(block_at(key)) || uses_.in_use(key);
+}
+
+void *ClSvmBlocks::unheld() const
+{
+    AV_SCOPE("ClSvmBlocks::unheld");
     uint64_t found = 0u;
     blocks_.for_each([this, &found](uint64_t key, const Block &kept) {
-        if (found == 0u && kept.freed_by_guest_ && !arguments_.names_block(block_at(key))) found = key;
+        if (found == 0u && kept.let_go_ && !held(key)) found = key;
     });
     return block_at(found);
+}
+
+// A block let go of that no argument names waits only for the commands that reached it to run, which nothing the guest
+// sends need come before.
+bool ClSvmBlocks::awaits_work() const
+{
+    AV_SCOPE("ClSvmBlocks::awaits_work");
+    bool waiting = false;
+    blocks_.for_each([this, &waiting](uint64_t key, const Block &kept) {
+        waiting = waiting || (kept.let_go_ && !arguments_.names_block(block_at(key)) && uses_.in_use(key));
+    });
+    return waiting;
 }
 
 void *ClSvmBlocks::any() const
@@ -92,7 +113,7 @@ uint32_t ClSvmBlocks::held_back() const
     AV_SCOPE("ClSvmBlocks::held_back");
     uint32_t held = 0u;
     blocks_.for_each([&held](uint64_t, const Block &kept) {
-        if (kept.freed_by_guest_) held++;
+        if (kept.let_go_) held++;
     });
     return held;
 }
