@@ -29,6 +29,14 @@ namespace {
 constexpr std::uint64_t gib = 1ull << 30;
 constexpr std::uint64_t host_global = 24 * gib;
 
+constexpr std::uint32_t fake_objects = 64u;
+
+struct FakeObject {
+    cl_uint references = 0u;
+    void(CL_CALLBACK *destructor)(cl_mem, void *) = nullptr;
+    void *user_data = nullptr;
+};
+
 struct FakeCl {
     std::uint32_t creates = 0u;
     std::uint32_t releases = 0u;
@@ -36,9 +44,15 @@ struct FakeCl {
     cl_uint       references = 1u;
     std::uintptr_t next = 0x1000u;
     std::uint64_t  free_kib = 20ull * 1024u * 1024u;
+    FakeObject     objects[fake_objects] = {};
 };
 
 FakeCl fake;
+
+FakeObject &fake_object(cl_mem memory)
+{
+    return fake.objects[(reinterpret_cast<std::uintptr_t>(memory) / 0x10u) % fake_objects];
+}
 
 cl_mem fake_made(cl_int *errcode_ret)
 {
@@ -46,7 +60,10 @@ cl_mem fake_made(cl_int *errcode_ret)
     if (errcode_ret != nullptr) *errcode_ret = fake.create_error;
     if (fake.create_error != CL_SUCCESS) return nullptr;
     fake.next += 0x10u;
-    return reinterpret_cast<cl_mem>(fake.next);
+    cl_mem const made = reinterpret_cast<cl_mem>(fake.next);
+    fake_object(made) = FakeObject{};
+    fake_object(made).references = 1u;
+    return made;
 }
 
 struct Lines {
@@ -115,8 +132,25 @@ CL_API_ENTRY cl_mem CL_API_CALL clCreatePipe(cl_context, cl_mem_flags, cl_uint, 
                                              cl_int *errcode_ret)
 { return fake_made(errcode_ret); }
 
-CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem)
+CL_API_ENTRY cl_int CL_API_CALL clRetainMemObject(cl_mem memobj)
+{ fake_object(memobj).references++;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem memobj)
 { fake.releases++;
+  FakeObject &object = fake_object(memobj);
+  if (object.references == 0u || --object.references != 0u || object.destructor == nullptr) return CL_SUCCESS;
+  object.destructor(memobj, object.user_data);
+  object.destructor = nullptr;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clSetMemObjectDestructorCallback(cl_mem memobj,
+                                                                  void(CL_CALLBACK *pfn_notify)(cl_mem, void *),
+                                                                  void *user_data)
+{ FakeObject &object = fake_object(memobj);
+  if (object.destructor != nullptr) return CL_OUT_OF_RESOURCES;
+  object.destructor = pfn_notify;
+  object.user_data = user_data;
   return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clGetMemObjectInfo(cl_mem, cl_mem_info name, size_t size, void *value, size_t *ret)
@@ -197,12 +231,38 @@ TEST(opencl_backend_vram, a_release_that_leaves_another_reference_keeps_the_obje
 { Rig rig;
   cl_int error = CL_SUCCESS;
   cl_mem const made = rig.buffer(2 * gib, CL_MEM_READ_WRITE, error);
-  fake.references = 2u;
+  CHECK_EQ(rig.backend().on_clRetainMemObject(made), CL_SUCCESS);
   CHECK_EQ(rig.backend().on_clReleaseMemObject(made), CL_SUCCESS);
   CHECK_EQ(rig.ledger().used(), 2 * gib);
-  fake.references = 1u;
   CHECK_EQ(rig.backend().on_clReleaseMemObject(made), CL_SUCCESS);
   CHECK_EQ(rig.ledger().used(), 0u); }
+
+TEST(opencl_backend_vram, memory_the_driver_still_holds_after_the_guest_s_last_release_stays_counted_until_it_is_freed)
+{ Rig rig;
+  cl_int error = CL_SUCCESS;
+  cl_mem const made = rig.buffer(2 * gib, CL_MEM_READ_WRITE, error);
+  static_cast<void>(::clRetainMemObject(made));
+  fake.references = 1u;
+  CHECK_EQ(rig.backend().on_clReleaseMemObject(made), CL_SUCCESS);
+  CHECK_EQ(rig.ledger().used(), 2 * gib);
+  CHECK(rig.buffer(13 * gib, CL_MEM_READ_WRITE, error) == nullptr);
+  CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  static_cast<void>(::clReleaseMemObject(made));
+  CHECK_EQ(rig.ledger().used(), 0u); }
+
+TEST(opencl_backend_vram, a_driver_that_reports_its_own_references_still_gets_the_claim_back_when_it_frees_the_memory)
+{ Rig rig;
+  cl_int error = CL_SUCCESS;
+  for (std::uint32_t round = 0u; round < 8u; round++) {
+      cl_mem const made = rig.buffer(4 * gib, CL_MEM_READ_WRITE, error);
+      CHECK(made != nullptr);
+      if (made == nullptr) return;
+      static_cast<void>(::clRetainMemObject(made));
+      fake.references = 2u;
+      CHECK_EQ(rig.backend().on_clReleaseMemObject(made), CL_SUCCESS);
+      static_cast<void>(::clReleaseMemObject(made));
+      CHECK_EQ(rig.ledger().used(), 0u);
+  } }
 
 TEST(opencl_backend_vram, every_image_entry_point_is_counted_by_its_bytes_and_refused_past_the_cap)
 { Rig rig;
@@ -441,6 +501,8 @@ TEST(opencl_backend_freed, a_buffer_the_guest_still_holds_a_reference_to_is_not_
   rig.backend().use_freed(&shared);
   cl_int error = CL_SUCCESS;
   cl_mem const held = rig.buffer(4096u, CL_MEM_READ_WRITE, error);
-  fake.references = 2u;
+  CHECK_EQ(rig.backend().on_clRetainMemObject(held), CL_SUCCESS);
   CHECK_EQ(rig.backend().on_clReleaseMemObject(held), CL_SUCCESS);
-  CHECK_EQ(shared.total(), 0u); }
+  CHECK_EQ(shared.total(), 0u);
+  CHECK_EQ(rig.backend().on_clReleaseMemObject(held), CL_SUCCESS);
+  CHECK_EQ(shared.total(), 8192u); }

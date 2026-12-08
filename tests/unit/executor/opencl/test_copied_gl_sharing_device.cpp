@@ -279,12 +279,11 @@ TEST(copied_gl_sharing_device, a_mirror_is_claimed_from_the_card_s_budget_before
   CHECK_EQ(error, CL_MEM_OBJECT_ALLOCATION_FAILURE);
   CHECK_EQ(sharing.mirrors(), 2u);
   ledger.give(ledger.used() - held);
-  CHECK_EQ(memory.forget(mirrored), buffer_bytes);
-  CHECK_EQ(memory.forget(imaged), 16u * 8u * 4u);
-  CHECK_EQ(ledger.used(), 0u);
   sharing.forget_all();
   ::clReleaseMemObject(mirrored);
+  CHECK_EQ(ledger.used(), 16u * 8u * 4u);
   ::clReleaseMemObject(imaged);
+  CHECK_EQ(ledger.used(), 0u);
   rig.delete_texture(texture);
   rig.delete_buffer(buffer); }
 

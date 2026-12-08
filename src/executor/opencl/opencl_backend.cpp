@@ -105,6 +105,7 @@ void OpenClBackend::use_freed(ClFreedMemory *freed)
 {
     AV_SCOPE("OpenClBackend::use_freed");
     fresh_.share(freed);
+    device_memory_.share(freed);
 }
 
 bool OpenClBackend::initialize(const OpenClDevice *device, const GlDisplay *display, const OpenGlBackend *share,
@@ -689,14 +690,16 @@ cl_int OpenClBackend::answers_type(cl_device_type device_type) const
     return (device_type & (CL_DEVICE_TYPE_GPU | CL_DEVICE_TYPE_DEFAULT)) != 0u ? CL_SUCCESS : CL_DEVICE_NOT_FOUND;
 }
 
-// A leaked backend is forgotten and a new one made in its place, whose event signals start their generations again:
-// the host still holds this one's registrations, so their callbacks must signal nobody before that happens.
+// A leaked backend is forgotten and a new one made in its place, whose event signals start their generations again
+// and whose ledger claims start empty: the host still holds this one's event and memory callbacks, so they must signal
+// nobody and give back nothing before that happens, while the leaked memory stays charged.
 void OpenClBackend::leave_device()
 {
     AV_SCOPE("OpenClBackend::leave_device");
     heap_.bind(nullptr, UINT64_MAX);
     binaries_.bind(nullptr);
     events_.shut_down();
+    device_memory_.abandon();
 }
 
 void OpenClBackend::let_go_of_thread()
@@ -879,10 +882,10 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
         ::clSVMFree(context, allocated);
         return nullptr;
     }
-    if (!device_memory_.keep(reinterpret_cast<cl_mem>(allocated), claimed) ||
+    if (!device_memory_.keep_svm(allocated, claimed) ||
         (bound_ != nullptr &&
          !fresh_.zero_svm(context, static_cast<cl_device_id>(bound_->device()), allocated, size))) {
-        device_memory_.forget(reinterpret_cast<cl_mem>(allocated));
+        device_memory_.forget_svm(allocated);
         static_cast<void>(svm_.forget(allocated));
         ::clSVMFree(context, allocated);
         return nullptr;
@@ -894,7 +897,7 @@ void OpenClBackend::on_clSVMFree(cl_context context, void *svm_pointer)
 {
     AV_SCOPE("OpenClBackend::on_clSVMFree");
     if (!svm_.forget(svm_pointer)) return;
-    fresh_.freed(device_memory_.forget(reinterpret_cast<cl_mem>(svm_pointer)));
+    fresh_.freed(device_memory_.forget_svm(svm_pointer));
     ::clSVMFree(context, svm_pointer);
 }
 
@@ -1066,16 +1069,13 @@ cl_int OpenClBackend::on_clReleaseMemObject(cl_mem memobj)
     return RealDispatch::on_clReleaseMemObject(memobj);
 }
 
-// Whichever owner lets a memory object go - the guest, or the share holding an import - drops what the backend
-// keeps for it: the ledger's claim once no other reference holds the memory, and at once the host addresses its maps
-// answered, which SVM commands would otherwise still resolve into the memory behind them.
+// Whichever owner lets a memory object go - the guest, or the share holding an import - drops at once the host
+// addresses its maps answered, which SVM commands would otherwise still resolve into the memory behind them. Its
+// ledger claim is not this owner's to give back: the driver frees the memory when its own references are gone too,
+// and ClDeviceMemory gives the claim back then.
 void OpenClBackend::forget_memory(cl_mem memobj)
 {
     AV_SCOPE("OpenClBackend::forget_memory");
-    cl_uint references = 0u;
-    if (::clGetMemObjectInfo(memobj, CL_MEM_REFERENCE_COUNT, sizeof references, &references, nullptr) == CL_SUCCESS &&
-        references == 1u)
-        fresh_.freed(device_memory_.forget(memobj));
     static_cast<void>(mapped_.forget_owned(number_of(memobj)));
 }
 

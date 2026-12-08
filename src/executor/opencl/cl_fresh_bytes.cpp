@@ -66,21 +66,11 @@ void ClFreshBytes::leave()
     own_ = 0u;
 }
 
-uint64_t ClFreshBytes::reach_of(uint64_t bytes) const
-{
-    AV_SCOPE("ClFreshBytes::reach_of");
-    if (bytes > (ClFreedMemory::saturated >> 2)) return ClFreedMemory::saturated >> 1;
-    uint64_t rounded = 1u;
-    while (rounded < bytes) rounded <<= 1;
-    return rounded << 1;
-}
-
 void ClFreshBytes::freed(uint64_t bytes)
 {
     AV_SCOPE("ClFreshBytes::freed");
     if (freed_ == nullptr || bytes == 0u) return;
-    const uint64_t reach = reach_of(bytes);
-    freed_->add(reach);
+    const uint64_t reach = freed_->add_object(bytes);
     own_ = reach > ClFreedMemory::saturated - own_ ? ClFreedMemory::saturated : own_ + reach;
 }
 

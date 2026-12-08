@@ -14,6 +14,7 @@ public:
     static constexpr uint64_t saturated = ~uint64_t{0};
 
     void     add(uint64_t reach);
+    uint64_t add_object(uint64_t bytes);
     uint64_t total() const;
 
 private:

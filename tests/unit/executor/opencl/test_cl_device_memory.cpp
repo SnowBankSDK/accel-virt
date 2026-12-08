@@ -1,4 +1,5 @@
 #include "executor/opencl/cl_device_memory.hpp"
+#include "executor/opencl/cl_freed_memory.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "executor/vram_ledger.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -17,9 +18,33 @@ constexpr std::uint64_t gib = 1ull << 30;
 
 cl_mem handle(std::uintptr_t value) { return reinterpret_cast<cl_mem>(value); }
 
+const void *address(std::uintptr_t value) { return reinterpret_cast<const void *>(value); }
+
+constexpr std::uint32_t most_destructors = 16u;
+
+struct Destructors {
+    cl_mem memory[most_destructors] = {};
+    void(CL_CALLBACK *notify[most_destructors])(cl_mem, void *) = {};
+    void         *user_data[most_destructors] = {};
+    std::uint32_t count = 0u;
+    cl_int        answer = CL_SUCCESS;
+};
+
+Destructors destructors;
+
+void freed_by_the_driver(cl_mem memory)
+{
+    for (std::uint32_t index = 0u; index < destructors.count; index++) {
+        if (destructors.memory[index] != memory || destructors.notify[index] == nullptr) continue;
+        destructors.notify[index](memory, destructors.user_data[index]);
+        destructors.notify[index] = nullptr;
+    }
+}
+
 struct Rig {
     Rig() : blocks(), ledger(), memory(blocks)
-    { ledger.learn(16 * gib);
+    { destructors = Destructors{};
+      ledger.learn(16 * gib);
       memory.bind(&ledger, nullptr); }
 
     av::FailingBlocks blocks;
@@ -29,7 +54,18 @@ struct Rig {
 
 }
 
-TEST(cl_device_memory, a_claim_that_fits_is_held_until_its_object_is_forgotten)
+extern "C" CL_API_ENTRY cl_int CL_API_CALL clSetMemObjectDestructorCallback(cl_mem memobj,
+                                                                             void(CL_CALLBACK *pfn_notify)(cl_mem, void *),
+                                                                             void *user_data)
+{ if (destructors.answer != CL_SUCCESS) return destructors.answer;
+  if (destructors.count == most_destructors) return CL_OUT_OF_HOST_MEMORY;
+  destructors.memory[destructors.count] = memobj;
+  destructors.notify[destructors.count] = pfn_notify;
+  destructors.user_data[destructors.count] = user_data;
+  destructors.count++;
+  return CL_SUCCESS; }
+
+TEST(cl_device_memory, a_claim_that_fits_is_held_until_the_driver_frees_its_object)
 { Rig rig;
   std::uint64_t claimed = 0u;
   CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 4 * gib, claimed), CL_SUCCESS);
@@ -37,10 +73,35 @@ TEST(cl_device_memory, a_claim_that_fits_is_held_until_its_object_is_forgotten)
   CHECK(rig.memory.keep(handle(0x10), claimed));
   CHECK_EQ(rig.memory.held(), 4 * gib);
   CHECK_EQ(rig.ledger.used(), 4 * gib);
-  rig.memory.forget(handle(0x10));
+  CHECK_EQ(rig.memory.objects(), 1u);
+  CHECK(rig.memory.invariants_hold());
+  freed_by_the_driver(handle(0x10));
   CHECK_EQ(rig.ledger.used(), 0u);
   CHECK_EQ(rig.memory.objects(), 0u);
   CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory, a_driver_that_refuses_the_destructor_callback_gets_the_object_refused_and_the_claim_back)
+{ Rig rig;
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 2 * gib, claimed), CL_SUCCESS);
+  destructors.answer = CL_INVALID_MEM_OBJECT;
+  CHECK(!rig.memory.keep(handle(0x10), claimed));
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK_EQ(rig.memory.objects(), 0u);
+  CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory, what_the_driver_frees_is_told_to_the_shared_total_by_its_reach)
+{ Rig rig;
+  av::ClFreedMemory freed;
+  rig.memory.share(&freed);
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 3u << 20, claimed), CL_SUCCESS);
+  CHECK(rig.memory.keep(handle(0x10), claimed));
+  CHECK_EQ(freed.total(), 0u);
+  freed_by_the_driver(handle(0x10));
+  CHECK_EQ(freed.total(), 8u << 20);
+  rig.memory.destroyed(1u << 20);
+  CHECK_EQ(freed.total(), 10u << 20); }
 
 TEST(cl_device_memory, a_claim_past_the_cap_fails_with_the_allocation_failure_and_holds_nothing)
 { Rig rig;
@@ -85,15 +146,69 @@ TEST(cl_device_memory, an_object_that_cannot_be_recorded_returns_its_claim)
   CHECK_EQ(rig.ledger.used(), 0u);
   CHECK(rig.memory.invariants_hold()); }
 
-TEST(cl_device_memory, forgetting_an_unknown_object_changes_nothing)
+TEST(cl_device_memory, forgetting_an_unknown_svm_block_changes_nothing)
 { Rig rig;
   std::uint64_t claimed = 0u;
   CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, gib, claimed), CL_SUCCESS);
-  CHECK(rig.memory.keep(handle(0x50), claimed));
-  CHECK_EQ(rig.memory.forget(handle(0x60)), 0u);
-  CHECK_EQ(rig.memory.forget(handle(0x50)), gib);
-  CHECK_EQ(rig.memory.forget(handle(0x50)), 0u);
-  CHECK_EQ(rig.ledger.used(), 0u); }
+  CHECK(rig.memory.keep_svm(address(0x50), claimed));
+  CHECK_EQ(rig.memory.objects(), 1u);
+  CHECK_EQ(rig.memory.forget_svm(address(0x60)), 0u);
+  CHECK_EQ(rig.memory.forget_svm(address(0x50)), gib);
+  CHECK_EQ(rig.memory.forget_svm(address(0x50)), 0u);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK_EQ(destructors.count, 0u); }
+
+TEST(cl_device_memory, an_svm_block_at_an_address_still_recorded_replaces_its_stale_claim)
+{ Rig rig;
+  std::uint64_t first = 0u;
+  std::uint64_t second = 0u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, gib, first), CL_SUCCESS);
+  CHECK(rig.memory.keep_svm(address(0x50), first));
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 2 * gib, second), CL_SUCCESS);
+  CHECK(rig.memory.keep_svm(address(0x50), second));
+  CHECK_EQ(rig.ledger.used(), 2 * gib);
+  CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory, an_svm_block_that_cannot_be_recorded_returns_its_claim)
+{ Rig rig;
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, gib, claimed), CL_SUCCESS);
+  rig.blocks.fail_from(rig.blocks.requests() + 1u);
+  CHECK(!rig.memory.keep_svm(address(0x70), claimed));
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK(rig.memory.keep_svm(address(0x80), 0u));
+  CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory, a_record_the_driver_still_holds_serves_no_other_object_and_its_late_callback_gives_back_nothing)
+{ Rig rig;
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 2 * gib, claimed), CL_SUCCESS);
+  CHECK(rig.memory.keep(handle(0x10), claimed));
+  CHECK_EQ(rig.memory.clear(), 2 * gib);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 3 * gib, claimed), CL_SUCCESS);
+  CHECK(rig.memory.keep(handle(0x20), claimed));
+  freed_by_the_driver(handle(0x10));
+  CHECK_EQ(rig.ledger.used(), 3 * gib);
+  CHECK_EQ(rig.memory.objects(), 1u);
+  CHECK(rig.memory.invariants_hold());
+  freed_by_the_driver(handle(0x20));
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, gib, claimed), CL_SUCCESS);
+  CHECK(rig.memory.keep(handle(0x30), claimed));
+  CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory, an_abandoned_session_keeps_what_it_held_charged_and_its_late_callbacks_give_back_nothing)
+{ Rig rig;
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(rig.memory.claim(CL_MEM_READ_WRITE, 2 * gib, claimed), CL_SUCCESS);
+  CHECK(rig.memory.keep(handle(0x10), claimed));
+  rig.memory.abandon();
+  CHECK_EQ(rig.memory.held(), 0u);
+  CHECK_EQ(rig.memory.objects(), 0u);
+  CHECK(rig.memory.invariants_hold());
+  freed_by_the_driver(handle(0x10));
+  CHECK_EQ(rig.ledger.used(), 2 * gib); }
 
 TEST(cl_device_memory, clearing_returns_every_object_the_guest_never_released)
 { Rig rig;
@@ -139,8 +254,9 @@ TEST(cl_device_memory_host_ram, memory_the_driver_keeps_in_ram_is_counted_agains
   CHECK_EQ(fixture.rig.memory.host_held(), 5 * gib);
   CHECK_EQ(fixture.rig.memory.held(), 0u);
   CHECK(fixture.rig.memory.invariants_hold());
-  fixture.rig.memory.forget(handle(0x40));
-  CHECK_EQ(fixture.host.used(), 0u); }
+  freed_by_the_driver(handle(0x40));
+  CHECK_EQ(fixture.host.used(), 0u);
+  CHECK(fixture.rig.memory.invariants_hold()); }
 
 TEST(cl_device_memory_host_ram, a_host_claim_past_the_budget_is_out_of_host_memory_and_holds_nothing)
 { HostRig fixture;

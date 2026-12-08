@@ -2,6 +2,7 @@
 #define AV_CL_DEVICE_MEMORY_HPP
 
 #include "core/support/keyed_slots.hpp"
+#include "executor/opencl/cl_memory_claim.hpp"
 #include "executor/vram_account.hpp"
 
 #include <CL/cl.h>
@@ -12,7 +13,13 @@ namespace av {
 
 class BlockSource;
 class ByteLedger;
+class ClFreedMemory;
 class SessionLease;
+
+// What the guest's memory objects hold against the card's and the VM's host RAM budgets. A memory object's claim is
+// given back when the host driver frees it (its destructor callback), not when the guest lets go of it: the driver
+// may keep it alive for queued commands, sub-buffers or kernel arguments, and how many references it reports is
+// its own business. SVM has no such callback and is given back at clSVMFree.
 
 class ClDeviceMemory {
 public:
@@ -23,12 +30,16 @@ public:
     static constexpr uint64_t host_bit = 1ull << 63;
 
     void bind(ByteLedger *vram, ByteLedger *host);
+    void share(ClFreedMemory *freed);
 
     [[nodiscard]] cl_int claim(cl_mem_flags flags, uint64_t bytes, uint64_t &claimed);
     [[nodiscard]] bool   keep(cl_mem memory, uint64_t claimed);
+    [[nodiscard]] bool   keep_svm(const void *address, uint64_t claimed);
     void                 unclaim(uint64_t claimed);
-    uint64_t             forget(cl_mem memory);
+    uint64_t             forget_svm(const void *address);
+    void                 destroyed(uint64_t claimed);
     uint64_t             clear();
+    void                 abandon();
 
     uint64_t held() const;
     uint64_t host_held() const;
@@ -41,9 +52,14 @@ public:
     bool invariants_hold() const;
 
 private:
-    VramAccount                   account_;
-    VramAccount                   host_;
-    KeyedSlots<uint64_t, uint64_t> sizes_;
+    ClMemoryClaim *lend(uint64_t claimed);
+
+    VramAccount                              account_;
+    VramAccount                              host_;
+    KeyedSlots<uint64_t, uint64_t>           sizes_;
+    KeyedSlots<uint32_t, ClMemoryClaim>      claims_;
+    uint32_t                                 cursor_;
+    ClFreedMemory                           *freed_;
 };
 
 }

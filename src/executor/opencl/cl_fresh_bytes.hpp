@@ -36,7 +36,6 @@ private:
     cl_command_queue queue_for(cl_context context, cl_device_id device);
     bool             finished();
     uint64_t         pattern_bytes(uint64_t bytes) const;
-    uint64_t         reach_of(uint64_t bytes) const;
     bool             may_hold_others(uint64_t bytes) const;
 
     ClQueueWait     &wait_;

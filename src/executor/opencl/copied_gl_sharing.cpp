@@ -126,7 +126,6 @@ cl_mem CopiedGlSharing::held(cl_mem made, const GlMirror &mirror, uint64_t claim
     const bool remembered = kept && mirrors_.remember(mirror) == Status::ok;
     if (errcode_ret != nullptr) *errcode_ret = remembered ? CL_SUCCESS : CL_OUT_OF_HOST_MEMORY;
     if (remembered) return made;
-    if (kept) static_cast<void>(memory_.forget(made));
     static_cast<void>(::clReleaseMemObject(made));
     return nullptr;
 }

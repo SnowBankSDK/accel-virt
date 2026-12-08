@@ -19,3 +19,15 @@ TEST(cl_freed_memory, a_total_that_would_pass_the_largest_count_stops_there)
   CHECK_EQ(freed.total(), av::ClFreedMemory::saturated);
   freed.add(1u);
   CHECK_EQ(freed.total(), av::ClFreedMemory::saturated); }
+
+TEST(cl_freed_memory, an_object_adds_its_size_rounded_up_to_a_power_of_two_and_doubled)
+{ av::ClFreedMemory freed;
+  CHECK_EQ(freed.add_object(0u), 0u);
+  CHECK_EQ(freed.total(), 0u);
+  CHECK_EQ(freed.add_object(1u), 2u);
+  CHECK_EQ(freed.add_object(3000u), 8192u);
+  CHECK_EQ(freed.add_object(4096u), 8192u);
+  CHECK_EQ(freed.total(), 2u + 8192u + 8192u);
+  av::ClFreedMemory huge;
+  CHECK_EQ(huge.add_object(av::ClFreedMemory::saturated >> 2), std::uint64_t{1} << 63);
+  CHECK_EQ(huge.add_object((av::ClFreedMemory::saturated >> 2) + 1u), av::ClFreedMemory::saturated >> 1); }
