@@ -2,7 +2,6 @@
 #define AV_LEASE_RIG_HPP
 
 #include "executor/session_lease.hpp"
-#include "executor/vram_account.hpp"
 #include "guest/transport/memory_lease.hpp"
 #include "harness/transport/lease_host_transport.hpp"
 
@@ -11,10 +10,11 @@
 namespace av {
 
 class ByteLedger;
+class VramLedger;
 
 class LeaseRig {
 public:
-    LeaseRig(ByteLedger *vram, ByteLedger *host, std::uint64_t room,
+    LeaseRig(VramLedger *vram, ByteLedger *host, std::uint64_t room,
              const std::uint64_t *initial = LeaseRecord::initial_bytes);
     ~LeaseRig();
     LeaseRig(const LeaseRig &) = delete;
@@ -28,11 +28,11 @@ public:
     std::uint64_t room() const;
 
 private:
-    ByteLedger        *vram_;
+    VramLedger        *vram_;
     SessionLease       lease_;
     LeaseHostTransport transport_;
     MemoryLease        guest_;
-    VramAccount        filler_;
+    std::uint64_t      filled_;
 };
 
 }

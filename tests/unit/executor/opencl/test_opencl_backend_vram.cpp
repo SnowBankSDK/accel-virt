@@ -4,7 +4,7 @@
 #include "executor/opencl/opencl_backend.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
-#include "executor/vram_budget_source.hpp"
+#include "harness/executor/moving_budget_source.hpp"
 #include "executor/vram_ledger.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
@@ -413,21 +413,9 @@ TEST(opencl_backend_vram, the_free_memory_the_guest_reads_is_what_is_left_under_
            CL_SUCCESS);
   CHECK_EQ(free_kib[0], 3u * 1024u * 1024u); }
 
-namespace {
-
-class MovingSource final : public av::VramBudgetSource {
-public:
-    bool device_local(std::uint64_t &budget_out, std::uint64_t &usage_out) override
-    { budget_out = budget; usage_out = 0u; return true; }
-
-    std::uint64_t budget = 0u;
-};
-
-}
-
 TEST(opencl_backend_vram, the_global_size_does_not_move_when_the_live_budget_does)
 { Rig rig;
-  MovingSource source;
+  av::MovingBudgetSource source;
   source.budget = 2 * gib;
   rig.ledger().follow(&source);
   cl_int error = CL_SUCCESS;
