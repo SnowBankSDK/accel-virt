@@ -2,6 +2,7 @@
 #include "harness/platform/mock_platform.hpp"
 #include "icd/d3d/d3d9_state_block.hpp"
 #include "icd/d3d/d3d9_state_entry.hpp"
+#include "icd/d3d/d3d9_state_set_type.hpp"
 #include "icd/d3d/d3d9_state_shadow.hpp"
 
 #include <cstdint>
@@ -268,4 +269,40 @@ TEST(d3d9_state_block, a_corrupted_block_breaks_the_invariants)
     CHECK(block.invariants_hold());
     D3d9StateBlockProbe::copy_entry(block, 1u, 0u);
     CHECK(!block.invariants_hold());
+}
+
+TEST(d3d9_state_shadow, a_created_block_holds_every_state_of_its_type_the_device_was_given)
+{
+    MockPlatform  platform;
+    D3d9StateShadow shadow;
+    CHECK(shadow.set(render(rs_zenable, 1u)));
+    CHECK(shadow.set(render(rs_cullmode, 3u)));
+    CHECK(shadow.set(constant(1u, 2u, 10u)));
+    CHECK(shadow.set(constant(0u, 7u, 20u)));
+    int shader = 0;
+    CHECK(shadow.set(D3d9StateEntry(Kind::vertex_shader, 0u, &shader, 0u, 0u)));
+    CHECK(shadow.set(D3d9StateEntry(Kind::stream, 2u, &shader, 16u, 32u)));
+
+    D3d9StateBlock all(platform);
+    CHECK(shadow.capture_into(all, av::d3d::D3d9StateSetType(1u)) == Status::ok);
+    CHECK_EQ(all.count(), 6u);
+    CHECK(all.invariants_hold());
+
+    D3d9StateBlock pixel(platform);
+    CHECK(shadow.capture_into(pixel, av::d3d::D3d9StateSetType(2u)) == Status::ok);
+    CHECK_EQ(pixel.count(), 2u);
+    bool zenable = false, pixel_constant = false;
+    for (std::uint32_t index = 0u; index < pixel.count(); index++) {
+        zenable = zenable || (pixel.at(index).names(render(rs_zenable, 0u)) && pixel.at(index).value()[0] == 1u);
+        pixel_constant = pixel_constant || (pixel.at(index).names(constant(1u, 2u, 0u)) && pixel.at(index).value()[0] == 10u);
+    }
+    CHECK(zenable && pixel_constant);
+
+    D3d9StateBlock vertex(platform);
+    CHECK(shadow.capture_into(vertex, av::d3d::D3d9StateSetType(3u)) == Status::ok);
+    CHECK_EQ(vertex.count(), 3u);
+    bool shader_held = false;
+    for (std::uint32_t index = 0u; index < vertex.count(); index++)
+        shader_held = shader_held || (vertex.at(index).kind() == Kind::vertex_shader && vertex.at(index).handle() == &shader);
+    CHECK(shader_held);
 }

@@ -5,6 +5,7 @@
 #include "core/trace/function_scope.hpp"
 #include "core/log/keyed_log.hpp"
 #include "icd/common/pieces.hpp"
+#include "icd/d3d/d3d9_state_set_type.hpp"
 #include "icd/d3d/session_refusal.hpp"
 #include "icd/d3d/vcache_info.hpp"
 #include "proto/resources/host_memory_request.hpp"
@@ -32,6 +33,7 @@ constexpr UINT stateset_end = 1u;
 constexpr UINT stateset_delete = 2u;
 constexpr UINT stateset_execute = 3u;
 constexpr UINT stateset_capture = 4u;
+constexpr UINT stateset_create = 5u;
 constexpr uint32_t issue_end = 0x1u;
 constexpr uint32_t issue_begin = 0x2u;
 constexpr uint32_t get_data_flush = 0x1u;
@@ -746,10 +748,27 @@ HRESULT D3d9Device::state_set(D3DDDIARG_STATESET *args)
         if (named == nullptr) return E_INVALIDARG;
         named->capture(shadow_);
         return S_OK;
+    case stateset_create: return create_state_set(args);
     default: not_implemented("a Direct3D 9 state block operation it has no use for"); return S_OK;
     }
 }
 
+
+// A pure device keeps no state in the runtime, so CreateStateBlock reaches the driver to capture from its own.
+HRESULT D3d9Device::create_state_set(D3DDDIARG_STATESET *args)
+{
+    AV_SCOPE("D3d9Device::create_state_set");
+    const d3d::D3d9StateSetType type(static_cast<uint32_t>(args->StateBlockType));
+    if (recording_ != nullptr || !type.known()) return E_INVALIDARG;
+    d3d::D3d9StateBlock *made = nullptr;
+    if (blocks_.create(made, memory_) != Status::ok) return E_OUTOFMEMORY;
+    if (shadow_.capture_into(*made, type) != Status::ok) {
+        static_cast<void>(blocks_.destroy(made));
+        return E_OUTOFMEMORY;
+    }
+    args->hStateSet = made;
+    return S_OK;
+}
 
 HRESULT D3d9Device::update_w_info(const D3DDDIARG_WINFO *)
 {

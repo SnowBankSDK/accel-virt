@@ -117,6 +117,7 @@ private:
     bool               recorded(const d3d::D3d9StateEntry &entry);
     HRESULT            apply(const d3d::D3d9StateEntry &entry);
     HRESULT            apply_constant(const d3d::D3d9StateEntry &entry);
+    HRESULT            create_state_set(D3DDDIARG_STATESET *args);
     HRESULT            send_viewport();
     HRESULT            send_scissor();
 
