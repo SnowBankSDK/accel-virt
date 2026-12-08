@@ -89,17 +89,19 @@ Status D3d9FlipShares::flip(IDirect3DDevice9 *device, IDirect3DSurface9 *source,
 Status D3d9FlipShares::flip_on_gpu(Primary &shown, IDirect3DSurface9 *source)
 {
     AV_SCOPE("D3d9FlipShares::flip_on_gpu");
-    Lane         &lane = *shown.lane_;
-    VkImage       image = VK_NULL_HANDLE;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    Lane                    &lane = *shown.lane_;
+    VkImage                  image = VK_NULL_HANDLE;
+    VkImageLayout            layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageSubresourceLayers shown_level = {};
+    VkFormat                 format = VK_FORMAT_UNDEFINED;
     device11_->lock(nullptr);
     ScopeExit unlock([this] { device11_->unlock(); });
     reap(lane);
     const uint64_t value = lane.order_.next();
     if (!device11_->vulkan().signal(lane.consumed_, value) || !lane.vulkan_.work().wait(lane.reusable_, value) ||
-        !lane.vulkan_.surface_image(source, image, layout) ||
-        !lane.vulkan_.work().copy(image, layout, shown.adopted_.image(), shown.width_, shown.height_, lane.signalled_,
-                                  value))
+        !lane.vulkan_.surface_image(source, image, layout, shown_level, format) ||
+        !lane.vulkan_.work().copy(image, layout, shown_level, shown.adopted_.image(), shown.width_, shown.height_,
+                                  lane.signalled_, value))
         return Status::invalid_state;
     retain(lane, source, value);
     if (!lane.order_.presented()) return Status::invalid_state;

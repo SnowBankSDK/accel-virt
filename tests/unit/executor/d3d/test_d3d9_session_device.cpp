@@ -1024,6 +1024,67 @@ TEST(d3d9_session_device, a_copy_into_lent_memory_lands_in_the_memory_imported_n
     backend.shut_down();
 }
 
+TEST(d3d9_session_device, a_copy_into_lent_memory_reads_the_level_and_face_it_names_and_never_a_depth_surface)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice  *device11 = nullptr;
+    av::D3d9HostDevice   *device9 = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!slice_host(apis, device11, device9, source)) return;
+    av::D3dBackend    backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports, source, 16u << 20u, 8u << 20u);
+    const av::HostMemoryRequest upload(av::HostMemoryRequest::Kind::upload, 0u);
+    constexpr std::uint32_t edge = 8u;
+    constexpr std::uint32_t pitch = edge * 4u;
+    constexpr std::uint32_t usage_render_target = 0x1u;
+    constexpr std::uint32_t flat = 1u;
+    constexpr std::uint32_t cubic = 2u;
+    constexpr std::uint32_t kind_depth_stencil = 2u;
+    constexpr std::uint32_t format_d24s8 = 75u;
+    constexpr std::uint32_t faces = 6u;
+    constexpr std::uint32_t shown_face = 2u;
+    enum : std::uint32_t { levelled = 50u, cube, depth };
+    const Rect whole = {0, 0, static_cast<std::int32_t>(edge), static_cast<std::int32_t>(edge)};
+    const Rect second_level = {0, 0, static_cast<std::int32_t>(edge / 2u), static_cast<std::int32_t>(edge / 2u)};
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateTexture9(wire, levelled, flat, edge, edge, 1u, 2u, usage_render_target, format_a8r8g8b8, 0u));
+    CHECK(av_d3d9_ColorFill9(wire, levelled, 0u, Rect{0, 0, 0, 0}, red));
+    CHECK(av_d3d9_ColorFill9(wire, levelled, 1u, Rect{0, 0, 0, 0}, blue));
+    CHECK(av_d3d9_CreateTexture9(wire, cube, cubic, edge, edge, 1u, 1u, usage_render_target, format_a8r8g8b8, 0u));
+    for (std::uint32_t face = 0u; face < faces; face++)
+        CHECK(av_d3d9_ColorFill9(wire, cube, face, Rect{0, 0, 0, 0}, face == shown_face ? blue : red));
+    const std::uint64_t lent = wire.open_memory(upload, 4096u);
+    CHECK(lent != 0u);
+    CHECK(av_d3d9_CopyToLent9(wire, levelled, 1u, second_level, lent, pitch, 0u, 0u));
+    CHECK(av_d3d9_CopyToLent9(wire, cube, shown_face, whole, lent, pitch, 0u, edge / 2u));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(lent_copies_done(backend));
+    std::uint32_t level_texel = 0u, face_texel = 0u;
+    if (wire.memory(lent, 0u) != nullptr) std::memcpy(&level_texel, wire.memory(lent, 0u), sizeof(level_texel));
+    if (wire.memory(lent, pitch * (edge / 2u)) != nullptr)
+        std::memcpy(&face_texel, wire.memory(lent, pitch * (edge / 2u)), sizeof(face_texel));
+    CHECK_EQ(level_texel, blue);
+    CHECK_EQ(face_texel, blue);
+    CHECK_EQ(wire.refused(), 0u);
+
+    CHECK(av_d3d9_CreateSurface9(wire, depth, kind_depth_stencil, edge, edge, format_d24s8, 0u, 0u, 0u));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    const std::uint64_t issued = av::D3dBackendProbe::d3d9(backend).lent_issued();
+    CHECK(av_d3d9_CopyToLent9(wire, depth, 0u, whole, lent, pitch, 0u, 0u));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK(hresult != 0u);
+    CHECK_EQ(av::D3dBackendProbe::d3d9(backend).lent_issued(), issued);
+    wire.close_memory(lent);
+    backend.shut_down();
+}
+
 TEST(d3d9_session_device, a_render_target_is_copied_into_lent_memory_row_by_row_and_a_copy_that_does_not_fit_is_refused)
 {
     av::ExecutorLogRig rig;

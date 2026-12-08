@@ -6,6 +6,58 @@
 
 namespace av {
 
+namespace {
+
+VkImageAspectFlags aspects_of(VkFormat format)
+{
+    AV_SCOPE("aspects_of");
+    switch (format) {
+    case VK_FORMAT_D16_UNORM:
+    case VK_FORMAT_X8_D24_UNORM_PACK32:
+    case VK_FORMAT_D32_SFLOAT: return VK_IMAGE_ASPECT_DEPTH_BIT;
+    case VK_FORMAT_S8_UINT: return VK_IMAGE_ASPECT_STENCIL_BIT;
+    case VK_FORMAT_D16_UNORM_S8_UINT:
+    case VK_FORMAT_D24_UNORM_S8_UINT:
+    case VK_FORMAT_D32_SFLOAT_S8_UINT: return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    default: return VK_IMAGE_ASPECT_COLOR_BIT;
+    }
+}
+
+// GetSurfaceLevel and GetCubeMapSurface hand back the one surface object each subresource keeps.
+bool is_surface(IDirect3DSurface9 *candidate, const IDirect3DSurface9 *surface)
+{
+    AV_SCOPE("is_surface");
+    if (candidate == nullptr) return false;
+    candidate->Release();
+    return candidate == surface;
+}
+
+bool level_of(IDirect3DTexture9 &texture, const IDirect3DSurface9 *surface, uint32_t &level)
+{
+    AV_SCOPE("level_of");
+    for (level = 0u; level < texture.GetLevelCount(); level++) {
+        IDirect3DSurface9 *candidate = nullptr;
+        if (SUCCEEDED(texture.GetSurfaceLevel(level, &candidate)) && is_surface(candidate, surface)) return true;
+    }
+    return false;
+}
+
+bool face_of(IDirect3DCubeTexture9 &cube, const IDirect3DSurface9 *surface, uint32_t &level, uint32_t &face)
+{
+    AV_SCOPE("face_of");
+    constexpr uint32_t faces = 6u;
+    for (face = 0u; face < faces; face++)
+        for (level = 0u; level < cube.GetLevelCount(); level++) {
+            IDirect3DSurface9 *candidate = nullptr;
+            if (SUCCEEDED(cube.GetCubeMapSurface(static_cast<D3DCUBEMAP_FACES>(face), level, &candidate)) &&
+                is_surface(candidate, surface))
+                return true;
+        }
+    return false;
+}
+
+}
+
 D3d9VulkanLane::D3d9VulkanLane() : device_(nullptr), interop_(nullptr)
 {
     AV_SCOPE("D3d9VulkanLane::D3d9VulkanLane");
@@ -72,19 +124,48 @@ QueueWork &D3d9VulkanLane::work()
     return work_;
 }
 
-bool D3d9VulkanLane::surface_image(IDirect3DSurface9 *surface, VkImage &image, VkImageLayout &layout)
+bool D3d9VulkanLane::surface_image(IDirect3DSurface9 *surface, VkImage &image, VkImageLayout &layout,
+                                   VkImageSubresourceLayers &subresource, VkFormat &format)
 {
     AV_SCOPE("D3d9VulkanLane::surface_image");
     image = VK_NULL_HANDLE;
     layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (!connected() || surface == nullptr) return false;
+    format = VK_FORMAT_UNDEFINED;
+    if (!connected() || surface == nullptr || !subresource_of(surface, subresource)) return false;
     ID3D9VkInteropTexture *texture = nullptr;
     if (FAILED(surface->QueryInterface(__uuidof(ID3D9VkInteropTexture), reinterpret_cast<void **>(&texture))))
         return false;
-    ScopeExit release_texture([texture] { texture->Release(); });
-    if (FAILED(texture->GetVulkanImageInfo(&image, &layout, nullptr)) || image == VK_NULL_HANDLE) return false;
-    const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-    interop_->TransitionTextureLayout(texture, &whole, layout, layout);
+    ScopeExit         release_texture([texture] { texture->Release(); });
+    VkImageCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    if (FAILED(texture->GetVulkanImageInfo(&image, &layout, &info)) || image == VK_NULL_HANDLE ||
+        subresource.mipLevel >= info.mipLevels || subresource.baseArrayLayer >= info.arrayLayers)
+        return false;
+    format = info.format;
+    subresource.aspectMask = aspects_of(format);
+    const VkImageSubresourceRange named = {subresource.aspectMask, subresource.mipLevel, 1u, subresource.baseArrayLayer,
+                                           1u};
+    interop_->TransitionTextureLayout(texture, &named, layout, layout);
+    return true;
+}
+
+// A surface of a texture names one level, and of a cube one face of one level; any other surface is its own image.
+bool D3d9VulkanLane::subresource_of(IDirect3DSurface9 *surface, VkImageSubresourceLayers &subresource) const
+{
+    AV_SCOPE("D3d9VulkanLane::subresource_of");
+    subresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    IDirect3DTexture9 *texture = nullptr;
+    if (SUCCEEDED(surface->GetContainer(__uuidof(IDirect3DTexture9), reinterpret_cast<void **>(&texture))) &&
+        texture != nullptr) {
+        ScopeExit release_texture([texture] { texture->Release(); });
+        return level_of(*texture, surface, subresource.mipLevel);
+    }
+    IDirect3DCubeTexture9 *cube = nullptr;
+    if (SUCCEEDED(surface->GetContainer(__uuidof(IDirect3DCubeTexture9), reinterpret_cast<void **>(&cube))) &&
+        cube != nullptr) {
+        ScopeExit release_cube([cube] { cube->Release(); });
+        return face_of(*cube, surface, subresource.mipLevel, subresource.baseArrayLayer);
+    }
     return true;
 }
 

@@ -27,9 +27,12 @@ public:
     const VulkanDeviceTable &table() const;
     QueueWork               &work();
 
-    [[nodiscard]] bool surface_image(IDirect3DSurface9 *surface, VkImage &image, VkImageLayout &layout);
+    [[nodiscard]] bool surface_image(IDirect3DSurface9 *surface, VkImage &image, VkImageLayout &layout,
+                                     VkImageSubresourceLayers &subresource, VkFormat &format);
 
 private:
+    bool subresource_of(IDirect3DSurface9 *surface, VkImageSubresourceLayers &subresource) const;
+
     IDirect3DDevice9     *device_;
     ID3D9VkInteropDevice *interop_;
     VulkanDeviceTable     table_;

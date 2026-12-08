@@ -101,31 +101,32 @@ VkCommandBuffer QueueWork::next_buffer()
     return buffers_[slot];
 }
 
-void QueueWork::record(VkCommandBuffer buffer, VkImage source, VkImageLayout layout, VkImage destination,
-                       uint32_t width, uint32_t height) const
+void QueueWork::record(VkCommandBuffer buffer, VkImage source, VkImageLayout layout, const VkImageSubresourceLayers &from,
+                       VkImage destination, uint32_t width, uint32_t height) const
 {
     AV_SCOPE("QueueWork::record");
     const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    const VkImageSubresourceRange read = {from.aspectMask, from.mipLevel, 1u, from.baseArrayLayer, from.layerCount};
     const VkImageMemoryBarrier    before[2] = {
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-         layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, source, whole},
+         layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, source, read},
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0u, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, destination, whole}};
     table_->barrier(buffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 2u, before);
     const VkImageSubresourceLayers layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-    table_->copy_image(buffer, source, destination, VkImageCopy{layer, {0, 0, 0}, layer, {0, 0, 0}, {width, height, 1u}});
+    table_->copy_image(buffer, source, destination, VkImageCopy{from, {0, 0, 0}, layer, {0, 0, 0}, {width, height, 1u}});
     const VkImageMemoryBarrier after[2] = {
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_READ_BIT,
          VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout,
-         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, source, whole},
+         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, source, read},
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT,
          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED,
          VK_QUEUE_FAMILY_IGNORED, destination, whole}};
     table_->barrier(buffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 2u, after);
 }
 
-bool QueueWork::copy(VkImage source, VkImageLayout layout, VkImage destination, uint32_t width, uint32_t height,
-                     const VulkanTimeline &signal, uint64_t value)
+bool QueueWork::copy(VkImage source, VkImageLayout layout, const VkImageSubresourceLayers &from, VkImage destination,
+                     uint32_t width, uint32_t height, const VulkanTimeline &signal, uint64_t value)
 {
     AV_SCOPE("QueueWork::copy");
     if (!opened() || source == VK_NULL_HANDLE || destination == VK_NULL_HANDLE || !signal.made()) return false;
@@ -133,7 +134,7 @@ bool QueueWork::copy(VkImage source, VkImageLayout layout, VkImage destination, 
     const uint32_t        slot = next_;
     const VkCommandBuffer buffer = next_buffer();
     if (!table_->begin(buffer)) return false;
-    record(buffer, source, layout, destination, width, height);
+    record(buffer, source, layout, from, destination, width, height);
     return send(slot, buffer, signal, value);
 }
 
@@ -146,16 +147,17 @@ bool QueueWork::copy_to_buffer(VkImage source, VkImageLayout layout, VkBuffer de
     const uint32_t        slot = next_;
     const VkCommandBuffer buffer = next_buffer();
     if (!table_->begin(buffer)) return false;
-    const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-    const VkImageMemoryBarrier    before = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
-                                            VK_ACCESS_TRANSFER_READ_BIT, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                            VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, source, whole};
+    const VkImageSubresourceLayers &from = region.imageSubresource;
+    const VkImageSubresourceRange   read = {from.aspectMask, from.mipLevel, 1u, from.baseArrayLayer, from.layerCount};
+    const VkImageMemoryBarrier      before = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                                              VK_ACCESS_TRANSFER_READ_BIT, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, source, read};
     table_->barrier(buffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 1u, &before);
     table_->copy_image_to_buffer(buffer, source, destination, region);
     const VkImageMemoryBarrier after = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_READ_BIT,
                                         VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout, VK_QUEUE_FAMILY_IGNORED,
-                                        VK_QUEUE_FAMILY_IGNORED, source, whole};
+                                        VK_QUEUE_FAMILY_IGNORED, source, read};
     table_->barrier(buffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 1u, &after);
     return send(slot, buffer, signal, value);
 }

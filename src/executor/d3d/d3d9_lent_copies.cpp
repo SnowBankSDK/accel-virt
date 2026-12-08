@@ -6,12 +6,9 @@
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/source_memory.hpp"
 #include "proto/d3d/d3d9_format_layout.hpp"
+#include "proto/generated/vulkan/vk_format_layout.h"
 
 namespace av {
-
-namespace {
-
-}
 
 D3d9LentCopies::Copier::Copier(BlockSource &blocks)
     : vulkan_(), done_(), held_(blocks), signalled_(0u), known_(0u), uses_(0u), storages_(), refused_(false)
@@ -50,15 +47,22 @@ Status D3d9LentCopies::copy(IDirect3DDevice9 *device, IDirect3DSurface9 *source,
         return Status::invalid_parameter;
     Copier *const copier = copier_for(device);
     if (copier == nullptr) return Status::not_supported;
+    VkImage                  image = VK_NULL_HANDLE;
+    VkImageLayout            current = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageSubresourceLayers named = {};
+    VkFormat                 format = VK_FORMAT_UNDEFINED;
+    if (!copier->vulkan_.surface_image(source, image, current, named, format)) return Status::invalid_state;
+    // The buffer is laid out in the guest's texels, so the image must hold colour texels of the same size.
+    vkproto::FormatLayout held = {};
+    if (!vkproto::format_layout(format, VK_IMAGE_ASPECT_COLOR_BIT, held) || held.block_width != 1u ||
+        held.block_height != 1u || held.block_bytes != texel)
+        return Status::not_supported;
     const VulkanBuffer *const storage = storage_for(*copier, handle, memory);
     if (storage == nullptr) return Status::no_memory;
-    VkImage       image = VK_NULL_HANDLE;
-    VkImageLayout current = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (!copier->vulkan_.surface_image(source, image, current)) return Status::invalid_state;
     VkBufferImageCopy region = {};
     region.bufferOffset = uint64_t{y} * pitch + uint64_t{x} * texel;
     region.bufferRowLength = pitch / texel;
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    region.imageSubresource = named;
     region.imageOffset = {area.left, area.top, 0};
     region.imageExtent = {wide, high, 1u};
     const uint64_t value = tickets_ + 1u;
