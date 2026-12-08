@@ -3,6 +3,7 @@
 #include "executor/d3d/d3d_object_table.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/host_heap.hpp"
+#include "harness/executor/fake_resource.hpp"
 #include "harness/framework/test_registry.hpp"
 
 #include <cstdint>
@@ -154,7 +155,14 @@ D3d12AddressMap &session_addresses()
 constexpr std::uint32_t texture = 5u;
 constexpr std::uint32_t counter = 6u;
 constexpr std::uint32_t sampler_id = 7u;
+constexpr std::uint32_t buffer = 8u;
 constexpr std::uint32_t nobody = 9u;
+constexpr std::uint32_t texture_mips = 4u;
+constexpr std::uint32_t texture_layers = 6u;
+constexpr std::uint32_t format_r24g8_typeless = 44u;
+constexpr std::uint64_t buffer_bytes = std::uint64_t{1} << 40u;
+constexpr std::uint64_t counter_bytes = 8192u;
+constexpr std::uint32_t every = 0xFFFFFFFFu;
 
 class Rig {
 public:
@@ -162,8 +170,23 @@ public:
     {
         objects().release_all();
         addresses().clear();
+        texture_.desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        texture_.desc.Width = 64u;
+        texture_.desc.Height = 64u;
+        texture_.desc.DepthOrArraySize = texture_layers;
+        texture_.desc.MipLevels = texture_mips;
+        texture_.desc.Format = static_cast<DXGI_FORMAT>(format_r24g8_typeless);
+        texture_.desc.SampleDesc.Count = 1u;
+        buffer_.desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer_.desc.Width = buffer_bytes;
+        buffer_.desc.Height = 1u;
+        buffer_.desc.DepthOrArraySize = 1u;
+        buffer_.desc.MipLevels = 1u;
+        counter_.desc = buffer_.desc;
+        counter_.desc.Width = counter_bytes;
         static_cast<void>(objects().insert(texture, D3dObjectKind::resource12, &texture_));
         static_cast<void>(objects().insert(counter, D3dObjectKind::resource12, &counter_));
+        static_cast<void>(objects().insert(buffer, D3dObjectKind::resource12, &buffer_));
         static_cast<void>(objects().insert(sampler_id, D3dObjectKind::sampler, &other_));
         static_cast<void>(addresses().insert(0x100000u, 0x10000u, 0xABC00000u, 1u));
         writer_.bind(&device_);
@@ -185,7 +208,8 @@ private:
     D3dObjectTable  &objects() { return session_objects(); }
     D3d12AddressMap &addresses() { return session_addresses(); }
 
-    Counted         texture_, counter_, other_;
+    av::FakeResource texture_, buffer_, counter_;
+    Counted          other_;
     RecordingDevice device_;
     D3d12ViewWriter writer_;
 };
@@ -233,7 +257,7 @@ TEST(d3d12_view_writer_shader_resource, a_texture2d_s_members_and_its_lod_clamp_
   desc.mapping = 0x1688u;
   desc.args[0] = 1u;
   desc.args[1] = 2u;
-  desc.args[2] = 3u;
+  desc.args[2] = 1u;
   desc.args[3] = 99u;
   desc.min_lod = 0.5f;
   CHECK(rig.writer().shader_resource(0x80u, true, desc));
@@ -244,12 +268,12 @@ TEST(d3d12_view_writer_shader_resource, a_texture2d_s_members_and_its_lod_clamp_
   CHECK_EQ(made.Shader4ComponentMapping, 0x1688u);
   CHECK_EQ(made.Texture2D.MostDetailedMip, 1u);
   CHECK_EQ(made.Texture2D.MipLevels, 2u);
-  CHECK_EQ(made.Texture2D.PlaneSlice, 3u);
+  CHECK_EQ(made.Texture2D.PlaneSlice, 1u);
   CHECK(made.Texture2D.ResourceMinLODClamp == 0.5f); }
 
 TEST(d3d12_view_writer_shader_resource, a_buffer_takes_its_first_element_count_stride_and_flags)
 { Rig rig;
-  ViewDesc desc = view(texture, 1u, 0u);
+  ViewDesc desc = view(buffer, 1u, 0u);
   desc.first_element = 0x100000000ull;
   desc.args[0] = 64u;
   desc.args[1] = 16u;
@@ -274,7 +298,7 @@ TEST(d3d12_view_writer_shader_resource, refuses_an_unknown_dimension_format_or_r
 
 TEST(d3d12_view_writer_unordered_access, names_its_counter_and_writes_the_counter_offset)
 { Rig rig;
-  ViewDesc desc = view(texture, 1u, 0u);
+  ViewDesc desc = view(buffer, 1u, 0u);
   desc.counter_resource = counter;
   desc.first_element = 8u;
   desc.counter_offset = 4096u;
@@ -320,10 +344,10 @@ TEST(d3d12_view_writer_render_target, writes_a_texture2d_or_a_buffer_and_refuses
   CHECK_EQ(rig.device().rtv.Texture2D.MipSlice, 2u);
   CHECK_EQ(rig.device().rtv.Texture2D.PlaneSlice, 1u);
   CHECK_EQ(rig.device().at, 0x100u);
-  ViewDesc buffer = view(texture, 1u);
-  buffer.first_element = 12u;
-  buffer.args[0] = 40u;
-  CHECK(rig.writer().render_target(0x100u, true, buffer));
+  ViewDesc elements = view(buffer, 1u);
+  elements.first_element = 12u;
+  elements.args[0] = 40u;
+  CHECK(rig.writer().render_target(0x100u, true, elements));
   CHECK(rig.device().rtv.Buffer.FirstElement == 12u);
   CHECK_EQ(rig.device().rtv.Buffer.NumElements, 40u);
   CHECK(rig.writer().render_target(0x140u, false, view(texture, 0u)));
@@ -396,3 +420,125 @@ TEST(d3d12_view_writer_sampler, carries_every_field_of_the_wire_s_description)
   CHECK(made.BorderColor[0] == 0.25f && made.BorderColor[3] == 1.0f);
   CHECK(made.MinLOD == 1.0f && made.MaxLOD == 9.0f);
   CHECK_EQ(rig.device().at, 0x400u); }
+
+TEST(d3d12_view_writer_ranges, a_buffer_view_reaches_the_host_only_with_its_elements_inside_the_buffer)
+{ Rig rig;
+  ViewDesc small = {};
+  small.resource = buffer;
+  small.dimension = 1u;
+  small.format = 0u;
+  small.args[1] = 16u;
+  small.first_element = buffer_bytes / 16u - 4u;
+  small.args[0] = 4u;
+  CHECK(rig.writer().shader_resource(0u, true, small));
+  CHECK(rig.writer().unordered_access(0u, true, small));
+  rig.device().forget();
+  ViewDesc past = small;
+  past.args[0] = 5u;
+  CHECK(!rig.writer().shader_resource(0u, true, past));
+  CHECK(!rig.writer().unordered_access(0u, true, past));
+  past = small;
+  past.first_element = 0x10000000ull * 0x10000ull;
+  past.args[0] = 16u;
+  CHECK(!rig.writer().shader_resource(0u, true, past));
+  past.first_element = ~0ull;
+  past.args[0] = 1u;
+  CHECK(!rig.writer().shader_resource(0u, true, past));
+  ViewDesc raw = view(buffer, 1u, 27u);
+  raw.flags = 1u;
+  raw.first_element = buffer_bytes / 4u - 1u;
+  raw.args[0] = 1u;
+  CHECK(rig.writer().shader_resource(0u, true, raw));
+  rig.device().forget();
+  raw.args[0] = 2u;
+  CHECK(!rig.writer().shader_resource(0u, true, raw));
+  ViewDesc typed = view(buffer, 1u, 28u);
+  typed.first_element = buffer_bytes / 4u;
+  typed.args[0] = 1u;
+  CHECK(!rig.writer().render_target(0u, true, typed));
+  ViewDesc unsized = view(buffer, 1u, 0u);
+  unsized.args[0] = 1u;
+  CHECK(!rig.writer().shader_resource(0u, true, unsized));
+  CHECK(!rig.writer().shader_resource(0u, true, view(texture, 1u, 0u)));
+  CHECK(rig.device().made == Made::nothing); }
+
+TEST(d3d12_view_writer_ranges, a_counter_lies_inside_its_buffer_at_a_word_boundary)
+{ Rig rig;
+  ViewDesc desc = view(buffer, 1u, 0u);
+  desc.args[0] = 4u;
+  desc.args[1] = 4u;
+  desc.counter_resource = counter;
+  desc.counter_offset = counter_bytes - 4u;
+  CHECK(rig.writer().unordered_access(0u, true, desc));
+  rig.device().forget();
+  desc.counter_offset = counter_bytes;
+  CHECK(!rig.writer().unordered_access(0u, true, desc));
+  desc.counter_offset = 2u;
+  CHECK(!rig.writer().unordered_access(0u, true, desc));
+  desc.counter_offset = ~0ull - 3u;
+  CHECK(!rig.writer().unordered_access(0u, true, desc));
+  desc.counter_offset = 0u;
+  desc.counter_resource = texture;
+  CHECK(!rig.writer().unordered_access(0u, true, desc));
+  CHECK(rig.device().made == Made::nothing); }
+
+TEST(d3d12_view_writer_ranges, a_texture_view_names_only_mips_slices_and_planes_its_resource_has)
+{ Rig rig;
+  ViewDesc mips = view(texture, 4u);
+  mips.args[0] = texture_mips - 1u;
+  mips.args[1] = 1u;
+  CHECK(rig.writer().shader_resource(0u, true, mips));
+  mips.args[0] = 1u;
+  mips.args[1] = every;
+  CHECK(rig.writer().shader_resource(0u, true, mips));
+  rig.device().forget();
+  mips.args[0] = 5u;
+  mips.args[1] = every;
+  CHECK(!rig.writer().shader_resource(0u, true, mips));
+  mips.args[0] = 1u;
+  mips.args[1] = texture_mips;
+  CHECK(!rig.writer().shader_resource(0u, true, mips));
+  mips.args[1] = 0u;
+  CHECK(!rig.writer().shader_resource(0u, true, mips));
+  mips.args[0] = 0u;
+  mips.args[1] = 1u;
+  mips.args[2] = 2u;
+  CHECK(!rig.writer().shader_resource(0u, true, mips));
+  ViewDesc slices = view(texture, 5u);
+  slices.args[1] = 1u;
+  slices.args[2] = texture_layers - 1u;
+  slices.args[3] = 2u;
+  CHECK(!rig.writer().shader_resource(0u, true, slices));
+  slices.args[2] = 0xFFFFFFF0u;
+  slices.args[3] = 0x20u;
+  CHECK(!rig.writer().shader_resource(0u, true, slices));
+  ViewDesc cubes = view(texture, 10u);
+  cubes.args[1] = 1u;
+  cubes.args[3] = 2u;
+  CHECK(!rig.writer().shader_resource(0u, true, cubes));
+  ViewDesc volume = view(texture, 8u);
+  volume.args[1] = 1u;
+  CHECK(!rig.writer().shader_resource(0u, true, volume));
+  ViewDesc target = view(texture, 5u);
+  target.args[0] = texture_mips;
+  target.args[2] = 1u;
+  CHECK(!rig.writer().render_target(0u, true, target));
+  target.args[0] = 0u;
+  target.args[1] = texture_layers;
+  CHECK(!rig.writer().render_target(0u, true, target));
+  ViewDesc depth = view(texture, 4u, 45u);
+  depth.args[0] = texture_mips;
+  depth.args[2] = 1u;
+  CHECK(!rig.writer().depth_stencil(0u, true, depth));
+  ViewDesc written = view(texture, 4u);
+  written.args[0] = texture_mips;
+  CHECK(!rig.writer().unordered_access(0u, true, written));
+  CHECK(rig.device().made == Made::nothing);
+  ViewDesc cube = view(texture, 9u);
+  cube.args[1] = every;
+  CHECK(rig.writer().shader_resource(0u, true, cube));
+  cubes.args[3] = 1u;
+  CHECK(rig.writer().shader_resource(0u, true, cubes));
+  slices.args[2] = 2u;
+  slices.args[3] = every;
+  CHECK(rig.writer().shader_resource(0u, true, slices)); }

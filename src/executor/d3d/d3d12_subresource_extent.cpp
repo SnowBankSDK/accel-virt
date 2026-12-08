@@ -2,6 +2,7 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/shim/d3d_headers.hpp"
+#include "proto/d3d/dxgi_format.hpp"
 #include "proto/d3d/dxgi_format_layout.hpp"
 #include "proto/resources/mip_extent.hpp"
 #include "proto/resources/subresource_layout.hpp"
@@ -10,16 +11,7 @@ namespace av {
 
 namespace {
 
-constexpr uint32_t planar_formats[] = {19u, 20u, 44u, 45u, 103u, 104u, 105u};
 constexpr uint32_t first_video_format = 103u;
-
-uint32_t planes_of(uint32_t format)
-{
-    AV_SCOPE("planes_of");
-    for (const uint32_t planar : planar_formats)
-        if (format == planar) return 2u;
-    return 1u;
-}
 
 uint64_t rounded(uint64_t edge, uint32_t block)
 {
@@ -39,7 +31,7 @@ D3d12SubresourceExtent::D3d12SubresourceExtent(const D3D12_RESOURCE_DESC &desc, 
     const bool              volume = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
     const uint32_t          mips = desc.MipLevels == 0u ? 1u : desc.MipLevels;
     const uint32_t          layers = volume ? 1u : desc.DepthOrArraySize;
-    const SubresourceLayout subresources(mips, layers, planes_of(static_cast<uint32_t>(desc.Format)));
+    const SubresourceLayout subresources(mips, layers, DxgiFormat(static_cast<uint32_t>(desc.Format)).planes());
     if (!subresources.holds(subresource)) return;
     const MipExtent extent(desc.Width, desc.Height, volume ? desc.DepthOrArraySize : 1u,
                            subresources.mip_of(subresource));

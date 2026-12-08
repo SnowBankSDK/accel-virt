@@ -3,7 +3,9 @@
 #include "core/trace/function_scope.hpp"
 #include "executor/d3d/d3d12_address_map.hpp"
 #include "executor/d3d/d3d_object_table.hpp"
+#include "executor/d3d/viewed_extent.hpp"
 #include "executor/shim/d3d_headers.hpp"
+#include "proto/d3d/dxgi_format.hpp"
 #include "proto/d3d/dxgi_format_layout.hpp"
 
 namespace av {
@@ -15,22 +17,99 @@ constexpr uint32_t buffer_dimension = 1u;
 constexpr uint32_t constant_alignment = 256u;
 constexpr uint32_t most_constant_bytes = 65536u;
 
+constexpr uint32_t raw_buffer_bytes = 4u;
+constexpr uint32_t raw_flag = 1u;
+constexpr uint32_t counter_bytes = 4u;
+constexpr uint8_t  no = ViewedExtent::absent;
+constexpr uint32_t on_buffer = D3D12_RESOURCE_DIMENSION_BUFFER;
+constexpr uint32_t on_1d = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+constexpr uint32_t on_2d = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+constexpr uint32_t on_3d = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+constexpr ViewedExtent::Span slices = ViewedExtent::Span::slices;
+constexpr ViewedExtent::Span cube = ViewedExtent::Span::cube;
+constexpr ViewedExtent::Span cubes = ViewedExtent::Span::cubes;
+constexpr ViewedExtent::Span depth = ViewedExtent::Span::depth;
+
+// members: the resource dimension a view dimension takes and where its mip, slice and plane ranges sit in args.
 struct Shape {
-    uint32_t words;
-    bool     lod;
-    bool     known;
+    uint32_t              words;
+    bool                  lod;
+    bool                  known;
+    ViewedExtent::Members members;
 };
-constexpr Shape srv_shapes[] = {{0u, false, false}, {0u, false, true}, {2u, true, true}, {4u, true, true},
-                                {3u, true, true},   {5u, true, true},  {0u, false, true}, {2u, false, true},
-                                {2u, true, true},   {2u, true, true},  {4u, true, true}};
-constexpr Shape uav_shapes[] = {{0u, false, false}, {0u, false, true}, {1u, false, true}, {3u, false, true},
-                                {2u, false, true},  {4u, false, true}, {0u, false, false}, {0u, false, false},
-                                {3u, false, true}};
-constexpr Shape rtv_shapes[] = {{0u, false, false}, {0u, false, true}, {1u, false, true}, {3u, false, true},
-                                {2u, false, true},  {4u, false, true}, {0u, false, true}, {2u, false, true},
-                                {3u, false, true}};
-constexpr Shape dsv_shapes[] = {{0u, false, false}, {1u, false, true}, {3u, false, true}, {1u, false, true},
-                                {3u, false, true},  {0u, false, true}, {2u, false, true}};
+constexpr Shape unknown_shape = {0u, false, false, {0u, no, no, no, no, no, slices}};
+constexpr Shape srv_shapes[] = {unknown_shape,
+                                {0u, false, true, {on_buffer, no, no, no, no, no, slices}},
+                                {2u, true, true, {on_1d, 0u, 1u, no, no, no, slices}},
+                                {4u, true, true, {on_1d, 0u, 1u, 2u, 3u, no, slices}},
+                                {3u, true, true, {on_2d, 0u, 1u, no, no, 2u, slices}},
+                                {5u, true, true, {on_2d, 0u, 1u, 2u, 3u, 4u, slices}},
+                                {0u, false, true, {on_2d, no, no, no, no, no, slices}},
+                                {2u, false, true, {on_2d, no, no, 0u, 1u, no, slices}},
+                                {2u, true, true, {on_3d, 0u, 1u, no, no, no, slices}},
+                                {2u, true, true, {on_2d, 0u, 1u, no, no, no, cube}},
+                                {4u, true, true, {on_2d, 0u, 1u, 2u, 3u, no, cubes}}};
+constexpr Shape uav_shapes[] = {unknown_shape,
+                                {0u, false, true, {on_buffer, no, no, no, no, no, slices}},
+                                {1u, false, true, {on_1d, 0u, no, no, no, no, slices}},
+                                {3u, false, true, {on_1d, 0u, no, 1u, 2u, no, slices}},
+                                {2u, false, true, {on_2d, 0u, no, no, no, 1u, slices}},
+                                {4u, false, true, {on_2d, 0u, no, 1u, 2u, 3u, slices}},
+                                unknown_shape,
+                                unknown_shape,
+                                {3u, false, true, {on_3d, 0u, no, 1u, 2u, no, depth}}};
+constexpr Shape rtv_shapes[] = {unknown_shape,
+                                {0u, false, true, {on_buffer, no, no, no, no, no, slices}},
+                                {1u, false, true, {on_1d, 0u, no, no, no, no, slices}},
+                                {3u, false, true, {on_1d, 0u, no, 1u, 2u, no, slices}},
+                                {2u, false, true, {on_2d, 0u, no, no, no, 1u, slices}},
+                                {4u, false, true, {on_2d, 0u, no, 1u, 2u, 3u, slices}},
+                                {0u, false, true, {on_2d, no, no, no, no, no, slices}},
+                                {2u, false, true, {on_2d, no, no, 0u, 1u, no, slices}},
+                                {3u, false, true, {on_3d, 0u, no, 1u, 2u, no, depth}}};
+constexpr Shape dsv_shapes[] = {unknown_shape,
+                                {1u, false, true, {on_1d, 0u, no, no, no, no, slices}},
+                                {3u, false, true, {on_1d, 0u, no, 1u, 2u, no, slices}},
+                                {1u, false, true, {on_2d, 0u, no, no, no, no, slices}},
+                                {3u, false, true, {on_2d, 0u, no, 1u, 2u, no, slices}},
+                                {0u, false, true, {on_2d, no, no, no, no, no, slices}},
+                                {2u, false, true, {on_2d, no, no, 0u, 1u, no, slices}}};
+
+ViewedExtent extent_of(ID3D12Resource &viewed)
+{
+    AV_SCOPE("extent_of");
+    const D3D12_RESOURCE_DESC desc = viewed.GetDesc();
+    const bool                volume = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    return ViewedExtent(static_cast<uint32_t>(desc.Dimension), desc.Width, desc.MipLevels,
+                        volume ? 1u : desc.DepthOrArraySize, volume ? desc.DepthOrArraySize : 1u,
+                        DxgiFormat(static_cast<uint32_t>(desc.Format)).planes());
+}
+
+// A buffer view's elements are its structure, a raw view's words, or else its format's texels.
+uint64_t element_bytes(const d3d12proto::ViewDesc &desc, uint32_t stride, bool raw)
+{
+    AV_SCOPE("element_bytes");
+    if (stride != 0u) return stride;
+    return raw ? raw_buffer_bytes : DxgiFormat(desc.format).element_bytes();
+}
+
+// vkd3d-proton takes the ranges as the Direct3D 12 runtime left them, and subtracts them unchecked.
+bool fits(ID3D12Resource &viewed, const Shape &shape, const d3d12proto::ViewDesc &desc, uint32_t stride, bool raw)
+{
+    AV_SCOPE("fits");
+    const ViewedExtent extent = extent_of(viewed);
+    if (!extent.holds(shape.members, desc.args)) return false;
+    return shape.members.dimension_ != on_buffer ||
+           extent.holds_elements(desc.first_element, desc.args[0], element_bytes(desc, stride, raw));
+}
+
+bool counts_into(ID3D12Resource &counter, uint64_t offset)
+{
+    AV_SCOPE("counts_into");
+    const D3D12_RESOURCE_DESC desc = counter.GetDesc();
+    return desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && offset % counter_bytes == 0u &&
+           ViewedExtent(on_buffer, desc.Width, 1u, 1u, 1u, 1u).holds_elements(offset / counter_bytes, 1u, counter_bytes);
+}
 
 template <size_t N> const Shape *shape_of(const Shape (&shapes)[N], uint32_t dimension)
 {
@@ -94,6 +173,7 @@ bool D3d12ViewWriter::shader_resource(size_t at, bool has_desc, const d3d12proto
     } else if (!members(&view.Texture2D, shape->words, shape->lod, desc)) {
         return false;
     }
+    if (viewed != nullptr && !fits(*viewed, *shape, desc, desc.args[1], (desc.flags & raw_flag) != 0u)) return false;
     device_->CreateShaderResourceView(viewed, &view, handle);
     return true;
 }
@@ -126,6 +206,8 @@ bool D3d12ViewWriter::unordered_access(size_t at, bool has_desc, const d3d12prot
     } else if (!members(&view.Texture2D, shape->words, shape->lod, desc)) {
         return false;
     }
+    if (viewed != nullptr && !fits(*viewed, *shape, desc, desc.args[1], (desc.flags & raw_flag) != 0u)) return false;
+    if (counter != nullptr && !counts_into(*counter, desc.counter_offset)) return false;
     device_->CreateUnorderedAccessView(viewed, counter, &view, handle);
     return true;
 }
@@ -153,6 +235,7 @@ bool D3d12ViewWriter::render_target(size_t at, bool has_desc, const d3d12proto::
     } else if (!members(&view.Texture2D, shape->words, shape->lod, desc)) {
         return false;
     }
+    if (viewed != nullptr && !fits(*viewed, *shape, desc, 0u, false)) return false;
     device_->CreateRenderTargetView(viewed, &view, handle);
     return true;
 }
@@ -176,6 +259,7 @@ bool D3d12ViewWriter::depth_stencil(size_t at, bool has_desc, const d3d12proto::
     view.ViewDimension = static_cast<D3D12_DSV_DIMENSION>(desc.dimension);
     view.Flags = static_cast<D3D12_DSV_FLAGS>(desc.flags);
     if (!members(&view.Texture2D, shape->words, shape->lod, desc)) return false;
+    if (viewed != nullptr && !fits(*viewed, *shape, desc, 0u, false)) return false;
     device_->CreateDepthStencilView(viewed, &view, handle);
     return true;
 }

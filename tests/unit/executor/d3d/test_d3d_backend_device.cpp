@@ -389,6 +389,66 @@ TEST(d3d_backend_device, a_texture_named_where_a_buffer_belongs_never_reaches_th
     backend.shut_down();
 }
 
+TEST(d3d_backend_device, a_view_naming_elements_mips_or_slices_its_resource_has_not_got_never_reaches_the_host)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t texture = 1u;
+    constexpr std::uint32_t vertex_buffer = 3u;
+    constexpr std::uint32_t srv_buffer = 1u;
+    constexpr std::uint32_t srv_texture2d = 4u;
+    constexpr std::uint32_t format_r32_float = 41u;
+    constexpr std::uint32_t every = 0xFFFFFFFFu;
+
+    std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    make_triangle(wire);
+    ViewDesc whole_texture = {};
+    whole_texture.resource = texture;
+    whole_texture.format = format_b8g8r8a8;
+    whole_texture.dimension = srv_texture2d;
+    whole_texture.args[1] = every;
+    CHECK(av_d3d_CreateShaderResourceView(wire, 30u, whole_texture));
+    ViewDesc first_vertex = {};
+    first_vertex.resource = vertex_buffer;
+    first_vertex.format = format_r32_float;
+    first_vertex.dimension = srv_buffer;
+    first_vertex.args[1] = 1u;
+    CHECK(av_d3d_CreateShaderResourceView(wire, 31u, first_vertex));
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+
+    ViewDesc past_mip = whole_texture;
+    past_mip.args[0] = 5u;
+    ViewDesc past_elements = first_vertex;
+    past_elements.args[0] = 0x10000000u;
+    past_elements.args[1] = 16u;
+    ViewDesc past_target = {};
+    past_target.resource = texture;
+    past_target.format = format_b8g8r8a8;
+    past_target.dimension = rtv_texture2d;
+    past_target.args[0] = 1u;
+    for (std::uint32_t misuse = 0u; misuse < 3u; misuse++) {
+        CHECK(av_d3d_CreateDevice11(wire, 10u + misuse, 0u, 0u, &hresult, &level));
+        CHECK_EQ(hresult, 0u);
+        if (misuse == 0u) CHECK(av_d3d_CreateShaderResourceView(wire, 40u + misuse, past_mip));
+        if (misuse == 1u) CHECK(av_d3d_CreateShaderResourceView(wire, 40u + misuse, past_elements));
+        if (misuse == 2u) CHECK(av_d3d_CreateRenderTargetView(wire, 40u + misuse, past_target));
+        CHECK(av_d3d_Finish11(wire, &removed));
+        CHECK_EQ(removed, driver_internal_error);
+    }
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
 TEST(d3d_backend_device, a_read_returns_what_its_resource_holds_now_at_every_shape_and_in_two_pieces)
 {
     av::ExecutorLogRig rig;

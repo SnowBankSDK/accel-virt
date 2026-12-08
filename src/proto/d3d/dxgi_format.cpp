@@ -333,6 +333,16 @@ uint32_t DxgiFormat::planar_sample_bytes() const
     return format_ == p010 || format_ == p016 ? 2u : 0u;
 }
 
+uint32_t DxgiFormat::planes() const
+{
+    AV_SCOPE("DxgiFormat::planes");
+    // Direct3D 12 keeps a combined format's stencil, and a video format's chroma, in a second plane.
+    constexpr uint32_t second_plane[] = {19u, 20u, 44u, 45u, nv12, p010, p016};
+    for (const uint32_t format : second_plane)
+        if (format_ == format) return 2u;
+    return 1u;
+}
+
 uint32_t DxgiFormat::family() const
 {
     AV_SCOPE("DxgiFormat::family");

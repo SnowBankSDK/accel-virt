@@ -5,6 +5,7 @@
 
 #include "executor/d3d/bounded_transfer.hpp"
 #include "executor/d3d/cpu_features.hpp"
+#include "executor/d3d/d3d11_view_ranges.hpp"
 
 #include "executor/teardown_budget.hpp"
 #include "proto/resources/mip_extent.hpp"
@@ -1148,14 +1149,15 @@ bool D3dBackend::on_CreateShaderResourceView(uint32_t id, const d3dproto::ViewDe
     ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
-    if (resource == nullptr || !DxgiFormatLayout(desc.format).known()) return false;
+    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
+        !D3d11ViewRanges(*resource).admits_shader_resource(desc))
+        return false;
     D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);
     view.ViewDimension = static_cast<D3D11_SRV_DIMENSION>(desc.dimension);
     static_assert(sizeof(view.Buffer) <= sizeof(desc.args));
     __builtin_memcpy(&view.Buffer, desc.args, sizeof(uint32_t) * 4u);
     if (view.ViewDimension == D3D11_SRV_DIMENSION_BUFFEREX) view.BufferEx.Flags = desc.flags;
-    if (desc.dimension > D3D11_SRV_DIMENSION_BUFFEREX) return false;
     ID3D11ShaderResourceView *made = nullptr;
     const HRESULT viewed = device11_->device()->CreateShaderResourceView(resource, &view, &made);
     if (FAILED(viewed)) return refused_view(id, viewed);
@@ -1168,7 +1170,8 @@ bool D3dBackend::on_CreateRenderTargetView(uint32_t id, const d3dproto::ViewDesc
     ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
-    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() || desc.dimension > D3D11_RTV_DIMENSION_TEXTURE3D)
+    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
+        !D3d11ViewRanges(*resource).admits_render_target(desc))
         return false;
     D3D11_RENDER_TARGET_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);
@@ -1186,7 +1189,8 @@ bool D3dBackend::on_CreateDepthStencilView(uint32_t id, const d3dproto::ViewDesc
     ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
-    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() || desc.dimension > D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY)
+    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
+        !D3d11ViewRanges(*resource).admits_depth_stencil(desc))
         return false;
     D3D11_DEPTH_STENCIL_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);
@@ -1205,7 +1209,8 @@ bool D3dBackend::on_CreateUnorderedAccessView(uint32_t id, const d3dproto::ViewD
     ID3D11Resource *const resource = objects_.find_resource(desc.resource);
     if (resource == nullptr && refused_creates_.holds(desc.resource))
         return refused_view(id, static_cast<HRESULT>(refused_creates_.hresult_of(desc.resource)));
-    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() || desc.dimension > D3D11_UAV_DIMENSION_TEXTURE3D)
+    if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
+        !D3d11ViewRanges(*resource).admits_unordered_access(desc))
         return false;
     D3D11_UNORDERED_ACCESS_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);

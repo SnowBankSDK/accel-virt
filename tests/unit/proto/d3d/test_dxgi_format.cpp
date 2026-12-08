@@ -235,3 +235,7 @@ TEST(dxgi_format, only_the_planar_video_formats_have_a_sample_size)
   CHECK_EQ(DxgiFormat(107u).planar_sample_bytes(), 0u);
   CHECK_EQ(DxgiFormat(87u).planar_sample_bytes(), 0u);
   CHECK_EQ(DxgiFormat(0u).planar_sample_bytes(), 0u); }
+
+TEST(dxgi_format, a_combined_depth_stencil_or_planar_video_format_has_a_second_plane_and_the_rest_one)
+{ for (const std::uint32_t two : {19u, 20u, 44u, 45u, 103u, 104u, 105u}) CHECK_EQ(DxgiFormat(two).planes(), 2u);
+  for (const std::uint32_t one : {0u, 18u, 21u, 28u, 40u, 46u, 106u, 107u}) CHECK_EQ(DxgiFormat(one).planes(), 1u); }
