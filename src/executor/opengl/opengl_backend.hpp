@@ -97,6 +97,7 @@ private:
     [[nodiscard]] bool import_image_only(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name);
     void install_hooks();
     void retire_passed_fence();
+    void leave_group();
     void destroy_made(uint32_t kind, uint32_t name);
     bool granted_fixed_function();
     void publish_errors();

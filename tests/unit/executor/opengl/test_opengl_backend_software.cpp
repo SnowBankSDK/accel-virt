@@ -1,3 +1,4 @@
+#include "core/support/object_storage.hpp"
 #include "executor/monotonic_clock.hpp"
 #include "harness/executor/software_gl.hpp"
 #include "executor/opengl/gl_memory_group.hpp"
@@ -160,6 +161,11 @@ public:
         writer_.write_pod<std::uint32_t>(value);
         return *this;
     }
+    Command &pod64(std::uint64_t value)
+    {
+        writer_.write_pod<std::uint64_t>(value);
+        return *this;
+    }
 
     bool run(OpenGlBackend &backend) const
     {
@@ -203,6 +209,12 @@ bool store_in_memory(OpenGlBackend &backend, unsigned texture, std::uint32_t edg
                      std::uint64_t offset, unsigned format = gl_rgba8)
 {
     return store_in_memory(backend, texture, edge, edge, memory, offset, format);
+}
+
+bool fence_sync(OpenGlBackend &backend, std::uint64_t token)
+{
+    constexpr unsigned gl_sync_gpu_commands_complete = 0x9117u;
+    return Command(av::glproto::kCmd_glFenceSync).pod64(token).varint(gl_sync_gpu_commands_complete).varint(0u).run(backend);
 }
 
 bool delete_texture(OpenGlBackend &backend, unsigned texture)
@@ -681,6 +693,35 @@ TEST(opengl_backend_software, a_session_that_joined_no_group_cannot_store_into_a
   CHECK_EQ(stub_calls, 0u);
   user.shut_down();
   maker.shut_down(); }
+
+TEST(opengl_backend_software, a_backend_leaked_with_its_slot_leaves_its_share_group_and_takes_its_fences_with_it)
+{ if (skipped()) return;
+  constexpr std::uint64_t          kept_token = 0x51u, leaked_token = 0x52u;
+  av::GlMemoryGroup                group;
+  OpenGlBackend                    kept(executor_log.opengl());
+  av::ObjectStorage<OpenGlBackend> slot;
+  CHECK(kept.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK_EQ(slot.construct(executor_log.opengl()), av::Status::ok);
+  CHECK(slot.object().initialize(software().display(), nullptr, &kept, &group));
+  CHECK(fence_sync(kept, kept_token));
+  CHECK(fence_sync(slot.object(), leaked_token));
+  CHECK_EQ(group.members(), 2u);
+  CHECK(group.fences().find(leaked_token) != nullptr);
+  slot.object().leave_device();
+  CHECK_EQ(group.members(), 1u);
+  CHECK(group.at(0u) == &OpenGlBackendProbe::memories(kept));
+  CHECK(group.fences().find(leaked_token) == nullptr);
+  CHECK(group.fences().find(kept_token) != nullptr);
+  CHECK(group.fences().invariants_hold());
+  slot.forget();
+  CHECK_EQ(slot.construct(executor_log.opengl()), av::Status::ok);
+  CHECK(slot.object().initialize(software().display(), nullptr, nullptr));
+  CHECK_EQ(group.members(), 1u);
+  CHECK(group.at(0u) == &OpenGlBackendProbe::memories(kept));
+  slot.object().shut_down();
+  kept.shut_down();
+  CHECK_EQ(group.members(), 0u);
+  CHECK_EQ(group.fences().count(), 0u); }
 
 TEST(opengl_backend_software, a_row_pitch_shorter_than_a_row_makes_no_image_and_the_memory_is_still_imported)
 { if (skipped() || foreign_memory_refused()) return;

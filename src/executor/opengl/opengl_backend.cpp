@@ -270,13 +270,8 @@ void OpenGlBackend::shut_down()
         framebuffers_.forget_all();
         slices_.forget();
         memories_.forget_all();
-        memories_.part();
         progress_.forget();
-        void *fence = nullptr;
-        while (fences_.take_any(fence)) {
-            if (shared_fences_ != nullptr) shared_fences_->withdraw(fence);
-            fence = nullptr;
-        }
+        leave_group();
     }
     drain_fence_ = nullptr;
     fenced_at_ = 0u;
@@ -295,6 +290,18 @@ void OpenGlBackend::leave_device()
 {
     AV_SCOPE("OpenGlBackend::leave_device");
     heap_.bind(nullptr, UINT64_MAX);
+    // A leaked session is forgotten, never shut down, and its slot holds the next session's backend: the sessions it
+    // shares names with must stop reaching into its memory tables and waiting on its fences now.
+    leave_group();
+}
+
+void OpenGlBackend::leave_group()
+{
+    AV_SCOPE("OpenGlBackend::leave_group");
+    memories_.part();
+    void *fence = nullptr;
+    while (fences_.take_any(fence))
+        if (shared_fences_ != nullptr) shared_fences_->withdraw(fence);
 }
 
 void OpenGlBackend::let_go_of_thread()
