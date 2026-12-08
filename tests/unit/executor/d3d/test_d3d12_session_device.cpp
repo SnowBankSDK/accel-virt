@@ -7,6 +7,7 @@
 #include "executor/d3d/d3d12_queue_progress.hpp"
 #include "executor/d3d/d3d_backend.hpp"
 #include "executor/eventfd_wake.hpp"
+#include "executor/host_ram_ledger.hpp"
 #include "harness/platform/mock_platform.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/owned_fd.hpp"
@@ -14,9 +15,12 @@
 #include "executor/imported_blob.hpp"
 #include "proto/submission/blob_role.hpp"
 #include "executor/source_memory.hpp"
+#include "executor/vram_gate.hpp"
+#include "executor/vram_ledger.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d12_host_device.hpp"
 #include "executor/shim/d3d_headers.hpp"
+#include "executor/shim/d3d_runtime.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/loader_host_apis.hpp"
@@ -98,20 +102,24 @@ struct Vertex {
     float r, g, b, a;
 };
 
+bool wanted_gpu(av::LoaderHostApis &apis, std::uint32_t index)
+{
+    const char *const wanted = std::getenv("AV_TEST_HOST_GPU");
+    if (wanted == nullptr) return true;
+    std::uint8_t candidate[16] = {};
+    apis.gpu_uuid(index, candidate);
+    char text[33] = {};
+    for (std::uint32_t at = 0u; at < 16u; at++) std::snprintf(text + 2u * at, 3u, "%02x", candidate[at]);
+    return std::strcmp(text, wanted) == 0;
+}
+
 bool host_devices(av::LoaderHostApis &apis, av::D3d11HostDevice *&device11, av::D3d12HostDevice *&device12,
                   av::HostShares *&shares, av::HostMemorySource *&source)
 {
     if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
     apis.open();
-    const char *const wanted = std::getenv("AV_TEST_HOST_GPU");
     for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
-        if (wanted != nullptr) {
-            std::uint8_t candidate[16] = {};
-            apis.gpu_uuid(index, candidate);
-            char text[33] = {};
-            for (std::uint32_t at = 0u; at < 16u; at++) std::snprintf(text + 2u * at, 3u, "%02x", candidate[at]);
-            if (std::strcmp(text, wanted) != 0) continue;
-        }
+        if (!wanted_gpu(apis, index)) continue;
         device11 = apis.d3d11_device(index);
         device12 = apis.d3d12_device(index);
         shares = apis.shares(index);
@@ -119,6 +127,17 @@ bool host_devices(av::LoaderHostApis &apis, av::D3d11HostDevice *&device11, av::
         if (source != nullptr) source->honour_guest_pat();
         if (device11 != nullptr && device12 != nullptr && source != nullptr) return true;
     }
+    std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
+    return false;
+}
+
+bool metered_gpu(av::LoaderHostApis &apis, std::uint32_t &index)
+{
+    if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
+    apis.open();
+    for (index = 0u; index < apis.gpu_count(); index++)
+        if (wanted_gpu(apis, index) && apis.d3d12_device(index) != nullptr && apis.vram_ledger(index) != nullptr)
+            return true;
     std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
     return false;
 }
@@ -380,6 +399,75 @@ TEST(d3d12_session_device, every_gpu_dxvk_opens_a_device_on_opens_a_vkd3d_proton
         if (apis.d3d11_device(index) == nullptr) continue;
         CHECK(apis.d3d12_device(index) != nullptr);
     }
+}
+
+TEST(d3d12_session_device, a_device_of_the_host_runtime_holds_one_account_of_the_gate_while_it_lives_and_gives_every_byte_back_when_destroyed)
+{
+    constexpr std::uint32_t descriptor_count = 64u;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t      index = 0u;
+    if (!metered_gpu(apis, index)) return;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    av::D3dRuntime           runtime;
+    CHECK(runtime.open());
+    std::uint8_t uuid[16] = {};
+    apis.gpu_uuid(index, uuid);
+    const av::VramGate &gate = apis.vram_gate();
+    const std::uint32_t live_at_start = gate.live();
+    const std::uint64_t leaked_at_start = gate.leaked();
+    const std::uint64_t leaked_host_at_start = gate.leaked_host();
+    const std::uint64_t vram_at_start = vram->used();
+    const std::uint64_t host_at_start = host->used();
+    D3D12_HEAP_DESC heap_desc = {};
+    heap_desc.SizeInBytes = heap_bytes;
+    heap_desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    D3D12_RESOURCE_DESC buffer = {};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = heap_bytes;
+    buffer.Height = 1u;
+    buffer.DepthOrArraySize = 1u;
+    buffer.MipLevels = 1u;
+    buffer.SampleDesc.Count = 1u;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    D3D12_HEAP_PROPERTIES upload = {};
+    upload.Type = D3D12_HEAP_TYPE_UPLOAD;
+    const D3D12_DESCRIPTOR_HEAP_DESC table_desc = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptor_count,
+                                                   D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0u};
+    void *made = nullptr;
+    CHECK(SUCCEEDED(runtime.create_device12(uuid, made)) && made != nullptr);
+    if (made != nullptr) {
+        ID3D12Device *const device = static_cast<ID3D12Device *>(made);
+        CHECK_EQ(gate.live(), live_at_start + 1u);
+        ID3D12Heap           *heap = nullptr;
+        ID3D12Resource       *placed = nullptr;
+        ID3D12Resource       *committed = nullptr;
+        ID3D12DescriptorHeap *table = nullptr;
+        CHECK(SUCCEEDED(device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&heap))));
+        CHECK(heap != nullptr && SUCCEEDED(device->CreatePlacedResource(heap, 0u, &buffer, D3D12_RESOURCE_STATE_COMMON,
+                                                                         nullptr, __uuidof(ID3D12Resource),
+                                                                         reinterpret_cast<void **>(&placed))));
+        CHECK(SUCCEEDED(device->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                        __uuidof(ID3D12Resource),
+                                                        reinterpret_cast<void **>(&committed))));
+        CHECK(SUCCEEDED(device->CreateDescriptorHeap(&table_desc, __uuidof(ID3D12DescriptorHeap),
+                                                     reinterpret_cast<void **>(&table))));
+        CHECK(vram->used() + host->used() > vram_at_start + host_at_start);
+        if (table != nullptr) table->Release();
+        if (committed != nullptr) committed->Release();
+        if (placed != nullptr) placed->Release();
+        if (heap != nullptr) heap->Release();
+        device->Release();
+    }
+    CHECK_EQ(gate.live(), live_at_start);
+    CHECK_EQ(gate.leaked(), leaked_at_start);
+    CHECK_EQ(gate.leaked_host(), leaked_host_at_start);
+    CHECK_EQ(vram->used(), vram_at_start);
+    CHECK_EQ(host->used(), host_at_start);
+    CHECK_EQ(rig.sink.holding("closed with bytes still charged"), 0u);
 }
 
 TEST(d3d12_session_device, a_cleared_target_reads_back_through_guest_memory)
