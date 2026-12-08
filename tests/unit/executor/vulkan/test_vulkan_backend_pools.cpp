@@ -6,7 +6,11 @@
 #include "harness/executor/vulkan_backend_probe.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
+#include "proto/generated/vulkan/vk_protocol_ids.h"
 #include "proto/vulkan/fence_wake.hpp"
+#include "proto/wire/wire_arena.hpp"
+#include "proto/wire/wire_reader.hpp"
+#include "proto/wire/wire_writer.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -68,6 +72,12 @@ struct FakeDriver {
     std::uint64_t freed_memory = 0u;
     std::uint32_t device_destroys = 0u;
     std::uint32_t sparse_binds = 0u;
+    std::uint32_t buffers_freed = 0u;
+    std::uint64_t freed_buffer = 0u;
+    std::uint64_t freed_buffer_pool = 0u;
+    std::uint32_t sets_freed = 0u;
+    std::uint64_t freed_set = 0u;
+    std::uint64_t freed_set_pool = 0u;
 };
 
 FakeDriver driver;
@@ -249,6 +259,21 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorPool(VkDevice, VkDescriptorPool, c
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *)
 { driver.command_pool_destroys++; }
+
+VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice, VkCommandPool pool, uint32_t count, const VkCommandBuffer *buffers)
+{ for (uint32_t at = 0u; at < count; at++) {
+      driver.buffers_freed++;
+      driver.freed_buffer = as_wire(buffers[at]);
+      driver.freed_buffer_pool = as_wire(pool);
+  } }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet *sets)
+{ for (uint32_t at = 0u; at < count; at++) {
+      driver.sets_freed++;
+      driver.freed_set = as_wire(sets[at]);
+      driver.freed_set_pool = as_wire(pool);
+  }
+  return VK_SUCCESS; }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice, VkDescriptorPool, VkDescriptorPoolResetFlags)
 { driver.pool_resets++;
@@ -672,3 +697,89 @@ TEST(vulkan_backend_pools, destroying_the_device_a_wake_waits_on_ends_the_wake_f
   CHECK_EQ(driver.waits, settled);
   CHECK_EQ(__atomic_load_n(&raised_wakes, __ATOMIC_ACQUIRE), 0u);
   rig.backend().bind_signal(nullptr, nullptr); }
+
+TEST(vulkan_backend_pools, a_command_buffer_named_twice_in_one_free_reaches_the_driver_once)
+{ Rig rig;
+  const VkCommandBuffer twice[2] = {as_handle<VkCommandBuffer>(cb), as_handle<VkCommandBuffer>(cb)};
+  rig.backend().on_vkFreeCommandBuffers(rig.host_device(), as_handle<VkCommandPool>(command_pool), 2u, twice);
+  CHECK_EQ(driver.buffers_freed, 1u);
+  CHECK_EQ(driver.freed_buffer, cb);
+  CHECK_EQ(driver.freed_buffer_pool, command_pool);
+  CHECK(!rig.backend().knows_handle(cb));
+  CHECK(rig.sink().holding("which the same free already named; it is not freed")); }
+
+TEST(vulkan_backend_pools, a_command_buffer_named_twice_while_the_gpu_runs_it_is_freed_once_after_the_gpu_is_past_it)
+{ Rig rig;
+  rig.record(cb, set);
+  rig.submit(cb);
+  const VkCommandBuffer twice[2] = {as_handle<VkCommandBuffer>(cb), as_handle<VkCommandBuffer>(cb)};
+  rig.backend().on_vkFreeCommandBuffers(rig.host_device(), as_handle<VkCommandPool>(command_pool), 2u, twice);
+  CHECK_EQ(driver.buffers_freed, 0u);
+  rig.gpu_finishes();
+  CHECK_EQ(driver.buffers_freed, 1u);
+  rig.gpu_finishes();
+  CHECK_EQ(driver.buffers_freed, 1u); }
+
+TEST(vulkan_backend_pools, a_command_buffer_of_another_pool_is_not_freed_through_this_one_and_goes_with_its_own_pool)
+{ Rig rig;
+  const VkCommandBuffer foreign[1] = {as_handle<VkCommandBuffer>(other_cb)};
+  rig.backend().on_vkFreeCommandBuffers(rig.host_device(), as_handle<VkCommandPool>(command_pool), 1u, foreign);
+  CHECK_EQ(driver.buffers_freed, 0u);
+  CHECK(rig.backend().knows_handle(other_cb));
+  rig.backend().on_vkDestroyCommandPool(rig.host_device(), as_handle<VkCommandPool>(other_command_pool), nullptr);
+  CHECK_EQ(driver.command_pool_destroys, 1u);
+  CHECK_EQ(driver.buffers_freed, 0u); }
+
+TEST(vulkan_backend_pools, a_descriptor_set_named_twice_in_one_free_reaches_the_driver_once)
+{ Rig rig;
+  const VkDescriptorSet twice[2] = {as_handle<VkDescriptorSet>(set), as_handle<VkDescriptorSet>(set)};
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkFreeDescriptorSets(rig.host_device(),
+                                                                  as_handle<VkDescriptorPool>(descriptor_pool), 2u, twice)),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.sets_freed, 1u);
+  CHECK_EQ(driver.freed_set, set);
+  CHECK_EQ(driver.freed_set_pool, descriptor_pool);
+  CHECK(!rig.backend().knows_handle(set)); }
+
+TEST(vulkan_backend_pools, a_set_of_another_pool_freed_through_this_one_is_left_for_its_own_pool_to_free)
+{ Rig rig;
+  const VkDescriptorSet foreign[1] = {as_handle<VkDescriptorSet>(other_set)};
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkFreeDescriptorSets(rig.host_device(),
+                                                                  as_handle<VkDescriptorPool>(descriptor_pool), 1u, foreign)),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.sets_freed, 0u);
+  CHECK(rig.backend().knows_handle(other_set));
+  CHECK(rig.sink().holding("does not hold"));
+  rig.backend().on_vkDestroyDescriptorPool(rig.host_device(), as_handle<VkDescriptorPool>(other_descriptor_pool), nullptr);
+  CHECK_EQ(driver.pool_destroys, 1u);
+  CHECK_EQ(driver.sets_freed, 0u); }
+
+TEST(vulkan_backend_pools, a_null_set_in_a_free_is_skipped_and_the_rest_are_freed_through_their_pool)
+{ Rig rig;
+  const VkDescriptorSet listed[2] = {VK_NULL_HANDLE, as_handle<VkDescriptorSet>(set)};
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkFreeDescriptorSets(rig.host_device(),
+                                                                  as_handle<VkDescriptorPool>(descriptor_pool), 2u, listed)),
+           static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(driver.sets_freed, 1u);
+  CHECK_EQ(driver.freed_set, set);
+  CHECK(!rig.sink().holding("it is not freed")); }
+
+TEST(vulkan_backend_pools, a_free_sent_over_the_wire_naming_one_command_buffer_twice_frees_it_once_and_ends_its_name)
+{ Rig rig;
+  std::uint8_t   frame[128] = {};
+  av::WireWriter writer(frame, sizeof frame);
+  writer.write_pod(device);
+  writer.write_pod(command_pool);
+  writer.write_pod<std::uint32_t>(2u);
+  writer.write_pod(cb);
+  writer.write_pod(cb);
+  std::uint8_t   block[4096] = {};
+  std::uint8_t   answer[64] = {};
+  av::WireArena  arena(block, sizeof block);
+  av::WireReader payload(frame, writer.offset());
+  av::WireWriter reply(answer, sizeof answer);
+  CHECK(rig.backend().run(av::vkproto::kCmd_vkFreeCommandBuffers, payload, reply, arena));
+  CHECK_EQ(driver.buffers_freed, 1u);
+  CHECK(!rig.backend().knows_handle(cb));
+  CHECK(rig.backend().knows_handle(other_cb));
+  CHECK(!rig.backend().lost()); }

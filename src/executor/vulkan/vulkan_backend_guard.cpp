@@ -298,10 +298,11 @@ void VulkanBackend::on_vkFreeCommandBuffers(VkDevice device, VkCommandPool comma
 {
     AV_SCOPE("VulkanBackend::on_vkFreeCommandBuffers");
     for (uint32_t index = 0u; index < commandBufferCount; index++) {
-        forget_recording(number(pCommandBuffers[index]));
-        static_cast<void>(guard_.release(number(pCommandBuffers[index]), number(device)));
-        guard_.destroy(VulkanDestroyKind::command_buffer, number(device), number(commandPool),
-                       number(pCommandBuffers[index]));
+        const uint64_t buffer = number(pCommandBuffers[index]);
+        if (!take_pooled(number(commandPool), buffer)) continue;
+        forget_recording(buffer);
+        static_cast<void>(guard_.release(buffer, number(device)));
+        guard_.destroy(VulkanDestroyKind::command_buffer, number(device), number(commandPool), buffer);
     }
 }
 
@@ -310,11 +311,34 @@ VkResult VulkanBackend::on_vkFreeDescriptorSets(VkDevice device, VkDescriptorPoo
 {
     AV_SCOPE("VulkanBackend::on_vkFreeDescriptorSets");
     for (uint32_t index = 0u; index < descriptorSetCount; index++) {
-        static_cast<void>(guard_.release(number(pDescriptorSets[index]), number(device)));
-        guard_.destroy(VulkanDestroyKind::descriptor_set, number(device), number(descriptorPool),
-                       number(pDescriptorSets[index]));
+        const uint64_t set = number(pDescriptorSets[index]);
+        if (!take_pooled(number(descriptorPool), set)) continue;
+        static_cast<void>(guard_.release(set, number(device)));
+        guard_.destroy(VulkanDestroyKind::descriptor_set, number(device), number(descriptorPool), set);
     }
     return VK_SUCCESS;
+}
+
+// The driver frees whatever child it is handed through whatever pool it is named with, so a child reaches it only
+// while the registry holds it as a child of that pool, and it leaves the registry here rather than after the whole
+// call: a repeat in the same list, or a child of another pool, is then never freed a second time.
+bool VulkanBackend::take_pooled(uint64_t pool, uint64_t child)
+{
+    AV_SCOPE("VulkanBackend::take_pooled");
+    if (child == 0u) return false;
+    if (handles_.parent_of(child) != pool) {
+        LogLine(lines_)
+            .text("a free names ")
+            .hex(child, 16u)
+            .text(", which pool ")
+            .hex(pool, 16u)
+            .text(" does not hold or which the same free already named; it is not freed")
+            .write();
+        return false;
+    }
+    handles_.forget(child);
+    buffer_device_ = BufferDevice{};
+    return true;
 }
 
 bool VulkanBackend::variable_count(const VkDescriptorSetAllocateInfo &allocate, uint32_t index,

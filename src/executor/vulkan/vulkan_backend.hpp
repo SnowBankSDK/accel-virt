@@ -694,6 +694,7 @@ private:
     static constexpr uint32_t max_child_marks = 128u;
 
     void     release_children(uint64_t parent, uint64_t device);
+    bool     take_pooled(uint64_t pool, uint64_t child);
     bool     children_marks(uint64_t parent, uint64_t device, uint64_t *marks, uint32_t &count);
     uint64_t owning_device(uint64_t handle) const;
     uint64_t device_of_buffer(uint64_t handle) const;
