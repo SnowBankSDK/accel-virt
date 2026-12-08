@@ -14,7 +14,9 @@ SCALARS = {
     "f32": ("float", 4),
 }
 
-PARAM = re.compile(r"^(?P<type>\w+)\s+(?P<name>\w+)(?:\[(?P<count>\w+)\]\s+max\s+(?P<max>\d+))?$")
+# "T name[count] max N from start": the array fills slots start..start+count-1 of N, so the decoder bounds both.
+PARAM = re.compile(r"^(?P<type>\w+)\s+(?P<name>\w+)"
+                   r"(?:\[(?P<count>\w+)\]\s+max\s+(?P<max>\d+)(?:\s+from\s+(?P<start>\w+))?)?$")
 FIELD = re.compile(r"^(?P<type>\w+)\s+(?P<name>\w+)(?:\[(?P<length>\d+)\])?$")
 
 
@@ -48,6 +50,7 @@ class Param:
     name: str
     count: str = ""
     max: int = 0
+    start: str = ""
 
     @property
     def is_array(self) -> bool:
@@ -86,7 +89,7 @@ def _parse_param(text: str) -> Param:
     m = PARAM.match(text.strip())
     if not m:
         raise RegistryError(f"cannot read parameter {text!r}")
-    return Param(m["type"], m["name"], m["count"] or "", int(m["max"] or 0))
+    return Param(m["type"], m["name"], m["count"] or "", int(m["max"] or 0), m["start"] or "")
 
 
 def _layout(structs: dict[str, Struct]) -> None:
@@ -139,6 +142,9 @@ def _check_params(reg: Registry, cmd: Command, params: list[Param], reply: bool)
                 raise RegistryError(f"{cmd.name}: {p.name}'s count {p.count} must be an earlier u32")
             if p.max <= 0:
                 raise RegistryError(f"{cmd.name}: {p.name} needs a max")
+            first = seen.get(p.start) if p.start else None
+            if p.start and (first is None or first.type != "u32" or first.is_array):
+                raise RegistryError(f"{cmd.name}: {p.name}'s first slot {p.start} must be an earlier u32")
             if p.type in ("bytes", "out_bytes"):
                 raise RegistryError(f"{cmd.name}: {p.name}: an array of bytes is bytes")
         seen[p.name] = p

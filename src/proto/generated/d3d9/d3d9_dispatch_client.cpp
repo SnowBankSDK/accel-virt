@@ -462,7 +462,7 @@ bool av_d3d9_SetConstantsB9(::av::ClientTransport& t, uint32_t stage, uint32_t s
     b.write_pod<uint32_t>(stage);
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(value_count);
-    if (value_count > 16u || (value_count != 0u && values == nullptr)) return abandon(t);
+    if (start > 16u || value_count > 16u - start || (value_count != 0u && values == nullptr)) return abandon(t);
     if (value_count != 0u) b.write(values, sizeof(*values) * value_count);
     return t.send_async(kCmd_SetConstantsB9, b) == ::av::TransportResult::ok;
 }

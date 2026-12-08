@@ -256,22 +256,22 @@ params = ["u32 stage", "u32 shader"]
 [[command]]
 name = "SetConstantBuffers"
 id = 0x0201
-params = ["u32 stage", "u32 start", "u32 count", "ConstantBufferBinding buffers[count] max 14"]
+params = ["u32 stage", "u32 start", "u32 count", "ConstantBufferBinding buffers[count] max 14 from start"]
 
 [[command]]
 name = "SetShaderResources"
 id = 0x0202
-params = ["u32 stage", "u32 start", "u32 count", "u32 views[count] max 128"]
+params = ["u32 stage", "u32 start", "u32 count", "u32 views[count] max 128 from start"]
 
 [[command]]
 name = "SetSamplers"
 id = 0x0203
-params = ["u32 stage", "u32 start", "u32 count", "u32 samplers[count] max 16"]
+params = ["u32 stage", "u32 start", "u32 count", "u32 samplers[count] max 16 from start"]
 
 [[command]]
 name = "SetComputeUnorderedAccessViews"
 id = 0x0204
-params = ["u32 start", "u32 count", "UavBinding views[count] max 64"]
+params = ["u32 start", "u32 count", "UavBinding views[count] max 64 from start"]
 
 [[command]]
 name = "SetRenderTargets"
@@ -279,7 +279,7 @@ id = 0x0205
 doc = """Render targets, depth-stencil view and the pixel stage's unordered-access views at once, as the DDI
 sets them. uav_start is the first UAV slot; slots below it are the render targets'."""
 params = ["u32 rtv_count", "u32 rtvs[rtv_count] max 8", "u32 dsv", "u32 uav_start", "u32 uav_count",
-          "UavBinding uavs[uav_count] max 64"]
+          "UavBinding uavs[uav_count] max 64 from uav_start"]
 
 [[command]]
 name = "SetInputLayout"
@@ -289,7 +289,7 @@ params = ["u32 layout"]
 [[command]]
 name = "SetVertexBuffers"
 id = 0x0207
-params = ["u32 start", "u32 count", "VertexBufferBinding buffers[count] max 32"]
+params = ["u32 start", "u32 count", "VertexBufferBinding buffers[count] max 32 from start"]
 
 [[command]]
 name = "SetIndexBuffer"

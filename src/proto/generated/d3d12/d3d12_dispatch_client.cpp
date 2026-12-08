@@ -705,7 +705,7 @@ bool av_d3d12_SetVertexBuffers12(::av::ClientTransport& t, uint32_t list, uint32
     b.write_pod<uint32_t>(list);
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 32u || (count != 0u && views == nullptr)) return abandon(t);
+    if (start > 32u || count > 32u - start || (count != 0u && views == nullptr)) return abandon(t);
     if (count != 0u) b.write(views, sizeof(*views) * count);
     return t.send_async(kCmd_SetVertexBuffers12, b) == ::av::TransportResult::ok;
 }
@@ -1095,7 +1095,7 @@ bool av_d3d12_SetStreamOutputTargets12(::av::ClientTransport& t, uint32_t list, 
     b.write_pod<uint32_t>(list);
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 4u || (count != 0u && views == nullptr)) return abandon(t);
+    if (start > 4u || count > 4u - start || (count != 0u && views == nullptr)) return abandon(t);
     if (count != 0u) b.write(views, sizeof(*views) * count);
     return t.send_async(kCmd_SetStreamOutputTargets12, b) == ::av::TransportResult::ok;
 }

@@ -1090,7 +1090,7 @@ static bool decode_SetVertexBuffers12(ServerDispatch& s, ::av::WireReader& r, ::
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 32u) return false;
+    if (start > 32u || count > 32u - start) return false;
     VertexBufferView* views = nullptr;
     if (count != 0u) {
         views = arena.allocate<VertexBufferView>(count);
@@ -1809,7 +1809,7 @@ static bool decode_SetStreamOutputTargets12(ServerDispatch& s, ::av::WireReader&
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 4u) return false;
+    if (start > 4u || count > 4u - start) return false;
     StreamOutputView* views = nullptr;
     if (count != 0u) {
         views = arena.allocate<StreamOutputView>(count);

@@ -458,7 +458,7 @@ static bool decode_SetConstantBuffers(ServerDispatch& s, ::av::WireReader& r, ::
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 14u) return false;
+    if (start > 14u || count > 14u - start) return false;
     ConstantBufferBinding* buffers = nullptr;
     if (count != 0u) {
         buffers = arena.allocate<ConstantBufferBinding>(count);
@@ -481,7 +481,7 @@ static bool decode_SetShaderResources(ServerDispatch& s, ::av::WireReader& r, ::
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 128u) return false;
+    if (start > 128u || count > 128u - start) return false;
     uint32_t* views = nullptr;
     if (count != 0u) {
         views = arena.allocate<uint32_t>(count);
@@ -504,7 +504,7 @@ static bool decode_SetSamplers(ServerDispatch& s, ::av::WireReader& r, ::av::Wir
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 16u) return false;
+    if (start > 16u || count > 16u - start) return false;
     uint32_t* samplers = nullptr;
     if (count != 0u) {
         samplers = arena.allocate<uint32_t>(count);
@@ -525,7 +525,7 @@ static bool decode_SetComputeUnorderedAccessViews(ServerDispatch& s, ::av::WireR
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 64u) return false;
+    if (start > 64u || count > 64u - start) return false;
     UavBinding* views = nullptr;
     if (count != 0u) {
         views = arena.allocate<UavBinding>(count);
@@ -557,7 +557,7 @@ static bool decode_SetRenderTargets(ServerDispatch& s, ::av::WireReader& r, ::av
     if (!r.read_pod(uav_start)) return false;
     uint32_t uav_count{};
     if (!r.read_pod(uav_count)) return false;
-    if (uav_count > 64u) return false;
+    if (uav_start > 64u || uav_count > 64u - uav_start) return false;
     UavBinding* uavs = nullptr;
     if (uav_count != 0u) {
         uavs = arena.allocate<UavBinding>(uav_count);
@@ -590,7 +590,7 @@ static bool decode_SetVertexBuffers(ServerDispatch& s, ::av::WireReader& r, ::av
     if (!r.read_pod(start)) return false;
     uint32_t count{};
     if (!r.read_pod(count)) return false;
-    if (count > 32u) return false;
+    if (start > 32u || count > 32u - start) return false;
     VertexBufferBinding* buffers = nullptr;
     if (count != 0u) {
         buffers = arena.allocate<VertexBufferBinding>(count);

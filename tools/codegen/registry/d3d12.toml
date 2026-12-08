@@ -536,7 +536,7 @@ params = ["u32 list", "u32 topology"]
 [[command]]
 name = "SetVertexBuffers12"
 id = 0x1508
-params = ["u32 list", "u32 start", "u32 count", "VertexBufferView views[count] max 32"]
+params = ["u32 list", "u32 start", "u32 count", "VertexBufferView views[count] max 32 from start"]
 
 [[command]]
 name = "SetIndexBuffer12"
@@ -749,7 +749,7 @@ params = ["u32 list", "u32 buffer", "u64 offset", "u32 op"]
 name = "SetStreamOutputTargets12"
 id = 0x1528
 doc = "Binds `count` stream output buffers from slot `start`; an address of 0 unbinds its slot."
-params = ["u32 list", "u32 start", "u32 count", "StreamOutputView views[count] max 4"]
+params = ["u32 list", "u32 start", "u32 count", "StreamOutputView views[count] max 4 from start"]
 
 [[command]]
 name = "ClearUnorderedAccessViewUint12"

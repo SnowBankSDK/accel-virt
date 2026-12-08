@@ -310,7 +310,7 @@ bool av_d3d_SetConstantBuffers(::av::ClientTransport& t, uint32_t stage, uint32_
     b.write_pod<uint32_t>(stage);
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 14u || (count != 0u && buffers == nullptr)) return abandon(t);
+    if (start > 14u || count > 14u - start || (count != 0u && buffers == nullptr)) return abandon(t);
     if (count != 0u) b.write(buffers, sizeof(*buffers) * count);
     return t.send_async(kCmd_SetConstantBuffers, b) == ::av::TransportResult::ok;
 }
@@ -321,7 +321,7 @@ bool av_d3d_SetShaderResources(::av::ClientTransport& t, uint32_t stage, uint32_
     b.write_pod<uint32_t>(stage);
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 128u || (count != 0u && views == nullptr)) return abandon(t);
+    if (start > 128u || count > 128u - start || (count != 0u && views == nullptr)) return abandon(t);
     if (count != 0u) b.write(views, sizeof(*views) * count);
     return t.send_async(kCmd_SetShaderResources, b) == ::av::TransportResult::ok;
 }
@@ -332,7 +332,7 @@ bool av_d3d_SetSamplers(::av::ClientTransport& t, uint32_t stage, uint32_t start
     b.write_pod<uint32_t>(stage);
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 16u || (count != 0u && samplers == nullptr)) return abandon(t);
+    if (start > 16u || count > 16u - start || (count != 0u && samplers == nullptr)) return abandon(t);
     if (count != 0u) b.write(samplers, sizeof(*samplers) * count);
     return t.send_async(kCmd_SetSamplers, b) == ::av::TransportResult::ok;
 }
@@ -342,7 +342,7 @@ bool av_d3d_SetComputeUnorderedAccessViews(::av::ClientTransport& t, uint32_t st
     ::av::WireWriter b = t.request_writer();
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 64u || (count != 0u && views == nullptr)) return abandon(t);
+    if (start > 64u || count > 64u - start || (count != 0u && views == nullptr)) return abandon(t);
     if (count != 0u) b.write(views, sizeof(*views) * count);
     return t.send_async(kCmd_SetComputeUnorderedAccessViews, b) == ::av::TransportResult::ok;
 }
@@ -356,7 +356,7 @@ bool av_d3d_SetRenderTargets(::av::ClientTransport& t, uint32_t rtv_count, const
     b.write_pod<uint32_t>(dsv);
     b.write_pod<uint32_t>(uav_start);
     b.write_pod<uint32_t>(uav_count);
-    if (uav_count > 64u || (uav_count != 0u && uavs == nullptr)) return abandon(t);
+    if (uav_start > 64u || uav_count > 64u - uav_start || (uav_count != 0u && uavs == nullptr)) return abandon(t);
     if (uav_count != 0u) b.write(uavs, sizeof(*uavs) * uav_count);
     return t.send_async(kCmd_SetRenderTargets, b) == ::av::TransportResult::ok;
 }
@@ -373,7 +373,7 @@ bool av_d3d_SetVertexBuffers(::av::ClientTransport& t, uint32_t start, uint32_t 
     ::av::WireWriter b = t.request_writer();
     b.write_pod<uint32_t>(start);
     b.write_pod<uint32_t>(count);
-    if (count > 32u || (count != 0u && buffers == nullptr)) return abandon(t);
+    if (start > 32u || count > 32u - start || (count != 0u && buffers == nullptr)) return abandon(t);
     if (count != 0u) b.write(buffers, sizeof(*buffers) * count);
     return t.send_async(kCmd_SetVertexBuffers, b) == ::av::TransportResult::ok;
 }

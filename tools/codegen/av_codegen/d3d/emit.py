@@ -222,11 +222,18 @@ def _helpers(reg: Registry, text: str) -> str:
     return text
 
 
+def _beyond(p: Param) -> str:
+    """The test that an array runs past its slots, written so that no sum can wrap."""
+    if p.start:
+        return f"{p.start} > {p.max}u || {p.count} > {p.max}u - {p.start}"
+    return f"{p.count} > {p.max}u"
+
+
 def _encode(reg: Registry, p: Param, lines: list[str]) -> None:
     if p.type == "bytes":
         lines.append(f"    if (!put_bytes(t, b, {p.name}, {p.name}_size)) return abandon(t);")
     elif p.is_array:
-        lines.append(f"    if ({p.count} > {p.max}u || ({p.count} != 0u && {p.name} == nullptr)) return abandon(t);")
+        lines.append(f"    if ({_beyond(p)} || ({p.count} != 0u && {p.name} == nullptr)) return abandon(t);")
         lines.append(f"    if ({p.count} != 0u) b.write({p.name}, sizeof(*{p.name}) * {p.count});")
     elif p.type in SCALARS:
         lines.append(f"    b.write_pod<{_ctype(reg, p.type)}>({p.name});")
@@ -385,7 +392,7 @@ def _decode(reg: Registry, p: Param, lines: list[str]) -> None:
         lines.append(f"    uint64_t {p.name}_size = 0u;")
         lines.append(f"    if (!read_bytes(s, r, arena, {p.name}, {p.name}_size)) return false;")
     elif p.is_array:
-        lines.append(f"    if ({p.count} > {p.max}u) return false;")
+        lines.append(f"    if ({_beyond(p)}) return false;")
         lines.append(f"    {ct}* {p.name} = nullptr;")
         lines.append(f"    if ({p.count} != 0u) {{")
         lines.append(f"        {p.name} = arena.allocate<{ct}>({p.count});")

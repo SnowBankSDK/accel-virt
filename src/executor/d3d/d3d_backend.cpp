@@ -1493,8 +1493,7 @@ bool D3dBackend::on_SetConstantBuffers(uint32_t stage, uint32_t start, uint32_t 
                                        const d3dproto::ConstantBufferBinding *buffers)
 {
     AV_SCOPE("D3dBackend::on_SetConstantBuffers");
-    if (!ready() || stage >= stage_count || start + count > D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)
-        return false;
+    if (!ready() || stage >= stage_count) return false;
     ID3D11Buffer *bound[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
     UINT first[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
     UINT counts[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
@@ -1524,7 +1523,7 @@ bool D3dBackend::on_SetConstantBuffers(uint32_t stage, uint32_t start, uint32_t 
 bool D3dBackend::on_SetShaderResources(uint32_t stage, uint32_t start, uint32_t count, const uint32_t *views)
 {
     AV_SCOPE("D3dBackend::on_SetShaderResources");
-    if (!ready() || stage >= stage_count || start + count > D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) return false;
+    if (!ready() || stage >= stage_count) return false;
     if (!all_of(views, count, D3dObjectKind::shader_resource_view)) return false;
     ID3D11ShaderResourceView *bound[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
     for (uint32_t index = 0u; index < count; index++)
@@ -1544,7 +1543,7 @@ bool D3dBackend::on_SetShaderResources(uint32_t stage, uint32_t start, uint32_t 
 bool D3dBackend::on_SetSamplers(uint32_t stage, uint32_t start, uint32_t count, const uint32_t *samplers)
 {
     AV_SCOPE("D3dBackend::on_SetSamplers");
-    if (!ready() || stage >= stage_count || start + count > D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) return false;
+    if (!ready() || stage >= stage_count) return false;
     if (!all_of(samplers, count, D3dObjectKind::sampler)) return false;
     ID3D11SamplerState *bound[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {};
     for (uint32_t index = 0u; index < count; index++)
@@ -1564,7 +1563,7 @@ bool D3dBackend::on_SetSamplers(uint32_t stage, uint32_t start, uint32_t count, 
 bool D3dBackend::on_SetComputeUnorderedAccessViews(uint32_t start, uint32_t count, const d3dproto::UavBinding *views)
 {
     AV_SCOPE("D3dBackend::on_SetComputeUnorderedAccessViews");
-    if (!ready() || start + count > D3D11_1_UAV_SLOT_COUNT) return false;
+    if (!ready()) return false;
     ID3D11UnorderedAccessView *bound[D3D11_1_UAV_SLOT_COUNT] = {};
     UINT counts[D3D11_1_UAV_SLOT_COUNT] = {};
     for (uint32_t index = 0u; index < count; index++) {
@@ -1580,8 +1579,7 @@ bool D3dBackend::on_SetRenderTargets(uint32_t rtv_count, const uint32_t *rtvs, u
                                      uint32_t uav_count, const d3dproto::UavBinding *uavs)
 {
     AV_SCOPE("D3dBackend::on_SetRenderTargets");
-    if (!ready() || rtv_count > D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT || uav_start + uav_count > D3D11_1_UAV_SLOT_COUNT)
-        return false;
+    if (!ready() || rtv_count > D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) return false;
     if (!all_of(rtvs, rtv_count, D3dObjectKind::render_target_view)) return false;
     ID3D11RenderTargetView *targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
     for (uint32_t index = 0u; index < rtv_count; index++)
@@ -1617,7 +1615,7 @@ bool D3dBackend::on_SetInputLayout(uint32_t layout)
 bool D3dBackend::on_SetVertexBuffers(uint32_t start, uint32_t count, const d3dproto::VertexBufferBinding *buffers)
 {
     AV_SCOPE("D3dBackend::on_SetVertexBuffers");
-    if (!ready() || start + count > D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT) return false;
+    if (!ready()) return false;
     ID3D11Buffer *bound[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     UINT strides[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     UINT offsets[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};

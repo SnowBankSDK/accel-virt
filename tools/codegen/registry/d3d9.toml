@@ -288,7 +288,7 @@ params = ["u32 stage", "u32 start", "u32 value_count", "i32 values[value_count] 
 name = "SetConstantsB9"
 id = 0x2309
 doc = """Boolean constants, one value a register."""
-params = ["u32 stage", "u32 start", "u32 value_count", "u32 values[value_count] max 16"]
+params = ["u32 stage", "u32 start", "u32 value_count", "u32 values[value_count] max 16 from start"]
 
 [[command]]
 name = "SetRenderStates9"

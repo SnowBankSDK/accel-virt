@@ -688,7 +688,7 @@ static bool decode_SetConstantsB9(ServerDispatch& s, ::av::WireReader& r, ::av::
     if (!r.read_pod(start)) return false;
     uint32_t value_count{};
     if (!r.read_pod(value_count)) return false;
-    if (value_count > 16u) return false;
+    if (start > 16u || value_count > 16u - start) return false;
     uint32_t* values = nullptr;
     if (value_count != 0u) {
         values = arena.allocate<uint32_t>(value_count);
