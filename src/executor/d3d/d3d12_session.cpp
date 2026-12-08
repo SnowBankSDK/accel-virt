@@ -1341,10 +1341,13 @@ bool D3d12Session::on_ExecuteCommandLists12(uint32_t queue, uint32_t count, cons
     ID3D12CommandQueue *const on = objects_.find_as<ID3D12CommandQueue>(queue, D3dObjectKind::queue12);
     if (on == nullptr || count > most_lists) return false;
     if (removed_ != 0u) return true;
+    // A queue runs only lists of its own type: vkd3d-proton takes a bundle for a command list before it checks,
+    // and a list of another type was recorded into a command pool of another queue family.
+    const D3D12_COMMAND_LIST_TYPE runs = on->GetDesc().Type;
     ID3D12CommandList *executed[most_lists] = {};
     for (uint32_t index = 0u; index < count; index++) {
         ID3D12GraphicsCommandList *const recorded = list(lists[index]);
-        if (recorded == nullptr) return false;
+        if (recorded == nullptr || recorded->GetType() != runs) return false;
         executed[index] = recorded;
     }
     if (count == 0u) return true;

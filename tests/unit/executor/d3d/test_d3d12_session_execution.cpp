@@ -562,3 +562,23 @@ TEST(d3d12_session_execution, committed_textures_made_and_destroyed_with_nothing
       CHECK_EQ(scene.rig.objects().count(), before);
   }
   CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_execution, a_queue_runs_only_lists_of_its_own_type_and_never_a_bundle)
+{ Scene scene;
+  scene.more_commands.type = D3D12_COMMAND_LIST_TYPE_BUNDLE;
+  CHECK(!scene.execute(queue_a, other_list));
+  scene.more_commands.type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  CHECK(!scene.execute(queue_a, other_list));
+  const std::uint32_t mixed[2] = {list, other_list};
+  CHECK(!scene.session().on_ExecuteCommandLists12(queue_a, 2u, mixed));
+  CHECK_EQ(scene.first_queue.executions, 0u);
+  CHECK_EQ(scene.first_queue.signals, 0u);
+  scene.second_queue.desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+  CHECK(!scene.execute(queue_b, list));
+  CHECK_EQ(scene.second_queue.executions, 0u);
+  scene.second_queue.desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  CHECK(scene.execute(queue_b, other_list));
+  CHECK_EQ(scene.second_queue.executions, 1u);
+  CHECK(scene.execute(queue_a, list));
+  CHECK_EQ(scene.first_queue.executions, 1u);
+  CHECK(scene.session().invariants_hold()); }

@@ -36,7 +36,13 @@ public:
         *cpu = 1u;
         return S_OK;
     }
-    D3D12_COMMAND_QUEUE_DESC *STDMETHODCALLTYPE GetDesc(D3D12_COMMAND_QUEUE_DESC *answer) override { return answer; }
+    D3D12_COMMAND_QUEUE_DESC *STDMETHODCALLTYPE GetDesc(D3D12_COMMAND_QUEUE_DESC *answer) override
+    {
+        *answer = desc;
+        return answer;
+    }
+
+    D3D12_COMMAND_QUEUE_DESC desc = {};
 
     std::uint64_t signalled = 0u;
     std::uint32_t signals = 0u;
