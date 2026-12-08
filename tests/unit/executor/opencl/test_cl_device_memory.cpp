@@ -121,8 +121,10 @@ extern "C" CL_API_ENTRY cl_int CL_API_CALL clSetMemObjectDestructorCallback(cl_m
 namespace {
 
 struct Staging {
-    cl_mem_flags  flags = 0u;
-    std::size_t   size = 0u;
+    cl_mem_flags    flags = 0u;
+    std::size_t     size = 0u;
+    cl_image_format format = {};
+    cl_image_desc   desc = {};
     void         *host = nullptr;
     cl_context    context = nullptr;
     cl_int        answer = CL_SUCCESS;
@@ -145,6 +147,19 @@ extern "C" CL_API_ENTRY cl_mem CL_API_CALL clCreateBuffer(cl_context context, cl
   if (staging.answer != CL_SUCCESS || staging.made_nothing) return nullptr;
   staging.made++;
   return handle(0x100u + 0x10u * staging.made); }
+
+extern "C" CL_API_ENTRY cl_mem CL_API_CALL clCreateImage(cl_context context, cl_mem_flags flags,
+                                                          const cl_image_format *format, const cl_image_desc *desc,
+                                                          void *host_ptr, cl_int *errcode_ret)
+{ staging.context = context;
+  staging.flags = flags;
+  staging.format = *format;
+  staging.desc = *desc;
+  staging.host = host_ptr;
+  if (errcode_ret != nullptr) *errcode_ret = staging.answer;
+  if (staging.answer != CL_SUCCESS || staging.made_nothing) return nullptr;
+  staging.made++;
+  return handle(0x800u + 0x10u * staging.made); }
 
 extern "C" CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem)
 { staging.released++;
@@ -449,6 +464,77 @@ TEST(cl_device_memory, staging_the_driver_cannot_make_or_hold_gives_its_claim_ba
   staging.made_nothing = false;
   destructors.answer = CL_INVALID_MEM_OBJECT;
   CHECK(rig.memory.staged_copy(nullptr, gib, source, status) == nullptr);
+  CHECK_EQ(status, CL_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(staging.made, 1u);
+  CHECK_EQ(staging.released, 1u);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK_EQ(rig.memory.objects(), 0u);
+  CHECK(rig.memory.invariants_hold()); }
+
+namespace {
+
+const cl_image_format staged_format = {CL_RGBA, CL_UNORM_INT8};
+
+cl_image_desc layers_of_1d(std::size_t width, std::size_t layers)
+{
+    cl_image_desc desc = {};
+    desc.image_type = CL_MEM_OBJECT_IMAGE1D_ARRAY;
+    desc.image_width = width;
+    desc.image_array_size = layers;
+    return desc;
+}
+
+}
+
+TEST(cl_device_memory, a_staging_image_is_made_like_its_shape_from_the_bytes_and_claimed_until_the_driver_frees_it)
+{ Rig rig;
+  staging = Staging{};
+  static const unsigned char source[16 * 3 * 4] = {};
+  cl_context const    context = reinterpret_cast<cl_context>(std::uintptr_t{0x70});
+  const cl_image_desc desc = layers_of_1d(16u, 3u);
+  cl_int              status = CL_INVALID_VALUE;
+  cl_mem const        staged = rig.memory.staged_image(context, staged_format, desc, source, status);
+  CHECK(staged != nullptr);
+  CHECK_EQ(status, CL_SUCCESS);
+  CHECK(staging.context == context);
+  CHECK_EQ(staging.flags, static_cast<cl_mem_flags>(CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR));
+  CHECK_EQ(staging.format.image_channel_order, static_cast<cl_channel_order>(CL_RGBA));
+  CHECK_EQ(staging.format.image_channel_data_type, static_cast<cl_channel_type>(CL_UNORM_INT8));
+  CHECK_EQ(staging.desc.image_type, static_cast<cl_mem_object_type>(CL_MEM_OBJECT_IMAGE1D_ARRAY));
+  CHECK_EQ(staging.desc.image_width, 16u);
+  CHECK_EQ(staging.desc.image_array_size, 3u);
+  CHECK(staging.host == source);
+  CHECK_EQ(rig.ledger.used(), 16u * 3u * 4u);
+  CHECK_EQ(rig.memory.objects(), 1u);
+  CHECK(rig.memory.invariants_hold());
+  freed_by_the_driver(staged);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK_EQ(rig.memory.objects(), 0u);
+  CHECK(rig.memory.invariants_hold()); }
+
+TEST(cl_device_memory, a_staging_image_past_the_cap_or_one_the_driver_cannot_make_or_hold_gives_its_claim_back)
+{ Rig rig;
+  staging = Staging{};
+  static const unsigned char source[16] = {};
+  const cl_image_desc huge = layers_of_1d(16384u, 1u << 18);
+  cl_int              status = CL_SUCCESS;
+  CHECK(rig.memory.staged_image(nullptr, staged_format, huge, source, status) == nullptr);
+  CHECK_EQ(status, CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  CHECK_EQ(staging.made, 0u);
+  CHECK(staging.host == nullptr);
+  const cl_image_desc desc = layers_of_1d(4u, 1u);
+  staging.answer = CL_IMAGE_FORMAT_NOT_SUPPORTED;
+  CHECK(rig.memory.staged_image(nullptr, staged_format, desc, source, status) == nullptr);
+  CHECK_EQ(status, CL_IMAGE_FORMAT_NOT_SUPPORTED);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  staging.answer = CL_SUCCESS;
+  staging.made_nothing = true;
+  CHECK(rig.memory.staged_image(nullptr, staged_format, desc, source, status) == nullptr);
+  CHECK_EQ(status, CL_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  staging.made_nothing = false;
+  destructors.answer = CL_INVALID_MEM_OBJECT;
+  CHECK(rig.memory.staged_image(nullptr, staged_format, desc, source, status) == nullptr);
   CHECK_EQ(status, CL_OUT_OF_HOST_MEMORY);
   CHECK_EQ(staging.made, 1u);
   CHECK_EQ(staging.released, 1u);

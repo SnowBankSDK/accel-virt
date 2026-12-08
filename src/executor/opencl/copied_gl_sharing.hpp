@@ -51,6 +51,7 @@ private:
     cl_int judged(cl_command_queue queue, cl_uint count, const cl_mem *objects);
     cl_int settled(cl_command_queue queue, cl_uint waits, const cl_event *wait_list);
     cl_int copy_in(cl_command_queue queue, GlMirror &mirror);
+    cl_mem staged_image(cl_context context, cl_mem mirror, const void *bytes, cl_int &made);
     cl_int copy_out(cl_command_queue queue, GlMirror &mirror);
 
     GlObjectBytes         &objects_;

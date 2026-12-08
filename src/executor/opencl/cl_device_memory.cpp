@@ -3,6 +3,7 @@
 #include "core/trace/function_scope.hpp"
 #include "executor/byte_ledger.hpp"
 #include "executor/opencl/cl_freed_memory.hpp"
+#include "executor/opencl/cl_image_bytes.hpp"
 
 extern "C" void CL_CALLBACK av_cl_claimed_memory_destroyed(cl_mem, void *user_data)
 {
@@ -92,16 +93,35 @@ cl_mem ClDeviceMemory::staged_copy(cl_context context, size_t bytes, const void 
     uint64_t claimed = 0u;
     status = claim(CL_MEM_READ_ONLY, bytes, claimed);
     if (status != CL_SUCCESS) return nullptr;
-    cl_mem const staged =
+    cl_mem const made =
         ::clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, bytes, const_cast<void *>(source), &status);
-    if (staged == nullptr) {
+    return staged(made, claimed, status);
+}
+
+// An image's bytes are staged in an image of its shape, charged as a staging buffer is, and copied image to image.
+cl_mem ClDeviceMemory::staged_image(cl_context context, const cl_image_format &format, const cl_image_desc &desc,
+                                    const void *source, cl_int &status)
+{
+    AV_SCOPE("ClDeviceMemory::staged_image");
+    uint64_t claimed = 0u;
+    status = claim(CL_MEM_READ_ONLY, ClImageBytes(&format, &desc).bytes(), claimed);
+    if (status != CL_SUCCESS) return nullptr;
+    cl_mem const made = ::clCreateImage(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, &format, &desc,
+                                        const_cast<void *>(source), &status);
+    return staged(made, claimed, status);
+}
+
+cl_mem ClDeviceMemory::staged(cl_mem made, uint64_t claimed, cl_int &status)
+{
+    AV_SCOPE("ClDeviceMemory::staged");
+    if (made == nullptr) {
         unclaim(claimed);
         if (status == CL_SUCCESS) status = CL_OUT_OF_HOST_MEMORY;
         return nullptr;
     }
     status = CL_SUCCESS;
-    if (keep(staged, claimed)) return staged;
-    static_cast<void>(::clReleaseMemObject(staged));
+    if (keep(made, claimed)) return made;
+    static_cast<void>(::clReleaseMemObject(made));
     status = CL_OUT_OF_HOST_MEMORY;
     return nullptr;
 }

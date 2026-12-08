@@ -323,6 +323,46 @@ TEST(copied_gl_sharing_device, the_staging_an_acquire_copies_through_is_claimed_
   CHECK_EQ(av::ClaimReturn(ledger).used_once(0u), 0u);
   rig.delete_buffer(buffer); }
 
+TEST(copied_gl_sharing_device, the_staging_image_an_acquire_copies_a_level_through_is_claimed_and_refused_past_the_budget)
+{ HostGlRig rig;
+  Vehicle   vehicle(rig);
+  if (!rig.ready() || !vehicle.ready()) return;
+  av::MockPlatform   platform;
+  av::VramLedger     ledger;
+  ledger.learn(16ull << 30);
+  av::ClDeviceMemory memory(platform);
+  memory.bind(&ledger, nullptr);
+  GuestWaits waits(platform);
+  CopiedGlSharing    sharing(platform, vehicle.objects(), vehicle.textures(), memory, waits.guest);
+  constexpr std::size_t layer_texels = 16u, layers = 3u, level_bytes = layer_texels * layers * 4u;
+  static std::uint8_t   sent[level_bytes], seen[level_bytes];
+  fill(sent, sizeof sent, 7u);
+  const std::uint32_t texture = rig.texture(gl_texture_1d_array, 0, gl_rgba8, gl_rgba, gl_unsigned_byte,
+                                            layer_texels, layers, 1u, sent);
+  cl_int       error = CL_INVALID_VALUE;
+  cl_mem const mirrored =
+      sharing.from_texture(rig.context(), CL_MEM_READ_WRITE, gl_texture_1d_array, 0, texture, &error);
+  CHECK(mirrored != nullptr);
+  CHECK_EQ(ledger.used(), level_bytes);
+  const std::uint64_t room = ledger.admissible();
+  CHECK(ledger.take(room - (level_bytes - 1u)));
+  CHECK_EQ(sharing.acquire(rig.queue(), 1u, &mirrored, 0u, nullptr, nullptr), CL_MEM_OBJECT_ALLOCATION_FAILURE);
+  ledger.give(room - (level_bytes - 1u));
+  CHECK_EQ(ledger.used(), level_bytes);
+  CHECK_EQ(sharing.acquire(rig.queue(), 1u, &mirrored, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(::clFinish(rig.queue()), CL_SUCCESS);
+  const std::size_t origin[3] = {0u, 0u, 0u};
+  const std::size_t region[3] = {layer_texels, layers, 1u};
+  CHECK_EQ(::clEnqueueReadImage(rig.queue(), mirrored, CL_TRUE, origin, region, 0u, 0u, seen, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK(filled(seen, sizeof seen, 7u));
+  CHECK_EQ(av::ClaimReturn(ledger).used_once(level_bytes), level_bytes);
+  CHECK_EQ(sharing.release(rig.queue(), 1u, &mirrored, 0u, nullptr, nullptr), CL_SUCCESS);
+  sharing.forget_all();
+  ::clReleaseMemObject(mirrored);
+  CHECK_EQ(av::ClaimReturn(ledger).used_once(0u), 0u);
+  rig.delete_texture(texture); }
+
 TEST(copied_gl_sharing_device, a_table_holds_past_its_old_bound_and_one_that_cannot_grow_refuses_the_next_mirror)
 { HostGlRig rig;
   Vehicle   vehicle(rig);

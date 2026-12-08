@@ -4,6 +4,7 @@
 #include "core/trace/function_scope.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/cl_guest_queue_wait.hpp"
+#include "executor/opencl/cl_image_shape.hpp"
 #include "executor/opencl/gl_cl_format.hpp"
 #include "executor/opencl/gl_cl_target.hpp"
 #include "executor/shim/gl_level.hpp"
@@ -200,8 +201,8 @@ cl_int CopiedGlSharing::settled(cl_command_queue queue, cl_uint waits, const cl_
     return ran ? CL_SUCCESS : CL_OUT_OF_RESOURCES;
 }
 
-// The GL bytes reach OpenCL as work queued behind the guest's waits, from a buffer of their own, rather than as a
-// write this thread waits on: those waits may stand behind a user event only a later command of this session sets.
+// The GL bytes reach OpenCL as work queued behind the guest's waits, from a buffer or an image of their own, rather than
+// as a write this thread waits on: those waits may stand behind a user event only a later command of this session sets.
 cl_int CopiedGlSharing::copy_in(cl_command_queue queue, GlMirror &mirror)
 {
     AV_SCOPE("CopiedGlSharing::copy_in");
@@ -215,16 +216,28 @@ cl_int CopiedGlSharing::copy_in(cl_command_queue queue, GlMirror &mirror)
     static_cast<void>(::clGetCommandQueueInfo(queue, CL_QUEUE_CONTEXT, sizeof context, &context, nullptr));
     const size_t whole = static_cast<size_t>(mirror.bytes());
     cl_int       made = CL_SUCCESS;
-    cl_mem const staged = memory_.staged_copy(context, whole, bytes, made);
+    cl_mem const staged =
+        mirror.buffer() ? memory_.staged_copy(context, whole, bytes, made) : staged_image(context, mem, bytes, made);
     if (staged == nullptr) return made;
     const size_t origin[3] = {0u, 0u, 0u};
     const size_t region[3] = {level.width(), level.height(), level.depth()};
-    const cl_int copied =
-        mirror.buffer() ? ::clEnqueueCopyBuffer(queue, staged, mem, 0u, 0u, whole, 0u, nullptr, nullptr)
-                        : ::clEnqueueCopyBufferToImage(queue, staged, mem, 0u, origin, region, 0u, nullptr, nullptr);
+    const cl_int copied = mirror.buffer()
+                              ? ::clEnqueueCopyBuffer(queue, staged, mem, 0u, 0u, whole, 0u, nullptr, nullptr)
+                              : ::clEnqueueCopyImage(queue, staged, mem, origin, origin, region, 0u, nullptr, nullptr);
     static_cast<void>(::clReleaseMemObject(staged));
     if (copied == CL_SUCCESS) mirror.acquire();
     return copied;
+}
+
+// A level crosses image to image, which every driver copies, from an image shaped like its mirror: NVIDIA 620 refuses
+// a copy from a buffer into a 1D image array of more than one layer with CL_INVALID_VALUE.
+cl_mem CopiedGlSharing::staged_image(cl_context context, cl_mem mirror, const void *bytes, cl_int &made)
+{
+    AV_SCOPE("CopiedGlSharing::staged_image");
+    ClImageShape shape;
+    made = shape.read(mirror);
+    if (made != CL_SUCCESS) { AV_UNTESTABLE("a driver that cannot describe a live image of its own context"); return nullptr; }
+    return memory_.staged_image(context, shape.format(), shape.desc(), bytes, made);
 }
 
 cl_int CopiedGlSharing::copy_out(cl_command_queue queue, GlMirror &mirror)

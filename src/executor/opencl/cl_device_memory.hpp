@@ -41,6 +41,8 @@ public:
     [[nodiscard]] cl_int claim(cl_mem_flags flags, uint64_t bytes, uint64_t &claimed);
     [[nodiscard]] bool   keep(cl_mem memory, uint64_t claimed);
     [[nodiscard]] cl_mem staged_copy(cl_context context, size_t bytes, const void *source, cl_int &status);
+    [[nodiscard]] cl_mem staged_image(cl_context context, const cl_image_format &format, const cl_image_desc &desc,
+                                      const void *source, cl_int &status);
     [[nodiscard]] bool   keep_svm(const void *address, uint64_t claimed);
     void                 unclaim(uint64_t claimed);
     uint64_t             forget_svm(const void *address);
@@ -59,6 +61,7 @@ public:
     bool invariants_hold() const;
 
 private:
+    cl_mem         staged(cl_mem made, uint64_t claimed, cl_int &status);
     ClMemoryClaim *lend(uint64_t claimed);
     void           retire_records();
     bool           lends() const;
