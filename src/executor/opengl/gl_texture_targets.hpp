@@ -23,7 +23,6 @@ private:
     bool     asked(uint32_t texture, uint32_t &target);
     uint32_t probed(uint32_t texture);
     bool     binds_to(uint32_t texture, uint32_t target);
-    uint32_t drained();
 
     const glproto::RealGl &gl_;
     GlErrorQueue          &errors_;

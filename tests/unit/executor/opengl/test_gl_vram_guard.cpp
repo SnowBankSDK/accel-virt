@@ -35,11 +35,15 @@ struct Bindings {
 Bindings bindings;
 
 std::uint32_t texture_target_of[16] = {};
+std::uint32_t sparse_texture = 0u;
 std::uint32_t pending_error = 0u;
+std::int32_t  unit_texture[8] = {};
 
-void fake_texture_parameter(GLuint texture, GLenum, GLint *value)
+constexpr std::uint32_t texture_sparse = 0x91A6u, texture0 = 0x84C0u, active_texture = 0x84E0u;
+
+void fake_texture_parameter(GLuint texture, GLenum pname, GLint *value)
 { if (texture >= 16u || texture_target_of[texture] == 0u) { pending_error = 0x0502u; return; }
-  *value = static_cast<GLint>(texture_target_of[texture]); }
+  *value = pname == texture_sparse ? (texture == sparse_texture ? 1 : 0) : static_cast<GLint>(texture_target_of[texture]); }
 
 GLenum fake_get_error()
 { const std::uint32_t error = pending_error;
@@ -57,14 +61,29 @@ void fake_get_integerv(GLenum pname, GLint *data)
   for (std::uint32_t i = 0u; i < bindings.used; i++)
       if (bindings.binding[i] == pname) *data = bindings.name[i]; }
 
+void fake_tex_parameter(GLenum target, GLenum pname, GLint *value)
+{ GLint bound = 0;
+  fake_get_integerv(target == texture_2d ? texture_2d_binding : 0u, &bound);
+  if (pname != texture_sparse) { pending_error = 0x0500u; return; }
+  *value = bound != 0 && static_cast<std::uint32_t>(bound) == sparse_texture ? 1 : 0; }
+
+void fake_active_texture(GLenum unit)
+{ if (unit < texture0 || unit >= texture0 + 8u) { pending_error = 0x0500u; return; }
+  bind(active_texture, static_cast<std::int32_t>(unit));
+  bind(texture_2d_binding, unit_texture[unit - texture0]); }
+
 class Rig {
 public:
     Rig() : blocks_(), gl_(), bindings_(gl_), word_(), queue_(gl_, word_), targets_(gl_, queue_), ledger_(),
             guard_(blocks_, gl_, bindings_, queue_, targets_)
     { bindings = Bindings{};
       for (std::uint32_t &target : texture_target_of) target = 0u;
+      for (std::int32_t &texture : unit_texture) texture = 0;
+      sparse_texture = 0u;
       pending_error = 0u;
       gl_.glGetIntegerv = fake_get_integerv;
+      gl_.glGetTexParameteriv = fake_tex_parameter;
+      gl_.glActiveTexture = fake_active_texture;
       gl_.glGetTextureParameteriv = fake_texture_parameter;
       gl_.glGetError = fake_get_error;
       ledger_.learn(2048 * mib);
@@ -72,7 +91,7 @@ public:
       guard_.install(); }
 
     bool run(std::uint32_t command, std::initializer_list<std::uint64_t> args)
-    { std::uint64_t padded[10] = {};
+    { std::uint64_t padded[12] = {};
       std::uint32_t at = 0u;
       for (const std::uint64_t value : args) padded[at++] = value;
       return gl_.av_vram_hook(gl_.av_vram_user, command, padded); }
@@ -100,7 +119,72 @@ TEST(gl_vram_guard, installing_puts_the_guard_in_front_of_every_allocating_comma
 { Rig rig;
   CHECK(rig.gl().av_vram_hook != nullptr);
   CHECK(rig.gl().av_vram_user == &rig.guard());
-  CHECK_EQ(kVramCommands, 37u); }
+  CHECK_EQ(kVramCommands, 59u);
+  CHECK(kVramLayouts[kVram_glCopyTexImage2D].act == VramAct::image);
+  CHECK(kVramLayouts[kVram_glTextureImage2DEXT].act == VramAct::image);
+  CHECK(kVramLayouts[kVram_glMultiTexImage3DEXT].act == VramAct::image);
+  CHECK(kVramLayouts[kVram_glCompressedTextureImage2DEXT].act == VramAct::compressed);
+  CHECK(kVramLayouts[kVram_glTextureStorage3DMultisampleEXT].act == VramAct::storage);
+  CHECK(kVramLayouts[kVram_glNamedRenderbufferStorageMultisampleCoverageEXT].act == VramAct::renderbuffer);
+  CHECK(kVramLayouts[kVram_glDeleteRenderbuffers].act == VramAct::forget_renderbuffers);
+  CHECK_EQ(kVramLayouts[kVram_glCopyTexImage2D].at[kVramObject], kVramNone);
+  CHECK_EQ(kVramLayouts[kVram_glCopyTexImage2D].at[kVramWidth], 5u); }
+
+TEST(gl_vram_guard, a_command_the_generator_charges_nothing_for_is_refused_rather_than_let_through_uncharged)
+{ Rig rig;
+  CHECK(!rig.run(kVramCommands, {array_buffer, mib}));
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  CHECK_EQ(rig.ledger().used(), 0u); }
+
+TEST(gl_vram_guard, a_level_copied_from_the_framebuffer_is_charged_like_one_specified_with_pixels)
+{ Rig rig;
+  bind(texture_2d_binding, 5);
+  CHECK(rig.run(kVram_glCopyTexImage2D, {texture_2d, 0, rgba8, 0, 0, 1024, 1024, 0}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib);
+  constexpr std::uint32_t texture_1d = 0x0DE0u, texture_1d_binding = 0x8068u;
+  bind(texture_1d_binding, 6);
+  CHECK(rig.run(kVram_glCopyTexImage1D, {texture_1d, 0, rgba8, 0, 0, 1024, 0}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + 4096u);
+  CHECK(!rig.run(kVram_glCopyTexImage2D, {texture_2d, 0, 0x8814u, 0, 0, 16384, 16384, 0}));
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  CHECK_EQ(rig.ledger().used(), 4 * mib + 4096u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_direct_state_access_image_is_charged_to_the_texture_it_names_or_the_unit_it_names)
+{ Rig rig;
+  CHECK(rig.run(kVram_glTextureImage2DEXT, {3, texture_2d, 0, rgba8, 1024, 1024, 0, 0, 0, 0}));
+  CHECK(rig.run(kVram_glCopyTextureImage2DEXT, {4, texture_2d, 0, rgba8, 0, 0, 512, 512, 0}));
+  CHECK(rig.run(kVram_glCompressedTextureImage2DEXT, {5, texture_2d, 0, 0x83F1u, 256, 256, 0, 32768, 0}));
+  CHECK_EQ(rig.ledger().used(), 5 * mib + 32768u);
+  bind(active_texture, static_cast<std::int32_t>(texture0));
+  unit_texture[2] = 7;
+  CHECK(rig.run(kVram_glMultiTexImage2DEXT, {texture0 + 2u, texture_2d, 0, rgba8, 512, 512, 0, 0, 0, 0}));
+  CHECK_EQ(rig.ledger().used(), 6 * mib + 32768u);
+  CHECK(rig.run(kVram_glMultiTexImage2DEXT, {texture0 + 9u, texture_2d, 0, rgba8, 512, 512, 0, 0, 0, 0}));
+  CHECK_EQ(rig.ledger().used(), 6 * mib + 32768u);
+  GLint active = 0;
+  fake_get_integerv(active_texture, &active);
+  CHECK_EQ(active, static_cast<GLint>(texture0));
+  CHECK(!rig.run(kVram_glTextureImage2DEXT, {8, texture_2d, 0, 0x8814u, 16384, 16384, 0, 0, 0, 0}));
+  const std::uint32_t gone[] = {3, 4, 5, 7};
+  CHECK(rig.run(kVram_glDeleteTextures, {4, reinterpret_cast<std::uintptr_t>(gone)}));
+  CHECK_EQ(rig.ledger().used(), 0u);
+  CHECK_EQ(pending_error, 0u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, direct_state_access_storage_and_renderbuffers_are_charged_by_the_name_they_give)
+{ Rig rig;
+  CHECK(rig.run(kVram_glTextureStorage2DEXT, {3, texture_2d, 1, rgba8, 1024, 1024}));
+  CHECK(rig.run(kVram_glTextureStorage2DMultisampleEXT, {4, 0x9100u, 4, rgba8, 512, 512, 1}));
+  CHECK(rig.run(kVram_glNamedRenderbufferStorageEXT, {5, rgba8, 1024, 1024}));
+  CHECK(rig.run(kVram_glNamedRenderbufferStorageMultisampleEXT, {6, 2, rgba8, 512, 512}));
+  CHECK(rig.run(kVram_glNamedRenderbufferStorageMultisampleCoverageEXT, {7, 8, 4, rgba8, 512, 512}));
+  CHECK_EQ(rig.ledger().used(), 4 * mib + 4 * mib + 4 * mib + 2 * mib + 8 * mib);
+  CHECK(!rig.run(kVram_glNamedRenderbufferStorageEXT, {8, 0x8814u, 16384, 16384}));
+  const std::uint32_t renderbuffers[] = {5, 6, 7};
+  CHECK(rig.run(kVram_glDeleteRenderbuffers, {3, reinterpret_cast<std::uintptr_t>(renderbuffers)}));
+  CHECK_EQ(rig.ledger().used(), 8 * mib);
+  CHECK(rig.guard().invariants_hold()); }
 
 TEST(gl_vram_guard, a_buffer_that_fits_is_counted_and_one_past_the_cap_is_out_of_memory)
 { Rig rig;
@@ -257,7 +341,7 @@ TEST(gl_vram_guard, a_compressed_image_costs_the_size_the_guest_gave)
 TEST(gl_vram_guard, a_sparse_texture_costs_nothing_until_pages_are_committed_and_gives_them_back_on_decommit)
 { Rig rig;
   bind(texture_2d_binding, 5);
-  CHECK(rig.run(kVram_glTexParameteri, {texture_2d, 0x91A6u, 1u}));
+  sparse_texture = 5u;
   CHECK(rig.run(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 16384u, 16384u}));
   CHECK_EQ(rig.ledger().used(), 0u);
   CHECK(rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 128u, 64u, 1u, 1u}));
@@ -273,7 +357,7 @@ TEST(gl_vram_guard, a_sparse_texture_costs_nothing_until_pages_are_committed_and
 TEST(gl_vram_guard, a_commitment_past_the_cap_is_out_of_memory_and_deleting_the_texture_returns_what_was_committed)
 { Rig rig;
   bind(texture_2d_binding, 6);
-  CHECK(rig.run(kVram_glTexParameteri, {texture_2d, 0x91A6u, 1u}));
+  sparse_texture = 6u;
   CHECK(rig.run(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 16384u, 16384u}));
   CHECK(rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 4096u, 4096u, 1u, 1u}));
   CHECK_EQ(rig.ledger().used(), 64 * mib);
@@ -292,8 +376,27 @@ TEST(gl_vram_guard, a_texture_that_is_not_sparse_ignores_commitment_and_keeps_ch
   CHECK_EQ(rig.ledger().used(), 64u * 64u * 4u);
   CHECK(rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 64u, 64u, 1u, 1u}));
   CHECK_EQ(rig.ledger().used(), 64u * 64u * 4u);
-  const std::int32_t off = 0;
-  CHECK(rig.run(kVram_glTexParameteriv, {texture_2d, 0x91A6u, reinterpret_cast<std::uintptr_t>(&off)}));
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_texture_is_sparse_only_when_the_driver_says_so_as_its_storage_is_made)
+{ Rig rig;
+  texture_target_of[3] = texture_2d;
+  sparse_texture = 3u;
+  CHECK(rig.run(kVram_glTextureStorage2D, {3, 1, rgba8, 16384, 16384}));
+  CHECK_EQ(rig.ledger().used(), 0u);
+  CHECK(rig.run(kVram_glTexturePageCommitmentEXT, {3, 0, 0, 0, 0, 256, 256, 1, 1}));
+  CHECK_EQ(rig.ledger().used(), 256u * 256u * 4u);
+  texture_target_of[4] = texture_2d;
+  CHECK(rig.run(kVram_glTextureStorage2D, {4, 1, rgba8, 4096, 4096}));
+  CHECK_EQ(rig.ledger().used(), 64 * mib + 256u * 256u * 4u);
+  CHECK(rig.run(kVram_glTexturePageCommitmentEXT, {4, 0, 0, 0, 0, 256, 256, 1, 1}));
+  CHECK_EQ(rig.ledger().used(), 64 * mib + 256u * 256u * 4u);
+  rig.gl().glGetTextureParameteriv = nullptr;
+  texture_target_of[5] = texture_2d;
+  sparse_texture = 5u;
+  CHECK(rig.run(kVram_glTextureStorage2DEXT, {5, texture_2d, 1, rgba8, 1024, 1024}));
+  CHECK_EQ(rig.ledger().used(), 68 * mib + 256u * 256u * 4u);
+  CHECK_EQ(pending_error, 0u);
   CHECK(rig.guard().invariants_hold()); }
 
 TEST(gl_vram_guard, a_renderbuffer_counts_by_name_or_by_binding_and_is_freed_by_deletion)

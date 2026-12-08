@@ -33,10 +33,8 @@ public:
     uint64_t           row(Kind kind, uint32_t name, uint32_t slot);
     void               forget(Kind kind, uint64_t count, const uint32_t *names);
 
-    bool sparse(uint32_t name);
     bool texel_of(uint32_t name, uint64_t &bytes);
     void make_sparse(uint32_t name, uint64_t texel_bytes);
-    void size_texel(uint32_t name, uint64_t texel_bytes);
     void make_dense(uint32_t name);
 
     uint64_t held() const;

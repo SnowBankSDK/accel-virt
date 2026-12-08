@@ -3638,6 +3638,10 @@ static bool decode_glCopyTexImage1D(const RealGl& av_gl, ::av::WireReader& av_r,
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       border = static_cast<GLint>(av_v); }
     if (av_gl.glCopyTexImage1D == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(width), static_cast<uint64_t>(border)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTexImage1D, av_vram_args)) return true;
+    }
     av_gl.glCopyTexImage1D(target, level, internalformat, x, y, width, border);
     return true;
 }
@@ -3670,6 +3674,10 @@ static bool decode_glCopyTexImage2D(const RealGl& av_gl, ::av::WireReader& av_r,
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       border = static_cast<GLint>(av_v); }
     if (av_gl.glCopyTexImage2D == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTexImage2D, av_vram_args)) return true;
+    }
     av_gl.glCopyTexImage2D(target, level, internalformat, x, y, width, height, border);
     return true;
 }
@@ -19842,10 +19850,6 @@ static bool decode_glTexParameteri(const RealGl& av_gl, ::av::WireReader& av_r, 
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       param = static_cast<GLint>(av_v); }
     if (av_gl.glTexParameteri == nullptr) return false;
-    if (av_gl.av_vram_hook != nullptr) {
-        const uint64_t av_vram_args[] = {static_cast<uint64_t>(target), static_cast<uint64_t>(pname), static_cast<uint64_t>(param)};
-        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexParameteri, av_vram_args)) return true;
-    }
     av_gl.glTexParameteri(target, pname, param);
     return true;
 }
@@ -19886,10 +19890,6 @@ static bool decode_glTexParameteriv(const RealGl& av_gl, ::av::WireReader& av_r,
     if (__builtin_mul_overflow(params_elements, static_cast<uint64_t>(sizeof(GLint)), &params_needed)) return false;
     if (params == nullptr ? (params_needed != 0 && !(false)) : params_room < params_needed) return false;
     if (av_gl.glTexParameteriv == nullptr) return false;
-    if (av_gl.av_vram_hook != nullptr) {
-        const uint64_t av_vram_args[] = {static_cast<uint64_t>(target), static_cast<uint64_t>(pname), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(params))};
-        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTexParameteriv, av_vram_args)) return true;
-    }
     av_gl.glTexParameteriv(target, pname, params);
     return true;
 }
@@ -20494,10 +20494,6 @@ static bool decode_glTextureParameteri(const RealGl& av_gl, ::av::WireReader& av
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       param = static_cast<GLint>(av_v); }
     if (av_gl.glTextureParameteri == nullptr) return false;
-    if (av_gl.av_vram_hook != nullptr) {
-        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(pname), static_cast<uint64_t>(param)};
-        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureParameteri, av_vram_args)) return true;
-    }
     av_gl.glTextureParameteri(texture, pname, param);
     return true;
 }
@@ -20538,10 +20534,6 @@ static bool decode_glTextureParameteriv(const RealGl& av_gl, ::av::WireReader& a
     if (__builtin_mul_overflow(param_elements, static_cast<uint64_t>(sizeof(GLint)), &param_needed)) return false;
     if (param == nullptr ? (param_needed != 0 && !(false)) : param_room < param_needed) return false;
     if (av_gl.glTextureParameteriv == nullptr) return false;
-    if (av_gl.av_vram_hook != nullptr) {
-        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(pname), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(param))};
-        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureParameteriv, av_vram_args)) return true;
-    }
     av_gl.glTextureParameteriv(texture, pname, param);
     return true;
 }
@@ -42704,6 +42696,10 @@ static bool decode_glTextureImage1DEXT(const RealGl& av_gl, ::av::WireReader& av
             pixels_room < pixels_needed) return false;
     }
     if (av_gl.glTextureImage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(border), static_cast<uint64_t>(format), static_cast<uint64_t>(type), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pixels))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureImage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureImage1DEXT(texture, target, level, internalformat, width, border, format, type, pixels);
     return true;
 }
@@ -42790,6 +42786,10 @@ static bool decode_glTextureImage2DEXT(const RealGl& av_gl, ::av::WireReader& av
             pixels_room < pixels_needed) return false;
     }
     if (av_gl.glTextureImage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border), static_cast<uint64_t>(format), static_cast<uint64_t>(type), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pixels))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureImage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureImage2DEXT(texture, target, level, internalformat, width, height, border, format, type, pixels);
     return true;
 }
@@ -42987,6 +42987,10 @@ static bool decode_glCopyTextureImage1DEXT(const RealGl& av_gl, ::av::WireReader
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       border = static_cast<GLint>(av_v); }
     if (av_gl.glCopyTextureImage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(width), static_cast<uint64_t>(border)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTextureImage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glCopyTextureImage1DEXT(texture, target, level, internalformat, x, y, width, border);
     return true;
 }
@@ -43022,6 +43026,10 @@ static bool decode_glCopyTextureImage2DEXT(const RealGl& av_gl, ::av::WireReader
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       border = static_cast<GLint>(av_v); }
     if (av_gl.glCopyTextureImage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyTextureImage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glCopyTextureImage2DEXT(texture, target, level, internalformat, x, y, width, height, border);
     return true;
 }
@@ -43447,6 +43455,10 @@ static bool decode_glTextureImage3DEXT(const RealGl& av_gl, ::av::WireReader& av
             pixels_room < pixels_needed) return false;
     }
     if (av_gl.glTextureImage3DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(depth), static_cast<uint64_t>(border), static_cast<uint64_t>(format), static_cast<uint64_t>(type), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pixels))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureImage3DEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureImage3DEXT(texture, target, level, internalformat, width, height, depth, border, format, type, pixels);
     return true;
 }
@@ -44373,6 +44385,10 @@ static bool decode_glMultiTexImage1DEXT(const RealGl& av_gl, ::av::WireReader& a
             pixels_room < pixels_needed) return false;
     }
     if (av_gl.glMultiTexImage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(border), static_cast<uint64_t>(format), static_cast<uint64_t>(type), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pixels))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glMultiTexImage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glMultiTexImage1DEXT(texunit, target, level, internalformat, width, border, format, type, pixels);
     return true;
 }
@@ -44459,6 +44475,10 @@ static bool decode_glMultiTexImage2DEXT(const RealGl& av_gl, ::av::WireReader& a
             pixels_room < pixels_needed) return false;
     }
     if (av_gl.glMultiTexImage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border), static_cast<uint64_t>(format), static_cast<uint64_t>(type), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pixels))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glMultiTexImage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glMultiTexImage2DEXT(texunit, target, level, internalformat, width, height, border, format, type, pixels);
     return true;
 }
@@ -44656,6 +44676,10 @@ static bool decode_glCopyMultiTexImage1DEXT(const RealGl& av_gl, ::av::WireReade
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       border = static_cast<GLint>(av_v); }
     if (av_gl.glCopyMultiTexImage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(width), static_cast<uint64_t>(border)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyMultiTexImage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glCopyMultiTexImage1DEXT(texunit, target, level, internalformat, x, y, width, border);
     return true;
 }
@@ -44691,6 +44715,10 @@ static bool decode_glCopyMultiTexImage2DEXT(const RealGl& av_gl, ::av::WireReade
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       border = static_cast<GLint>(av_v); }
     if (av_gl.glCopyMultiTexImage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCopyMultiTexImage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glCopyMultiTexImage2DEXT(texunit, target, level, internalformat, x, y, width, height, border);
     return true;
 }
@@ -45116,6 +45144,10 @@ static bool decode_glMultiTexImage3DEXT(const RealGl& av_gl, ::av::WireReader& a
             pixels_room < pixels_needed) return false;
     }
     if (av_gl.glMultiTexImage3DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(depth), static_cast<uint64_t>(border), static_cast<uint64_t>(format), static_cast<uint64_t>(type), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pixels))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glMultiTexImage3DEXT, av_vram_args)) return true;
+    }
     av_gl.glMultiTexImage3DEXT(texunit, target, level, internalformat, width, height, depth, border, format, type, pixels);
     return true;
 }
@@ -45568,6 +45600,10 @@ static bool decode_glCompressedTextureImage3DEXT(const RealGl& av_gl, ::av::Wire
     if (bits == nullptr ? (bits_needed != 0 && !(true)) : bits_room < bits_needed) return false;
     if (!compressed_starts_at_pointer(av_gl)) return false;
     if (av_gl.glCompressedTextureImage3DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(depth), static_cast<uint64_t>(border), static_cast<uint64_t>(imageSize), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(bits))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTextureImage3DEXT, av_vram_args)) return true;
+    }
     av_gl.glCompressedTextureImage3DEXT(texture, target, level, internalformat, width, height, depth, border, imageSize, bits);
     return true;
 }
@@ -45638,6 +45674,10 @@ static bool decode_glCompressedTextureImage2DEXT(const RealGl& av_gl, ::av::Wire
     if (bits == nullptr ? (bits_needed != 0 && !(true)) : bits_room < bits_needed) return false;
     if (!compressed_starts_at_pointer(av_gl)) return false;
     if (av_gl.glCompressedTextureImage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border), static_cast<uint64_t>(imageSize), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(bits))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTextureImage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glCompressedTextureImage2DEXT(texture, target, level, internalformat, width, height, border, imageSize, bits);
     return true;
 }
@@ -45705,6 +45745,10 @@ static bool decode_glCompressedTextureImage1DEXT(const RealGl& av_gl, ::av::Wire
     if (bits == nullptr ? (bits_needed != 0 && !(true)) : bits_room < bits_needed) return false;
     if (!compressed_starts_at_pointer(av_gl)) return false;
     if (av_gl.glCompressedTextureImage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(border), static_cast<uint64_t>(imageSize), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(bits))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedTextureImage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glCompressedTextureImage1DEXT(texture, target, level, internalformat, width, border, imageSize, bits);
     return true;
 }
@@ -46071,6 +46115,10 @@ static bool decode_glCompressedMultiTexImage3DEXT(const RealGl& av_gl, ::av::Wir
     if (bits == nullptr ? (bits_needed != 0 && !(true)) : bits_room < bits_needed) return false;
     if (!compressed_starts_at_pointer(av_gl)) return false;
     if (av_gl.glCompressedMultiTexImage3DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(depth), static_cast<uint64_t>(border), static_cast<uint64_t>(imageSize), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(bits))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedMultiTexImage3DEXT, av_vram_args)) return true;
+    }
     av_gl.glCompressedMultiTexImage3DEXT(texunit, target, level, internalformat, width, height, depth, border, imageSize, bits);
     return true;
 }
@@ -46141,6 +46189,10 @@ static bool decode_glCompressedMultiTexImage2DEXT(const RealGl& av_gl, ::av::Wir
     if (bits == nullptr ? (bits_needed != 0 && !(true)) : bits_room < bits_needed) return false;
     if (!compressed_starts_at_pointer(av_gl)) return false;
     if (av_gl.glCompressedMultiTexImage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(border), static_cast<uint64_t>(imageSize), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(bits))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedMultiTexImage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glCompressedMultiTexImage2DEXT(texunit, target, level, internalformat, width, height, border, imageSize, bits);
     return true;
 }
@@ -46208,6 +46260,10 @@ static bool decode_glCompressedMultiTexImage1DEXT(const RealGl& av_gl, ::av::Wir
     if (bits == nullptr ? (bits_needed != 0 && !(true)) : bits_room < bits_needed) return false;
     if (!compressed_starts_at_pointer(av_gl)) return false;
     if (av_gl.glCompressedMultiTexImage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texunit), static_cast<uint64_t>(target), static_cast<uint64_t>(level), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(border), static_cast<uint64_t>(imageSize), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(bits))};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glCompressedMultiTexImage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glCompressedMultiTexImage1DEXT(texunit, target, level, internalformat, width, border, imageSize, bits);
     return true;
 }
@@ -49763,6 +49819,10 @@ static bool decode_glNamedRenderbufferStorageEXT(const RealGl& av_gl, ::av::Wire
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       height = static_cast<GLsizei>(av_v); }
     if (av_gl.glNamedRenderbufferStorageEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(renderbuffer), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageEXT, av_vram_args)) return true;
+    }
     av_gl.glNamedRenderbufferStorageEXT(renderbuffer, internalformat, width, height);
     return true;
 }
@@ -49830,6 +49890,10 @@ static bool decode_glNamedRenderbufferStorageMultisampleEXT(const RealGl& av_gl,
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       height = static_cast<GLsizei>(av_v); }
     if (av_gl.glNamedRenderbufferStorageMultisampleEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(renderbuffer), static_cast<uint64_t>(samples), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageMultisampleEXT, av_vram_args)) return true;
+    }
     av_gl.glNamedRenderbufferStorageMultisampleEXT(renderbuffer, samples, internalformat, width, height);
     return true;
 }
@@ -49856,6 +49920,10 @@ static bool decode_glNamedRenderbufferStorageMultisampleCoverageEXT(const RealGl
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       height = static_cast<GLsizei>(av_v); }
     if (av_gl.glNamedRenderbufferStorageMultisampleCoverageEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(renderbuffer), static_cast<uint64_t>(coverageSamples), static_cast<uint64_t>(colorSamples), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedRenderbufferStorageMultisampleCoverageEXT, av_vram_args)) return true;
+    }
     av_gl.glNamedRenderbufferStorageMultisampleCoverageEXT(renderbuffer, coverageSamples, colorSamples, internalformat, width, height);
     return true;
 }
@@ -52016,6 +52084,10 @@ static bool decode_glTextureStorage1DEXT(const RealGl& av_gl, ::av::WireReader& 
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       width = static_cast<GLsizei>(av_v); }
     if (av_gl.glTextureStorage1DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(levels), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage1DEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureStorage1DEXT(texture, target, levels, internalformat, width);
     return true;
 }
@@ -52042,6 +52114,10 @@ static bool decode_glTextureStorage2DEXT(const RealGl& av_gl, ::av::WireReader& 
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       height = static_cast<GLsizei>(av_v); }
     if (av_gl.glTextureStorage2DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(levels), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage2DEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureStorage2DEXT(texture, target, levels, internalformat, width, height);
     return true;
 }
@@ -52071,6 +52147,10 @@ static bool decode_glTextureStorage3DEXT(const RealGl& av_gl, ::av::WireReader& 
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       depth = static_cast<GLsizei>(av_v); }
     if (av_gl.glTextureStorage3DEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(levels), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(depth)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage3DEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureStorage3DEXT(texture, target, levels, internalformat, width, height, depth);
     return true;
 }
@@ -52100,6 +52180,10 @@ static bool decode_glTextureStorage2DMultisampleEXT(const RealGl& av_gl, ::av::W
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       fixedsamplelocations = static_cast<GLboolean>(av_v); }
     if (av_gl.glTextureStorage2DMultisampleEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(samples), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(fixedsamplelocations)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage2DMultisampleEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureStorage2DMultisampleEXT(texture, target, samples, internalformat, width, height, fixedsamplelocations);
     return true;
 }
@@ -52132,6 +52216,10 @@ static bool decode_glTextureStorage3DMultisampleEXT(const RealGl& av_gl, ::av::W
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       fixedsamplelocations = static_cast<GLboolean>(av_v); }
     if (av_gl.glTextureStorage3DMultisampleEXT == nullptr) return false;
+    if (av_gl.av_vram_hook != nullptr) {
+        const uint64_t av_vram_args[] = {static_cast<uint64_t>(texture), static_cast<uint64_t>(target), static_cast<uint64_t>(samples), static_cast<uint64_t>(internalformat), static_cast<uint64_t>(width), static_cast<uint64_t>(height), static_cast<uint64_t>(depth), static_cast<uint64_t>(fixedsamplelocations)};
+        if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glTextureStorage3DMultisampleEXT, av_vram_args)) return true;
+    }
     av_gl.glTextureStorage3DMultisampleEXT(texture, target, samples, internalformat, width, height, depth, fixedsamplelocations);
     return true;
 }

@@ -26,6 +26,17 @@ void GlErrorQueue::collect()
     }
 }
 
+// The executor's own queries raise errors the guest never made, so they are taken off the context and dropped: the
+// first is answered, the rest are gone.
+uint32_t GlErrorQueue::drain()
+{
+    AV_SCOPE("GlErrorQueue::drain");
+    const uint32_t first = take();
+    for (uint32_t flag = 1u; first != 0u && flag < most_collected && take() != 0u; flag++) {
+    }
+    return first;
+}
+
 uint32_t GlErrorQueue::take()
 {
     AV_SCOPE("GlErrorQueue::take");

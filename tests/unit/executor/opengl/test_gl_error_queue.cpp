@@ -75,3 +75,23 @@ TEST(gl_error_queue, records_an_error_of_its_own_and_notes_a_lost_context_until_
   CHECK(queue.invariants_hold());
   queue.recover();
   CHECK(!queue.lost()); }
+
+TEST(gl_error_queue, draining_answers_the_first_error_and_drops_the_rest_without_publishing_any)
+{ av::glproto::RealGl gl;
+  gl.glGetError = next_error;
+  GlErrorWord word;
+  GlErrorQueue queue(gl, word);
+  script({invalid_value, invalid_enum, invalid_enum});
+  CHECK_EQ(queue.drain(), invalid_value);
+  CHECK_EQ(scripted_taken, 4u - 1u);
+  CHECK_EQ(queue.take(), 0u);
+  CHECK_EQ(word.count(0u), 0u);
+  CHECK_EQ(word.count(1u), 0u);
+  script({});
+  CHECK_EQ(queue.drain(), 0u);
+  CHECK_EQ(scripted_taken, 0u);
+  script({invalid_enum, invalid_enum, invalid_enum, invalid_enum, invalid_enum, invalid_enum, invalid_enum,
+          invalid_enum, invalid_enum, invalid_enum});
+  CHECK_EQ(queue.drain(), invalid_enum);
+  CHECK_EQ(scripted_taken, GlErrorQueue::most_collected);
+  CHECK(queue.invariants_hold()); }

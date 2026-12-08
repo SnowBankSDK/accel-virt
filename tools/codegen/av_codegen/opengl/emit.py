@@ -654,20 +654,58 @@ TEXTURE_HOOKED = (
 
 HOST_HOOKED = BUFFER_HOOKED + TEXTURE_HOOKED
 
-VRAM_GUARDED = (
-    "glBufferData", "glNamedBufferData", "glNamedBufferDataEXT", "glBufferStorage", "glNamedBufferStorage",
-    "glNamedBufferStorageEXT",
-    "glTexImage1D", "glTexImage2D", "glTexImage3D", "glTexImage2DMultisample", "glTexImage3DMultisample",
-    "glCompressedTexImage1D", "glCompressedTexImage2D", "glCompressedTexImage3D",
-    "glTexStorage1D", "glTexStorage2D", "glTexStorage3D", "glTexStorage2DMultisample", "glTexStorage3DMultisample",
-    "glTextureStorage1D", "glTextureStorage2D", "glTextureStorage3D", "glTextureStorage2DMultisample",
-    "glTextureStorage3DMultisample",
-    "glRenderbufferStorage", "glRenderbufferStorageMultisample", "glNamedRenderbufferStorage",
-    "glNamedRenderbufferStorageMultisample",
-    "glDeleteRenderbuffers", "glDeleteBuffers", "glDeleteTextures",
-    "glTexParameteri", "glTexParameteriv", "glTextureParameteri", "glTextureParameteriv",
-    "glTexPageCommitmentARB", "glTexturePageCommitmentEXT",
+# A command is charged against the share group's host memory when its arguments say it allocates: an image or a
+# storage of an internal format and a width (not over imported memory, which its importer charged), a buffer store of a
+# size with its usage or flags, a page commitment over a region, or a delete of named objects that gives back what they
+# were charged. The set is read from the registry, not listed, so an allocator the profile carries is never forwarded
+# uncharged. Whether a texture is sparse is asked of the driver when its storage is made, so no glTexParameter is one.
+VRAM_FORGETS = {"buffer": "forget_buffers", "texture": "forget_textures", "renderbuffer": "forget_renderbuffers"}
+
+VRAM_SLOTS = (
+    ("object", ("texture", "renderbuffer", "buffer")), ("unit", ("texunit",)), ("target", ("target",)),
+    ("level", ("level",)), ("levels", ("levels",)), ("format", ("internalformat", "internalFormat")),
+    ("width", ("width",)), ("height", ("height",)), ("depth", ("depth",)), ("samples", ("samples", "coverageSamples")),
+    ("bytes", ("size", "imageSize")), ("usage", ("usage", "flags")), ("commit", ("commit",)), ("count", ("n",)),
+    ("names", ("buffers", "textures", "renderbuffers")),
 )
+
+
+def _vram_act(cmd: Command) -> str | None:
+    names = {p.name for p in cmd.params}
+    if "memory" in names:
+        return None
+    if {"internalformat", "internalFormat"} & names and "width" in names:
+        if "Renderbuffer" in cmd.name:
+            return "renderbuffer"
+        if "imageSize" in names:
+            return "compressed"
+        return "storage" if "Storage" in cmd.name else "image"
+    if "size" in names and "usage" in names:
+        return "buffer_data"
+    if "size" in names and "flags" in names:
+        return "buffer_storage"
+    if "PageCommitment" in cmd.name and "width" in names:
+        return "commitment"
+    if cmd.name.startswith("glDelete"):
+        for p in cmd.params:
+            if p.role is Role.ARRAY_IN and p.object_class in VRAM_FORGETS:
+                return VRAM_FORGETS[p.object_class]
+    return None
+
+
+def _vram_guarded(reg: Registry) -> list[Command]:
+    return [cmd for cmd in reg.commands.values() if _vram_act(cmd) is not None]
+
+
+def _vram_layout(cmd: Command) -> str:
+    positions = {p.name: at for at, p in enumerate(cmd.params)}
+    slots = []
+    for _slot, spellings in VRAM_SLOTS:
+        found = [positions[s] for s in spellings if s in positions]
+        slots.append(str(found[0]) if found else "kVramNone")
+    if slots[0] == slots[1] == slots[2] == "kVramNone" and not _vram_act(cmd).startswith("forget"):
+        raise ValueError(f"{cmd.name}: charged for an object it names no way to find")
+    return f"    {{VramAct::{_vram_act(cmd)}, {{{', '.join(slots)}}}}},  // {cmd.name}"
 
 def _hook_user(name: str) -> str:
     return "av_texture_user" if name in TEXTURE_HOOKED else "av_hook_user"
@@ -1865,7 +1903,7 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         c.extend(_server_framebuffer_names(cmd))
         c.extend(_server_buffer_names(cmd))
         c.append(f"    if (av_gl.{cmd.name} == nullptr) return false;")
-        if cmd.name in VRAM_GUARDED:
+        if _vram_act(cmd) is not None:
             scalars = ", ".join(
                 (f"static_cast<uint64_t>(reinterpret_cast<uintptr_t>({p.name}))" if "*" in p.type.cpp()
                  else f"static_cast<uint64_t>({p.name})") for p in cmd.params)
@@ -1958,8 +1996,29 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
            '#include "gl_types.h"',
            '#include "proto/wire/guest_bytes.hpp"\n',
            "namespace av::glproto {\n",
-           *[f"constexpr uint32_t kVram_{name} = {i}u;" for i, name in enumerate(VRAM_GUARDED)],
-           f"constexpr uint32_t kVramCommands = {len(VRAM_GUARDED)}u;\n",
+           *[f"constexpr uint32_t kVram_{cmd.name} = {i}u;" for i, cmd in enumerate(_vram_guarded(reg))],
+           f"constexpr uint32_t kVramCommands = {len(_vram_guarded(reg))}u;\n",
+           "// What a command the server charges host memory for does, and where among its arguments each value",
+           "// the charge is read from sits (kVramNone where the command has none): the object it names",
+           "// (a texture, renderbuffer or buffer), the texture unit it names, its target, level, levels,",
+           "// internal format, width, height, depth, samples, byte size, usage or flags, commit, and the",
+           "// count and names of a delete.",
+           "enum class VramAct : uint8_t {",
+           "    buffer_data, buffer_storage, image, storage, compressed, renderbuffer, commitment,",
+           "    forget_buffers, forget_textures, forget_renderbuffers,",
+           "};",
+           "enum VramSlot : uint8_t {",
+           f"    {', '.join('kVram' + ''.join(part.title() for part in slot.split('_')) for slot, _s in VRAM_SLOTS)},",
+           "    kVramSlots,",
+           "};",
+           "constexpr uint8_t kVramNone = 0xFF;",
+           "struct VramLayout {",
+           "    VramAct act;",
+           "    uint8_t at[kVramSlots];",
+           "};",
+           "constexpr VramLayout kVramLayouts[kVramCommands] = {",
+           *[_vram_layout(cmd) for cmd in _vram_guarded(reg)],
+           "};\n",
            "// The host's OpenGL, by name.",
            "//",
            "// There is no OpenGL ABI past 1.1 on any platform worth the",

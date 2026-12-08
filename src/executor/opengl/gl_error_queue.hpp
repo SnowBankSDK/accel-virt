@@ -19,6 +19,7 @@ public:
 
     void     collect();
     uint32_t take();
+    uint32_t drain();
     void     record(uint32_t error);
     void     recover();
 

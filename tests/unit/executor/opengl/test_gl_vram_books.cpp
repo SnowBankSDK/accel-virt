@@ -108,7 +108,8 @@ TEST(gl_vram_books, forgetting_a_name_frees_every_row_its_kind_keeps_for_it)
   CHECK(rig.books.charge(Kind::renderbuffer, 5u, 0u, mib));
   const std::uint32_t names[] = {5u};
   rig.books.forget(Kind::texture, 1u, names);
-  CHECK(!rig.books.sparse(5u));
+  std::uint64_t texel = 0u;
+  CHECK(!rig.books.texel_of(5u, texel));
   CHECK_EQ(rig.vram.used(), 2 * mib);
   rig.books.forget(Kind::buffer, 1u, names);
   CHECK_EQ(rig.host.used(), 0u);
@@ -118,22 +119,21 @@ TEST(gl_vram_books, forgetting_a_name_frees_every_row_its_kind_keeps_for_it)
   CHECK_EQ(rig.books.objects(), 0u);
   CHECK(rig.books.invariants_hold()); }
 
-TEST(gl_vram_books, a_sparse_texture_keeps_its_texel_size_until_it_is_made_dense)
+TEST(gl_vram_books, a_sparse_texture_keeps_the_texel_size_of_its_latest_storage_until_it_is_made_dense)
 { Rig rig;
   std::uint64_t texel = 9u;
   CHECK(!rig.books.texel_of(5u, texel));
   CHECK_EQ(texel, 0u);
-  rig.books.size_texel(5u, 16u);
-  CHECK(!rig.books.sparse(5u));
   rig.books.make_sparse(5u, 4u);
-  rig.books.make_sparse(5u, 8u);
   CHECK(rig.books.texel_of(5u, texel));
   CHECK_EQ(texel, 4u);
-  rig.books.size_texel(5u, 16u);
+  rig.books.make_sparse(5u, 16u);
   CHECK(rig.books.texel_of(5u, texel));
   CHECK_EQ(texel, 16u);
   rig.books.make_dense(5u);
-  CHECK(!rig.books.sparse(5u)); }
+  CHECK(!rig.books.texel_of(5u, texel));
+  rig.books.make_dense(5u);
+  CHECK(rig.books.invariants_hold()); }
 
 TEST(gl_vram_books, a_row_that_cannot_be_recorded_gives_its_bytes_back)
 { Rig rig;

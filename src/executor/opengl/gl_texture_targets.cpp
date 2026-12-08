@@ -38,7 +38,7 @@ bool GlTextureTargets::asked(uint32_t texture, uint32_t &target)
     errors_.collect();
     GLint answer = 0;
     gl_.glGetTextureParameteriv(texture, gl_texture_target, &answer);
-    const uint32_t error = drained();
+    const uint32_t error = errors_.drain();
     if (error == gl_invalid_enum) return false;
     if (error == 0u && answer > 0) target = static_cast<uint32_t>(answer);
     return true;
@@ -61,20 +61,10 @@ bool GlTextureTargets::binds_to(uint32_t texture, uint32_t target)
     GLint previous = 0;
     gl_.glGetIntegerv(GlTextureShape(target, 0u, 1, 1, 1, 1, 1).binding(), &previous);
     gl_.glBindTexture(target, texture);
-    if (drained() != 0u) return false;
+    if (errors_.drain() != 0u) return false;
     gl_.glBindTexture(target, static_cast<GLuint>(previous));
-    static_cast<void>(drained());
+    static_cast<void>(errors_.drain());
     return true;
-}
-
-// The executor's own queries raise errors the guest never made, so they are taken off the context and dropped.
-uint32_t GlTextureTargets::drained()
-{
-    AV_SCOPE("GlTextureTargets::drained");
-    const uint32_t first = errors_.take();
-    for (uint32_t flag = 1u; first != 0u && flag < GlErrorQueue::most_collected && errors_.take() != 0u; flag++) {
-    }
-    return first;
 }
 
 }

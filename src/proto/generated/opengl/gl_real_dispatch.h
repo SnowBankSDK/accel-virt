@@ -13,43 +13,145 @@
 namespace av::glproto {
 
 constexpr uint32_t kVram_glBufferData = 0u;
-constexpr uint32_t kVram_glNamedBufferData = 1u;
-constexpr uint32_t kVram_glNamedBufferDataEXT = 2u;
-constexpr uint32_t kVram_glBufferStorage = 3u;
-constexpr uint32_t kVram_glNamedBufferStorage = 4u;
-constexpr uint32_t kVram_glNamedBufferStorageEXT = 5u;
-constexpr uint32_t kVram_glTexImage1D = 6u;
-constexpr uint32_t kVram_glTexImage2D = 7u;
-constexpr uint32_t kVram_glTexImage3D = 8u;
-constexpr uint32_t kVram_glTexImage2DMultisample = 9u;
-constexpr uint32_t kVram_glTexImage3DMultisample = 10u;
-constexpr uint32_t kVram_glCompressedTexImage1D = 11u;
-constexpr uint32_t kVram_glCompressedTexImage2D = 12u;
-constexpr uint32_t kVram_glCompressedTexImage3D = 13u;
-constexpr uint32_t kVram_glTexStorage1D = 14u;
-constexpr uint32_t kVram_glTexStorage2D = 15u;
-constexpr uint32_t kVram_glTexStorage3D = 16u;
-constexpr uint32_t kVram_glTexStorage2DMultisample = 17u;
-constexpr uint32_t kVram_glTexStorage3DMultisample = 18u;
-constexpr uint32_t kVram_glTextureStorage1D = 19u;
-constexpr uint32_t kVram_glTextureStorage2D = 20u;
-constexpr uint32_t kVram_glTextureStorage3D = 21u;
-constexpr uint32_t kVram_glTextureStorage2DMultisample = 22u;
-constexpr uint32_t kVram_glTextureStorage3DMultisample = 23u;
-constexpr uint32_t kVram_glRenderbufferStorage = 24u;
-constexpr uint32_t kVram_glRenderbufferStorageMultisample = 25u;
-constexpr uint32_t kVram_glNamedRenderbufferStorage = 26u;
-constexpr uint32_t kVram_glNamedRenderbufferStorageMultisample = 27u;
-constexpr uint32_t kVram_glDeleteRenderbuffers = 28u;
-constexpr uint32_t kVram_glDeleteBuffers = 29u;
-constexpr uint32_t kVram_glDeleteTextures = 30u;
-constexpr uint32_t kVram_glTexParameteri = 31u;
-constexpr uint32_t kVram_glTexParameteriv = 32u;
-constexpr uint32_t kVram_glTextureParameteri = 33u;
-constexpr uint32_t kVram_glTextureParameteriv = 34u;
-constexpr uint32_t kVram_glTexPageCommitmentARB = 35u;
-constexpr uint32_t kVram_glTexturePageCommitmentEXT = 36u;
-constexpr uint32_t kVramCommands = 37u;
+constexpr uint32_t kVram_glBufferStorage = 1u;
+constexpr uint32_t kVram_glCompressedTexImage1D = 2u;
+constexpr uint32_t kVram_glCompressedTexImage2D = 3u;
+constexpr uint32_t kVram_glCompressedTexImage3D = 4u;
+constexpr uint32_t kVram_glCopyTexImage1D = 5u;
+constexpr uint32_t kVram_glCopyTexImage2D = 6u;
+constexpr uint32_t kVram_glDeleteBuffers = 7u;
+constexpr uint32_t kVram_glDeleteRenderbuffers = 8u;
+constexpr uint32_t kVram_glDeleteTextures = 9u;
+constexpr uint32_t kVram_glNamedBufferData = 10u;
+constexpr uint32_t kVram_glNamedBufferStorage = 11u;
+constexpr uint32_t kVram_glNamedRenderbufferStorage = 12u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageMultisample = 13u;
+constexpr uint32_t kVram_glRenderbufferStorage = 14u;
+constexpr uint32_t kVram_glRenderbufferStorageMultisample = 15u;
+constexpr uint32_t kVram_glTexImage1D = 16u;
+constexpr uint32_t kVram_glTexImage2D = 17u;
+constexpr uint32_t kVram_glTexImage2DMultisample = 18u;
+constexpr uint32_t kVram_glTexImage3D = 19u;
+constexpr uint32_t kVram_glTexImage3DMultisample = 20u;
+constexpr uint32_t kVram_glTexStorage1D = 21u;
+constexpr uint32_t kVram_glTexStorage2D = 22u;
+constexpr uint32_t kVram_glTexStorage2DMultisample = 23u;
+constexpr uint32_t kVram_glTexStorage3D = 24u;
+constexpr uint32_t kVram_glTexStorage3DMultisample = 25u;
+constexpr uint32_t kVram_glTextureStorage1D = 26u;
+constexpr uint32_t kVram_glTextureStorage2D = 27u;
+constexpr uint32_t kVram_glTextureStorage2DMultisample = 28u;
+constexpr uint32_t kVram_glTextureStorage3D = 29u;
+constexpr uint32_t kVram_glTextureStorage3DMultisample = 30u;
+constexpr uint32_t kVram_glTexPageCommitmentARB = 31u;
+constexpr uint32_t kVram_glTexturePageCommitmentEXT = 32u;
+constexpr uint32_t kVram_glTextureImage1DEXT = 33u;
+constexpr uint32_t kVram_glTextureImage2DEXT = 34u;
+constexpr uint32_t kVram_glCopyTextureImage1DEXT = 35u;
+constexpr uint32_t kVram_glCopyTextureImage2DEXT = 36u;
+constexpr uint32_t kVram_glTextureImage3DEXT = 37u;
+constexpr uint32_t kVram_glMultiTexImage1DEXT = 38u;
+constexpr uint32_t kVram_glMultiTexImage2DEXT = 39u;
+constexpr uint32_t kVram_glCopyMultiTexImage1DEXT = 40u;
+constexpr uint32_t kVram_glCopyMultiTexImage2DEXT = 41u;
+constexpr uint32_t kVram_glMultiTexImage3DEXT = 42u;
+constexpr uint32_t kVram_glCompressedTextureImage3DEXT = 43u;
+constexpr uint32_t kVram_glCompressedTextureImage2DEXT = 44u;
+constexpr uint32_t kVram_glCompressedTextureImage1DEXT = 45u;
+constexpr uint32_t kVram_glCompressedMultiTexImage3DEXT = 46u;
+constexpr uint32_t kVram_glCompressedMultiTexImage2DEXT = 47u;
+constexpr uint32_t kVram_glCompressedMultiTexImage1DEXT = 48u;
+constexpr uint32_t kVram_glNamedBufferDataEXT = 49u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageEXT = 50u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageMultisampleEXT = 51u;
+constexpr uint32_t kVram_glNamedRenderbufferStorageMultisampleCoverageEXT = 52u;
+constexpr uint32_t kVram_glNamedBufferStorageEXT = 53u;
+constexpr uint32_t kVram_glTextureStorage1DEXT = 54u;
+constexpr uint32_t kVram_glTextureStorage2DEXT = 55u;
+constexpr uint32_t kVram_glTextureStorage3DEXT = 56u;
+constexpr uint32_t kVram_glTextureStorage2DMultisampleEXT = 57u;
+constexpr uint32_t kVram_glTextureStorage3DMultisampleEXT = 58u;
+constexpr uint32_t kVramCommands = 59u;
+
+// What a command the server charges host memory for does, and where among its arguments each value
+// the charge is read from sits (kVramNone where the command has none): the object it names
+// (a texture, renderbuffer or buffer), the texture unit it names, its target, level, levels,
+// internal format, width, height, depth, samples, byte size, usage or flags, commit, and the
+// count and names of a delete.
+enum class VramAct : uint8_t {
+    buffer_data, buffer_storage, image, storage, compressed, renderbuffer, commitment,
+    forget_buffers, forget_textures, forget_renderbuffers,
+};
+enum VramSlot : uint8_t {
+    kVramObject, kVramUnit, kVramTarget, kVramLevel, kVramLevels, kVramFormat, kVramWidth, kVramHeight, kVramDepth, kVramSamples, kVramBytes, kVramUsage, kVramCommit, kVramCount, kVramNames,
+    kVramSlots,
+};
+constexpr uint8_t kVramNone = 0xFF;
+struct VramLayout {
+    VramAct act;
+    uint8_t at[kVramSlots];
+};
+constexpr VramLayout kVramLayouts[kVramCommands] = {
+    {VramAct::buffer_data, {kVramNone, kVramNone, 0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glBufferData
+    {VramAct::buffer_storage, {kVramNone, kVramNone, 0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glBufferStorage
+    {VramAct::compressed, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 3, kVramNone, kVramNone, kVramNone, 5, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedTexImage1D
+    {VramAct::compressed, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 3, 4, kVramNone, kVramNone, 6, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedTexImage2D
+    {VramAct::compressed, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 3, 4, 5, kVramNone, 7, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedTexImage3D
+    {VramAct::image, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCopyTexImage1D
+    {VramAct::image, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 5, 6, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCopyTexImage2D
+    {VramAct::forget_buffers, {kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 0, 1}},  // glDeleteBuffers
+    {VramAct::forget_renderbuffers, {kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 0, 1}},  // glDeleteRenderbuffers
+    {VramAct::forget_textures, {kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 0, 1}},  // glDeleteTextures
+    {VramAct::buffer_data, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferData
+    {VramAct::buffer_storage, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferStorage
+    {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorage
+    {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageMultisample
+    {VramAct::renderbuffer, {kVramNone, kVramNone, 0, kVramNone, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glRenderbufferStorage
+    {VramAct::renderbuffer, {kVramNone, kVramNone, 0, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glRenderbufferStorageMultisample
+    {VramAct::image, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexImage1D
+    {VramAct::image, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexImage2D
+    {VramAct::image, {kVramNone, kVramNone, 0, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexImage2DMultisample
+    {VramAct::image, {kVramNone, kVramNone, 0, 1, kVramNone, 2, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexImage3D
+    {VramAct::image, {kVramNone, kVramNone, 0, kVramNone, kVramNone, 2, 3, 4, 5, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexImage3DMultisample
+    {VramAct::storage, {kVramNone, kVramNone, 0, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexStorage1D
+    {VramAct::storage, {kVramNone, kVramNone, 0, kVramNone, 1, 2, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexStorage2D
+    {VramAct::storage, {kVramNone, kVramNone, 0, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexStorage2DMultisample
+    {VramAct::storage, {kVramNone, kVramNone, 0, kVramNone, 1, 2, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexStorage3D
+    {VramAct::storage, {kVramNone, kVramNone, 0, kVramNone, kVramNone, 2, 3, 4, 5, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTexStorage3DMultisample
+    {VramAct::storage, {0, kVramNone, kVramNone, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage1D
+    {VramAct::storage, {0, kVramNone, kVramNone, kVramNone, 1, 2, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage2D
+    {VramAct::storage, {0, kVramNone, kVramNone, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage2DMultisample
+    {VramAct::storage, {0, kVramNone, kVramNone, kVramNone, 1, 2, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage3D
+    {VramAct::storage, {0, kVramNone, kVramNone, kVramNone, kVramNone, 2, 3, 4, 5, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage3DMultisample
+    {VramAct::commitment, {kVramNone, kVramNone, 0, 1, kVramNone, kVramNone, 5, 6, 7, kVramNone, kVramNone, kVramNone, 8, kVramNone, kVramNone}},  // glTexPageCommitmentARB
+    {VramAct::commitment, {0, kVramNone, kVramNone, 1, kVramNone, kVramNone, 5, 6, 7, kVramNone, kVramNone, kVramNone, 8, kVramNone, kVramNone}},  // glTexturePageCommitmentEXT
+    {VramAct::image, {0, kVramNone, 1, 2, kVramNone, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureImage1DEXT
+    {VramAct::image, {0, kVramNone, 1, 2, kVramNone, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureImage2DEXT
+    {VramAct::image, {0, kVramNone, 1, 2, kVramNone, 3, 6, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCopyTextureImage1DEXT
+    {VramAct::image, {0, kVramNone, 1, 2, kVramNone, 3, 6, 7, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCopyTextureImage2DEXT
+    {VramAct::image, {0, kVramNone, 1, 2, kVramNone, 3, 4, 5, 6, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureImage3DEXT
+    {VramAct::image, {kVramNone, 0, 1, 2, kVramNone, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glMultiTexImage1DEXT
+    {VramAct::image, {kVramNone, 0, 1, 2, kVramNone, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glMultiTexImage2DEXT
+    {VramAct::image, {kVramNone, 0, 1, 2, kVramNone, 3, 6, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCopyMultiTexImage1DEXT
+    {VramAct::image, {kVramNone, 0, 1, 2, kVramNone, 3, 6, 7, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCopyMultiTexImage2DEXT
+    {VramAct::image, {kVramNone, 0, 1, 2, kVramNone, 3, 4, 5, 6, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glMultiTexImage3DEXT
+    {VramAct::compressed, {0, kVramNone, 1, 2, kVramNone, 3, 4, 5, 6, kVramNone, 8, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedTextureImage3DEXT
+    {VramAct::compressed, {0, kVramNone, 1, 2, kVramNone, 3, 4, 5, kVramNone, kVramNone, 7, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedTextureImage2DEXT
+    {VramAct::compressed, {0, kVramNone, 1, 2, kVramNone, 3, 4, kVramNone, kVramNone, kVramNone, 6, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedTextureImage1DEXT
+    {VramAct::compressed, {kVramNone, 0, 1, 2, kVramNone, 3, 4, 5, 6, kVramNone, 8, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedMultiTexImage3DEXT
+    {VramAct::compressed, {kVramNone, 0, 1, 2, kVramNone, 3, 4, 5, kVramNone, kVramNone, 7, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedMultiTexImage2DEXT
+    {VramAct::compressed, {kVramNone, 0, 1, 2, kVramNone, 3, 4, kVramNone, kVramNone, kVramNone, 6, kVramNone, kVramNone, kVramNone, kVramNone}},  // glCompressedMultiTexImage1DEXT
+    {VramAct::buffer_data, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferDataEXT
+    {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 1, 2, 3, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageEXT
+    {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 2, 3, 4, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageMultisampleEXT
+    {VramAct::renderbuffer, {0, kVramNone, kVramNone, kVramNone, kVramNone, 3, 4, 5, kVramNone, 1, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glNamedRenderbufferStorageMultisampleCoverageEXT
+    {VramAct::buffer_storage, {0, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, 1, 3, kVramNone, kVramNone, kVramNone}},  // glNamedBufferStorageEXT
+    {VramAct::storage, {0, kVramNone, 1, kVramNone, 2, 3, 4, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage1DEXT
+    {VramAct::storage, {0, kVramNone, 1, kVramNone, 2, 3, 4, 5, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage2DEXT
+    {VramAct::storage, {0, kVramNone, 1, kVramNone, 2, 3, 4, 5, 6, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage3DEXT
+    {VramAct::storage, {0, kVramNone, 1, kVramNone, kVramNone, 3, 4, 5, kVramNone, 2, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage2DMultisampleEXT
+    {VramAct::storage, {0, kVramNone, 1, kVramNone, kVramNone, 3, 4, 5, 6, 2, kVramNone, kVramNone, kVramNone, kVramNone, kVramNone}},  // glTextureStorage3DMultisampleEXT
+};
 
 // The host's OpenGL, by name.
 //

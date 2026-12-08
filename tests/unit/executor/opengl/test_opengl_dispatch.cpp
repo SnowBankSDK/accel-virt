@@ -1084,3 +1084,39 @@ TEST(opengl_dispatch, no_guest_command_reaches_a_buffer_the_executor_made_and_as
   CHECK(send_to(session, table, av::glproto::kCmd_glDeleteBuffers, deleting));
   CHECK_EQ(driver_buffer_calls, 4u);
   CHECK_EQ(session.gl().errors(), 3u); }
+
+namespace {
+
+std::uint32_t vram_asked = ~0u;
+std::uint64_t vram_width = 0u;
+std::uint32_t copied_images = 0u;
+
+bool refusing_vram(void *, std::uint32_t command, const std::uint64_t *args)
+{
+    vram_asked = command;
+    vram_width = args[av::glproto::kVramLayouts[command].at[av::glproto::kVramWidth]];
+    return false;
+}
+
+void counted_copy_image(GLenum, GLint, GLenum, GLint, GLint, GLsizei, GLsizei, GLint) { copied_images++; }
+
+Frame copy_image(std::uint64_t edge)
+{
+    return Frame().varint(texture_2d).varint(0u).varint(0x8814u).varint(0u).varint(0u).varint(edge).varint(edge).varint(0u);
+}
+
+}
+
+TEST(opengl_dispatch, a_level_copied_from_the_framebuffer_is_put_to_the_vram_guard_before_the_driver)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.av_vram_hook = refusing_vram;
+  table.glCopyTexImage2D = counted_copy_image;
+  copied_images = 0u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glCopyTexImage2D, copy_image(16384u)));
+  CHECK_EQ(vram_asked, av::glproto::kVram_glCopyTexImage2D);
+  CHECK_EQ(vram_width, 16384u);
+  CHECK_EQ(copied_images, 0u);
+  table.av_vram_hook = nullptr;
+  CHECK(send_to(session, table, av::glproto::kCmd_glCopyTexImage2D, copy_image(64u)));
+  CHECK_EQ(copied_images, 1u); }

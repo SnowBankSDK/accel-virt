@@ -39,23 +39,35 @@ public:
 private:
     using Kind = GlVramBooks::Kind;
 
+    // One charged command's arguments, read through the layout the generator gave its command.
+    class Call {
+    public:
+        Call(const glproto::VramLayout &layout, const uint64_t *args);
+
+        glproto::VramAct act() const;
+        bool             has(glproto::VramSlot slot) const;
+        uint64_t         at(glproto::VramSlot slot, uint64_t absent) const;
+        uint32_t         word(glproto::VramSlot slot) const;
+        int64_t          signed_at(glproto::VramSlot slot, int64_t absent) const;
+
+    private:
+        const glproto::VramLayout &layout_;
+        const uint64_t            *args_;
+    };
+
     [[nodiscard]] bool buffer_bytes(uint32_t name, uint64_t size, bool resident);
     [[nodiscard]] bool refuse();
     uint32_t           bound(uint32_t binding);
-    bool               buffer_target(uint32_t target, uint64_t size, bool resident);
-    bool               buffer_named(uint32_t name, uint64_t size, bool resident);
-    bool               image(uint32_t target, uint32_t level, uint32_t format, uint64_t width, uint64_t height,
-                             uint64_t depth, uint64_t samples);
-    bool               storage(uint32_t texture, uint32_t target, uint64_t levels, uint32_t format, uint64_t width,
-                               uint64_t height, uint64_t depth, uint64_t samples);
-    bool               named_storage(uint32_t texture, uint64_t levels, uint32_t format, uint64_t width,
-                                     uint64_t height, uint64_t depth, uint64_t samples);
-    bool               compressed(uint32_t target, uint32_t level, int64_t bytes);
-    bool               renderbuffer(uint32_t name, uint32_t format, uint64_t width, uint64_t height,
-                                    uint64_t samples);
-    void               sparse_parameter(uint32_t texture, uint32_t target, uint32_t pname, int64_t value);
-    bool               commitment(uint32_t texture, uint32_t target, uint32_t level, uint64_t width, uint64_t height,
-                                  uint64_t depth, bool commit);
+    uint32_t           bound_on(uint32_t unit, uint32_t binding);
+    uint32_t           texture(const Call &call, uint32_t binding);
+    bool               sparse(const Call &call, uint32_t name, uint32_t target);
+    bool               buffer(const Call &call, bool resident);
+    bool               image(const Call &call);
+    bool               storage(const Call &call);
+    bool               compressed(const Call &call);
+    bool               renderbuffer(const Call &call);
+    bool               commitment(const Call &call);
+    void               forget(const Call &call, Kind kind);
 
     glproto::RealGl &gl_;
     const GlBufferBindings &bindings_;

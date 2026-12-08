@@ -139,15 +139,6 @@ void GlVramBooks::forget(Kind kind, uint64_t count, const uint32_t *names)
     lock_.release();
 }
 
-bool GlVramBooks::sparse(uint32_t name)
-{
-    AV_SCOPE("GlVramBooks::sparse");
-    lock_.acquire();
-    const bool found = sparse_.find(name) != nullptr;
-    lock_.release();
-    return found;
-}
-
 bool GlVramBooks::texel_of(uint32_t name, uint64_t &bytes)
 {
     AV_SCOPE("GlVramBooks::texel_of");
@@ -162,17 +153,10 @@ void GlVramBooks::make_sparse(uint32_t name, uint64_t texel_bytes)
 {
     AV_SCOPE("GlVramBooks::make_sparse");
     lock_.acquire();
-    uint32_t position = 0u;
-    if (sparse_.find(name) == nullptr) static_cast<void>(sparse_.insert(name, texel_bytes, position));
-    lock_.release();
-}
-
-void GlVramBooks::size_texel(uint32_t name, uint64_t texel_bytes)
-{
-    AV_SCOPE("GlVramBooks::size_texel");
-    lock_.acquire();
+    uint32_t        position = 0u;
     uint64_t *const found = sparse_.find(name);
     if (found != nullptr) *found = texel_bytes;
+    else static_cast<void>(sparse_.insert(name, texel_bytes, position));
     lock_.release();
 }
 
