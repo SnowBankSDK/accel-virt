@@ -47,7 +47,7 @@ size_t largest_descriptor(const VkPhysicalDeviceDescriptorBufferPropertiesEXT &s
 void VulkanBackend::learn_limits(uint64_t device)
 {
     AV_SCOPE("VulkanBackend::learn_limits");
-    const auto physical = reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(device));
+    const VkPhysicalDevice physical = physical_of(device);
     if (limits_learnt_ || physical == VK_NULL_HANDLE) return;
     limits_learnt_ = true;
     VkPhysicalDeviceTransformFeedbackPropertiesEXT feedback = {};

@@ -17,27 +17,21 @@ uint64_t number(const void *handle)
 
 }
 
-void VulkanBackend::learn_ray_limits(VkPhysicalDevice physical)
+// Ray limits belong to the physical device a device is made on: they are read as the device is made and kept with its
+// addresses until it is destroyed, so no command is judged by another device's, or another GPU's, limits.
+bool VulkanBackend::learn_ray_limits(VkPhysicalDevice physical, uint64_t device)
 {
     AV_SCOPE("VulkanBackend::learn_ray_limits");
-    if (ray_limits_learnt_) return;
-    ray_limits_learnt_ = true;
-    if (physical == VK_NULL_HANDLE) return;
-    VkPhysicalDeviceAccelerationStructurePropertiesKHR structure = {};
-    structure.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
-    VkPhysicalDeviceRayTracingPipelinePropertiesKHR pipeline = {};
-    pipeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
-    pipeline.pNext = &structure;
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR structures = {};
+    structures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    VkPhysicalDeviceRayTracingPipelinePropertiesKHR tracing = {};
+    tracing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
+    tracing.pNext = &structures;
     VkPhysicalDeviceProperties2 properties = {};
     properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    properties.pNext = &pipeline;
+    properties.pNext = &tracing;
     RealVulkanDispatch::on_vkGetPhysicalDeviceProperties2(physical, &properties);
-    VulkanAddresses::Limits limits = addresses_.limits();
-    if (structure.maxPrimitiveCount != 0u) limits.primitives_ = structure.maxPrimitiveCount;
-    if (structure.maxGeometryCount != 0u) limits.geometries_ = structure.maxGeometryCount;
-    if (structure.maxInstanceCount != 0u) limits.instances_ = structure.maxInstanceCount;
-    if (pipeline.maxRayDispatchInvocationCount != 0u) limits.dispatch_ = pipeline.maxRayDispatchInvocationCount;
-    addresses_.limits(limits);
+    return addresses_.open_device(device, structures, tracing);
 }
 
 bool VulkanBackend::refuse_addresses(const char *what)
@@ -53,12 +47,13 @@ bool VulkanBackend::builds_admitted(VkDevice device, uint32_t count,
                                     const VkAccelerationStructureBuildRangeInfoKHR *const *ranges)
 {
     AV_SCOPE("VulkanBackend::builds_admitted");
-    learn_ray_limits(physical_);
-    const uint64_t owner = number(device);
+    const uint64_t          owner = number(device);
+    VulkanAddresses::Limits limits = {};
+    if (!addresses_.limits_of(owner, limits))
+        return refuse_addresses("an acceleration structure build names a device the backend never made");
     for (uint32_t at = 0u; at < count; at++) {
         const VkAccelerationStructureBuildGeometryInfoKHR &info = infos[at];
         const bool top = info.type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-        const VulkanAddresses::Limits &limits = addresses_.limits();
         if (info.geometryCount > most_geometries || info.geometryCount > limits.geometries_ ||
             (info.geometryCount != 0u && info.pGeometries == nullptr))
             return refuse_addresses("an acceleration structure build names more geometries than the device allows");
@@ -126,7 +121,6 @@ void VulkanBackend::on_vkCmdTraceRaysKHR(VkCommandBuffer commandBuffer,
 {
     AV_SCOPE("VulkanBackend::on_vkCmdTraceRaysKHR");
     if (!bound_for(commandBuffer, BoundPipelines::Action::trace)) return;
-    learn_ray_limits(physical_);
     const uint64_t device = owning_device(number(commandBuffer));
     const VkStridedDeviceAddressRegionKHR regions[4] = {*pRaygenShaderBindingTable, *pMissShaderBindingTable,
                                                         *pHitShaderBindingTable, *pCallableShaderBindingTable};
@@ -147,7 +141,6 @@ void VulkanBackend::on_vkCmdTraceRaysIndirectKHR(VkCommandBuffer commandBuffer,
 {
     AV_SCOPE("VulkanBackend::on_vkCmdTraceRaysIndirectKHR");
     if (!bound_for(commandBuffer, BoundPipelines::Action::trace)) return;
-    learn_ray_limits(physical_);
     const uint64_t device = owning_device(number(commandBuffer));
     const VkStridedDeviceAddressRegionKHR regions[4] = {*pRaygenShaderBindingTable, *pMissShaderBindingTable,
                                                         *pHitShaderBindingTable, *pCallableShaderBindingTable};

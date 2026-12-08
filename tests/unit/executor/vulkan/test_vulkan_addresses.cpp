@@ -21,6 +21,7 @@ class Rig {
 public:
     Rig() : addresses_(platform_)
     {
+        CHECK(addresses_.open_device(device, {}, {}));
         add(1u, vertices_base, 4096u);
         add(2u, indices_base, 4096u);
         add(3u, instances_base, 4096u);
@@ -264,14 +265,99 @@ TEST(vulkan_addresses, a_shader_binding_table_outside_every_buffer_or_a_trace_to
   regions[2] = {table_base + 4090u, 64u, 64u};
   CHECK(!rig.addresses().trace_admitted(device, regions, 64u, 64u, 1u));
   regions[2] = {};
-  VulkanAddresses::Limits limits = rig.addresses().limits();
-  limits.dispatch_ = 1000u;
-  rig.addresses().limits(limits);
+  rig.addresses().forget_device(device);
+  VkPhysicalDeviceRayTracingPipelinePropertiesKHR tracing = {};
+  tracing.maxRayDispatchInvocationCount = 1000u;
+  CHECK(rig.addresses().open_device(device, {}, tracing));
+  CHECK(rig.addresses().note_buffer(device, 4u, 4096u));
+  CHECK(rig.addresses().note_address(device, 4u, table_base));
   CHECK(rig.addresses().trace_admitted(device, regions, 10u, 10u, 10u));
   CHECK(!rig.addresses().trace_admitted(device, regions, 10u, 10u, 11u));
   CHECK(!rig.addresses().trace_admitted(device, regions, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu));
   regions[3] = {0u, 0u, 8u};
-  CHECK(rig.addresses().trace_admitted(device, regions, 1u, 1u, 1u)); }
+  CHECK(rig.addresses().trace_admitted(device, regions, 1u, 1u, 1u));
+  CHECK(rig.addresses().invariants_hold()); }
+
+TEST(vulkan_addresses, each_device_is_held_to_the_limits_its_own_physical_device_reports)
+{ MockPlatform    platform;
+  VulkanAddresses addresses(platform);
+  constexpr std::uint64_t small = 0x100u;
+  constexpr std::uint64_t large = 0x200u;
+  VkPhysicalDeviceAccelerationStructurePropertiesKHR few = {};
+  few.maxGeometryCount = 2u;
+  few.maxPrimitiveCount = 30u;
+  few.maxInstanceCount = 4u;
+  VkPhysicalDeviceRayTracingPipelinePropertiesKHR narrow = {};
+  narrow.maxRayDispatchInvocationCount = 64u;
+  VkPhysicalDeviceAccelerationStructurePropertiesKHR many = {};
+  many.maxGeometryCount = 64u;
+  many.maxPrimitiveCount = 3000u;
+  many.maxInstanceCount = 400u;
+  VkPhysicalDeviceRayTracingPipelinePropertiesKHR wide = {};
+  wide.maxRayDispatchInvocationCount = 1u << 20u;
+  CHECK(addresses.open_device(small, few, narrow));
+  CHECK(addresses.invariants_hold());
+  CHECK(addresses.open_device(large, many, wide));
+  CHECK(addresses.invariants_hold());
+  VulkanAddresses::Limits limits = {};
+  CHECK(addresses.limits_of(small, limits));
+  CHECK_EQ(limits.geometries_, 2u);
+  CHECK_EQ(limits.primitives_, 30u);
+  CHECK_EQ(limits.instances_, 4u);
+  CHECK_EQ(limits.dispatch_, 64u);
+  CHECK(addresses.limits_of(large, limits));
+  CHECK_EQ(limits.geometries_, 64u);
+  CHECK_EQ(limits.primitives_, 3000u);
+  CHECK_EQ(limits.instances_, 400u);
+  CHECK_EQ(limits.dispatch_, 1u << 20u);
+  const VkStridedDeviceAddressRegionKHR none[4] = {};
+  CHECK(addresses.trace_admitted(small, none, 8u, 8u, 1u));
+  CHECK(!addresses.trace_admitted(small, none, 8u, 8u, 2u));
+  CHECK(addresses.trace_admitted(large, none, 8u, 8u, 2u));
+  CHECK(addresses.trace_admitted(large, none, 1024u, 1024u, 1u));
+  CHECK(!addresses.trace_admitted(large, none, 1024u, 1024u, 2u)); }
+
+TEST(vulkan_addresses, a_limit_the_driver_leaves_unreported_is_the_most_the_host_takes)
+{ MockPlatform    platform;
+  VulkanAddresses addresses(platform);
+  VkPhysicalDeviceAccelerationStructurePropertiesKHR partial = {};
+  partial.maxGeometryCount = 7u;
+  CHECK(addresses.open_device(device, partial, {}));
+  VulkanAddresses::Limits limits = {};
+  CHECK(addresses.limits_of(device, limits));
+  CHECK_EQ(limits.geometries_, 7u);
+  CHECK_EQ(limits.primitives_, 1u << 24u);
+  CHECK_EQ(limits.instances_, 1u << 24u);
+  CHECK_EQ(limits.dispatch_, 1u << 30u);
+  const VkStridedDeviceAddressRegionKHR none[4] = {};
+  CHECK(addresses.trace_admitted(device, none, 1u << 15u, 1u << 15u, 1u));
+  CHECK(!addresses.trace_admitted(device, none, 1u << 15u, 1u << 15u, 2u)); }
+
+TEST(vulkan_addresses, a_device_never_opened_or_forgotten_has_no_limits_and_admits_no_trace)
+{ MockPlatform    platform;
+  VulkanAddresses addresses(platform);
+  const VkStridedDeviceAddressRegionKHR none[4] = {};
+  VulkanAddresses::Limits limits = {};
+  CHECK(!addresses.limits_of(device, limits));
+  CHECK(!addresses.trace_admitted(device, none, 1u, 1u, 1u));
+  CHECK(!addresses.open_device(0u, {}, {}));
+  CHECK(!addresses.limits_of(0u, limits));
+  VkPhysicalDeviceRayTracingPipelinePropertiesKHR first = {};
+  first.maxRayDispatchInvocationCount = 4u;
+  CHECK(addresses.open_device(device, {}, first));
+  CHECK(addresses.trace_admitted(device, none, 2u, 2u, 1u));
+  VkPhysicalDeviceRayTracingPipelinePropertiesKHR second = {};
+  second.maxRayDispatchInvocationCount = 100u;
+  CHECK(!addresses.open_device(device, {}, second));
+  CHECK(addresses.limits_of(device, limits));
+  CHECK_EQ(limits.dispatch_, 4u);
+  addresses.forget_device(device);
+  CHECK(addresses.invariants_hold());
+  CHECK(!addresses.limits_of(device, limits));
+  CHECK(!addresses.trace_admitted(device, none, 1u, 1u, 1u));
+  CHECK(addresses.open_device(device, {}, second));
+  CHECK(addresses.trace_admitted(device, none, 10u, 10u, 1u));
+  CHECK(addresses.invariants_hold()); }
 
 TEST(vulkan_addresses, a_descriptor_naming_an_address_outside_every_buffer_is_refused_and_a_null_one_passes)
 { Rig rig;

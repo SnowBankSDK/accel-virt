@@ -106,7 +106,7 @@ VulkanBackend::VulkanBackend(DriverLog &lines) : VulkanBackend(heap_, lines)
 
 VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
     : heap_(), blocks_(blocks), gpu_(nullptr), source_(nullptr), listed_(), extensions_(blocks, Pool::paged),
-      application_(), devices_(blocks), lifecycle_(nullptr), physical_(VK_NULL_HANDLE),
+      application_(), devices_(blocks), lifecycle_(nullptr),
       handles_(blocks), buffer_device_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
       frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
@@ -753,18 +753,18 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
         return result;
     }
     if (timelines && !progress_.enable_timelines(*pDevice)) timelines = false;
-    GuestDevice *made = nullptr;
-    if (families_.open(reinterpret_cast<uint64_t>(*pDevice), reinterpret_cast<uint64_t>(physicalDevice), *pCreateInfo) !=
-            Status::ok ||
-        devices_.create(made) != Status::ok) {
-        families_.close(reinterpret_cast<uint64_t>(*pDevice));
+    GuestDevice   *made = nullptr;
+    const uint64_t device = reinterpret_cast<uint64_t>(*pDevice);
+    if (families_.open(device, reinterpret_cast<uint64_t>(physicalDevice), *pCreateInfo) != Status::ok ||
+        !learn_ray_limits(physicalDevice, device) || devices_.create(made) != Status::ok) {
+        families_.close(device);
+        addresses_.forget_device(device);
         RealVulkanDispatch::on_vkDestroyDevice(*pDevice, nullptr);
         if (pool != nullptr) pool->give(slots);
         *pDevice = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     made->hold_slots(slots);
-    physical_ = physicalDevice;
     const auto instance = reinterpret_cast<VkInstance>(handles_.parent_of(reinterpret_cast<uint64_t>(physicalDevice)));
     if (made->load(instance, physicalDevice, *pDevice)) {
         made->note_invalid_shader_extension(enables(pCreateInfo, VK_NV_GLSL_SHADER_EXTENSION_NAME));
@@ -1210,7 +1210,7 @@ void VulkanBackend::took_queue(VkDevice device, uint32_t family, VkQueue *pQueue
         refuse_families("a queue was not handed out: its family could not be recorded");
         return;
     }
-    if (timing_.enabled()) timing_.queue_made(physical_, device, family, *pQueue);
+    if (timing_.enabled()) timing_.queue_made(physical_of(reinterpret_cast<uint64_t>(device)), device, family, *pQueue);
 }
 
 void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *)
@@ -1410,9 +1410,10 @@ void VulkanBackend::diagnose_refusal(VkDevice device, uint64_t size, uint32_t ho
     VkPhysicalDeviceMemoryProperties2 asked = {};
     asked.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
     asked.pNext = &budget;
-    RealVulkanDispatch::on_vkGetPhysicalDeviceMemoryProperties2(physical_, &asked);
+    const VkPhysicalDevice physical = physical_of(reinterpret_cast<uint64_t>(device));
+    RealVulkanDispatch::on_vkGetPhysicalDeviceMemoryProperties2(physical, &asked);
     VkPhysicalDeviceProperties named = {};
-    RealVulkanDispatch::on_vkGetPhysicalDeviceProperties(physical_, &named);
+    RealVulkanDispatch::on_vkGetPhysicalDeviceProperties(physical, &named);
     const VkMemoryType &kind = asked.memoryProperties.memoryTypes[host_type < VK_MAX_MEMORY_TYPES ? host_type : 0u];
     LogLine(lines_).text("on ").text(named.deviceName).text(", host type flags ").number(kind.propertyFlags).text(" heap ").number(kind.heapIndex).text(" of ").number(asked.memoryProperties.memoryTypeCount).text(" types, committed ").number(vram_.used(heap)).write();
     LogLine(lines_).text("host heap 0 budget ").number(budget.heapBudget[0]).text(" usage ").number(budget.heapUsage[0]).text(", heap 1 budget ").number(budget.heapBudget[1]).text(" usage ").number(budget.heapUsage[1]).write();
@@ -1599,6 +1600,14 @@ bool VulkanBackend::import_payload(int fd, uint64_t into, uint64_t &wire_handle,
     wire_handle = into;
     detail = guest_semaphore;
     return true;
+}
+
+// The server makes every device through the physical device vkCreateDevice named, so a device's parent is its own
+// physical device, alive for as long as the device is.
+VkPhysicalDevice VulkanBackend::physical_of(uint64_t device) const
+{
+    AV_SCOPE("VulkanBackend::physical_of");
+    return reinterpret_cast<VkPhysicalDevice>(handles_.parent_of(device));
 }
 
 GuestDevice *VulkanBackend::device_of(uint64_t device)

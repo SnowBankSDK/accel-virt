@@ -25,8 +25,9 @@ public:
     VulkanAddresses(const VulkanAddresses &) = delete;
     VulkanAddresses &operator=(const VulkanAddresses &) = delete;
 
-    void limits(const Limits &limits);
-    const Limits &limits() const;
+    [[nodiscard]] bool open_device(uint64_t device, const VkPhysicalDeviceAccelerationStructurePropertiesKHR &structures,
+                                   const VkPhysicalDeviceRayTracingPipelinePropertiesKHR &tracing);
+    bool               limits_of(uint64_t device, Limits &limits) const;
 
     [[nodiscard]] bool note_buffer(uint64_t device, uint64_t buffer, uint64_t bytes);
     [[nodiscard]] bool note_extent(uint64_t device, uint64_t buffer, uint64_t bytes);
@@ -73,7 +74,7 @@ private:
     GpuAddressRegistry              registry_;
     KeyedSlots<uint64_t, Buffer>    buffers_;
     KeyedSlots<uint64_t, Structure> structures_;
-    Limits                          limits_;
+    KeyedSlots<uint64_t, Limits>    devices_;
 };
 
 }

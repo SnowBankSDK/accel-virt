@@ -811,7 +811,8 @@ private:
     void             keep_with(vkproto::HandleKind kind, uint64_t raw, uint64_t detail);
     [[nodiscard]] bool held_with(vkproto::HandleKind kind, uint64_t raw, uint64_t detail) const;
     [[nodiscard]] bool pipeline_is(VkPipeline pipeline, VulkanPipelineKind kind) const;
-    void             learn_ray_limits(VkPhysicalDevice physical);
+    [[nodiscard]] bool learn_ray_limits(VkPhysicalDevice physical, uint64_t device);
+    VkPhysicalDevice physical_of(uint64_t device) const;
     bool             refuse_addresses(const char *what);
     bool             builds_admitted(VkDevice device, uint32_t count, const VkAccelerationStructureBuildGeometryInfoKHR *infos,
                                      const VkAccelerationStructureBuildRangeInfoKHR *const *ranges);
@@ -863,7 +864,6 @@ private:
     VkApplicationInfo  application_;
     ObjectPool<GuestDevice> devices_;
     HostLifecycleGate *lifecycle_;
-    VkPhysicalDevice physical_;
     HostObjectRegistry<uint64_t, VulkanObjectKind, uint64_t> handles_;
     mutable BufferDevice buffer_device_;
     ImportTable     *imports_;
@@ -887,7 +887,6 @@ private:
     SpirvValidator       spirv_;
     IssuedBinaries       issued_;
     VulkanAddresses      addresses_;
-    bool                 ray_limits_learnt_ = false;
     mutable uint64_t     frame_device_ = 0u;
     HostCopyImages       copies_;
     VulkanSparseResources sparse_{blocks_};

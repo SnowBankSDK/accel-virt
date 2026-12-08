@@ -30,6 +30,17 @@ bool added(uint64_t first, uint64_t second, uint64_t &out)
     return !__builtin_add_overflow(first, second, &out);
 }
 
+constexpr uint64_t most_primitives = 1u << 24u;
+constexpr uint64_t most_geometries = 1u << 12u;
+constexpr uint64_t most_instances = 1u << 24u;
+constexpr uint64_t most_invocations = 1u << 30u;
+
+uint64_t reported_or(uint64_t reported, uint64_t most)
+{
+    AV_SCOPE("reported_or");
+    return reported != 0u ? reported : most;
+}
+
 uint64_t vertex_bytes(VkFormat format)
 {
     AV_SCOPE("vertex_bytes");
@@ -55,22 +66,33 @@ bool strided(uint64_t count, uint64_t stride, uint64_t each, uint64_t &out)
 }
 
 VulkanAddresses::VulkanAddresses(BlockSource &blocks)
-    : registry_(blocks), buffers_(blocks, Pool::paged), structures_(blocks, Pool::paged),
-      limits_{1u << 24u, 1u << 12u, 1u << 24u, 1u << 30u}
+    : registry_(blocks), buffers_(blocks, Pool::paged), structures_(blocks, Pool::paged), devices_(blocks, Pool::paged)
 {
     AV_SCOPE("VulkanAddresses::VulkanAddresses");
 }
 
-void VulkanAddresses::limits(const Limits &limits)
+// A device is held to the limits its own physical device reports, from its creation until it is forgotten; a limit
+// the driver leaves unreported is the most the host takes.
+bool VulkanAddresses::open_device(uint64_t device, const VkPhysicalDeviceAccelerationStructurePropertiesKHR &structures,
+                                  const VkPhysicalDeviceRayTracingPipelinePropertiesKHR &tracing)
 {
-    AV_SCOPE("VulkanAddresses::limits");
-    limits_ = limits;
+    AV_SCOPE("VulkanAddresses::open_device");
+    if (device == 0u) return false;
+    const Limits limits{reported_or(structures.maxPrimitiveCount, most_primitives),
+                        reported_or(structures.maxGeometryCount, most_geometries),
+                        reported_or(structures.maxInstanceCount, most_instances),
+                        reported_or(tracing.maxRayDispatchInvocationCount, most_invocations)};
+    uint32_t slot = 0u;
+    return devices_.insert(device, limits, slot) == Status::ok;
 }
 
-const VulkanAddresses::Limits &VulkanAddresses::limits() const
+bool VulkanAddresses::limits_of(uint64_t device, Limits &limits) const
 {
-    AV_SCOPE("VulkanAddresses::limits");
-    return limits_;
+    AV_SCOPE("VulkanAddresses::limits_of");
+    const Limits *const known = devices_.find(device);
+    if (known == nullptr) return false;
+    limits = *known;
+    return true;
 }
 
 bool VulkanAddresses::note_buffer(uint64_t device, uint64_t buffer, uint64_t bytes)
@@ -184,6 +206,7 @@ void VulkanAddresses::forget_device(uint64_t device)
 {
     AV_SCOPE("VulkanAddresses::forget_device");
     registry_.forget_device(device);
+    static_cast<void>(devices_.erase(device));
     buffers_.erase_if([device](uint64_t, Buffer &row) { return row.device_ == device; });
     structures_.erase_if([device](uint64_t, Structure &row) { return row.device_ == device; });
 }
@@ -211,11 +234,13 @@ bool VulkanAddresses::trace_admitted(uint64_t device, const VkStridedDeviceAddre
                                      uint32_t height, uint32_t depth) const
 {
     AV_SCOPE("VulkanAddresses::trace_admitted");
+    Limits limits = {};
+    if (!limits_of(device, limits)) return false;
     for (uint32_t at = 0u; at < 4u; at++)
         if (regions[at].deviceAddress != 0u && !region_admitted(device, regions[at])) return false;
     uint64_t invocations = 0u;
     return multiplied(width, height, invocations) && multiplied(invocations, depth, invocations) &&
-           invocations <= limits_.dispatch_;
+           invocations <= limits.dispatch_;
 }
 
 // The ranges are the ones VkAccelerationStructureBuildRangeInfoKHR names: a geometry with no primitives reads nothing;
@@ -321,7 +346,8 @@ uint32_t VulkanAddresses::ranges() const
 bool VulkanAddresses::invariants_hold() const
 {
     AV_SCOPE("VulkanAddresses::invariants_hold");
-    return registry_.invariants_hold() && buffers_.invariants_hold() && structures_.invariants_hold();
+    return registry_.invariants_hold() && buffers_.invariants_hold() && structures_.invariants_hold() &&
+           devices_.invariants_hold();
 }
 
 }
