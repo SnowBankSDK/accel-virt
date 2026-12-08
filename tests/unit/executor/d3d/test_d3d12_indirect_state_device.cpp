@@ -71,8 +71,10 @@ constexpr std::uint32_t visibility_pixel = 5u;
 
 enum : std::uint32_t {
     queue = 1u, allocator, list, target, rtv_heap, readback_heap, readback, upload_heap, upload, root, pipeline,
-    signature
+    signature, bundle_allocator, bundle
 };
+
+constexpr std::uint32_t list_type_bundle = 1u;
 
 struct Vertex {
     float x, y;
@@ -275,6 +277,27 @@ public:
     }
 
     void count(std::uint32_t value) { std::memcpy(wire_.memory(upload_memory_, counts_at), &value, sizeof(value)); }
+
+    // A recording command the session refuses removes the device, which Finish12 answers.
+    bool bundle_records_indirect()
+    {
+        CHECK(av_d3d12_CreateCommandAllocator12(wire_, bundle_allocator, list_type_bundle));
+        CHECK(av_d3d12_CreateCommandList12(wire_, bundle, bundle_allocator, list_type_bundle, 0u));
+        CHECK(av_d3d12_SetRootSignature12(wire_, bundle, 0u, root));
+        CHECK(av_d3d12_SetPipelineState12(wire_, bundle, pipeline));
+        std::uint32_t removed = 1u;
+        CHECK(av_d3d12_Finish12(wire_, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(av_d3d12_ExecuteIndirect12(wire_, bundle, signature, regions, upload, arguments_at, 0u, 0u));
+        CHECK(av_d3d12_Finish12(wire_, &removed));
+        const bool recorded = removed == 0u;
+        CHECK(av_d3d12_CloseCommandList12(wire_, bundle));
+        CHECK(av_d3d12_Destroy12(wire_, bundle));
+        CHECK(av_d3d12_Destroy12(wire_, bundle_allocator));
+        CHECK(av_d3d12_Finish12(wire_, &removed));
+        CHECK_EQ(wire_.refused(), 0u);
+        return recorded;
+    }
 
     void execute(std::uint32_t max_commands, bool counted, bool set_root_view)
     {
@@ -497,5 +520,17 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_indexed_draws_that_s
         rig.count(2u);
         rig.execute(regions + 1u, true, false);
         judge_regions(rig, 2u);
+    });
+}
+
+TEST(d3d12_indirect_state_device, a_bundle_records_no_indirect_call_whose_addresses_need_translating)
+{
+    on_each_gpu([](Rig &rig) {
+        rig.make(parameter_cbv, {argument_constant_buffer_view, 0u, 0u, 0u}, 8u + 20u);
+        for (std::uint32_t k = 0u; k < regions; k++) {
+            const std::uint64_t view = upload_address + tints_at + 256u * k;
+            rig.command(k, &view, sizeof(view));
+        }
+        CHECK(!rig.bundle_records_indirect());
     });
 }

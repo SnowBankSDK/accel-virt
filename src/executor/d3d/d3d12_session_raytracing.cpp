@@ -219,12 +219,12 @@ bool D3d12Session::on_BuildAccelerationStructure12(uint32_t id, uint32_t type, u
     if (top && inputs_.inputs().count != 0u) {
         uint64_t       table_address = 0u;
         ID3D12Resource *const table = indirect_table_.current(*device_->device(), table_address);
-        if (table == nullptr || !retain(id, table, nullptr)) return false;
-        device_->set_indirect_va_table(list(id), table_address);
+        if (table == nullptr || !retain(id, table, nullptr) || !device_->set_indirect_va_table(list(id), table_address))
+            return false;
     }
     if (!sizes_.note(desc.destination, info.result_bytes)) return false;
     recorded.get()->BuildRaytracingAccelerationStructure(&desc, postbuild_count, made_postbuilds);
-    if (top) device_->set_indirect_va_table(list(id), 0u);
+    if (top) static_cast<void>(device_->set_indirect_va_table(list(id), 0u));
     work_window_.add(info.result_bytes);
     return true;
 }

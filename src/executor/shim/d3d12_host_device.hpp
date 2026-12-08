@@ -60,7 +60,7 @@ public:
     [[nodiscard]] bool         export_image(ID3D12Resource *resource, Vkd3dImageExport &image) const;
     ID3D12Resource            *adopt_image(OwnedFd &descriptor, const SharedImageShape &shape);
     bool                       translates_indirect_addresses() const;
-    void                       set_indirect_va_table(ID3D12GraphicsCommandList *list, uint64_t table) const;
+    [[nodiscard]] bool         set_indirect_va_table(ID3D12GraphicsCommandList *list, uint64_t table) const;
     [[nodiscard]] bool         export_fence(ID3D12Fence *fence, OwnedFd &descriptor) const;
     StagedFrame               *stage_frame(ID3D12CommandQueue *queue, ID3D12Resource *source);
 

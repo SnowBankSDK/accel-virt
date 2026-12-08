@@ -187,10 +187,15 @@ bool D3d12HostDevice::translates_indirect_addresses() const
     return runtime_ != nullptr && runtime_->translates_indirect_addresses();
 }
 
-void D3d12HostDevice::set_indirect_va_table(ID3D12GraphicsCommandList *list, uint64_t table) const
+// vkd3d-proton's export takes any list for its d3d12_command_list and writes the table into it, but a bundle is
+// another struct whose recorded commands replay on the list that executes it, so only a list that runs its own
+// commands can carry a table.
+bool D3d12HostDevice::set_indirect_va_table(ID3D12GraphicsCommandList *list, uint64_t table) const
 {
     AV_SCOPE("D3d12HostDevice::set_indirect_va_table");
+    if (list == nullptr || list->GetType() == D3D12_COMMAND_LIST_TYPE_BUNDLE) return false;
     if (runtime_ != nullptr) runtime_->set_indirect_va_table(list, table);
+    return true;
 }
 
 bool D3d12HostDevice::export_fence(ID3D12Fence *fence, OwnedFd &descriptor) const

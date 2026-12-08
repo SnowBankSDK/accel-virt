@@ -461,12 +461,12 @@ bool D3d12Session::on_ExecuteIndirect12(uint32_t id, uint32_t signature, uint32_
     uint64_t table_address = 0u;
     if (stride.addressed()) {
         ID3D12Resource *const table = indirect_table_.current(*device_->device(), table_address);
-        if (table == nullptr || !retain(id, table, nullptr)) return false;
-        device_->set_indirect_va_table(recorded, table_address);
+        if (table == nullptr || !retain(id, table, nullptr) || !device_->set_indirect_va_table(recorded, table_address))
+            return false;
     }
     recorded->ExecuteIndirect(signed_by, max_count, arguments, argument_offset, counts,
                               counts != nullptr ? count_offset : 0u);
-    if (stride.addressed()) device_->set_indirect_va_table(recorded, 0u);
+    if (stride.addressed()) static_cast<void>(device_->set_indirect_va_table(recorded, 0u));
     return true;
 }
 
