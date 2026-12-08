@@ -687,9 +687,12 @@ private:
     template <typename Submit>
     bool stamp(VkQueue queue, uint64_t device, const Submit *submits, uint32_t count, Stamp<Submit> &out);
     void note_fence(VkFence fence, VkSemaphore semaphore, uint64_t value);
-    VkResult create_lowered(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *base, VkDevice *pDevice);
-    VkResult serve(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device, uint32_t slots);
-    VkResult make_whole(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device, uint32_t slots);
+    VkResult create_lowered(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *base, VkDevice *pDevice,
+                            VkDeviceCreateInfo &made_with);
+    VkResult serve(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, const VkDeviceCreateInfo &made_with,
+                   VkDevice device, uint32_t slots);
+    VkResult make_whole(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, const VkDeviceCreateInfo &made_with,
+                        VkDevice device, uint32_t slots);
     void     abandon(VkDevice device, uint32_t slots);
 
     bool event_unset(uint64_t device, uint64_t event) override;
@@ -719,8 +722,9 @@ private:
     void adopt_host_version(VkInstanceCreateInfo &create);
     [[nodiscard]] Status enable_memory_import(VkDeviceCreateInfo &create, uint32_t &importing,
                                               const char *priority_extension);
+    // made_with is left holding the extension names the device was made with.
     VkResult create_host_device(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCreateInfo,
-                                const char *priority_extension, VkDevice *pDevice);
+                                const char *priority_extension, VkDevice *pDevice, VkDeviceCreateInfo &made_with);
 
     void keep(uint64_t raw, VulkanObjectKind kind, uint64_t bytes);
     static constexpr uint32_t max_child_marks = 128u;

@@ -162,4 +162,10 @@ Status VulkanBackendProbe::serve_device(uint64_t device, uint32_t slots)
 
 uint32_t VulkanBackendProbe::devices_served() const { return backend.devices_.live(); }
 
+VkResult VulkanBackendProbe::serve_made(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest,
+                                        const VkDeviceCreateInfo &made_with, VkDevice device, uint32_t slots)
+{
+    return backend.serve(physical, guest, made_with, device, slots);
+}
+
 }

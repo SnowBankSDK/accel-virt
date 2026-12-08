@@ -97,6 +97,25 @@ bool enables(const VkDeviceCreateInfo *create, const char *name)
     return false;
 }
 
+bool enables_every(const VkDeviceCreateInfo &made_with, const VkDeviceCreateInfo &guest)
+{
+    AV_SCOPE("enables_every");
+    for (uint32_t at = 0u; at < guest.enabledExtensionCount; at++)
+        if (!enables(&made_with, guest.ppEnabledExtensionNames[at])) return false;
+    return true;
+}
+
+// The extension names of a create info, the only part of it that outlives the create that used it.
+VkDeviceCreateInfo extensions_of(const VkDeviceCreateInfo &create)
+{
+    AV_SCOPE("extensions_of");
+    VkDeviceCreateInfo names = {};
+    names.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    names.enabledExtensionCount = create.enabledExtensionCount;
+    names.ppEnabledExtensionNames = create.ppEnabledExtensionNames;
+    return names;
+}
+
 }
 
 VulkanBackend::VulkanBackend(DriverLog &lines) : VulkanBackend(heap_, lines)
@@ -665,7 +684,8 @@ VkResult VulkanBackend::on_vkCreateCommandPool(VkDevice device, const VkCommandP
 }
 
 VkResult VulkanBackend::create_host_device(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCreateInfo,
-                                           const char *priority_extension, VkDevice *pDevice)
+                                           const char *priority_extension, VkDevice *pDevice,
+                                           VkDeviceCreateInfo &made_with)
 {
     AV_SCOPE("VulkanBackend::create_host_device");
     VkDeviceCreateInfo create = *pCreateInfo;
@@ -677,22 +697,26 @@ VkResult VulkanBackend::create_host_device(VkPhysicalDevice physicalDevice, cons
         result = RealVulkanDispatch::on_vkCreateDevice(physicalDevice, &create, nullptr, pDevice);
     }
     if (result == VK_ERROR_EXTENSION_NOT_PRESENT && priority_extension == nullptr &&
-        create.enabledExtensionCount != pCreateInfo->enabledExtensionCount)
-        result = RealVulkanDispatch::on_vkCreateDevice(physicalDevice, pCreateInfo, nullptr, pDevice);
+        create.enabledExtensionCount != pCreateInfo->enabledExtensionCount) {
+        create = *pCreateInfo;
+        result = RealVulkanDispatch::on_vkCreateDevice(physicalDevice, &create, nullptr, pDevice);
+    }
+    made_with = extensions_of(create);
     return result;
 }
 
-VkResult VulkanBackend::create_lowered(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *base, VkDevice *pDevice)
+VkResult VulkanBackend::create_lowered(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *base, VkDevice *pDevice,
+                                       VkDeviceCreateInfo &made_with)
 {
     AV_SCOPE("VulkanBackend::create_lowered");
     LowPriorityQueues lowered;
     VkDeviceCreateInfo prioritised = *base;
     VkResult           result = VK_ERROR_INITIALIZATION_FAILED;
     const bool         lowers = lowered.offered_by(physicalDevice) && lowered.apply(prioritised);
-    if (lowers) result = create_host_device(physicalDevice, &prioritised, lowered.extension(), pDevice);
+    if (lowers) result = create_host_device(physicalDevice, &prioritised, lowered.extension(), pDevice, made_with);
     if (lowers && result == VK_SUCCESS) return result;
     lowered.strip(*base);
-    return create_host_device(physicalDevice, base, nullptr, pDevice);
+    return create_host_device(physicalDevice, base, nullptr, pDevice, made_with);
 }
 
 void VulkanBackend::on_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice, VkPhysicalDeviceFeatures2 *pFeatures)
@@ -741,19 +765,20 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
     }
     VulkanTimelineFeature timeline;
     VkDeviceCreateInfo    timed = *pCreateInfo;
+    VkDeviceCreateInfo    made_with = {};
     bool                  timelines = timeline.offered_by(physicalDevice) && timeline.apply(timed);
     VkResult              result = VK_ERROR_INITIALIZATION_FAILED;
-    if (timelines) result = create_lowered(physicalDevice, &timed, pDevice);
+    if (timelines) result = create_lowered(physicalDevice, &timed, pDevice, made_with);
     if (!timelines || result != VK_SUCCESS) {
         timelines = false;
-        result = create_lowered(physicalDevice, pCreateInfo, pDevice);
+        result = create_lowered(physicalDevice, pCreateInfo, pDevice, made_with);
     }
     if (result != VK_SUCCESS) {
         if (pool != nullptr) pool->give(slots);
         return result;
     }
     if (timelines) static_cast<void>(progress_.enable_timelines(*pDevice));
-    result = serve(physicalDevice, *pCreateInfo, *pDevice, slots);
+    result = serve(physicalDevice, *pCreateInfo, made_with, *pDevice, slots);
     if (result != VK_SUCCESS) {
         *pDevice = VK_NULL_HANDLE;
         return result;
@@ -762,20 +787,25 @@ VkResult VulkanBackend::on_vkCreateDevice(VkPhysicalDevice physicalDevice,
     return result;
 }
 
-// A device is served whole or not at all: a guest that holds a device the backend keeps no entry points or slots for
-// reaches the driver through nothing, and a create that failed half-way would leak the host device and its room.
-VkResult VulkanBackend::serve(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device, uint32_t slots)
+// A device is served whole or not at all. The guest ICD answers extension commands for every extension the guest
+// enabled, and each reaches the driver only through the entry points of a host device that enabled it too.
+VkResult VulkanBackend::serve(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest,
+                              const VkDeviceCreateInfo &made_with, VkDevice device, uint32_t slots)
 {
     AV_SCOPE("VulkanBackend::serve");
-    const VkResult served = make_whole(physical, guest, device, slots);
+    const VkResult served = make_whole(physical, guest, made_with, device, slots);
     if (served != VK_SUCCESS) abandon(device, slots);
     return served;
 }
 
-VkResult VulkanBackend::make_whole(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest, VkDevice device,
-                                   uint32_t slots)
+VkResult VulkanBackend::make_whole(VkPhysicalDevice physical, const VkDeviceCreateInfo &guest,
+                                   const VkDeviceCreateInfo &made_with, VkDevice device, uint32_t slots)
 {
     AV_SCOPE("VulkanBackend::make_whole");
+    if (!enables_every(made_with, guest)) {
+        lines_.write("a device was made without an extension the guest enabled; refused");
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
     const uint64_t handle = reinterpret_cast<uint64_t>(device);
     const uint64_t named = reinterpret_cast<uint64_t>(physical);
     GuestDevice   *made = nullptr;
