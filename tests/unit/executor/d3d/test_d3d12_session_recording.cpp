@@ -253,3 +253,64 @@ TEST(d3d12_session_recording, a_bundle_runs_an_indirect_call_that_sets_root_argu
   CHECK(scene.session().on_SetRootSignature12(list, graphics, narrow_root));
   CHECK(scene.session().on_ExecuteBundle12(list, bundle_id));
   CHECK(scene.indirect(list, rooted_draws)); }
+
+TEST(d3d12_session_recording, a_compute_list_takes_no_graphics_work_and_runs_no_bundle)
+{ Scene scene;
+  scene.commands.type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  const std::uint32_t before = scene.commands.recorded;
+  CHECK(!scene.session().on_DrawInstanced12(list, 3u, 1u, 0u, 0u));
+  CHECK(!scene.session().on_DrawIndexedInstanced12(list, 3u, 1u, 0u, 0, 0u));
+  CHECK(!scene.session().on_SetTopology12(list, 4u));
+  CHECK(!scene.session().on_SetStencilRef12(list, 1u));
+  CHECK(!scene.session().on_SetRootSignature12(list, graphics, wide_root));
+  CHECK(!scene.indirect(list, plain_draws));
+  CHECK(!scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK_EQ(scene.commands.recorded, before);
+  CHECK(scene.session().on_SetRootSignature12(list, compute, narrow_root));
+  CHECK(scene.indirect(list, rooted_dispatches));
+  CHECK(scene.session().on_SetDescriptorHeaps12(list, 1u, &shader_heap_id));
+  CHECK(scene.session().on_EndEvent12(list));
+  CHECK_EQ(scene.commands.recorded, before + 4u);
+  CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_recording, a_copy_list_takes_transfers_and_markers_and_neither_compute_nor_graphics_work)
+{ Scene scene;
+  scene.commands.type = D3D12_COMMAND_LIST_TYPE_COPY;
+  const std::uint32_t before = scene.commands.recorded;
+  CHECK(!scene.session().on_Dispatch12(list, 1u, 1u, 1u));
+  CHECK(!scene.session().on_SetRootSignature12(list, compute, narrow_root));
+  CHECK(!scene.session().on_SetDescriptorHeaps12(list, 1u, &shader_heap_id));
+  CHECK(!scene.indirect(list, plain_draws));
+  CHECK(!scene.session().on_DrawInstanced12(list, 3u, 1u, 0u, 0u));
+  CHECK(!scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK_EQ(scene.commands.recorded, before);
+  CHECK(scene.session().on_EndEvent12(list));
+  CHECK(scene.session().on_ResourceBarrier12(list, 0u, nullptr));
+  CHECK_EQ(scene.commands.recorded, before + 1u);
+  CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_recording, a_bundle_takes_graphics_and_compute_work_and_plays_on_a_direct_list_alone)
+{ Scene scene;
+  CHECK(scene.session().on_SetTopology12(bundle_id, 4u));
+  CHECK(scene.session().on_DrawInstanced12(bundle_id, 3u, 1u, 0u, 0u));
+  CHECK(scene.session().on_SetRootSignature12(bundle_id, compute, narrow_root));
+  CHECK(scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK_EQ(scene.commands.bundle_executions, 1u);
+  scene.commands.type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  CHECK(!scene.session().on_ExecuteBundle12(list, bundle_id));
+  scene.commands.type = D3D12_COMMAND_LIST_TYPE_COPY;
+  CHECK(!scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK_EQ(scene.commands.bundle_executions, 1u); }
+
+TEST(d3d12_session_recording, a_bundle_whose_allocator_was_reset_is_played_again_only_after_it_is_reset)
+{ Scene scene;
+  CHECK(scene.session().on_ResetCommandList12(bundle_id, allocator, 0u));
+  CHECK(scene.session().on_DrawInstanced12(bundle_id, 3u, 1u, 0u, 0u));
+  CHECK(scene.session().on_ResetCommandAllocator12(allocator));
+  CHECK(!scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK(!scene.session().on_DrawInstanced12(bundle_id, 3u, 1u, 0u, 0u));
+  CHECK_EQ(scene.commands.bundle_executions, 0u);
+  CHECK(scene.session().on_ResetCommandList12(bundle_id, allocator, 0u));
+  CHECK(scene.session().on_ExecuteBundle12(list, bundle_id));
+  CHECK_EQ(scene.commands.bundle_executions, 1u);
+  CHECK(scene.session().invariants_hold()); }

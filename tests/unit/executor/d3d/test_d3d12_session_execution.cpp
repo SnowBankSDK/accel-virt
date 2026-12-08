@@ -582,3 +582,42 @@ TEST(d3d12_session_execution, a_queue_runs_only_lists_of_its_own_type_and_never_
   CHECK(scene.execute(queue_a, list));
   CHECK_EQ(scene.first_queue.executions, 1u);
   CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_execution, a_list_whose_allocator_was_reset_neither_runs_nor_records_until_it_is_reset_itself)
+{ Scene scene;
+  scene.rig.hurry(quick);
+  CHECK(scene.execute(queue_a, list));
+  scene.device.fences[0].completed = 1u;
+  CHECK(scene.session().on_ResetCommandAllocator12(allocator));
+  const std::uint32_t recorded = scene.commands.recorded;
+  CHECK(!scene.execute(queue_a, list));
+  CHECK(!scene.execute(queue_a, other_list));
+  CHECK_EQ(scene.first_queue.executions, 1u);
+  CHECK(!scene.session().on_CopyBufferRegion12(list, target, 0u, source, 0u, 16u));
+  CHECK(!scene.session().on_DrawInstanced12(list, 3u, 1u, 0u, 0u));
+  CHECK_EQ(scene.commands.recorded, recorded);
+  CHECK(scene.session().on_ResetCommandList12(list, allocator, 0u));
+  CHECK(scene.session().on_CopyBufferRegion12(list, target, 0u, source, 0u, 16u));
+  CHECK_EQ(scene.commands.recorded, recorded + 1u);
+  CHECK(scene.execute(queue_a, list));
+  CHECK_EQ(scene.first_queue.executions, 2u);
+  CHECK(!scene.execute(queue_a, other_list));
+  CHECK_EQ(scene.first_queue.executions, 2u);
+  CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_execution, a_list_left_stale_by_a_reset_stays_unrunnable_after_its_allocator_is_destroyed)
+{ Scene scene;
+  scene.rig.hurry(quick);
+  CHECK(scene.session().on_ResetCommandAllocator12(allocator));
+  CHECK(scene.session().on_Destroy12(allocator));
+  CHECK(!scene.execute(queue_a, list));
+  CHECK_EQ(scene.first_queue.executions, 0u);
+  CHECK(scene.session().invariants_hold()); }
+
+TEST(d3d12_session_execution, an_allocator_reset_the_host_refuses_leaves_its_lists_runnable)
+{ Scene scene;
+  scene.rig.hurry(quick);
+  scene.alloc.refuse_reset = true;
+  CHECK(!scene.session().on_ResetCommandAllocator12(allocator));
+  CHECK(scene.execute(queue_a, list));
+  CHECK_EQ(scene.first_queue.executions, 1u); }

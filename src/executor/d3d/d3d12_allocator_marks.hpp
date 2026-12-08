@@ -18,18 +18,27 @@ public:
 
     [[nodiscard]] Status bind(uint32_t list, uint32_t allocator);
     [[nodiscard]] Status submitted(uint32_t list, uint64_t mark);
+    void                 reset(uint32_t allocator);
     void                 forget_list(uint32_t list);
     void                 forget_allocator(uint32_t allocator);
     void                 clear();
 
     uint64_t mark_of(uint32_t allocator) const;
+    bool     stale(uint32_t list) const;
     uint32_t lists() const;
 
     bool invariants_hold() const;
 
 private:
-    KeyedSlots<uint32_t, uint32_t> allocators_;
-    KeyedSlots<uint32_t, uint64_t> marks_;
+    static constexpr uint32_t no_allocator = 0u;
+
+    struct Recording {
+        uint32_t allocator_;
+        bool     stale_;
+    };
+
+    KeyedSlots<uint32_t, Recording> lists_;
+    KeyedSlots<uint32_t, uint64_t>  marks_;
 };
 
 }

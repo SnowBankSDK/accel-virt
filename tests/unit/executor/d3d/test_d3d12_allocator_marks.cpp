@@ -49,10 +49,56 @@ TEST(d3d12_allocator_marks, forgetting_a_list_or_an_allocator_forgets_what_hangs
   CHECK_EQ(marks.mark_of(10u), 4u);
   marks.forget_allocator(10u);
   CHECK_EQ(marks.mark_of(10u), 0u);
-  CHECK_EQ(marks.lists(), 0u);
+  CHECK_EQ(marks.lists(), 1u);
+  CHECK_STATUS(marks.submitted(2u, 9u), av::Status::ok);
+  CHECK_EQ(marks.mark_of(10u), 0u);
+  CHECK(marks.invariants_hold());
   CHECK_STATUS(marks.bind(3u, 12u), av::Status::ok);
   marks.clear();
   CHECK_EQ(marks.lists(), 0u);
+  CHECK(marks.invariants_hold()); }
+
+TEST(d3d12_allocator_marks, a_reset_leaves_every_list_recorded_from_the_allocator_stale_until_it_is_bound_again)
+{ av::MockPlatform platform;
+  D3d12AllocatorMarks marks(platform);
+  CHECK_STATUS(marks.bind(1u, 10u), av::Status::ok);
+  CHECK_STATUS(marks.bind(2u, 10u), av::Status::ok);
+  CHECK_STATUS(marks.bind(3u, 11u), av::Status::ok);
+  CHECK(!marks.stale(1u));
+  marks.reset(10u);
+  CHECK(marks.stale(1u));
+  CHECK(marks.stale(2u));
+  CHECK(!marks.stale(3u));
+  CHECK(!marks.stale(9u));
+  CHECK(marks.invariants_hold());
+  CHECK_STATUS(marks.bind(1u, 10u), av::Status::ok);
+  CHECK(!marks.stale(1u));
+  CHECK(marks.stale(2u));
+  CHECK_STATUS(marks.bind(2u, 11u), av::Status::ok);
+  CHECK(!marks.stale(2u));
+  marks.reset(11u);
+  CHECK(marks.stale(2u));
+  CHECK(marks.stale(3u));
+  CHECK(!marks.stale(1u));
+  CHECK(marks.invariants_hold()); }
+
+TEST(d3d12_allocator_marks, a_list_left_stale_stays_stale_when_its_allocator_goes_and_another_allocator_takes_the_id)
+{ av::MockPlatform platform;
+  D3d12AllocatorMarks marks(platform);
+  CHECK_STATUS(marks.bind(1u, 10u), av::Status::ok);
+  CHECK_STATUS(marks.bind(2u, 10u), av::Status::ok);
+  marks.reset(10u);
+  CHECK_STATUS(marks.bind(2u, 10u), av::Status::ok);
+  marks.forget_allocator(10u);
+  CHECK(marks.stale(1u));
+  CHECK(!marks.stale(2u));
+  CHECK_STATUS(marks.bind(3u, 10u), av::Status::ok);
+  marks.reset(10u);
+  CHECK(marks.stale(3u));
+  CHECK(!marks.stale(2u));
+  CHECK(marks.stale(1u));
+  marks.forget_list(1u);
+  CHECK(!marks.stale(1u));
   CHECK(marks.invariants_hold()); }
 
 TEST(d3d12_allocator_marks, what_cannot_be_kept_is_refused)

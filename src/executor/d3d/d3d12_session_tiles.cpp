@@ -132,7 +132,7 @@ bool D3d12Session::on_CopyTiles12(uint32_t id, uint32_t resource, const d3d12pro
                                   uint32_t flags)
 {
     AV_SCOPE("D3d12Session::on_CopyTiles12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     ID3D12Resource *const tiled = objects_.find_as<ID3D12Resource>(resource, D3dObjectKind::resource12);
     ID3D12Resource *const linear = objects_.find_as<ID3D12Resource>(buffer, D3dObjectKind::resource12);
     constexpr uint32_t    both_ways = copy_into_tiles | copy_out_of_tiles;

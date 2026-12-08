@@ -18,6 +18,7 @@
 #include "executor/d3d/d3d_refused_creates.hpp"
 #include "executor/d3d/d3d12_queue_progress.hpp"
 #include "executor/d3d/d3d12_indirect_table.hpp"
+#include "executor/d3d/d3d12_list_type.hpp"
 #include "executor/d3d/d3d12_retain_memo.hpp"
 #include "executor/d3d/d3d12_root_bindings.hpp"
 #include "executor/d3d/d3d12_state_object_builder.hpp"
@@ -193,6 +194,8 @@ public:
     bool invariants_hold() const;
 
 private:
+    using Work = D3d12ListType::Work;
+
     bool                       create_heap(uint32_t heap, const d3d12proto::HeapProperties &properties, uint32_t flags,
                                            uint64_t size, uint64_t alignment, uint64_t memory, uint64_t offset,
                                            uint32_t &hresult, uint64_t &placed);
@@ -204,6 +207,7 @@ private:
                                                const D3D12_RESOURCE_DESC &made) const;
     void                       refresh_progress();
     ID3D12GraphicsCommandList *list(uint32_t id) const;
+    ID3D12GraphicsCommandList *recording(uint32_t id, Work work) const;
     bool                       cpu_handle(const d3d12proto::DescriptorRef &ref, uint32_t type, size_t &handle) const;
     bool                       written_view(const d3d12proto::DescriptorRef &ref) const;
     bool                       gpu_handle(const d3d12proto::DescriptorRef &ref, uint64_t &handle) const;

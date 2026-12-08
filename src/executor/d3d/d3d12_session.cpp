@@ -299,6 +299,14 @@ ID3D12GraphicsCommandList *D3d12Session::list(uint32_t id) const
     return objects_.find_as<ID3D12GraphicsCommandList>(id, D3dObjectKind::list12);
 }
 
+ID3D12GraphicsCommandList *D3d12Session::recording(uint32_t id, Work work) const
+{
+    AV_SCOPE("D3d12Session::recording");
+    ID3D12GraphicsCommandList *const recorded = list(id);
+    if (recorded == nullptr || allocators_.stale(id)) return nullptr;
+    return D3d12ListType(static_cast<uint32_t>(recorded->GetType())).admits(work) ? recorded : nullptr;
+}
+
 bool D3d12Session::cpu_handle(const d3d12proto::DescriptorRef &ref, uint32_t type, size_t &handle) const
 {
     AV_SCOPE("D3d12Session::cpu_handle");
@@ -1281,7 +1289,9 @@ bool D3d12Session::on_ResetCommandAllocator12(uint32_t allocator)
 {
     AV_SCOPE("D3d12Session::on_ResetCommandAllocator12");
     ID3D12CommandAllocator *const made = objects_.find_as<ID3D12CommandAllocator>(allocator, D3dObjectKind::allocator12);
-    return made != nullptr && wait_for(allocators_.mark_of(allocator)) && SUCCEEDED(made->Reset());
+    if (made == nullptr || !wait_for(allocators_.mark_of(allocator)) || FAILED(made->Reset())) return false;
+    allocators_.reset(allocator);
+    return true;
 }
 
 bool D3d12Session::on_CreateCommandList12(uint32_t id, uint32_t allocator, uint32_t type, uint32_t pipeline)
@@ -1347,7 +1357,7 @@ bool D3d12Session::on_ExecuteCommandLists12(uint32_t queue, uint32_t count, cons
     ID3D12CommandList *executed[most_lists] = {};
     for (uint32_t index = 0u; index < count; index++) {
         ID3D12GraphicsCommandList *const recorded = list(lists[index]);
-        if (recorded == nullptr || recorded->GetType() != runs) return false;
+        if (recorded == nullptr || recorded->GetType() != runs || allocators_.stale(lists[index])) return false;
         executed[index] = recorded;
     }
     if (count == 0u) return true;

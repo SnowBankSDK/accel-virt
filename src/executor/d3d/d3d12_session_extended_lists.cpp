@@ -58,7 +58,7 @@ bool D3d12Session::on_ResolveSubresourceRegion12(uint32_t id, uint32_t destinati
                                                  uint32_t mode)
 {
     AV_SCOPE("D3d12Session::on_ResolveSubresourceRegion12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     const D3d12ListCast<ID3D12GraphicsCommandList1> extended(recorded);
     ID3D12Resource *const to = objects_.find_as<ID3D12Resource>(destination, D3dObjectKind::resource12);
     ID3D12Resource *const from = objects_.find_as<ID3D12Resource>(source, D3dObjectKind::resource12);
@@ -88,7 +88,7 @@ bool D3d12Session::on_SetSamplePositions12(uint32_t id, uint32_t samples, uint32
                                            const d3d12proto::SamplePosition *positions)
 {
     AV_SCOPE("D3d12Session::on_SetSamplePositions12");
-    const D3d12ListCast<ID3D12GraphicsCommandList1> extended(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList1> extended(recording(id, Work::graphics));
     if (extended.get() == nullptr) return false;
     if (samples == 0u && pixels == 0u && count == 0u) {
         extended.get()->SetSamplePositions(0u, 0u, nullptr);
@@ -112,7 +112,7 @@ bool D3d12Session::on_SetSamplePositions12(uint32_t id, uint32_t samples, uint32
 bool D3d12Session::on_WriteBufferImmediate12(uint32_t id, uint32_t count, const d3d12proto::ImmediateWrite *writes)
 {
     AV_SCOPE("D3d12Session::on_WriteBufferImmediate12");
-    const D3d12ListCast<ID3D12GraphicsCommandList2> extended(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList2> extended(recording(id, Work::transfer));
     if (extended.get() == nullptr || count == 0u || count > most_immediate_writes) return false;
     D3D12_WRITEBUFFERIMMEDIATE_PARAMETER made[most_immediate_writes] = {};
     D3D12_WRITEBUFFERIMMEDIATE_MODE      modes[most_immediate_writes] = {};
@@ -132,7 +132,7 @@ bool D3d12Session::on_WriteBufferImmediate12(uint32_t id, uint32_t count, const 
 bool D3d12Session::on_SetViewInstanceMask12(uint32_t id, uint32_t mask)
 {
     AV_SCOPE("D3d12Session::on_SetViewInstanceMask12");
-    const D3d12ListCast<ID3D12GraphicsCommandList1> extended(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList1> extended(recording(id, Work::graphics));
     if (extended.get() == nullptr) return false;
     extended.get()->SetViewInstanceMask(mask);
     return true;
@@ -141,7 +141,7 @@ bool D3d12Session::on_SetViewInstanceMask12(uint32_t id, uint32_t mask)
 bool D3d12Session::on_SetDepthBounds12(uint32_t id, float minimum, float maximum)
 {
     AV_SCOPE("D3d12Session::on_SetDepthBounds12");
-    const D3d12ListCast<ID3D12GraphicsCommandList1> extended(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList1> extended(recording(id, Work::graphics));
     if (extended.get() == nullptr || !(minimum >= 0.0f) || !(maximum <= 1.0f) || minimum > maximum) return false;
     extended.get()->OMSetDepthBounds(minimum, maximum);
     return true;
@@ -150,7 +150,7 @@ bool D3d12Session::on_SetDepthBounds12(uint32_t id, float minimum, float maximum
 bool D3d12Session::on_SetFrontAndBackStencilRef12(uint32_t id, uint32_t front, uint32_t back)
 {
     AV_SCOPE("D3d12Session::on_SetFrontAndBackStencilRef12");
-    const D3d12ListCast<ID3D12GraphicsCommandList8> stencil(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList8> stencil(recording(id, Work::graphics));
     if (stencil.get() == nullptr) return false;
     stencil.get()->OMSetFrontAndBackStencilRef(front, back);
     return true;
@@ -159,7 +159,7 @@ bool D3d12Session::on_SetFrontAndBackStencilRef12(uint32_t id, uint32_t front, u
 bool D3d12Session::on_SetShadingRate12(uint32_t id, uint32_t base_rate, uint32_t combiner0, uint32_t combiner1)
 {
     AV_SCOPE("D3d12Session::on_SetShadingRate12");
-    const D3d12ListCast<ID3D12GraphicsCommandList5> shading(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList5> shading(recording(id, Work::graphics));
     if (shading.get() == nullptr) return false;
     const d3d12proto::Caps12 &caps = device_->capabilities().caps();
     const D3d12ShadingRate rate(base_rate, combiner0, combiner1);
@@ -175,7 +175,7 @@ bool D3d12Session::on_SetShadingRate12(uint32_t id, uint32_t base_rate, uint32_t
 bool D3d12Session::on_SetShadingRateImage12(uint32_t id, uint32_t image)
 {
     AV_SCOPE("D3d12Session::on_SetShadingRateImage12");
-    const D3d12ListCast<ID3D12GraphicsCommandList5> shading(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList5> shading(recording(id, Work::graphics));
     ID3D12Resource *const resource =
         image == 0u ? nullptr : objects_.find_as<ID3D12Resource>(image, D3dObjectKind::resource12);
     if (shading.get() == nullptr || device_->capabilities().caps().vrs_tier < 2u || (image != 0u && resource == nullptr))
@@ -193,7 +193,7 @@ bool D3d12Session::on_SetShadingRateImage12(uint32_t id, uint32_t image)
 bool D3d12Session::on_SetPredication12(uint32_t id, uint32_t buffer, uint64_t offset, uint32_t op)
 {
     AV_SCOPE("D3d12Session::on_SetPredication12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::compute);
     if (recorded == nullptr || op > most_predication_op) return false;
     if (buffer == 0u) {
         recorded->SetPredication(nullptr, 0u, D3D12_PREDICATION_OP_EQUAL_ZERO);
@@ -214,7 +214,7 @@ bool D3d12Session::on_SetStreamOutputTargets12(uint32_t id, uint32_t start, uint
                                                const d3d12proto::StreamOutputView *views)
 {
     AV_SCOPE("D3d12Session::on_SetStreamOutputTargets12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr || start > most_stream_outputs || count > most_stream_outputs - start) return false;
     D3D12_STREAM_OUTPUT_BUFFER_VIEW made[most_stream_outputs] = {};
     for (uint32_t index = 0u; index < count; index++) {
@@ -239,7 +239,7 @@ bool D3d12Session::clear_unordered_access_view(uint32_t id, const d3d12proto::De
                                                const d3d12proto::Rect *rects)
 {
     AV_SCOPE("D3d12Session::clear_unordered_access_view");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::compute);
     ID3D12Resource *const            target = objects_.find_as<ID3D12Resource>(resource, D3dObjectKind::resource12);
     IUnknown *const                  viewed = objects_.find(resource, D3dObjectKind::resource12);
     uint64_t                         gpu = 0u;
@@ -289,10 +289,10 @@ bool D3d12Session::on_ClearUnorderedAccessViewFloat12(uint32_t id, const d3d12pr
 bool D3d12Session::on_ExecuteBundle12(uint32_t id, uint32_t bundle)
 {
     AV_SCOPE("D3d12Session::on_ExecuteBundle12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::bundles);
     ID3D12GraphicsCommandList *const played = list(bundle);
-    if (recorded == nullptr || played == nullptr || id == bundle || recorded->GetType() == D3D12_COMMAND_LIST_TYPE_BUNDLE ||
-        played->GetType() != D3D12_COMMAND_LIST_TYPE_BUNDLE || !retain_object(id, bundle, D3dObjectKind::list12))
+    if (recorded == nullptr || played == nullptr || id == bundle || played->GetType() != D3D12_COMMAND_LIST_TYPE_BUNDLE ||
+        allocators_.stale(bundle) || !retain_object(id, bundle, D3dObjectKind::list12))
         return false;
     bool kept = true;
     holds_.for_each_pinned(bundle, [&](IUnknown *object, D3d12BlockHeap *pin) {

@@ -41,7 +41,7 @@ constexpr uint32_t most_query_type = 7u;
 bool D3d12Session::on_ResourceBarrier12(uint32_t id, uint32_t count, const d3d12proto::Barrier *barriers)
 {
     AV_SCOPE("D3d12Session::on_ResourceBarrier12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     if (recorded == nullptr || count > most_barriers) return false;
     D3D12_RESOURCE_BARRIER made[most_barriers] = {};
     for (uint32_t index = 0u; index < count; index++) {
@@ -85,7 +85,7 @@ bool D3d12Session::on_ResourceBarrier12(uint32_t id, uint32_t count, const d3d12
 bool D3d12Session::on_Barrier12(uint32_t id, uint32_t count, const d3d12proto::LayoutBarrier *barriers)
 {
     AV_SCOPE("D3d12Session::on_Barrier12");
-    const D3d12ListCast<ID3D12GraphicsCommandList7> enhanced(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList7> enhanced(recording(id, Work::transfer));
     if (enhanced.get() == nullptr || count > most_barriers || device_->capabilities().caps().enhanced_barriers == 0u)
         return false;
     d3d12new::GlobalBarrier  globals[most_barriers] = {};
@@ -142,7 +142,7 @@ bool D3d12Session::on_Barrier12(uint32_t id, uint32_t count, const d3d12proto::L
 bool D3d12Session::on_SetPipelineState12(uint32_t id, uint32_t pipeline)
 {
     AV_SCOPE("D3d12Session::on_SetPipelineState12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::compute);
     ID3D12PipelineState       *const state = this->pipeline(pipeline);
     if (recorded == nullptr || state == nullptr || !retain(id, state, nullptr)) return false;
     recorded->SetPipelineState(state);
@@ -152,7 +152,7 @@ bool D3d12Session::on_SetPipelineState12(uint32_t id, uint32_t pipeline)
 bool D3d12Session::on_SetRootSignature12(uint32_t id, uint32_t compute, uint32_t root)
 {
     AV_SCOPE("D3d12Session::on_SetRootSignature12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, compute != 0u ? Work::compute : Work::graphics);
     ID3D12RootSignature       *const signature =
         root == 0u ? nullptr : objects_.find_as<ID3D12RootSignature>(root, D3dObjectKind::root_signature12);
     D3d12RootLayout layout;
@@ -167,7 +167,7 @@ bool D3d12Session::on_SetRootSignature12(uint32_t id, uint32_t compute, uint32_t
 bool D3d12Session::on_SetDescriptorHeaps12(uint32_t id, uint32_t count, const uint32_t *heaps)
 {
     AV_SCOPE("D3d12Session::on_SetDescriptorHeaps12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::compute);
     if (recorded == nullptr || count > 2u) return false;
     ID3D12DescriptorHeap *made[2] = {};
     for (uint32_t index = 0u; index < count; index++) {
@@ -182,7 +182,7 @@ bool D3d12Session::on_SetRootDescriptorTable12(uint32_t id, uint32_t compute, ui
                                                const d3d12proto::DescriptorRef &base)
 {
     AV_SCOPE("D3d12Session::on_SetRootDescriptorTable12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, compute != 0u ? Work::compute : Work::graphics);
     const D3d12RootLayout     *const layout = roots_.bound(id, compute);
     uint64_t                         handle = 0u;
     if (recorded == nullptr || layout == nullptr || !layout->has_descriptor(parameter, root_table) ||
@@ -197,7 +197,7 @@ bool D3d12Session::on_SetRootConstants12(uint32_t id, uint32_t compute, uint32_t
                                          uint32_t count, const uint32_t *values)
 {
     AV_SCOPE("D3d12Session::on_SetRootConstants12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, compute != 0u ? Work::compute : Work::graphics);
     const D3d12RootLayout     *const layout = roots_.bound(id, compute);
     if (recorded == nullptr || count == 0u) return recorded != nullptr;
     if (layout == nullptr || !layout->has_constants(parameter, first, count)) return false;
@@ -209,7 +209,7 @@ bool D3d12Session::on_SetRootConstants12(uint32_t id, uint32_t compute, uint32_t
 bool D3d12Session::on_SetRootView12(uint32_t id, uint32_t compute, uint32_t parameter, uint32_t kind, uint64_t address)
 {
     AV_SCOPE("D3d12Session::on_SetRootView12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, compute != 0u ? Work::compute : Work::graphics);
     const D3d12RootLayout     *const layout = roots_.bound(id, compute);
     if (recorded == nullptr || kind > view_unordered || layout == nullptr ||
         !layout->has_descriptor(parameter, kind + root_view_first))
@@ -232,7 +232,7 @@ bool D3d12Session::on_SetRootView12(uint32_t id, uint32_t compute, uint32_t para
 bool D3d12Session::on_SetTopology12(uint32_t id, uint32_t topology)
 {
     AV_SCOPE("D3d12Session::on_SetTopology12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr || topology > most_topology) return false;
     recorded->IASetPrimitiveTopology(static_cast<D3D12_PRIMITIVE_TOPOLOGY>(topology));
     return true;
@@ -243,7 +243,7 @@ bool D3d12Session::on_SetVertexBuffers12(uint32_t id, uint32_t start, uint32_t c
 {
     AV_SCOPE("D3d12Session::on_SetVertexBuffers12");
     constexpr uint32_t slots = 32u;
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr || start > slots || count > slots - start) return false;
     D3D12_VERTEX_BUFFER_VIEW made[slots] = {};
     for (uint32_t index = 0u; index < count; index++) {
@@ -259,7 +259,7 @@ bool D3d12Session::on_SetVertexBuffers12(uint32_t id, uint32_t start, uint32_t c
 bool D3d12Session::on_SetIndexBuffer12(uint32_t id, uint64_t address, uint32_t size, uint32_t format)
 {
     AV_SCOPE("D3d12Session::on_SetIndexBuffer12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     if (size == 0u) {
         recorded->IASetIndexBuffer(nullptr);
@@ -276,7 +276,7 @@ bool D3d12Session::on_SetIndexBuffer12(uint32_t id, uint64_t address, uint32_t s
 bool D3d12Session::on_SetViewports12(uint32_t id, uint32_t count, const d3d12proto::Viewport *viewports)
 {
     AV_SCOPE("D3d12Session::on_SetViewports12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     D3D12_VIEWPORT made[16] = {};
     for (uint32_t index = 0u; index < count && index < 16u; index++)
@@ -289,7 +289,7 @@ bool D3d12Session::on_SetViewports12(uint32_t id, uint32_t count, const d3d12pro
 bool D3d12Session::on_SetScissorRects12(uint32_t id, uint32_t count, const d3d12proto::Rect *rects)
 {
     AV_SCOPE("D3d12Session::on_SetScissorRects12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     D3D12_RECT made[16] = {};
     for (uint32_t index = 0u; index < count && index < 16u; index++)
@@ -302,7 +302,7 @@ bool D3d12Session::on_SetRenderTargets12(uint32_t id, uint32_t count, const d3d1
                                          uint32_t has_depth, const d3d12proto::DescriptorRef &depth)
 {
     AV_SCOPE("D3d12Session::on_SetRenderTargets12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr || count > 8u) return false;
     D3D12_CPU_DESCRIPTOR_HANDLE made[8] = {};
     for (uint32_t index = 0u; index < count; index++) {
@@ -325,7 +325,7 @@ bool D3d12Session::on_SetRenderTargets12(uint32_t id, uint32_t count, const d3d1
 bool D3d12Session::on_SetBlendFactor12(uint32_t id, const d3d12proto::Float4 &factor)
 {
     AV_SCOPE("D3d12Session::on_SetBlendFactor12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     recorded->OMSetBlendFactor(factor.v);
     return true;
@@ -334,7 +334,7 @@ bool D3d12Session::on_SetBlendFactor12(uint32_t id, const d3d12proto::Float4 &fa
 bool D3d12Session::on_SetStencilRef12(uint32_t id, uint32_t reference)
 {
     AV_SCOPE("D3d12Session::on_SetStencilRef12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     recorded->OMSetStencilRef(reference);
     return true;
@@ -345,7 +345,7 @@ bool D3d12Session::on_ClearRenderTargetView12(uint32_t id, const d3d12proto::Des
                                               const d3d12proto::Rect *rects)
 {
     AV_SCOPE("D3d12Session::on_ClearRenderTargetView12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     size_t                           handle = 0u;
     if (recorded == nullptr || !cpu_handle(view, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, handle) || !written_view(view) ||
         !retain_object(id, view.heap, D3dObjectKind::descriptor_heap12) || !retain_slot(id, view))
@@ -363,7 +363,7 @@ bool D3d12Session::on_ClearDepthStencilView12(uint32_t id, const d3d12proto::Des
                                               const d3d12proto::Rect *rects)
 {
     AV_SCOPE("D3d12Session::on_ClearDepthStencilView12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     size_t                           handle = 0u;
     if (recorded == nullptr || !cpu_handle(view, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, handle) || !written_view(view) ||
         !retain_object(id, view.heap, D3dObjectKind::descriptor_heap12) || !retain_slot(id, view))
@@ -380,7 +380,7 @@ bool D3d12Session::on_DrawInstanced12(uint32_t id, uint32_t vertex_count, uint32
                                       uint32_t start_vertex, uint32_t start_instance)
 {
     AV_SCOPE("D3d12Session::on_DrawInstanced12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     recorded->DrawInstanced(vertex_count, instance_count, start_vertex, start_instance);
     return true;
@@ -390,7 +390,7 @@ bool D3d12Session::on_DrawIndexedInstanced12(uint32_t id, uint32_t index_count, 
                                              uint32_t start_index, int32_t base_vertex, uint32_t start_instance)
 {
     AV_SCOPE("D3d12Session::on_DrawIndexedInstanced12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     if (recorded == nullptr) return false;
     recorded->DrawIndexedInstanced(index_count, instance_count, start_index, base_vertex, start_instance);
     return true;
@@ -399,7 +399,7 @@ bool D3d12Session::on_DrawIndexedInstanced12(uint32_t id, uint32_t index_count, 
 bool D3d12Session::on_Dispatch12(uint32_t id, uint32_t x, uint32_t y, uint32_t z)
 {
     AV_SCOPE("D3d12Session::on_Dispatch12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::compute);
     if (recorded == nullptr || !device_->dispatch_limit().admits(x, y, z)) {
         LogLine(lines_).text("Dispatch12 on ").text(recorded == nullptr ? "an unknown list " : "list ").number(id)
             .text(" of ").number(x).text(" x ").number(y).text(" x ").number(z).text(" groups").write();
@@ -414,7 +414,7 @@ bool D3d12Session::on_DispatchMesh12(uint32_t id, uint32_t x, uint32_t y, uint32
     AV_SCOPE("D3d12Session::on_DispatchMesh12");
     constexpr uint32_t most_group_count = 65535u;
     constexpr uint64_t most_groups = 1u << 22;
-    const D3d12ListCast<ID3D12GraphicsCommandList6> mesh(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList6> mesh(recording(id, Work::graphics));
     if (mesh.get() == nullptr || x > most_group_count || y > most_group_count || z > most_group_count ||
         uint64_t{x} * y * z > most_groups) {
         LogLine(lines_).text("DispatchMesh12 on list ").number(id).text(" of ").number(x).text(" x ").number(y)
@@ -430,16 +430,15 @@ bool D3d12Session::on_ExecuteIndirect12(uint32_t id, uint32_t signature, uint32_
 {
     AV_SCOPE("D3d12Session::on_ExecuteIndirect12");
     constexpr uint64_t count_bytes = sizeof(uint32_t);
-    ID3D12GraphicsCommandList *const recorded = list(id);
-    ID3D12CommandSignature *const    signed_by =
+    ID3D12CommandSignature *const signed_by =
         objects_.find_as<ID3D12CommandSignature>(signature, D3dObjectKind::command_signature12);
     ID3D12Resource *const arguments = objects_.find_as<ID3D12Resource>(argument_buffer, D3dObjectKind::resource12);
     ID3D12Resource *const counts =
         count_buffer == 0u ? nullptr : objects_.find_as<ID3D12Resource>(count_buffer, D3dObjectKind::resource12);
     D3d12IndirectStride stride;
-    if (recorded == nullptr || signed_by == nullptr || arguments == nullptr || (count_buffer != 0u && counts == nullptr) ||
-        !stride.read(signed_by))
-        return false;
+    if (signed_by == nullptr || !stride.read(signed_by)) return false;
+    ID3D12GraphicsCommandList *const recorded = recording(id, stride.pipeline() != 0u ? Work::compute : Work::graphics);
+    if (recorded == nullptr || arguments == nullptr || (count_buffer != 0u && counts == nullptr)) return false;
     if (!stride.runs_under(roots_.bound(id, stride.pipeline()))) {
         LogLine(lines_).text("ExecuteIndirect12 on list ").number(id).text(" with signature ").number(signature)
             .text(" whose root signature is not the one bound").write();
@@ -474,7 +473,7 @@ bool D3d12Session::on_CopyBufferRegion12(uint32_t id, uint32_t destination, uint
                                          uint32_t source, uint64_t source_offset, uint64_t bytes)
 {
     AV_SCOPE("D3d12Session::on_CopyBufferRegion12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     ID3D12Resource *const to = objects_.find_as<ID3D12Resource>(destination, D3dObjectKind::resource12);
     ID3D12Resource *const from = objects_.find_as<ID3D12Resource>(source, D3dObjectKind::resource12);
     if (recorded == nullptr || to == nullptr || from == nullptr) return false;
@@ -495,7 +494,7 @@ bool D3d12Session::on_CopyTextureRegion12(uint32_t id, const d3d12proto::CopyLoc
                                           uint32_t has_box, const d3d12proto::Box &box)
 {
     AV_SCOPE("D3d12Session::on_CopyTextureRegion12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     D3D12_TEXTURE_COPY_LOCATION      to = {};
     D3D12_TEXTURE_COPY_LOCATION      from = {};
     if (recorded == nullptr || !copy_location(destination, to) || !copy_location(source, from)) return false;
@@ -626,7 +625,7 @@ bool D3d12Session::footprint_holds(const d3d12proto::CopyLocation &location, con
 bool D3d12Session::on_CopyResource12(uint32_t id, uint32_t destination, uint32_t source)
 {
     AV_SCOPE("D3d12Session::on_CopyResource12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     ID3D12Resource *const to = objects_.find_as<ID3D12Resource>(destination, D3dObjectKind::resource12);
     ID3D12Resource *const from = objects_.find_as<ID3D12Resource>(source, D3dObjectKind::resource12);
     if (recorded == nullptr || to == nullptr || from == nullptr || to == from) return false;
@@ -651,7 +650,7 @@ bool D3d12Session::on_ResolveSubresource12(uint32_t id, uint32_t destination, ui
                                            uint32_t source, uint32_t source_subresource, uint32_t format)
 {
     AV_SCOPE("D3d12Session::on_ResolveSubresource12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     ID3D12Resource *const to = objects_.find_as<ID3D12Resource>(destination, D3dObjectKind::resource12);
     ID3D12Resource *const from = objects_.find_as<ID3D12Resource>(source, D3dObjectKind::resource12);
     if (recorded == nullptr || to == nullptr || from == nullptr || !DxgiFormatLayout(format).known()) return false;
@@ -682,7 +681,7 @@ bool D3d12Session::resolve_holds(const D3D12_RESOURCE_DESC &to, uint32_t to_subr
 bool D3d12Session::on_BeginQuery12(uint32_t id, uint32_t heap, uint32_t type, uint32_t index)
 {
     AV_SCOPE("D3d12Session::on_BeginQuery12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::graphics);
     ID3D12QueryHeap *const queries = objects_.find_as<ID3D12QueryHeap>(heap, D3dObjectKind::query_heap12);
     if (recorded == nullptr || queries == nullptr || type > most_query_type || !queries_.admits(heap, type, index, 1u) ||
         !retain(id, queries, nullptr))
@@ -694,10 +693,11 @@ bool D3d12Session::on_BeginQuery12(uint32_t id, uint32_t heap, uint32_t type, ui
 bool D3d12Session::on_EndQuery12(uint32_t id, uint32_t heap, uint32_t type, uint32_t index)
 {
     AV_SCOPE("D3d12Session::on_EndQuery12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded =
+        recording(id, type == static_cast<uint32_t>(D3D12_QUERY_TYPE_TIMESTAMP) ? Work::compute : Work::graphics);
     ID3D12QueryHeap *const queries = objects_.find_as<ID3D12QueryHeap>(heap, D3dObjectKind::query_heap12);
     if (recorded == nullptr || queries == nullptr || type > most_query_type || !queries_.admits(heap, type, index, 1u) ||
-        recorded->GetType() == D3D12_COMMAND_LIST_TYPE_COPY || !retain(id, queries, nullptr))
+        !retain(id, queries, nullptr))
         return false;
     recorded->EndQuery(queries, static_cast<D3D12_QUERY_TYPE>(type), index);
     return true;
@@ -708,11 +708,11 @@ bool D3d12Session::on_ResolveQueryData12(uint32_t id, uint32_t heap, uint32_t ty
 {
     AV_SCOPE("D3d12Session::on_ResolveQueryData12");
     constexpr uint64_t result_bytes[most_query_type + 1u] = {8u, 8u, 8u, 88u, 16u, 16u, 16u, 16u};
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::compute);
     ID3D12QueryHeap *const queries = objects_.find_as<ID3D12QueryHeap>(heap, D3dObjectKind::query_heap12);
     ID3D12Resource  *const to = objects_.find_as<ID3D12Resource>(destination, D3dObjectKind::resource12);
     if (recorded == nullptr || queries == nullptr || to == nullptr || type > most_query_type ||
-        !queries_.admits(heap, type, first, count) || recorded->GetType() == D3D12_COMMAND_LIST_TYPE_COPY)
+        !queries_.admits(heap, type, first, count))
         return false;
     const D3D12_RESOURCE_DESC desc = to->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || offset % 8u != 0u || offset > desc.Width ||
@@ -727,7 +727,7 @@ bool D3d12Session::on_BeginEvent12(uint32_t id, uint32_t metadata, const uint8_t
 {
     AV_SCOPE("D3d12Session::on_BeginEvent12");
     constexpr uint64_t most_event_bytes = 4096u;
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     if (recorded == nullptr || metadata > most_event_metadata || data_size > most_event_bytes) return false;
     recorded->BeginEvent(metadata, data, static_cast<UINT>(data_size));
     return true;
@@ -736,7 +736,7 @@ bool D3d12Session::on_BeginEvent12(uint32_t id, uint32_t metadata, const uint8_t
 bool D3d12Session::on_EndEvent12(uint32_t id)
 {
     AV_SCOPE("D3d12Session::on_EndEvent12");
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     if (recorded == nullptr) return false;
     recorded->EndEvent();
     return true;
@@ -746,7 +746,7 @@ bool D3d12Session::on_SetMarker12(uint32_t id, uint32_t metadata, const uint8_t 
 {
     AV_SCOPE("D3d12Session::on_SetMarker12");
     constexpr uint64_t most_event_bytes = 4096u;
-    ID3D12GraphicsCommandList *const recorded = list(id);
+    ID3D12GraphicsCommandList *const recorded = recording(id, Work::transfer);
     if (recorded == nullptr || metadata > most_event_metadata || data_size > most_event_bytes) return false;
     recorded->SetMarker(metadata, data, static_cast<UINT>(data_size));
     return true;

@@ -182,7 +182,7 @@ bool D3d12Session::on_BuildAccelerationStructure12(uint32_t id, uint32_t type, u
                                                    const d3d12proto::RaytracingPostbuild *postbuilds)
 {
     AV_SCOPE("D3d12Session::on_BuildAccelerationStructure12");
-    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(recording(id, Work::compute));
     ID3D12Device5 *device5 = nullptr;
     if (recorded.get() == nullptr || !raytracing_ready(device5)) return false;
     const D3d12RaytracingInputs::Shape shape = {type, flags, num_descs, layout, instances, geometries, geometry_count};
@@ -234,7 +234,7 @@ bool D3d12Session::on_EmitAccelerationStructurePostbuild12(uint32_t id, uint32_t
 {
     AV_SCOPE("D3d12Session::on_EmitAccelerationStructurePostbuild12");
     constexpr uint32_t most_sources = 4096u;
-    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(recording(id, Work::compute));
     if (recorded.get() == nullptr || device_ == nullptr || device_->capabilities().caps().raytracing_tier == 0u ||
         (type != postbuild_compacted_size && type != postbuild_current_size) || source_count == 0u ||
         source_count > most_sources || sources == nullptr || destination % postbuild_bytes != 0u)
@@ -260,7 +260,7 @@ bool D3d12Session::on_EmitAccelerationStructurePostbuild12(uint32_t id, uint32_t
 bool D3d12Session::on_CopyAccelerationStructure12(uint32_t id, uint64_t destination, uint64_t source, uint32_t mode)
 {
     AV_SCOPE("D3d12Session::on_CopyAccelerationStructure12");
-    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(recording(id, Work::compute));
     if (recorded.get() == nullptr || device_ == nullptr || device_->capabilities().caps().raytracing_tier == 0u ||
         (mode != copy_clone && mode != copy_compact) ||
         destination % D3d12RaytracingInputs::structure_alignment != 0u ||
@@ -280,7 +280,7 @@ bool D3d12Session::on_CopyAccelerationStructure12(uint32_t id, uint64_t destinat
 bool D3d12Session::on_SetStateObject12(uint32_t id, uint32_t object)
 {
     AV_SCOPE("D3d12Session::on_SetStateObject12");
-    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(recording(id, Work::compute));
     IUnknown *const state = objects_.find(object, D3dObjectKind::state_object12);
     if (recorded.get() == nullptr || state == nullptr || !retain(id, state, nullptr)) return false;
     recorded.get()->SetPipelineState1(static_cast<ID3D12StateObject *>(static_cast<void *>(state)));
@@ -307,7 +307,7 @@ bool D3d12Session::on_DispatchRays12(uint32_t id, const d3d12proto::RayTable &ra
                                      uint32_t width, uint32_t height, uint32_t depth)
 {
     AV_SCOPE("D3d12Session::on_DispatchRays12");
-    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(list(id));
+    const D3d12ListCast<ID3D12GraphicsCommandList4> recorded(recording(id, Work::compute));
     d3d12new::GpuRangeAndStride first = {}, second = {}, third = {}, fourth = {};
     if (recorded.get() == nullptr || device_ == nullptr || device_->capabilities().caps().raytracing_tier == 0u ||
         raygen.size == 0u || width == 0u || height == 0u || depth == 0u || width > most_ray_count ||

@@ -490,7 +490,9 @@ TEST(d3d12_session_isolation, a_copy_list_records_no_query_whatever_the_heap_hol
   CHECK(scene.session().on_EndQuery12(list, queries, 1u, 0u));
   CHECK(scene.session().on_ResolveQueryData12(list, queries, 0u, 8u, 8u, target, 0u));
   scene.commands.type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
-  CHECK(scene.session().on_EndQuery12(list, queries, 1u, 0u)); }
+  CHECK(!scene.session().on_BeginQuery12(list, queries, 0u, 0u));
+  CHECK(!scene.session().on_EndQuery12(list, queries, 1u, 0u));
+  CHECK(scene.session().on_ResolveQueryData12(list, queries, 0u, 8u, 8u, target, 0u)); }
 
 TEST(d3d12_session_isolation, a_resolve_names_subresources_of_one_size_and_samples_that_resolve)
 { Scene scene;
