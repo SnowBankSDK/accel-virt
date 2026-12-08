@@ -27,9 +27,18 @@ constexpr std::uint32_t most_waits = 8u;
 constexpr std::size_t   map_bytes = 256u;
 
 struct FakeEvent {
-    cl_int status = CL_QUEUED;
-    int    references = 0;
+    cl_int     status = CL_QUEUED;
+    int        references = 0;
+    FakeEvent *gate = nullptr;
 };
+
+struct Callback {
+    cl_event event = nullptr;
+    void(CL_CALLBACK *notify)(cl_event, cl_int, void *) = nullptr;
+    void *user_data = nullptr;
+};
+
+constexpr std::uint32_t most_callbacks = 16u;
 
 struct FakeCl {
     int            references[fake_objects] = {};
@@ -46,9 +55,33 @@ struct FakeCl {
     FakeEvent     *commanded = nullptr;
     std::uintptr_t next = 0x1000u;
     std::uint8_t   mapping[map_bytes] = {};
+    Callback       callbacks[most_callbacks];
+    std::uint32_t  watched = 0u;
+    int            flushes = 0;
+    cl_int         user_status = CL_SUCCESS;
 };
 
-FakeCl fake;
+FakeCl        fake;
+std::uint32_t woken = 0u;
+
+void wake(void *) { woken++; }
+
+// Runs the callback the executor set on `event`, as the driver does once the command has run.
+void complete(FakeEvent &event)
+{
+    event.status = CL_COMPLETE;
+    for (std::uint32_t at = 0u; at < fake.watched && at < most_callbacks; at++)
+        if (fake.callbacks[at].event == reinterpret_cast<cl_event>(&event))
+            fake.callbacks[at].notify(fake.callbacks[at].event, CL_COMPLETE, fake.callbacks[at].user_data);
+}
+
+std::uint32_t watches_of(FakeEvent &event)
+{
+    std::uint32_t watches = 0u;
+    for (std::uint32_t at = 0u; at < fake.watched && at < most_callbacks; at++)
+        if (fake.callbacks[at].event == reinterpret_cast<cl_event>(&event)) watches++;
+    return watches;
+}
 
 std::uint32_t slot_of(const void *object)
 {
@@ -94,15 +127,18 @@ class Rig {
 public:
     Rig() : lines_(), backend_(lines_.log), kernel_(nullptr), context_(nullptr), queue_(nullptr)
     { fake = FakeCl{};
+      woken = 0u;
       kernel_ = static_cast<cl_kernel>(made());
       context_ = static_cast<cl_context>(made());
       queue_ = static_cast<cl_command_queue>(made());
-      backend_.made(HandleKind::kernel, kernel_); }
+      backend_.made(HandleKind::kernel, kernel_);
+      backend_.bind_signal(&wake, nullptr); }
     ~Rig() { backend_.shut_down(); }
 
     OpenClBackend   &backend() { return backend_; }
     cl_kernel        kernel() const { return kernel_; }
     cl_command_queue queue() const { return queue_; }
+    cl_context       context() const { return context_; }
 
     void *block()
     { void *const allocated = backend_.on_clSVMAlloc(context_, 0u, 4096u, 0u);
@@ -168,7 +204,29 @@ CL_API_ENTRY cl_int CL_API_CALL clReleaseCommandQueue(cl_command_queue queue)
 { fake.references[slot_of(queue)]--;
   return CL_SUCCESS; }
 
-CL_API_ENTRY cl_int CL_API_CALL clFlush(cl_command_queue) { return CL_SUCCESS; }
+CL_API_ENTRY cl_int CL_API_CALL clFlush(cl_command_queue)
+{ fake.flushes++;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clSetEventCallback(cl_event event, cl_int,
+                                                   void(CL_CALLBACK *notify)(cl_event, cl_int, void *), void *user_data)
+{ fake.callbacks[fake.watched++ % most_callbacks] = Callback{event, notify, user_data};
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_event CL_API_CALL clCreateUserEvent(cl_context, cl_int *errcode_ret)
+{ FakeEvent &gate = fake.events[fake.made_events++];
+  gate.references = 1;
+  gate.status = CL_SUBMITTED;
+  if (errcode_ret != nullptr) *errcode_ret = CL_SUCCESS;
+  return reinterpret_cast<cl_event>(&gate); }
+
+// A command gated on a user event the guest left pending ends with the error the event was failed with.
+CL_API_ENTRY cl_int CL_API_CALL clSetUserEventStatus(cl_event event, cl_int status)
+{ fake.user_status = status;
+  as_fake(event).status = status;
+  for (FakeEvent &gated : fake.events)
+      if (gated.gate == &as_fake(event)) gated.status = status;
+  return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clFinish(cl_command_queue)
 { fake.waits++;
@@ -186,8 +244,9 @@ CL_API_ENTRY cl_int CL_API_CALL clEnqueueMarkerWithWaitList(cl_command_queue, cl
   *event = reinterpret_cast<cl_event>(&marker);
   return CL_SUCCESS; }
 
-CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event event, cl_event_info, size_t, void *value, size_t *)
-{ *static_cast<cl_int *>(value) = as_fake(event).status;
+CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event event, cl_event_info asked, size_t, void *value, size_t *)
+{ if (asked == CL_EVENT_COMMAND_QUEUE) *static_cast<cl_command_queue *>(value) = reinterpret_cast<cl_command_queue>(&fake);
+  else *static_cast<cl_int *>(value) = as_fake(event).status;
   return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clRetainEvent(cl_event event)
@@ -200,9 +259,11 @@ CL_API_ENTRY cl_int CL_API_CALL clReleaseEvent(cl_event event)
   return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clEnqueueNDRangeKernel(cl_command_queue, cl_kernel, cl_uint, const size_t *,
-                                                       const size_t *, const size_t *, cl_uint, const cl_event *,
-                                                       cl_event *event)
-{ return answer(event); }
+                                                       const size_t *, const size_t *, cl_uint waits,
+                                                       const cl_event *wait_list, cl_event *event)
+{ const cl_int answered = answer(event);
+  if (answered == CL_SUCCESS && event != nullptr && waits != 0u) last_event().gate = &as_fake(wait_list[0]);
+  return answered; }
 
 CL_API_ENTRY cl_int CL_API_CALL clEnqueueTask(cl_command_queue, cl_kernel, cl_uint, const cl_event *, cl_event *event)
 { return answer(event); }
@@ -235,7 +296,7 @@ CL_API_ENTRY cl_int CL_API_CALL clEnqueueUnmapMemObject(cl_command_queue, cl_mem
 
 }
 
-TEST(opencl_backend_pointer_uses, a_block_a_launch_still_uses_is_freed_once_the_launch_has_run_and_the_session_never_waits)
+TEST(opencl_backend_pointer_uses, a_block_a_launch_still_uses_is_freed_once_the_launch_has_run_and_the_session_is_woken_for_it)
 { Rig rig;
   void *const block = rig.block();
   CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, block), CL_SUCCESS);
@@ -246,10 +307,17 @@ TEST(opencl_backend_pointer_uses, a_block_a_launch_still_uses_is_freed_once_the_
   CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, nullptr), CL_SUCCESS);
   rig.guest_frees(block);
   CHECK_EQ(fake.svm_frees, 0u);
-  CHECK(rig.backend().poll());
+  CHECK_EQ(watches_of(launched), 0u);
+  const int flushed = fake.flushes;
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(watches_of(launched), 1u);
+  CHECK_EQ(fake.flushes, flushed + 1);
   rig.backend().end_batch();
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(watches_of(launched), 1u);
   CHECK_EQ(fake.svm_frees, 0u);
-  launched.status = CL_COMPLETE;
+  complete(launched);
+  CHECK_EQ(woken, 1u);
   CHECK(!rig.backend().poll());
   CHECK_EQ(fake.svm_frees, 1u);
   CHECK(fake.last_svm_free == block);
@@ -374,7 +442,8 @@ TEST(opencl_backend_pointer_uses, a_block_whose_launch_cannot_be_watched_is_kept
   last_event().status = CL_COMPLETE;
   rig.backend().released(HandleKind::kernel, rig.kernel());
   rig.guest_frees(block);
-  CHECK(rig.backend().poll());
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(fake.watched, 0u);
   CHECK_EQ(fake.svm_frees, 0u);
   av::MonotonicClock clock;
   av::TeardownBudget spent(clock, 0u);
@@ -498,3 +567,79 @@ TEST(opencl_backend_pointer_uses, a_copy_through_a_pointer_only_one_buffer_mappe
   CHECK_EQ(references(sub), 1);
   CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), sub, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
   CHECK_EQ(fake.unmap_waits, 0u); }
+
+TEST(opencl_backend_pointer_uses, a_buffer_a_copy_holds_is_let_go_once_the_copy_has_run_without_waiting_for_another_batch)
+{ Rig rig;
+  cl_mem const buffer = static_cast<cl_mem>(made());
+  rig.backend().made(HandleKind::mem, buffer);
+  cl_int      error = CL_INVALID_VALUE;
+  void *const mapped = rig.backend().on_clEnqueueMapBuffer(rig.queue(), buffer, CL_TRUE, CL_MAP_READ, 0u, map_bytes,
+                                                           0u, nullptr, nullptr, &error);
+  void *const block = rig.block();
+  CHECK_EQ(rig.backend().on_clEnqueueSVMMemcpy(rig.queue(), CL_FALSE, block, mapped, 64u, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  FakeEvent &copied = last_event();
+  CHECK_EQ(watches_of(copied), 1u);
+  CHECK_EQ(rig.backend().on_clEnqueueUnmapMemObject(rig.queue(), buffer, mapped, 0u, nullptr, nullptr), CL_SUCCESS);
+  CHECK_EQ(rig.backend().on_clReleaseMemObject(buffer), CL_SUCCESS);
+  rig.backend().released(HandleKind::mem, buffer);
+  CHECK_EQ(references(buffer), 1);
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(references(buffer), 1);
+  complete(copied);
+  CHECK_EQ(woken, 1u);
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(references(buffer), 0);
+  CHECK_EQ(copied.references, 0); }
+
+TEST(opencl_backend_pointer_uses, a_freed_block_under_a_launch_gated_on_a_user_event_costs_no_polling_and_the_drain_fails_the_event_to_free_it)
+{ Rig rig;
+  void *const block = rig.block();
+  cl_int         error = CL_INVALID_VALUE;
+  const cl_event gate = rig.backend().on_clCreateUserEvent(rig.context(), &error);
+  CHECK_EQ(error, CL_SUCCESS);
+  CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, block), CL_SUCCESS);
+  const size_t global = 64u;
+  CHECK_EQ(rig.backend().on_clEnqueueNDRangeKernel(rig.queue(), rig.kernel(), 1u, nullptr, &global, nullptr, 1u, &gate,
+                                                   nullptr),
+           CL_SUCCESS);
+  FakeEvent &launched = last_event();
+  CHECK(launched.gate == &as_fake(gate));
+  CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, nullptr), CL_SUCCESS);
+  rig.guest_frees(block);
+  rig.backend().end_batch();
+  CHECK_EQ(watches_of(launched), 1u);
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(fake.svm_frees, 0u);
+  av::MonotonicClock clock;
+  av::TeardownBudget budget(clock, 1000000000u);
+  CHECK(rig.backend().drain(budget));
+  CHECK_EQ(fake.user_status, CL_INVALID_OPERATION);
+  CHECK_EQ(launched.status, CL_INVALID_OPERATION);
+  CHECK_EQ(fake.svm_frees, 1u);
+  CHECK(fake.last_svm_free == block);
+  CHECK_EQ(launched.references, 0); }
+
+TEST(opencl_backend_pointer_uses, a_block_two_launches_of_an_out_of_order_queue_use_is_freed_only_once_both_have_run_in_either_order)
+{ Rig rig;
+  void *const block = rig.block();
+  CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, block), CL_SUCCESS);
+  CHECK_EQ(rig.launch(nullptr), CL_SUCCESS);
+  FakeEvent &first = last_event();
+  CHECK_EQ(rig.launch(nullptr), CL_SUCCESS);
+  FakeEvent &second = last_event();
+  CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, nullptr), CL_SUCCESS);
+  rig.guest_frees(block);
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(watches_of(first), 1u);
+  CHECK_EQ(watches_of(second), 1u);
+  complete(second);
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(fake.svm_frees, 0u);
+  CHECK_EQ(second.references, 0);
+  CHECK_EQ(first.references, 1);
+  complete(first);
+  CHECK_EQ(woken, 2u);
+  CHECK(!rig.backend().poll());
+  CHECK_EQ(fake.svm_frees, 1u);
+  CHECK_EQ(first.references, 0); }

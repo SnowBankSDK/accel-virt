@@ -1,3 +1,4 @@
+#include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/cl_kernel_arguments.hpp"
 #include "executor/opencl/cl_pointer_uses.hpp"
 #include "executor/opencl/cl_svm_blocks.hpp"
@@ -63,16 +64,18 @@ void *unheld(const ClSvmBlocks &kept)
 }
 
 struct Rig {
-    Rig() : blocks(), arguments(blocks), uses(blocks), kept(blocks, arguments, uses) { driver = Driver{}; }
+    Rig() : blocks(), arguments(blocks), signals(blocks), uses(blocks, signals), kept(blocks, arguments, uses)
+    { driver = Driver{}; }
 
     void name(void *named)
     { CHECK(arguments.room_for(kernel(1), 0u));
       arguments.name_block(kernel(1), 0u, named); }
 
     av::FailingBlocks blocks;
-    ClKernelArguments arguments;
-    ClPointerUses     uses;
-    ClSvmBlocks       kept;
+    ClKernelArguments   arguments;
+    av::ClEventSignals  signals;
+    ClPointerUses       uses;
+    ClSvmBlocks         kept;
 };
 
 }
@@ -211,29 +214,31 @@ TEST(cl_svm_blocks, a_block_a_command_still_to_run_reached_is_held_back_until_it
   rig.uses.commit(command(1));
   CHECK(!rig.kept.let_go(block(1)));
   CHECK_EQ(rig.kept.held_back(), 1u);
-  CHECK(rig.kept.awaits_work());
+  CHECK(rig.kept.held(block(1)));
   CHECK(unheld(rig.kept) == nullptr);
   rig.uses.settle();
   CHECK(unheld(rig.kept) == nullptr);
   driver.event_status = CL_COMPLETE;
   rig.uses.settle();
-  CHECK(!rig.kept.awaits_work());
+  CHECK(!rig.kept.held(block(1)));
   CHECK(unheld(rig.kept) == block(1));
   rig.kept.free(unheld(rig.kept));
   CHECK(driver.freed == block(1));
   CHECK(rig.kept.invariants_hold()); }
 
-TEST(cl_svm_blocks, a_block_an_argument_names_waits_for_the_argument_and_not_for_work)
+TEST(cl_svm_blocks, a_block_an_argument_names_is_held_by_the_argument_and_then_by_the_work)
 { Rig rig;
   CHECK(rig.kept.keep(context(1), block(1)));
   rig.name(block(1));
   CHECK(rig.uses.stage(key(block(1)), nullptr));
   rig.uses.commit(command(1));
   CHECK(!rig.kept.let_go(block(1)));
-  CHECK(!rig.kept.awaits_work());
   rig.arguments.forget(kernel(1));
-  CHECK(rig.kept.awaits_work());
-  CHECK(unheld(rig.kept) == nullptr); }
+  CHECK(rig.kept.held(block(1)));
+  CHECK(unheld(rig.kept) == nullptr);
+  driver.event_status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(unheld(rig.kept) == block(1)); }
 
 TEST(cl_svm_blocks, a_use_of_another_block_holds_nothing_back)
 { Rig rig;
@@ -241,7 +246,7 @@ TEST(cl_svm_blocks, a_use_of_another_block_holds_nothing_back)
   CHECK(rig.uses.stage(key(block(2)), nullptr));
   rig.uses.commit(command(1));
   CHECK(rig.kept.let_go(block(1)));
-  CHECK(!rig.kept.awaits_work()); }
+  CHECK(!rig.kept.held(block(1))); }
 
 TEST(cl_svm_blocks, only_the_blocks_let_go_of_are_visited_newest_first_and_each_may_be_freed_as_it_is_visited)
 { Rig rig;

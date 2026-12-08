@@ -3,6 +3,8 @@
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
 
+#include <CL/cl.h>
+
 #include <cstdint>
 
 using av::ClEventRegistration;
@@ -66,7 +68,34 @@ void forget_wakes()
 int device = 0;
 int another_device = 0;
 
+struct SetCallback {
+    cl_event event = nullptr;
+    cl_int   type = 0;
+    void(CL_CALLBACK *notify)(cl_event, cl_int, void *) = nullptr;
+    void    *user_data = nullptr;
+    cl_int   answer = CL_SUCCESS;
+    int      calls = 0;
+};
+
+SetCallback set_callback;
+
+cl_event event_named(std::uintptr_t value) { return reinterpret_cast<cl_event>(value * 0x10u); }
+
 constexpr std::uint32_t many = 500u;
+
+}
+
+extern "C" {
+
+CL_API_ENTRY cl_int CL_API_CALL clSetEventCallback(cl_event event, cl_int type,
+                                                   void(CL_CALLBACK *notify)(cl_event, cl_int, void *), void *user_data)
+{ set_callback.calls++;
+  if (set_callback.answer != CL_SUCCESS) return set_callback.answer;
+  set_callback.event = event;
+  set_callback.type = type;
+  set_callback.notify = notify;
+  set_callback.user_data = user_data;
+  return CL_SUCCESS; }
 
 }
 
@@ -406,3 +435,47 @@ TEST(cl_event_signals, a_callback_naming_another_sessions_epoch_wakes_nobody)
   CHECK_EQ(signals.stale(), 1u);
   CHECK(signals.invariants_hold());
   signals.shut_down(); }
+
+TEST(cl_event_signals, a_watched_event_wakes_the_device_once_it_reaches_what_was_asked_for)
+{ forget_wakes();
+  set_callback = SetCallback{};
+  av::MockPlatform platform;
+  ClEventSignals   signals(platform);
+  signals.bind(&wake, &device);
+  CHECK_EQ(signals.watch(event_named(3), CL_COMPLETE), CL_SUCCESS);
+  CHECK(set_callback.event == event_named(3));
+  CHECK_EQ(set_callback.type, CL_COMPLETE);
+  CHECK_EQ(signals.outstanding(), 1u);
+  CHECK(signals.invariants_hold());
+  set_callback.notify(set_callback.event, CL_COMPLETE, set_callback.user_data);
+  CHECK_EQ(woken.count, 1u);
+  CHECK(woken.context == &device);
+  CHECK_EQ(signals.outstanding(), 0u);
+  CHECK(signals.invariants_hold()); }
+
+TEST(cl_event_signals, a_watch_with_no_one_to_wake_or_one_the_driver_refuses_holds_no_registration)
+{ forget_wakes();
+  set_callback = SetCallback{};
+  av::MockPlatform platform;
+  ClEventSignals   signals(platform);
+  CHECK_EQ(signals.watch(event_named(3), CL_COMPLETE), CL_INVALID_OPERATION);
+  CHECK_EQ(set_callback.calls, 0);
+  signals.bind(&wake, &device);
+  set_callback.answer = CL_INVALID_EVENT;
+  CHECK_EQ(signals.watch(event_named(3), CL_COMPLETE), CL_INVALID_EVENT);
+  CHECK_EQ(set_callback.calls, 1);
+  CHECK_EQ(signals.outstanding(), 0u);
+  CHECK(!ClEventSignalsProbe::slot(signals, 0u).lent());
+  CHECK(signals.invariants_hold()); }
+
+TEST(cl_event_signals, a_watch_with_no_room_for_a_registration_says_so_and_asks_the_driver_nothing)
+{ forget_wakes();
+  set_callback = SetCallback{};
+  av::MockPlatform platform;
+  ClEventSignals   signals(platform);
+  signals.bind(&wake, &device);
+  platform.fail_allocation_at(1u);
+  CHECK_EQ(signals.watch(event_named(3), CL_COMPLETE), CL_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(set_callback.calls, 0);
+  CHECK_EQ(signals.outstanding(), 0u);
+  platform.fail_allocation_at(0u); }

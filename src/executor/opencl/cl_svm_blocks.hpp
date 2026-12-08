@@ -36,7 +36,6 @@ public:
     bool                 held(const void *block) const;
     template <typename Visitor>
     void  for_each_let_go(Visitor visit) const;
-    bool  awaits_work() const;
     void *any() const;
     void  free(void *block);
 

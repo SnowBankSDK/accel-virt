@@ -4,6 +4,11 @@
 
 namespace av {
 
+extern "C" void CL_CALLBACK av_cl_event_completed(cl_event, cl_int, void *user_data)
+{
+    static_cast<ClEventRegistration *>(user_data)->completed();
+}
+
 ClEventSignals::ClEventSignals(BlockSource &blocks)
     : slots_(blocks, Pool::paged), cursor_(0u), generation_(1u), taken_(0u), signalled_(0u), stale_(0u), wake_()
 {
@@ -38,6 +43,19 @@ ClEventRegistration *ClEventSignals::take()
     taken->arm(__atomic_load_n(&generation_, __ATOMIC_ACQUIRE));
     __atomic_fetch_add(&taken_, 1u, __ATOMIC_ACQ_REL);
     return taken;
+}
+
+// The host driver runs the callback once the event reaches `type`, and it wakes the session; the registration it
+// holds as the callback's user data is the session's until then. With no wake bound there is no one to wake.
+cl_int ClEventSignals::watch(cl_event event, cl_int type)
+{
+    AV_SCOPE("ClEventSignals::watch");
+    if (!bound()) return CL_INVALID_OPERATION;
+    ClEventRegistration *const slot = take();
+    if (slot == nullptr) return CL_OUT_OF_HOST_MEMORY;
+    const cl_int registered = ::clSetEventCallback(event, type, &av_cl_event_completed, slot);
+    if (registered != CL_SUCCESS) give_back(slot);
+    return registered;
 }
 
 void ClEventSignals::give_back(ClEventRegistration *registration)

@@ -1,4 +1,5 @@
 #include "core/platform/poll_clock.hpp"
+#include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/cl_pointer_uses.hpp"
 #include "executor/teardown_budget.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -8,6 +9,7 @@
 
 #include <cstdint>
 
+using av::ClEventSignals;
 using av::ClPointerUses;
 using av::Status;
 
@@ -20,18 +22,24 @@ struct ClPointerUsesProbe {
     static void newest_of_another(ClPointerUses &uses, std::uint64_t memory, std::uint32_t index) { tally(uses, memory).newest_ = index; }
     static void an_empty_tally(ClPointerUses &uses, std::uint64_t memory)
     { std::uint32_t slot = 0u;
-      CHECK_STATUS(uses.tallies_.insert(memory, ClPointerUses::Tally{0u, ClPointerUses::no_use}, slot), Status::ok); }
+      CHECK_STATUS(uses.tallies_.insert(memory, ClPointerUses::Tally{0u, ClPointerUses::no_use, false}, slot), Status::ok); }
     static void an_untallied_use(ClPointerUses &uses, std::uint64_t memory)
-    { CHECK_STATUS(uses.uses_.append(ClPointerUses::Use{memory, nullptr, nullptr, ClPointerUses::no_use}), Status::ok); }
+    { CHECK_STATUS(uses.uses_.append(ClPointerUses::Use{memory, nullptr, nullptr, ClPointerUses::no_use, ClPointerUses::Wake::none}),
+                   Status::ok); }
     static void nothing_staged(ClPointerUses &uses) { uses.staged_ = 0u; }
     static void staged_past_the_end(ClPointerUses &uses) { uses.staged_ = uses.uses_.size() + 1u; }
     static void a_use_of_no_memory(ClPointerUses &uses) { uses.uses_.at(0u).memory_ = 0u; }
+    static void a_poll_too_many(ClPointerUses &uses) { uses.unsignalled_++; }
+    static void a_staged_use_watched(ClPointerUses &uses)
+    { CHECK(uses.stage(0x7F00'0002'0000ull, nullptr));
+      uses.uses_.at(uses.uses_.size() - 1u).wake_ = ClPointerUses::Wake::signals; }
 };
 }
 
 namespace {
 
 constexpr std::uint32_t fake_count = 8u;
+constexpr std::uint32_t most_callbacks = 8u;
 
 struct FakeEvent {
     cl_int status = CL_QUEUED;
@@ -40,14 +48,37 @@ struct FakeEvent {
     bool   unreadable = false;
 };
 
-struct Driver {
-    FakeEvent events[fake_count];
-    int       buffers[fake_count] = {};
-    cl_int    event_retain = CL_SUCCESS;
-    cl_int    buffer_retain = CL_SUCCESS;
+struct Callback {
+    cl_event event = nullptr;
+    void(CL_CALLBACK *notify)(cl_event, cl_int, void *) = nullptr;
+    void *user_data = nullptr;
 };
 
-Driver driver;
+int queue_of_every_command = 0;
+
+struct Driver {
+    FakeEvent        events[fake_count];
+    int              buffers[fake_count] = {};
+    cl_int           event_retain = CL_SUCCESS;
+    cl_int           buffer_retain = CL_SUCCESS;
+    Callback         callbacks[most_callbacks];
+    std::uint32_t    watched = 0u;
+    cl_int           callback_answer = CL_SUCCESS;
+    cl_command_queue queue = reinterpret_cast<cl_command_queue>(&queue_of_every_command);
+    cl_int           queue_answer = CL_SUCCESS;
+    int              flushes = 0;
+    cl_command_queue flushed = nullptr;
+};
+
+Driver        driver;
+std::uint32_t woken = 0u;
+
+void wake(void *) { woken++; }
+
+void fire(std::uint32_t callback)
+{
+    driver.callbacks[callback].notify(driver.callbacks[callback].event, CL_COMPLETE, driver.callbacks[callback].user_data);
+}
 
 cl_event  event(std::uint32_t index) { return reinterpret_cast<cl_event>(&driver.events[index]); }
 FakeEvent &fake(cl_event named) { return *reinterpret_cast<FakeEvent *>(named); }
@@ -66,12 +97,16 @@ public:
 };
 
 struct Rig {
-    Rig() : blocks(), uses(blocks) { driver = Driver{}; }
+    Rig() : blocks(), signals(blocks), uses(blocks, signals)
+    { driver = Driver{};
+      woken = 0u;
+      signals.bind(&wake, nullptr); }
     void used(std::uint64_t memory, std::uint32_t command)
     { CHECK(uses.stage(memory, nullptr));
       uses.commit(event(command)); }
 
     av::FailingBlocks blocks;
+    ClEventSignals    signals;
     ClPointerUses     uses;
 };
 
@@ -79,10 +114,25 @@ struct Rig {
 
 extern "C" {
 
-CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event named, cl_event_info, size_t, void *value, size_t *)
-{ fake(named).queries++;
+CL_API_ENTRY cl_int CL_API_CALL clGetEventInfo(cl_event named, cl_event_info asked, size_t, void *value, size_t *)
+{ if (asked == CL_EVENT_COMMAND_QUEUE) {
+      *static_cast<cl_command_queue *>(value) = driver.queue;
+      return driver.queue_answer;
+  }
+  fake(named).queries++;
   if (fake(named).unreadable) return CL_INVALID_EVENT;
   *static_cast<cl_int *>(value) = fake(named).status;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clSetEventCallback(cl_event named, cl_int, void(CL_CALLBACK *notify)(cl_event, cl_int, void *),
+                                                   void *user_data)
+{ if (driver.callback_answer != CL_SUCCESS) return driver.callback_answer;
+  driver.callbacks[driver.watched++ % most_callbacks] = Callback{named, notify, user_data};
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clFlush(cl_command_queue queue)
+{ driver.flushes++;
+  driver.flushed = queue;
   return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clRetainEvent(cl_event named)
@@ -315,7 +365,8 @@ TEST(cl_pointer_uses, release_all_lets_go_of_every_event_and_buffer_it_held)
 TEST(cl_pointer_uses, the_destructor_lets_go_of_what_is_left)
 { driver = Driver{};
   { av::FailingBlocks blocks;
-    ClPointerUses     uses(blocks);
+    ClEventSignals    signals(blocks);
+    ClPointerUses     uses(blocks, signals);
     CHECK(uses.stage(block_a, buffer(0)));
     uses.commit(event(0));
     CHECK_EQ(driver.events[0].references, 2); }
@@ -413,4 +464,125 @@ TEST(cl_pointer_uses, the_invariant_catches_a_tally_that_is_not_the_uses_of_its_
   CHECK(!broken([](ClPointerUses &uses) { Probe::an_untallied_use(uses, block_b); }));
   CHECK(!broken(Probe::nothing_staged));
   CHECK(!broken(Probe::staged_past_the_end));
-  CHECK(!broken(Probe::a_use_of_no_memory)); }
+  CHECK(!broken(Probe::a_use_of_no_memory));
+  CHECK(!broken(Probe::a_poll_too_many));
+  CHECK(!broken(Probe::a_staged_use_watched)); }
+
+TEST(cl_pointer_uses, a_command_holding_a_buffer_signals_the_session_once_it_has_run_and_is_never_polled_for)
+{ Rig rig;
+  CHECK(rig.uses.stage(block_a, buffer(0)));
+  CHECK(rig.uses.stage(block_b, nullptr));
+  rig.uses.commit(event(0));
+  CHECK_EQ(driver.watched, 1u);
+  CHECK(driver.callbacks[0].event == event(0));
+  CHECK_EQ(driver.flushes, 0);
+  CHECK(!rig.uses.polled());
+  CHECK(rig.uses.invariants_hold());
+  fake(event(0)).status = CL_COMPLETE;
+  fire(0u);
+  CHECK_EQ(woken, 1u);
+  rig.uses.settle();
+  CHECK_EQ(held(0), 0);
+  CHECK_EQ(rig.uses.count(), 0u);
+  rig.used(block_b, 1u);
+  CHECK_EQ(driver.watched, 1u);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, memory_let_go_of_has_each_command_still_to_run_flushed_and_watched_once_and_each_later_one_as_it_comes)
+{ Rig rig;
+  CHECK(rig.uses.stage(block_a, nullptr));
+  CHECK(rig.uses.stage(block_a, nullptr));
+  rig.uses.commit(event(0));
+  rig.used(block_b, 1u);
+  rig.used(block_a, 2u);
+  CHECK_EQ(driver.watched, 0u);
+  rig.uses.watch(block_a);
+  CHECK_EQ(driver.watched, 2u);
+  CHECK(driver.callbacks[0].event == event(2));
+  CHECK(driver.callbacks[1].event == event(0));
+  CHECK_EQ(driver.flushes, 2);
+  CHECK(driver.flushed == driver.queue);
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.watch(block_a);
+  rig.uses.watch(block_b + 0x10u);
+  CHECK_EQ(driver.watched, 2u);
+  rig.used(block_a, 3u);
+  CHECK_EQ(driver.watched, 3u);
+  CHECK_EQ(driver.flushes, 3);
+  rig.used(block_b, 4u);
+  CHECK_EQ(driver.watched, 3u);
+  CHECK(!rig.uses.polled());
+  fake(event(2)).status = CL_COMPLETE;
+  fire(0u);
+  rig.uses.settle();
+  CHECK(rig.uses.in_use(block_a));
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_command_staged_when_its_memory_is_let_go_of_is_watched_as_it_is_committed)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  CHECK(rig.uses.stage(block_a, nullptr));
+  rig.uses.watch(block_a);
+  CHECK_EQ(driver.watched, 1u);
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.commit(event(1));
+  CHECK_EQ(driver.watched, 2u);
+  CHECK(driver.callbacks[1].event == event(1));
+  CHECK_EQ(driver.flushes, 2);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_command_no_callback_can_be_set_on_is_polled_for_until_it_has_run)
+{ Rig rig;
+  driver.callback_answer = CL_OUT_OF_RESOURCES;
+  CHECK(rig.uses.stage(block_a, buffer(0)));
+  CHECK(rig.uses.stage(block_b, buffer(1)));
+  rig.uses.commit(event(0));
+  CHECK(rig.uses.polled());
+  CHECK_EQ(rig.signals.outstanding(), 0u);
+  CHECK(rig.uses.invariants_hold());
+  rig.uses.settle();
+  CHECK(rig.uses.polled());
+  fake(event(0)).status = CL_COMPLETE;
+  rig.uses.settle();
+  CHECK(!rig.uses.polled());
+  CHECK_EQ(held(0), 0);
+  CHECK_EQ(held(1), 0);
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_session_that_cannot_be_woken_polls_for_what_it_waits_for_until_it_lets_go_of_everything)
+{ driver = Driver{};
+  av::FailingBlocks blocks;
+  ClEventSignals    unbound(blocks);
+  ClPointerUses     uses(blocks, unbound);
+  CHECK(uses.stage(block_a, nullptr));
+  uses.commit(event(0));
+  uses.watch(block_a);
+  CHECK_EQ(driver.flushes, 1);
+  CHECK_EQ(driver.watched, 0u);
+  CHECK(uses.polled());
+  uses.release_all();
+  CHECK(!uses.polled());
+  CHECK(uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_use_with_no_event_is_neither_flushed_watched_nor_polled_for)
+{ Rig rig;
+  driver.event_retain = CL_OUT_OF_HOST_MEMORY;
+  CHECK(rig.uses.stage(block_a, buffer(0)));
+  rig.uses.commit(event(0));
+  rig.uses.watch(block_a);
+  CHECK_EQ(driver.watched, 0u);
+  CHECK_EQ(driver.flushes, 0);
+  CHECK(!rig.uses.polled());
+  CHECK(rig.uses.invariants_hold()); }
+
+TEST(cl_pointer_uses, a_command_whose_queue_is_not_known_is_watched_without_a_flush)
+{ Rig rig;
+  rig.used(block_a, 0u);
+  rig.used(block_b, 1u);
+  driver.queue_answer = CL_INVALID_EVENT;
+  rig.uses.watch(block_a);
+  driver.queue_answer = CL_SUCCESS;
+  driver.queue = nullptr;
+  rig.uses.watch(block_b);
+  CHECK_EQ(driver.flushes, 0);
+  CHECK_EQ(driver.watched, 2u); }

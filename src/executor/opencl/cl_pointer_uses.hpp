@@ -12,6 +12,7 @@
 namespace av {
 
 class BlockSource;
+class ClEventSignals;
 class PollClock;
 class TeardownBudget;
 
@@ -26,9 +27,13 @@ struct ClPointerUsesProbe;
 // buffer. A use whose event could not be held is never taken to have run, so what it reached is kept, and its session
 // never drains. Each memory keeps a count of its uses and a chain through them, newest first, so whether memory is in
 // use, and what a command that ends it waits for, costs its own uses and not every command still to run.
+// What is waited for while the guest sends nothing - a buffer a use holds, memory its owner let go of - is watched: the
+// command signals the session once it has run (a CL_COMPLETE callback through ClEventSignals), so the session is polled
+// only for a command no callback could be set on, and a command that reached memory let go of is flushed, so it runs
+// without waiting for the guest.
 class ClPointerUses {
 public:
-    explicit ClPointerUses(BlockSource &blocks);
+    ClPointerUses(BlockSource &blocks, ClEventSignals &signals);
     ~ClPointerUses();
     ClPointerUses(const ClPointerUses &) = delete;
     ClPointerUses &operator=(const ClPointerUses &) = delete;
@@ -39,6 +44,8 @@ public:
     void               abandon();
 
     bool                 in_use(uint64_t memory) const;
+    void                 watch(uint64_t memory);
+    bool                 polled() const;
     [[nodiscard]] Status behind(uint64_t memory, cl_uint count, const cl_event *listed, cl_uint &joined_count,
                                 const cl_event *&joined);
     void                 settle();
@@ -53,27 +60,37 @@ private:
 
     static constexpr uint32_t no_use = 0xFFFFFFFFu;
 
+    // How the session learns that a use's command has run: not yet asked, a callback, or polling because no callback
+    // could be set (counted once per command, on its first use).
+    enum class Wake : uint8_t { none, signals, polled };
+
     struct Use {
         uint64_t memory_;
         cl_event event_;
         cl_mem   buffer_;
         uint32_t older_;
+        Wake     wake_;
     };
 
     struct Tally {
         uint32_t uses_;
         uint32_t newest_;
+        bool     watched_;
     };
 
     bool ran(const Use &use) const;
     void let_go(const Use &use);
     void retally(Use &use, uint32_t index);
+    void watch_command(uint32_t index, bool flush);
+    void flush_queue_of(cl_event event) const;
     bool chained(uint64_t memory, const Tally &tally) const;
 
     GrowableArray<Use>          uses_;
     KeyedSlots<uint64_t, Tally> tallies_;
     GrowableArray<cl_event>     joined_;
+    ClEventSignals             &signals_;
     uint32_t                    staged_;
+    uint32_t                    unsignalled_;
 };
 
 }

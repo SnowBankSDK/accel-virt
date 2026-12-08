@@ -1,4 +1,5 @@
 #include "core/platform/poll_clock.hpp"
+#include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/cl_freed_memory.hpp"
 #include "executor/opencl/cl_fresh_bytes.hpp"
 #include "executor/opencl/cl_pointer_uses.hpp"
@@ -55,10 +56,11 @@ cl_event        svm_fill() { return reinterpret_cast<cl_event>(std::uintptr_t{0x
 std::uint64_t   key_of_memory() { return std::uint64_t{0x40}; }
 
 struct Rig {
-    Rig() : clock(), wait(clock), blocks(), uses(blocks), fresh(wait, uses) { reset(); }
+    Rig() : clock(), wait(clock), blocks(), signals(blocks), uses(blocks, signals), fresh(wait, uses) { reset(); }
     StepClock          clock;
     av::ClQueueWait    wait;
     av::FailingBlocks  blocks;
+    av::ClEventSignals signals;
     av::ClPointerUses  uses;
     av::ClFreshBytes   fresh;
 };

@@ -4,6 +4,7 @@
 #include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_event_registration.hpp"
 #include "executor/wake_signal.hpp"
+#include "proto/generated/opencl/cl_dispatch_server.h"
 
 #include <stdint.h>
 
@@ -22,6 +23,7 @@ public:
 
     ClEventRegistration *take();
     void                 give_back(ClEventRegistration *registration);
+    [[nodiscard]] cl_int watch(cl_event event, cl_int type);
 
     void answered();
 

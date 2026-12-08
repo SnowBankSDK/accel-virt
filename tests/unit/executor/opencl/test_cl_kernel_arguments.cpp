@@ -1,3 +1,4 @@
+#include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/cl_kernel_arguments.hpp"
 #include "executor/opencl/cl_pointer_uses.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -57,11 +58,12 @@ int held(cl_sampler object) { return driver.samplers[slot_of(object)]; }
 std::uint64_t key(void *named) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(named)); }
 
 struct Rig {
-    Rig() : blocks(), arguments(blocks), uses(blocks) { driver = Driver{}; }
+    Rig() : blocks(), arguments(blocks), signals(blocks), uses(blocks, signals) { driver = Driver{}; }
 
-    av::FailingBlocks blocks;
-    ClKernelArguments arguments;
-    av::ClPointerUses uses;
+    av::FailingBlocks  blocks;
+    ClKernelArguments  arguments;
+    av::ClEventSignals signals;
+    av::ClPointerUses  uses;
 };
 
 }

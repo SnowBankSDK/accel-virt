@@ -72,18 +72,6 @@ bool ClSvmBlocks::held(const void *block) const
     return arguments_.names_block(block) || uses_.in_use(key_of(block));
 }
 
-// A block let go of that no argument names waits only for the commands that reached it to run, which nothing the guest
-// sends need come before.
-bool ClSvmBlocks::awaits_work() const
-{
-    AV_SCOPE("ClSvmBlocks::awaits_work");
-    bool waiting = false;
-    for_each_let_go([this, &waiting](void *block) {
-        waiting = waiting || (!arguments_.names_block(block) && uses_.in_use(key_of(block)));
-    });
-    return waiting;
-}
-
 void *ClSvmBlocks::any() const
 {
     AV_SCOPE("ClSvmBlocks::any");

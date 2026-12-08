@@ -28,7 +28,6 @@
 #include "core/trace/function_scope.hpp"
 #include "proto/submission/blob_role.hpp"
 #include "device/abi/av_executor.h"
-#include "executor/opencl/cl_event_registration.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/import_table.hpp"
 #include "executor/source_memory.hpp"
@@ -67,11 +66,6 @@ uint64_t number_of(const void *object)
 
 }
 
-extern "C" void CL_CALLBACK av_cl_event_completed(cl_event, cl_int, void *user_data)
-{
-    static_cast<ClEventRegistration *>(user_data)->completed();
-}
-
 extern "C" void CL_CALLBACK av_cl_memory_destroyed(cl_mem, void *user_data)
 {
     SourceMemory *const memory = static_cast<SourceMemory *>(user_data);
@@ -89,7 +83,7 @@ OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
       direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_, guest_wait_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
-       svm_(blocks), mapped_(blocks), uses_(blocks), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_, uses_), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_, handles_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_, uses_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
+       svm_(blocks), mapped_(blocks), uses_(blocks, events_), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_, uses_), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_, handles_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_, uses_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");
@@ -479,14 +473,15 @@ bool OpenClBackend::run(uint32_t command_id, WireReader &payload, WireWriter &re
     return true;
 }
 
-// A block the guest freed waits only for commands already enqueued, so the session is polled until they have run;
-// a buffer a use holds is let go at the next batch.
+// A block the guest freed waits only for commands already enqueued, and a buffer a copy holds for the copy: each such
+// command signals the session once it has run, so the session is polled again only for one no callback could be set
+// on.
 bool OpenClBackend::poll()
 {
     AV_SCOPE("OpenClBackend::poll");
     uses_.settle();
     free_released_blocks();
-    return svm_blocks_.awaits_work();
+    return uses_.polled();
 }
 
 void OpenClBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
@@ -1078,6 +1073,7 @@ void OpenClBackend::free_released_blocks()
     AV_SCOPE("OpenClBackend::free_released_blocks");
     svm_blocks_.for_each_let_go([this](void *block) {
         if (!svm_blocks_.held(block)) free_block(block);
+        else uses_.watch(number_of(block));
     });
 }
 
@@ -1597,13 +1593,7 @@ cl_int OpenClBackend::on_clSetUserEventStatus(cl_event event, cl_int execution_s
 cl_int OpenClBackend::on_clSetEventCallback(cl_event event, cl_int command_exec_callback_type)
 {
     AV_SCOPE("OpenClBackend::on_clSetEventCallback");
-    if (!events_.bound()) return CL_INVALID_OPERATION;
-    ClEventRegistration *const slot = events_.take();
-    if (slot == nullptr) return CL_OUT_OF_HOST_MEMORY;
-    const cl_int registered =
-        ::clSetEventCallback(event, command_exec_callback_type, &av_cl_event_completed, slot);
-    if (registered != CL_SUCCESS) events_.give_back(slot);
-    return registered;
+    return events_.watch(event, command_exec_callback_type);
 }
 
 void OpenClBackend::bind_signal(void (*signal)(void *context), void *context)
