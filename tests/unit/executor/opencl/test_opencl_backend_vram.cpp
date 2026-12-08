@@ -49,6 +49,8 @@ struct FakeCl {
 
 FakeCl fake;
 
+cl_context svm_context() { return reinterpret_cast<cl_context>(std::uintptr_t{0x50}); }
+
 FakeObject &fake_object(cl_mem memory)
 {
     return fake.objects[(reinterpret_cast<std::uintptr_t>(memory) / 0x10u) % fake_objects];
@@ -103,6 +105,10 @@ CL_API_ENTRY void *CL_API_CALL clSVMAlloc(cl_context, cl_svm_mem_flags, size_t, 
   return reinterpret_cast<void *>(fake.next); }
 
 CL_API_ENTRY void CL_API_CALL clSVMFree(cl_context, void *) {}
+
+CL_API_ENTRY cl_int CL_API_CALL clRetainContext(cl_context) { return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clReleaseContext(cl_context) { return CL_SUCCESS; }
 
 CL_API_ENTRY cl_mem CL_API_CALL clCreateBuffer(cl_context, cl_mem_flags, size_t, void *, cl_int *errcode_ret)
 { return fake_made(errcode_ret); }
@@ -448,14 +454,14 @@ TEST(opencl_backend_host_ram, shared_virtual_memory_is_host_ram_and_is_refused_p
   Rig rig;
   host.budget(8 * gib);
   rig.backend().use_vram(&rig.ledger(), &host);
-  void *const first = rig.backend().on_clSVMAlloc(nullptr, 0u, 5 * gib, 0u);
+  void *const first = rig.backend().on_clSVMAlloc(svm_context(), 0u, 5 * gib, 0u);
   CHECK(first != nullptr);
   CHECK_EQ(host.used(), 5 * gib);
-  CHECK(rig.backend().on_clSVMAlloc(nullptr, 0u, 4 * gib, 0u) == nullptr);
+  CHECK(rig.backend().on_clSVMAlloc(svm_context(), 0u, 4 * gib, 0u) == nullptr);
   CHECK_EQ(host.used(), 5 * gib);
-  rig.backend().on_clSVMFree(nullptr, first);
+  rig.backend().on_clSVMFree(svm_context(), first);
   CHECK_EQ(host.used(), 0u);
-  CHECK(rig.backend().on_clSVMAlloc(nullptr, 0u, 8 * gib, 0u) != nullptr);
+  CHECK(rig.backend().on_clSVMAlloc(svm_context(), 0u, 8 * gib, 0u) != nullptr);
   rig.backend().shut_down();
   CHECK_EQ(host.used(), 0u); }
 
@@ -487,9 +493,9 @@ TEST(opencl_backend_freed, a_released_buffer_a_freed_svm_block_and_what_a_shut_d
   CHECK_EQ(shared.total(), 0u);
   CHECK_EQ(rig.backend().on_clReleaseMemObject(first), CL_SUCCESS);
   CHECK_EQ(shared.total(), 2u << 20);
-  void *const block = rig.backend().on_clSVMAlloc(nullptr, 0u, 3u << 20, 0u);
+  void *const block = rig.backend().on_clSVMAlloc(svm_context(), 0u, 3u << 20, 0u);
   CHECK(block != nullptr);
-  rig.backend().on_clSVMFree(nullptr, block);
+  rig.backend().on_clSVMFree(svm_context(), block);
   CHECK_EQ(shared.total(), (2u << 20) + (8u << 20));
   CHECK(rig.buffer(1u << 20, CL_MEM_READ_WRITE, error) != nullptr);
   rig.backend().shut_down();

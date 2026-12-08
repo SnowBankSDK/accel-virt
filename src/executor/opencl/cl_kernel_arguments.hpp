@@ -15,8 +15,8 @@ class BlockSource;
 // What each kernel's arguments name. A host driver need not keep alive the memory object, sampler or SVM block a
 // kernel argument names (ROCclr and NEO keep the bare pointer), and the guest may let go of any of them before the
 // kernel, so the executor holds a reference of its own on each memory object and sampler from the clSetKernelArg that
-// names it until the argument names something else or the guest lets go of the kernel, and holds back the clSVMFree
-// of a block an argument or the kernel's SVM pointer list names for as long.
+// names it until the argument names something else or the guest lets go of the kernel, and tells ClSvmBlocks which
+// blocks an argument or the kernel's SVM pointer list names, whose free it holds back for as long.
 class ClKernelArguments {
 public:
     explicit ClKernelArguments(BlockSource &blocks);
@@ -36,11 +36,8 @@ public:
     void               forget(cl_kernel kernel);
     void               forget_all();
 
-    [[nodiscard]] bool hold_free(cl_context context, void *block);
-    void              *released_block(cl_context &context);
-
+    bool     names_block(const void *block) const;
     uint32_t named() const;
-    uint32_t held_blocks() const;
 
     bool invariants_hold() const;
 
@@ -54,11 +51,9 @@ private:
     bool reserve(cl_kernel kernel, uint32_t index);
     void replace(cl_kernel kernel, uint32_t index, const Named &next);
     void let_go(const Named &named);
-    bool names_block(const void *block) const;
 
-    KeyedSlots<uint64_t, Named>      named_;
-    KeyedSlots<uint64_t, uint32_t>   widths_;
-    KeyedSlots<uint64_t, cl_context> held_;
+    KeyedSlots<uint64_t, Named>    named_;
+    KeyedSlots<uint64_t, uint32_t> widths_;
 };
 
 }

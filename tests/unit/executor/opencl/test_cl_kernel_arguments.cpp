@@ -26,7 +26,6 @@ cl_mem memory(std::uintptr_t value) { return reinterpret_cast<cl_mem>(value * 0x
 cl_sampler sampler(std::uintptr_t value) { return reinterpret_cast<cl_sampler>(value * 0x10u); }
 cl_kernel kernel(std::uintptr_t value) { return reinterpret_cast<cl_kernel>(0x7000u + value * 0x100u); }
 void *block(std::uintptr_t value) { return reinterpret_cast<void *>(0x90000u + value * 0x1000u); }
-cl_context context(std::uintptr_t value) { return reinterpret_cast<cl_context>(0x5000u + value * 0x10u); }
 
 int held(cl_mem object) { return driver.memory[slot_of(object)]; }
 int held(cl_sampler object) { return driver.samplers[slot_of(object)]; }
@@ -125,10 +124,11 @@ TEST(cl_kernel_arguments, a_clone_holds_its_own_reference_on_each_object_its_sou
   CHECK_EQ(held(sampler(2)), 2);
   rig.arguments.forget(kernel(1));
   CHECK_EQ(held(memory(1)), 1);
-  CHECK(rig.arguments.hold_free(context(1), block(1)));
+  CHECK(rig.arguments.names_block(block(1)));
   rig.arguments.forget(kernel(2));
   CHECK_EQ(held(memory(1)), 0);
   CHECK_EQ(held(sampler(2)), 0);
+  CHECK(!rig.arguments.names_block(block(1)));
   CHECK(rig.arguments.copy(kernel(3), kernel(4)));
   CHECK(rig.arguments.invariants_hold()); }
 
@@ -146,22 +146,18 @@ TEST(cl_kernel_arguments, a_clone_that_cannot_be_kept_says_so)
       }
   CHECK(false); }
 
-TEST(cl_kernel_arguments, a_block_an_argument_names_is_freed_only_once_nothing_names_it)
+TEST(cl_kernel_arguments, a_block_is_named_from_the_argument_that_names_it_until_the_argument_names_another)
 { Rig rig;
-  CHECK(!rig.arguments.hold_free(context(1), block(1)));
-  CHECK(!rig.arguments.hold_free(context(1), nullptr));
+  CHECK(!rig.arguments.names_block(block(1)));
+  CHECK(!rig.arguments.names_block(nullptr));
   CHECK(rig.arguments.room_for(kernel(1), 1u));
   rig.arguments.name_block(kernel(1), 1u, block(1));
-  CHECK(rig.arguments.hold_free(context(2), block(1)));
-  CHECK(rig.arguments.hold_free(context(2), block(1)));
-  CHECK_EQ(rig.arguments.held_blocks(), 1u);
-  cl_context owner = nullptr;
-  CHECK(rig.arguments.released_block(owner) == nullptr);
+  CHECK(rig.arguments.names_block(block(1)));
+  CHECK(!rig.arguments.names_block(block(2)));
+  CHECK(!rig.arguments.names_block(nullptr));
   rig.arguments.name_block(kernel(1), 1u, nullptr);
-  CHECK(rig.arguments.released_block(owner) == block(1));
-  CHECK(owner == context(2));
-  CHECK(rig.arguments.released_block(owner) == nullptr);
-  CHECK_EQ(rig.arguments.held_blocks(), 0u); }
+  CHECK(!rig.arguments.names_block(block(1)));
+  CHECK(rig.arguments.invariants_hold()); }
 
 TEST(cl_kernel_arguments, the_svm_pointer_list_replaces_the_one_before_it)
 { Rig rig;
@@ -169,18 +165,17 @@ TEST(cl_kernel_arguments, the_svm_pointer_list_replaces_the_one_before_it)
   rig.arguments.name_pointer(kernel(1), 0u, block(1));
   rig.arguments.name_pointer(kernel(1), 1u, block(2));
   rig.arguments.end_pointers(kernel(1), 2u);
-  CHECK(rig.arguments.hold_free(context(1), block(2)));
+  CHECK(rig.arguments.names_block(block(2)));
   CHECK(rig.arguments.room_for_pointers(kernel(1), 1u));
   rig.arguments.name_pointer(kernel(1), 0u, block(1));
   rig.arguments.end_pointers(kernel(1), 1u);
-  cl_context owner = nullptr;
-  CHECK(rig.arguments.released_block(owner) == block(2));
-  CHECK(!rig.arguments.hold_free(context(1), block(2)));
-  CHECK(rig.arguments.hold_free(context(1), block(1)));
+  CHECK(!rig.arguments.names_block(block(2)));
+  CHECK(rig.arguments.names_block(block(1)));
   rig.arguments.name_pointer(kernel(1), ClKernelArguments::most_pointers, block(3));
+  CHECK(!rig.arguments.names_block(block(3)));
   rig.arguments.end_pointers(kernel(9), 0u);
   rig.arguments.forget_all();
-  CHECK(rig.arguments.released_block(owner) == block(1));
+  CHECK(!rig.arguments.names_block(block(1)));
   CHECK(rig.arguments.invariants_hold()); }
 
 TEST(cl_kernel_arguments, an_index_a_list_or_a_kernel_it_cannot_key_gets_no_room)

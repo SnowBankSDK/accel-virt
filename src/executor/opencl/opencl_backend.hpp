@@ -23,6 +23,7 @@
 #include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/cl_kernel_arguments.hpp"
+#include "executor/opencl/cl_svm_blocks.hpp"
 #include "executor/opencl/host_svm_ranges.hpp"
 #include "executor/opencl/kernel_pacer.hpp"
 #include "executor/monotonic_clock.hpp"
@@ -258,6 +259,7 @@ private:
     [[nodiscard]] bool   held_by_share(cl_mem memobj);
     void                 forget_memory(cl_mem memobj);
     void                 free_released_blocks();
+    void                 free_block(void *block);
     void                 let_go(clproto::HandleKind kind, void *object, uint32_t times);
 
     cl_uint program_binary_sizes(cl_program program, size_t *sizes);
@@ -311,6 +313,7 @@ private:
     HostSvmRanges    svm_;
     HostSvmRanges    mapped_;
     ClKernelArguments kernel_arguments_;
+    ClSvmBlocks       svm_blocks_;
     ClDeviceMemory   device_memory_;
     GuestBytes       guest_;
     GuestRegion      arena_;

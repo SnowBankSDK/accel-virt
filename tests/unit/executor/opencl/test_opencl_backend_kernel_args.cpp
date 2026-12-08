@@ -25,6 +25,8 @@ struct FakeCl {
     int           references[fake_objects] = {};
     std::uint32_t svm_frees = 0u;
     void         *last_svm_free = nullptr;
+    cl_context    last_svm_context = nullptr;
+    int           context_references_at_free = 0;
     std::uintptr_t next = 0x1000u;
 };
 
@@ -58,7 +60,7 @@ public:
     Rig() : lines_(), backend_(lines_.log), kernel_(nullptr), context_(nullptr)
     { fake = FakeCl{};
       kernel_ = static_cast<cl_kernel>(made());
-      context_ = reinterpret_cast<cl_context>(std::uintptr_t{0x50});
+      context_ = static_cast<cl_context>(made());
       backend_.made(HandleKind::kernel, kernel_); }
     ~Rig() { backend_.shut_down(); }
 
@@ -117,9 +119,20 @@ CL_API_ENTRY void *CL_API_CALL clSVMAlloc(cl_context, cl_svm_mem_flags, size_t, 
 { fake.next += 0x1000u;
   return reinterpret_cast<void *>(fake.next); }
 
-CL_API_ENTRY void CL_API_CALL clSVMFree(cl_context, void *svm_pointer)
+CL_API_ENTRY void CL_API_CALL clSVMFree(cl_context context, void *svm_pointer)
 { fake.svm_frees++;
-  fake.last_svm_free = svm_pointer; }
+  fake.last_svm_free = svm_pointer;
+  fake.last_svm_context = context;
+  fake.context_references_at_free = context != nullptr ? fake.references[slot_of(context)] : 0; }
+
+CL_API_ENTRY cl_int CL_API_CALL clRetainContext(cl_context context)
+{ if (context == nullptr) return CL_INVALID_CONTEXT;
+  fake.references[slot_of(context)]++;
+  return CL_SUCCESS; }
+
+CL_API_ENTRY cl_int CL_API_CALL clReleaseContext(cl_context context)
+{ fake.references[slot_of(context)]--;
+  return CL_SUCCESS; }
 
 }
 
@@ -205,3 +218,55 @@ TEST(opencl_backend_kernel_args, shutting_down_lets_go_of_every_argument_and_fre
   rig.backend().shut_down();
   CHECK_EQ(references(buffer), 0);
   CHECK_EQ(fake.svm_frees, 1u); }
+
+TEST(opencl_backend_kernel_args, a_block_is_freed_through_the_context_that_allocated_it_whatever_context_the_guest_names)
+{ Rig rig;
+  cl_context const other = static_cast<cl_context>(made());
+  void *const first = rig.backend().on_clSVMAlloc(rig.context(), 0u, 4096u, 0u);
+  void *const second = rig.backend().on_clSVMAlloc(rig.context(), 0u, 4096u, 0u);
+  CHECK_EQ(references(rig.context()), 3);
+  rig.backend().on_clSVMFree(nullptr, first);
+  CHECK_EQ(fake.svm_frees, 1u);
+  CHECK(fake.last_svm_free == first);
+  CHECK(fake.last_svm_context == rig.context());
+  rig.backend().on_clSVMFree(other, second);
+  CHECK_EQ(fake.svm_frees, 2u);
+  CHECK(fake.last_svm_context == rig.context());
+  CHECK_EQ(references(rig.context()), 1);
+  CHECK_EQ(references(other), 1); }
+
+TEST(opencl_backend_kernel_args, a_block_held_back_is_freed_through_its_context_after_the_guest_released_that_context)
+{ Rig rig;
+  cl_context const owner = static_cast<cl_context>(made());
+  void *const block = rig.backend().on_clSVMAlloc(owner, 0u, 4096u, 0u);
+  CHECK(block != nullptr);
+  CHECK_EQ(rig.backend().on_clSetKernelArgSVMPointer(rig.kernel(), 0u, block), CL_SUCCESS);
+  rig.backend().on_clSVMFree(owner, block);
+  CHECK_EQ(fake.svm_frees, 0u);
+  static_cast<void>(::clReleaseContext(owner));
+  CHECK_EQ(references(owner), 1);
+  rig.backend().released(HandleKind::kernel, rig.kernel());
+  CHECK_EQ(fake.svm_frees, 1u);
+  CHECK(fake.last_svm_free == block);
+  CHECK(fake.last_svm_context == owner);
+  CHECK_EQ(fake.context_references_at_free, 1);
+  CHECK_EQ(references(owner), 0); }
+
+TEST(opencl_backend_kernel_args, an_allocation_whose_context_cannot_be_held_is_freed_at_once_and_answers_nothing)
+{ Rig rig;
+  CHECK(rig.backend().on_clSVMAlloc(nullptr, 0u, 4096u, 0u) == nullptr);
+  CHECK_EQ(fake.svm_frees, 1u); }
+
+TEST(opencl_backend_kernel_args, shutting_down_frees_every_block_the_guest_left_allocated_through_its_own_context)
+{ Rig rig;
+  cl_context const other = static_cast<cl_context>(made());
+  void *const first = rig.backend().on_clSVMAlloc(rig.context(), 0u, 4096u, 0u);
+  void *const second = rig.backend().on_clSVMAlloc(other, 0u, 4096u, 0u);
+  CHECK(first != nullptr);
+  CHECK(second != nullptr);
+  static_cast<void>(::clReleaseContext(other));
+  rig.backend().shut_down();
+  CHECK_EQ(fake.svm_frees, 2u);
+  CHECK_EQ(references(rig.context()), 1);
+  CHECK_EQ(references(other), 0);
+  CHECK(rig.backend().svm_for(reinterpret_cast<std::uintptr_t>(first), 1u) == nullptr); }

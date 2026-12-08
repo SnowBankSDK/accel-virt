@@ -23,7 +23,7 @@ uint64_t argument_key(cl_kernel kernel, uint32_t index)
 }
 
 ClKernelArguments::ClKernelArguments(BlockSource &blocks)
-    : named_(blocks, Pool::paged), widths_(blocks, Pool::paged), held_(blocks, Pool::paged)
+    : named_(blocks, Pool::paged), widths_(blocks, Pool::paged)
 {
     AV_SCOPE("ClKernelArguments::ClKernelArguments");
 }
@@ -156,30 +156,10 @@ void ClKernelArguments::let_go(const Named &named)
     else static_cast<void>(::clReleaseMemObject(static_cast<cl_mem>(named.object_)));
 }
 
-// A block that cannot be remembered is never freed rather than freed under the kernel that names it.
-bool ClKernelArguments::hold_free(cl_context context, void *block)
-{
-    AV_SCOPE("ClKernelArguments::hold_free");
-    if (block == nullptr || !names_block(block)) return false;
-    uint32_t slot = 0u;
-    if (held_.find(number_of(block)) == nullptr) static_cast<void>(held_.insert(number_of(block), context, slot));
-    return true;
-}
-
-void *ClKernelArguments::released_block(cl_context &context)
-{
-    AV_SCOPE("ClKernelArguments::released_block");
-    uint64_t free = 0u;
-    held_.for_each([this, &free](uint64_t block, const cl_context &) {
-        if (free == 0u && !names_block(reinterpret_cast<const void *>(static_cast<uintptr_t>(block)))) free = block;
-    });
-    if (free == 0u || !held_.take(free, context)) return nullptr;
-    return reinterpret_cast<void *>(static_cast<uintptr_t>(free));
-}
-
 bool ClKernelArguments::names_block(const void *block) const
 {
     AV_SCOPE("ClKernelArguments::names_block");
+    if (block == nullptr) return false;
     bool named = false;
     named_.for_each([block, &named](uint64_t, const Named &entry) { named = named || entry.block_ == block; });
     return named;
@@ -195,12 +175,6 @@ uint32_t ClKernelArguments::named() const
     return count;
 }
 
-uint32_t ClKernelArguments::held_blocks() const
-{
-    AV_SCOPE("ClKernelArguments::held_blocks");
-    return held_.count();
-}
-
 bool ClKernelArguments::invariants_hold() const
 {
     AV_SCOPE("ClKernelArguments::invariants_hold");
@@ -209,7 +183,7 @@ bool ClKernelArguments::invariants_hold() const
         const uint32_t *const width = widths_.find(key >> index_bits);
         covered = covered && width != nullptr && *width > static_cast<uint32_t>(key & ((uint64_t{1} << index_bits) - 1u));
     });
-    return covered && named_.invariants_hold() && widths_.invariants_hold() && held_.invariants_hold();
+    return covered && named_.invariants_hold() && widths_.invariants_hold();
 }
 
 }

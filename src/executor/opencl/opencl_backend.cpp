@@ -89,7 +89,7 @@ OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
       direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_, guest_wait_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
-       svm_(blocks), mapped_(blocks), kernel_arguments_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
+       svm_(blocks), mapped_(blocks), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");
@@ -789,7 +789,7 @@ void OpenClBackend::shut_down()
     binaries_.release();
     shares_.clear();
     kernel_arguments_.forget_all();
-    free_released_blocks();
+    for (void *block = svm_blocks_.any(); block != nullptr; block = svm_blocks_.any()) free_block(block);
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t, clproto::HandleKind kind, void *object, uint32_t times) {
                              let_go(kind, object, times);
@@ -922,7 +922,7 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
                                    cl_uint alignment)
 {
     AV_SCOPE("OpenClBackend::on_clSVMAlloc");
-    if (svm_.make_room() != Status::ok) return nullptr;
+    if (svm_.make_room() != Status::ok || svm_blocks_.make_room() != Status::ok) return nullptr;
     uint64_t claimed = 0u;
     if (device_memory_.claim(CL_MEM_ALLOC_HOST_PTR, size, claimed) != CL_SUCCESS) return nullptr;
     void *const allocated = ::clSVMAlloc(context, flags, size, alignment);
@@ -930,9 +930,14 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
         device_memory_.unclaim(claimed);
         return nullptr;
     }
-    if (svm_.remember(allocated, static_cast<uint64_t>(size), 0u) != Status::ok) { AV_UNTESTABLE("room was made above, and no host allocates no bytes or past the end of the address space");
+    if (!svm_blocks_.keep(context, allocated)) {
         device_memory_.unclaim(claimed);
         ::clSVMFree(context, allocated);
+        return nullptr;
+    }
+    if (svm_.remember(allocated, static_cast<uint64_t>(size), 0u) != Status::ok) { AV_UNTESTABLE("room was made above, and no host allocates no bytes or past the end of the address space");
+        device_memory_.unclaim(claimed);
+        svm_blocks_.free(allocated);
         return nullptr;
     }
     if (!device_memory_.keep_svm(allocated, claimed) ||
@@ -940,30 +945,32 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
          !fresh_.zero_svm(context, static_cast<cl_device_id>(bound_->device()), allocated, size))) {
         device_memory_.forget_svm(allocated);
         static_cast<void>(svm_.forget(allocated));
-        ::clSVMFree(context, allocated);
+        svm_blocks_.free(allocated);
         return nullptr;
     }
     return allocated;
 }
 
-void OpenClBackend::on_clSVMFree(cl_context context, void *svm_pointer)
+// The context the guest names is not the one the block is freed through: ClSvmBlocks holds the one that allocated it.
+void OpenClBackend::on_clSVMFree(cl_context, void *svm_pointer)
 {
     AV_SCOPE("OpenClBackend::on_clSVMFree");
-    if (!svm_.forget(svm_pointer) || kernel_arguments_.hold_free(context, svm_pointer)) return;
-    fresh_.freed(device_memory_.forget_svm(svm_pointer));
-    ::clSVMFree(context, svm_pointer);
+    if (!svm_.forget(svm_pointer) || !svm_blocks_.freed_by_guest(svm_pointer)) return;
+    free_block(svm_pointer);
 }
 
 // A block the guest freed while a kernel still named it is freed once nothing names it any more.
 void OpenClBackend::free_released_blocks()
 {
     AV_SCOPE("OpenClBackend::free_released_blocks");
-    cl_context context = nullptr;
-    for (void *block = kernel_arguments_.released_block(context); block != nullptr;
-         block = kernel_arguments_.released_block(context)) {
-        fresh_.freed(device_memory_.forget_svm(block));
-        ::clSVMFree(context, block);
-    }
+    for (void *block = svm_blocks_.unnamed(); block != nullptr; block = svm_blocks_.unnamed()) free_block(block);
+}
+
+void OpenClBackend::free_block(void *block)
+{
+    AV_SCOPE("OpenClBackend::free_block");
+    fresh_.freed(device_memory_.forget_svm(block));
+    svm_blocks_.free(block);
 }
 
 cl_mem OpenClBackend::kept_mem(cl_mem made, uint64_t claimed, cl_int *errcode_ret)
