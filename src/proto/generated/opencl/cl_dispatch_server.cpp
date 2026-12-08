@@ -186,7 +186,10 @@ static KernelArgument classified(cl_kernel_arg_address_qualifier address,
         ends_with(name, used, "*") || (qualifier & CL_KERNEL_ARG_TYPE_PIPE) != 0)
         return KernelArgument::memory;
     static constexpr const char* images[] = {"image1d_t", "image1d_array_t", "image1d_buffer_t",
-                                             "image2d_t", "image2d_array_t", "image3d_t"};
+                                             "image2d_t", "image2d_array_t", "image3d_t",
+                                             "image2d_depth_t", "image2d_array_depth_t",
+                                             "image2d_msaa_t", "image2d_array_msaa_t",
+                                             "image2d_msaa_depth_t", "image2d_array_msaa_depth_t"};
     for (const char* image : images) {
         if (ends_with(name, used, image)) return KernelArgument::image;
     }
@@ -236,6 +239,28 @@ static bool kernel_argument(ServerDispatch& s, ::av::WireArena& arena, cl_kernel
     return true;
 }
 
+// The host's type name is the kernel's spelling, not what its compiler made
+// of the argument: a typedef of sampler_t, a queue_t, a name an IL module
+// chose. So a private argument that name calls data may still be one the
+// ICD reads as an object, and only the ICD can tell: an object argument
+// refuses a null object, which no value of plain data is. A zero word is
+// no object to forge and goes to the ICD as it is.
+// False only when the arena has no room to ask.
+static bool plain_data(ServerDispatch& s, ::av::WireArena& arena, cl_kernel kernel, cl_uint index,
+                       size_t size, const void* value, bool& accepted) {
+    accepted = value != nullptr && size != sizeof(void*);
+    if (value == nullptr || size != sizeof(void*)) return true;
+    uint64_t word = 0;
+    __builtin_memcpy(&word, value, sizeof word);
+    accepted = word == 0;
+    if (accepted) return true;
+    auto* no_object = arena.allocate<uint64_t>(1);
+    if (no_object == nullptr) return false;
+    *no_object = 0;
+    accepted = s.on_clSetKernelArg(kernel, index, sizeof *no_object, no_object) == CL_SUCCESS;
+    return true;
+}
+
 // A kernel argument the ICD will read as an object must be one this
 // server made, of that kind, and is handed over as the object resolved;
 // one it cannot classify may not be the width of an object at all. A
@@ -248,11 +273,10 @@ static bool resolve_kernel_argument(ServerDispatch& s, ::av::WireArena& arena, c
     KernelArgument argument = KernelArgument::unknown;
     accepted = false;
     if (!kernel_argument(s, arena, kernel, index, argument)) return false;
-    if (argument == KernelArgument::data) accepted = true;
+    if (argument == KernelArgument::data) return plain_data(s, arena, kernel, index, size, value, accepted);
     if (argument == KernelArgument::local) accepted = value == nullptr;
     if (argument == KernelArgument::unknown) accepted = value == nullptr || size != sizeof(cl_mem);
-    if (argument == KernelArgument::data || argument == KernelArgument::local ||
-        argument == KernelArgument::unknown) return true;
+    if (argument == KernelArgument::local || argument == KernelArgument::unknown) return true;
     if (value == nullptr || size != sizeof(void*)) {
         accepted = value == nullptr && argument == KernelArgument::memory;
         return true;

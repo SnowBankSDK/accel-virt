@@ -694,13 +694,13 @@ bool set_argument(ClSession &session, std::uint64_t kernel, std::uint32_t index,
         frame.write_varint(size);
         frame.write(&value, static_cast<std::size_t>(size));
     }
+    const std::uint32_t set_before = session.dispatch().arguments_set();
     if (!session.run(av::clproto::kCmd_clSetKernelArg, frame, bytes)) return false;
     WireReader    answer = session.answer();
     std::uint64_t result = 0u;
     CHECK(answer.read_varint(result));
     const cl_int answered = static_cast<cl_int>(static_cast<std::int64_t>(result));
-    CHECK(answered == CL_SUCCESS || answered == CL_INVALID_ARG_VALUE);
-    if (answered == CL_INVALID_ARG_VALUE) CHECK(session.dispatch().last_called() != av::clproto::kCmd_clSetKernelArg);
+    if (answered != CL_SUCCESS) CHECK_EQ(session.dispatch().arguments_set(), set_before);
     return answered == CL_SUCCESS;
 }
 
@@ -769,6 +769,20 @@ TEST(opencl_dispatch, a_kernel_argument_reaches_the_icd_only_as_what_the_kernel_
       {Declared::untyped_private, 8u, true, sampler, true},
       {Declared::untyped_private, 8u, true, buffer, false},
       {Declared::untyped_private, 8u, true, invented, false},
+      {Declared::scalar, 8u, true, 0u, true},
+      {Declared::scalar, 8u, false, 0u, false},
+      {Declared::named_scalar, 8u, true, invented, true},
+      {Declared::named_scalar, 8u, true, 0u, true},
+      {Declared::named_scalar, 4u, true, invented, true},
+      {Declared::hidden_sampler, 8u, true, invented, false},
+      {Declared::hidden_sampler, 8u, true, sampler, false},
+      {Declared::hidden_sampler, 8u, true, 0u, false},
+      {Declared::device_queue, 8u, true, invented, false},
+      {Declared::device_queue, 8u, true, queue, false},
+      {Declared::device_queue, 8u, true, buffer, false},
+      {Declared::depth_image, 8u, true, buffer, true},
+      {Declared::depth_image, 8u, true, invented, false},
+      {Declared::depth_image, 8u, true, sampler, false},
   };
   for (const Case &item : cases) {
       const std::uint32_t index = index_declared(session.dispatch(), item.declared);

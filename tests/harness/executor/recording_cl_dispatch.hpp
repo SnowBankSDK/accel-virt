@@ -24,8 +24,9 @@ public:
     RecordingClDispatch &operator=(const RecordingClDispatch &) = delete;
 
     enum class Declared : std::uint8_t { buffer, image, sampler, scalar, local, undeclared, pipe,
-                                         constant, untyped_global, untyped_private };
-    static constexpr std::uint32_t declared_arguments = 10u;
+                                         constant, untyped_global, untyped_private, hidden_sampler,
+                                         device_queue, named_scalar, depth_image };
+    static constexpr std::uint32_t declared_arguments = 14u;
 
     static constexpr std::uint8_t garbage = 0xA5u;
     static constexpr std::uint8_t answered = 0x6Bu;
@@ -88,6 +89,7 @@ public:
     std::uint32_t calls() const;
     std::uint32_t last_called() const;
     std::uint32_t strangers() const;
+    std::uint32_t arguments_set() const;
     std::uint32_t strays() const;
     std::uint32_t refused() const;
     std::uint32_t builds_without_argument_info() const;
@@ -104,6 +106,7 @@ protected:
 
 private:
     void built(const char *options);
+    cl_int argument_answer(cl_uint arg_index, std::size_t arg_size, const void *arg_value);
     void from_svm(const void *pointer, std::uint64_t bytes) const;
     bool take_answer();
     cl_int scribble_ids(void *ids, cl_uint room, cl_uint *count);
@@ -126,6 +129,7 @@ private:
     std::uint32_t       calls_;
     std::uint32_t       last_called_;
     mutable std::uint32_t strangers_;
+    std::uint32_t       arguments_set_;
     std::uint32_t       strays_;
     std::uint32_t       refused_;
     std::uint32_t       builds_without_argument_info_;

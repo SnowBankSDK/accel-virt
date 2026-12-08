@@ -27,6 +27,10 @@ constexpr Declaration declarations[RecordingClDispatch::declared_arguments] = {
     {CL_KERNEL_ARG_ADDRESS_CONSTANT, CL_KERNEL_ARG_TYPE_CONST, "table_t"},
     {CL_KERNEL_ARG_ADDRESS_GLOBAL, CL_KERNEL_ARG_TYPE_NONE, ""},
     {CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_NONE, ""},
+    {CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_NONE, "S"},
+    {CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_NONE, "queue_t"},
+    {CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_NONE, "u64"},
+    {CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_NONE, "image2d_depth_t"},
 };
 
 cl_int answer_info(const void *answer, std::size_t bytes, std::size_t room, void *destination,
@@ -42,7 +46,7 @@ cl_int answer_info(const void *answer, std::size_t bytes, std::size_t room, void
 
 RecordingClDispatch::RecordingClDispatch(const std::uint8_t *block, const WireArena &arena)
     : clproto::DefaultDispatch(guest_), platform_(), block_(block), arena_(arena), guest_(), bound_(nullptr), lent_(nullptr), lent_bytes_(0u), handles_(platform_), svm_(platform_), shared_(), shared_used_(0u), objects_{}, produced_(0u), calls_(0u),
-      last_called_(0u), strangers_(0u), strays_(0u), refused_(0u), builds_without_argument_info_(0u),
+      last_called_(0u), strangers_(0u), arguments_set_(0u), strays_(0u), refused_(0u), builds_without_argument_info_(0u),
       answer_pending_(false), answer_result_(CL_SUCCESS), answer_reported_(0u), logged_{}
 {}
 
@@ -261,8 +265,18 @@ cl_int RecordingClDispatch::on_clSetKernelArg(cl_kernel kernel, cl_uint arg_inde
                                               std::size_t arg_size, const void *arg_value)
 {
     (void)DefaultDispatch::on_clSetKernelArg(kernel, arg_index, arg_size, arg_value);
+    const cl_int answer = argument_answer(arg_index, arg_size, arg_value);
+    if (answer == CL_SUCCESS) arguments_set_++;
+    return answer;
+}
+
+// As a driver reads an argument: an object argument dereferences what it is handed (a stranger here), and
+// a sampler, device queue or image argument refuses a null object, where a buffer may be null.
+cl_int RecordingClDispatch::argument_answer(cl_uint arg_index, std::size_t arg_size, const void *arg_value)
+{
     const Declared declared = argument_declared(arg_index);
-    if (declared == Declared::scalar || declared == Declared::local) return CL_SUCCESS;
+    if (declared == Declared::scalar || declared == Declared::named_scalar || declared == Declared::local)
+        return CL_SUCCESS;
     if (arg_value == nullptr || arg_size != sizeof(cl_mem)) return CL_SUCCESS;
     std::uint64_t object = 0u;
     std::memcpy(&object, arg_value, sizeof object);
@@ -270,10 +284,16 @@ cl_int RecordingClDispatch::on_clSetKernelArg(cl_kernel kernel, cl_uint arg_inde
         strangers_++;
         return CL_SUCCESS;
     }
+    const bool sampler = declared == Declared::sampler || declared == Declared::hidden_sampler ||
+                         declared == Declared::untyped_private;
+    const bool image = declared == Declared::image || declared == Declared::depth_image;
+    if (object == 0u && sampler) return CL_INVALID_SAMPLER;
+    if (object == 0u && declared == Declared::device_queue) return CL_INVALID_DEVICE_QUEUE;
+    if (object == 0u && image) return CL_INVALID_MEM_OBJECT;
     if (object == 0u) return CL_SUCCESS;
-    const clproto::HandleKind kind = declared == Declared::sampler || declared == Declared::untyped_private
-                                         ? clproto::HandleKind::sampler
-                                         : clproto::HandleKind::mem;
+    const clproto::HandleKind kind = sampler                                   ? clproto::HandleKind::sampler
+                                     : declared == Declared::device_queue ? clproto::HandleKind::command_queue
+                                                                          : clproto::HandleKind::mem;
     if (handles_.find(object, kind) == nullptr) strangers_++;
     return CL_SUCCESS;
 }
@@ -346,6 +366,7 @@ std::uint64_t RecordingClDispatch::wire_of_made(std::size_t index) const
 
 std::uint32_t RecordingClDispatch::calls() const { return calls_; }
 std::uint32_t RecordingClDispatch::last_called() const { return last_called_; }
+std::uint32_t RecordingClDispatch::arguments_set() const { return arguments_set_; }
 std::uint32_t RecordingClDispatch::strangers() const { return strangers_; }
 std::uint32_t RecordingClDispatch::strays() const { return strays_; }
 std::uint32_t RecordingClDispatch::refused() const { return refused_; }
