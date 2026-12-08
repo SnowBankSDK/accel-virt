@@ -126,3 +126,21 @@ TEST(cl_queue_wait, a_marker_the_host_can_no_longer_describe_counts_as_done_like
   av::ClQueueWait wait(clock);
   CHECK(wait.through(queue(), second));
   CHECK_EQ(marker.releases, 1); }
+
+TEST(cl_queue_wait, an_event_is_reached_by_polling_it_alone_and_given_up_on_at_the_deadline_still_held)
+{ reset();
+  marker.polls_until_done = 3;
+  StepClock clock;
+  av::ClQueueWait wait(clock);
+  cl_event const event = reinterpret_cast<cl_event>(&marker);
+  CHECK(wait.reached(event, second));
+  CHECK_EQ(marker.polls, 4);
+  marker = FakeMarker();
+  marker.polls_until_done = 1000000;
+  const std::uint64_t began = clock.now_nanoseconds();
+  CHECK(!wait.reached(event, 10000000u));
+  CHECK(clock.now_nanoseconds() - began >= 10000000u);
+  CHECK(clock.now_nanoseconds() - began < second);
+  CHECK_EQ(markers_enqueued, 0);
+  CHECK_EQ(flushes, 0);
+  CHECK_EQ(marker.releases, 0); }

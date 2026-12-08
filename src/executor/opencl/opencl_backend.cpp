@@ -86,10 +86,10 @@ OpenClBackend::OpenClBackend(DriverLog &lines) : OpenClBackend(heap_, lines)
 OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
     : clproto::RealDispatch(guest_), heap_(), blocks_(blocks), bound_(nullptr), lifecycle_(nullptr), envelope_(), arguments_(), binaries_(), il_(), argument_kinds_(),
       vehicle_(), import_(), buffers_(), renderbuffer_textures_(), object_bytes_(),
-      direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_),
+      direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_, guest_wait_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
-       svm_(blocks), mapped_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_), clock_(), queue_wait_(clock_), fresh_(queue_wait_), pacer_(), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
+       svm_(blocks), mapped_(blocks), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");

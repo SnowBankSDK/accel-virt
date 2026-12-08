@@ -1,10 +1,11 @@
 #include "executor/opencl/cl_transfer_pacer.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opencl/cl_guest_queue_wait.hpp"
 
 namespace av {
 
-ClTransferPacer::ClTransferPacer() : window_(), previous_(nullptr)
+ClTransferPacer::ClTransferPacer(ClGuestQueueWait &wait) : wait_(wait), window_(), previous_(nullptr)
 {
     AV_SCOPE("ClTransferPacer::ClTransferPacer");
 }
@@ -30,7 +31,7 @@ void ClTransferPacer::settle(cl_command_queue queue)
     if (::clEnqueueMarkerWithWaitList(queue, 0u, nullptr, &marker) != CL_SUCCESS) marker = nullptr;
     static_cast<void>(::clFlush(queue));
     if (previous_ != nullptr) {
-        static_cast<void>(::clWaitForEvents(1u, &previous_));
+        static_cast<void>(wait_.reached(previous_));
         static_cast<void>(::clReleaseEvent(previous_));
     }
     previous_ = marker;

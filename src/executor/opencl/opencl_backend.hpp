@@ -4,6 +4,7 @@
 #include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/cl_fresh_bytes.hpp"
 #include "executor/opencl/cl_drain_markers.hpp"
+#include "executor/opencl/cl_guest_queue_wait.hpp"
 #include "executor/opencl/cl_queue_wait.hpp"
 #include "executor/opencl/cl_user_events.hpp"
 #include "proto/generated/opencl/cl_dispatch_server.h"
@@ -314,6 +315,7 @@ private:
     ClBouncedRect    bounced_;
     MonotonicClock   clock_;
     ClQueueWait      queue_wait_;
+    ClGuestQueueWait guest_wait_;
     ClFreshBytes     fresh_;
     KernelPacer      pacer_;
     ClTransferPacer  transfers_;

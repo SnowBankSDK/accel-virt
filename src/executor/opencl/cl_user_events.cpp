@@ -39,6 +39,12 @@ void ClUserEvents::settled(cl_event event)
     if (events_.erase(key_of(event))) static_cast<void>(::clReleaseEvent(event));
 }
 
+bool ClUserEvents::pending() const
+{
+    AV_SCOPE("ClUserEvents::pending");
+    return events_.count() != 0u;
+}
+
 uint32_t ClUserEvents::fail_pending()
 {
     AV_SCOPE("ClUserEvents::fail_pending");

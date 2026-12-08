@@ -16,6 +16,7 @@ public:
     ClQueueWait &operator=(const ClQueueWait &) = delete;
 
     [[nodiscard]] bool through(cl_command_queue queue, uint64_t nanoseconds);
+    [[nodiscard]] bool reached(cl_event event, uint64_t nanoseconds);
 
 private:
     PollClock &clock_;

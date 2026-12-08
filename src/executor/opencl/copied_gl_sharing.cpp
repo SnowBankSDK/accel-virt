@@ -3,6 +3,7 @@
 #include "core/support/untestable.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
+#include "executor/opencl/cl_guest_queue_wait.hpp"
 #include "executor/opencl/gl_cl_format.hpp"
 #include "executor/opencl/gl_cl_target.hpp"
 #include "executor/shim/gl_level.hpp"
@@ -18,8 +19,8 @@ constexpr uint32_t renderbuffer_dimensions = 2u;
 }
 
 CopiedGlSharing::CopiedGlSharing(BlockSource &blocks, GlObjectBytes &objects, GlRenderbufferTexture &textures,
-                                 ClDeviceMemory &memory)
-    : objects_(objects), textures_(textures), memory_(memory), mirrors_(blocks), staging_()
+                                 ClDeviceMemory &memory, ClGuestQueueWait &wait)
+    : objects_(objects), textures_(textures), memory_(memory), wait_(wait), mirrors_(blocks), staging_()
 {
     AV_SCOPE("CopiedGlSharing::CopiedGlSharing");
 }
@@ -130,14 +131,23 @@ cl_mem CopiedGlSharing::held(cl_mem made, const GlMirror &mirror, uint64_t claim
     return nullptr;
 }
 
-cl_int CopiedGlSharing::judged(cl_uint count, const cl_mem *objects)
+// The copies queued for a mirror name it and its staging beside the guest's queue, and a driver need not refuse a
+// copy between contexts, so the rule the extension states - the queue's context is the objects' - is kept here.
+cl_int CopiedGlSharing::judged(cl_command_queue queue, cl_uint count, const cl_mem *objects)
 {
     AV_SCOPE("CopiedGlSharing::judged");
     if ((count == 0u) != (objects == nullptr)) return CL_INVALID_VALUE;
+    cl_context context = nullptr;
+    if (::clGetCommandQueueInfo(queue, CL_QUEUE_CONTEXT, sizeof context, &context, nullptr) != CL_SUCCESS)
+        return CL_INVALID_COMMAND_QUEUE;
     uint64_t largest = 0u;
     for (cl_uint index = 0u; index < count; index++) {
         const GlMirror *const mirror = mirrors_.find(objects[index]);
         if (mirror == nullptr) return CL_INVALID_GL_OBJECT;
+        cl_context owner = nullptr;
+        if (::clGetMemObjectInfo(objects[index], CL_MEM_CONTEXT, sizeof owner, &owner, nullptr) != CL_SUCCESS ||
+            owner != context)
+            return CL_INVALID_CONTEXT;
         if (mirror->bytes() > largest) largest = mirror->bytes();
     }
     if (!staging_.reserve(static_cast<size_t>(largest))) { AV_UNTESTABLE("anonymous memory the size of a GL object the host's GPU holds"); return CL_OUT_OF_HOST_MEMORY; }
@@ -148,7 +158,7 @@ cl_int CopiedGlSharing::acquire(cl_command_queue queue, cl_uint count, const cl_
                                 const cl_event *wait_list, cl_event *event)
 {
     AV_SCOPE("CopiedGlSharing::acquire");
-    cl_int answer = judged(count, objects);
+    cl_int answer = judged(queue, count, objects);
     if (answer == CL_SUCCESS) answer = ::clEnqueueBarrierWithWaitList(queue, waits, wait_list, nullptr);
     for (cl_uint index = 0u; index < count && answer == CL_SUCCESS; index++)
         answer = copy_in(queue, *mirrors_.find(objects[index]));
@@ -160,8 +170,8 @@ cl_int CopiedGlSharing::release(cl_command_queue queue, cl_uint count, const cl_
                                 const cl_event *wait_list, cl_event *event)
 {
     AV_SCOPE("CopiedGlSharing::release");
-    cl_int answer = judged(count, objects);
-    if (answer == CL_SUCCESS) answer = ::clEnqueueBarrierWithWaitList(queue, waits, wait_list, nullptr);
+    cl_int answer = judged(queue, count, objects);
+    if (answer == CL_SUCCESS) answer = settled(queue, waits, wait_list);
     bool written = false;
     for (cl_uint index = 0u; index < count && answer == CL_SUCCESS; index++) {
         GlMirror &mirror = *mirrors_.find(objects[index]);
@@ -176,6 +186,23 @@ cl_int CopiedGlSharing::release(cl_command_queue queue, cl_uint count, const cl_
     return ::clEnqueueMarkerWithWaitList(queue, 0u, nullptr, event);
 }
 
+// The copy back reads what OpenCL wrote on this thread before GL takes it, so it starts only once the guest's waits
+// and the queue before them have run; when those stand behind the guest rather than the GPU it is refused, since
+// the command that would let them run waits behind this one.
+cl_int CopiedGlSharing::settled(cl_command_queue queue, cl_uint waits, const cl_event *wait_list)
+{
+    AV_SCOPE("CopiedGlSharing::settled");
+    cl_event     barrier = nullptr;
+    const cl_int enqueued = ::clEnqueueBarrierWithWaitList(queue, waits, wait_list, &barrier);
+    if (enqueued != CL_SUCCESS) return enqueued;
+    static_cast<void>(::clFlush(queue));
+    const bool ran = wait_.reached(barrier);
+    static_cast<void>(::clReleaseEvent(barrier));
+    return ran ? CL_SUCCESS : CL_OUT_OF_RESOURCES;
+}
+
+// The GL bytes reach OpenCL as work queued behind the guest's waits, from a buffer of their own, rather than as a
+// write this thread waits on: those waits may stand behind a user event only a later command of this session sets.
 cl_int CopiedGlSharing::copy_in(cl_command_queue queue, GlMirror &mirror)
 {
     AV_SCOPE("CopiedGlSharing::copy_in");
@@ -185,15 +212,20 @@ cl_int CopiedGlSharing::copy_in(cl_command_queue queue, GlMirror &mirror)
     const bool     read = mirror.buffer() ? objects_.read_buffer(mirror.name(), mirror.bytes(), bytes)
                                           : objects_.read_level(level, mirror.bytes(), bytes);
     if (!read) return CL_INVALID_GL_OBJECT;
+    cl_context context = nullptr;
+    static_cast<void>(::clGetCommandQueueInfo(queue, CL_QUEUE_CONTEXT, sizeof context, &context, nullptr));
+    const size_t whole = static_cast<size_t>(mirror.bytes());
+    cl_int       made = CL_SUCCESS;
+    cl_mem const staged = ::clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, whole, bytes, &made);
+    if (made != CL_SUCCESS) return made;
     const size_t origin[3] = {0u, 0u, 0u};
     const size_t region[3] = {level.width(), level.height(), level.depth()};
-    const cl_int written =
-        mirror.buffer()
-            ? ::clEnqueueWriteBuffer(queue, mem, CL_TRUE, 0u, static_cast<size_t>(mirror.bytes()), bytes, 0u, nullptr,
-                                     nullptr)
-            : ::clEnqueueWriteImage(queue, mem, CL_TRUE, origin, region, 0u, 0u, bytes, 0u, nullptr, nullptr);
-    if (written == CL_SUCCESS) mirror.acquire();
-    return written;
+    const cl_int copied =
+        mirror.buffer() ? ::clEnqueueCopyBuffer(queue, staged, mem, 0u, 0u, whole, 0u, nullptr, nullptr)
+                        : ::clEnqueueCopyBufferToImage(queue, staged, mem, 0u, origin, region, 0u, nullptr, nullptr);
+    static_cast<void>(::clReleaseMemObject(staged));
+    if (copied == CL_SUCCESS) mirror.acquire();
+    return copied;
 }
 
 cl_int CopiedGlSharing::copy_out(cl_command_queue queue, GlMirror &mirror)

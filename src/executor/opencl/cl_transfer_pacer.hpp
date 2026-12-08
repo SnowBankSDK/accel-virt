@@ -9,9 +9,11 @@
 
 namespace av {
 
+class ClGuestQueueWait;
+
 class ClTransferPacer {
 public:
-    ClTransferPacer();
+    explicit ClTransferPacer(ClGuestQueueWait &wait);
     ClTransferPacer(const ClTransferPacer &) = delete;
     ClTransferPacer &operator=(const ClTransferPacer &) = delete;
     ~ClTransferPacer();
@@ -22,8 +24,9 @@ public:
 private:
     void settle(cl_command_queue queue);
 
-    GpuWorkWindow window_;
-    cl_event previous_;
+    ClGuestQueueWait &wait_;
+    GpuWorkWindow     window_;
+    cl_event          previous_;
 };
 
 }

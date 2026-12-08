@@ -150,3 +150,19 @@ TEST(cl_user_events, destroying_the_collection_fails_and_lets_go_of_what_is_stil
   CHECK(pending.was_set);
   CHECK_EQ(pending.set_to, CL_INVALID_OPERATION);
   CHECK_EQ(pending.references, 1); }
+
+TEST(cl_user_events, pending_holds_while_an_event_the_guest_made_is_unset_and_ends_when_it_is_set_or_failed)
+{ answer_everything();
+  av::MockPlatform platform;
+  ClUserEvents events(platform);
+  CHECK(!events.pending());
+  FakeEvent set_later;
+  events.track(as_event(set_later));
+  CHECK(events.pending());
+  events.settled(as_event(set_later));
+  CHECK(!events.pending());
+  FakeEvent abandoned;
+  events.track(as_event(abandoned));
+  CHECK(events.pending());
+  CHECK_EQ(events.fail_pending(), 1u);
+  CHECK(!events.pending()); }
