@@ -18,6 +18,7 @@ uint64_t number(const void *handle)
 }
 
 constexpr const char *submitted_elsewhere = "a command buffer was submitted to a queue of another family than its pool's";
+constexpr const char *submitted_secondary = "a secondary command buffer was submitted to a queue";
 constexpr const char *transfer_unoffered = "a barrier names a queue family its physical device does not offer";
 constexpr const char *barrier_refused =
     "a barrier names bytes outside its buffer or a subresource outside its image; refused and the device is lost";
@@ -153,13 +154,22 @@ bool VulkanBackend::stamp(VkQueue queue, uint64_t device, const Submit *submits,
     return out.sent_ != nullptr;
 }
 
+// A queue runs a primary of its own family only (VUID-vkQueueSubmit-pCommandBuffers-00075, -00074): the driver builds
+// a secondary without the preamble and state a queue starts from.
+bool VulkanBackend::submittable(VkQueue queue, uint64_t buffer)
+{
+    AV_SCOPE("VulkanBackend::submittable");
+    if (handles_.find(buffer, VulkanObjectKind::command_buffer) == nullptr) return refuse_families(submitted_secondary);
+    if (!families_.runs_on(handles_.parent_of(buffer), number(queue))) return refuse_families(submitted_elsewhere);
+    return true;
+}
+
 bool VulkanBackend::runs_on(VkQueue queue, const VkSubmitInfo *submits, uint32_t count)
 {
     AV_SCOPE("VulkanBackend::runs_on");
     for (uint32_t at = 0u; at < count; at++)
         for (uint32_t index = 0u; index < submits[at].commandBufferCount; index++)
-            if (!families_.runs_on(handles_.parent_of(number(submits[at].pCommandBuffers[index])), number(queue)))
-                return refuse_families(submitted_elsewhere);
+            if (!submittable(queue, number(submits[at].pCommandBuffers[index]))) return false;
     return true;
 }
 
@@ -168,9 +178,7 @@ bool VulkanBackend::runs_on(VkQueue queue, const VkSubmitInfo2 *submits, uint32_
     AV_SCOPE("VulkanBackend::runs_on");
     for (uint32_t at = 0u; at < count; at++)
         for (uint32_t index = 0u; index < submits[at].commandBufferInfoCount; index++)
-            if (!families_.runs_on(handles_.parent_of(number(submits[at].pCommandBufferInfos[index].commandBuffer)),
-                                   number(queue)))
-                return refuse_families(submitted_elsewhere);
+            if (!submittable(queue, number(submits[at].pCommandBufferInfos[index].commandBuffer))) return false;
     return true;
 }
 
@@ -456,16 +464,29 @@ void VulkanBackend::on_vkCmdExecuteCommands(VkCommandBuffer commandBuffer, uint3
                                             const VkCommandBuffer *pCommandBuffers)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdExecuteCommands");
-    const uint64_t pool = handles_.parent_of(number(commandBuffer));
-    for (uint32_t index = 0u; index < commandBufferCount; index++)
-        if (!families_.same_family(pool, handles_.parent_of(number(pCommandBuffers[index])))) {
-            refuse_families("a secondary command buffer of another queue family than its primary's was executed");
-            return;
-        }
+    if (!executes(commandBuffer, commandBufferCount, pCommandBuffers)) return;
     if (host_waits_.any())
         for (uint32_t index = 0u; index < commandBufferCount; index++)
             if (host_waits_.inherit(number(commandBuffer), number(pCommandBuffers[index])) != Status::ok) lost_ = true;
     RealVulkanDispatch::on_vkCmdExecuteCommands(commandBuffer, commandBufferCount, pCommandBuffers);
+}
+
+// Only a primary executes, and only secondaries of its own family (VUID-vkCmdExecuteCommands-bufferlevel,
+// -pCommandBuffers-00088, -00094): the driver chains or copies each one into the primary's stream, so a primary, the
+// recording buffer itself or a buffer built for another ring would be jumped into as if it ended where a secondary does.
+bool VulkanBackend::executes(VkCommandBuffer commandBuffer, uint32_t count, const VkCommandBuffer *buffers)
+{
+    AV_SCOPE("VulkanBackend::executes");
+    if (handles_.find(number(commandBuffer), VulkanObjectKind::command_buffer) == nullptr)
+        return refuse_families("a secondary command buffer executed other command buffers");
+    const uint64_t pool = handles_.parent_of(number(commandBuffer));
+    for (uint32_t index = 0u; index < count; index++) {
+        if (handles_.find(number(buffers[index]), VulkanObjectKind::secondary_command_buffer) == nullptr)
+            return refuse_families("a primary command buffer, or the recording one itself, was executed as a secondary");
+        if (!families_.same_family(pool, handles_.parent_of(number(buffers[index]))))
+            return refuse_families("a secondary command buffer of another queue family than its primary's was executed");
+    }
+    return true;
 }
 
 void VulkanBackend::forget_recording(uint64_t buffer)

@@ -53,8 +53,12 @@ bool held_as(VulkanObjectKind held, vkproto::HandleKind kind)
 {
     AV_SCOPE("held_as");
     if (held == object_kind(kind)) return true;
-    if (kind == vkproto::HandleKind::image) return held == VulkanObjectKind::external_image;
-    return kind == vkproto::HandleKind::descriptor_update_template && held == VulkanObjectKind::descriptor_template;
+    switch (kind) {
+    case vkproto::HandleKind::command_buffer: return held == VulkanObjectKind::secondary_command_buffer;
+    case vkproto::HandleKind::image: return held == VulkanObjectKind::external_image;
+    case vkproto::HandleKind::descriptor_update_template: return held == VulkanObjectKind::descriptor_template;
+    default: return false;
+    }
 }
 
 template <typename Slot>
@@ -540,8 +544,9 @@ bool VulkanBackend::queue_admits(uint32_t command_id, const WireReader &payload)
     WireReader peek = payload;
     uint64_t   buffer = 0u;
     if (!peek.read_pod(buffer)) return true;
-    const uint64_t *const flags = handles_.find(buffer, VulkanObjectKind::command_buffer);
-    return flags == nullptr || (*flags & queues) != 0u;
+    VulkanObjectKind      held = VulkanObjectKind::plain;
+    const uint64_t *const flags = handles_.find_any(buffer, held);
+    return flags == nullptr || !held_as(held, vkproto::HandleKind::command_buffer) || (*flags & queues) != 0u;
 }
 
 bool VulkanBackend::command_refused(uint32_t command_id) const

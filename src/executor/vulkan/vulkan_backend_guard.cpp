@@ -293,6 +293,23 @@ void VulkanBackend::on_vkDestroyCommandPool(VkDevice device, VkCommandPool comma
     guard_.destroy(VulkanDestroyKind::command_pool, number(device), 0u, number(commandPool));
 }
 
+// The registry holds each command buffer as the level it was allocated at: a submit, an execute and a begin judge it by
+// that, since the driver builds a secondary only to be chained into a primary.
+VkResult VulkanBackend::on_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *pAllocateInfo,
+                                                    VkCommandBuffer *pCommandBuffers)
+{
+    AV_SCOPE("VulkanBackend::on_vkAllocateCommandBuffers");
+    const VkResult made = RealVulkanDispatch::on_vkAllocateCommandBuffers(device, pAllocateInfo, pCommandBuffers);
+    if (made != VK_SUCCESS) return made;
+    const VulkanObjectKind level = pAllocateInfo->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY
+                                       ? VulkanObjectKind::secondary_command_buffer
+                                       : VulkanObjectKind::command_buffer;
+    made_through(number(pAllocateInfo->commandPool));
+    for (uint32_t at = 0u; at < pAllocateInfo->commandBufferCount; at++)
+        keep(number(pCommandBuffers[at]), level, families_.flags_of(parent_));
+    return made;
+}
+
 void VulkanBackend::on_vkFreeCommandBuffers(VkDevice device, VkCommandPool commandPool, uint32_t commandBufferCount,
                                             const VkCommandBuffer *pCommandBuffers)
 {
@@ -434,6 +451,13 @@ VkResult VulkanBackend::on_vkResetCommandPool(VkDevice device, VkCommandPool com
 VkResult VulkanBackend::on_vkBeginCommandBuffer(VkCommandBuffer commandBuffer, const VkCommandBufferBeginInfo *pBeginInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkBeginCommandBuffer");
+    // The driver reads a secondary's inheritance unconditionally (VUID-vkBeginCommandBuffer-commandBuffer-00051).
+    if (handles_.find(number(commandBuffer), VulkanObjectKind::secondary_command_buffer) != nullptr &&
+        pBeginInfo->pInheritanceInfo == nullptr) {
+        lines_.write("a secondary command buffer was begun with nothing to inherit; the device is lost");
+        lost_ = true;
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     if (!reusable(commandBuffer)) {
         refuse_reuse();
         return VK_ERROR_OUT_OF_HOST_MEMORY;

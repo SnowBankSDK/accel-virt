@@ -80,6 +80,46 @@ struct Rig : av::VulkanWireRig {
       av::vkproto::serialize_VkDependencyInfo(writer, identity(), info);
       return send(command, writer); }
 
+    std::uint64_t allocate(std::uint64_t from, VkCommandBufferLevel level)
+    { av::WireWriter writer = frame();
+      writer.write_pod(device);
+      VkCommandBufferAllocateInfo info = {};
+      info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+      info.commandPool = reinterpret_cast<VkCommandPool>(from);
+      info.level = level;
+      info.commandBufferCount = 1u;
+      av::vkproto::serialize_VkCommandBufferAllocateInfo(writer, identity(), info);
+      if (!send(av::vkproto::kCmd_vkAllocateCommandBuffers, writer) || result() != VK_SUCCESS) return 0u;
+      return answered_handle(); }
+
+    std::uint64_t secondary(std::uint32_t family) { return allocate(pool(family), VK_COMMAND_BUFFER_LEVEL_SECONDARY); }
+
+    bool begin_inherited(std::uint64_t recording)
+    { av::WireWriter writer = frame();
+      writer.write_pod(recording);
+      VkCommandBufferInheritanceInfo inherited = {};
+      inherited.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
+      VkCommandBufferBeginInfo info = {};
+      info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+      info.pInheritanceInfo = &inherited;
+      av::vkproto::serialize_VkCommandBufferBeginInfo(writer, identity(), info);
+      return send(av::vkproto::kCmd_vkBeginCommandBuffer, writer); }
+
+    bool submit2(std::uint64_t on_queue, std::uint64_t recorded)
+    { av::WireWriter writer = frame();
+      writer.write_pod(on_queue);
+      writer.write_pod<std::uint32_t>(1u);
+      VkCommandBufferSubmitInfo named = {};
+      named.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+      named.commandBuffer = reinterpret_cast<VkCommandBuffer>(recorded);
+      VkSubmitInfo2 info = {};
+      info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+      info.commandBufferInfoCount = 1u;
+      info.pCommandBufferInfos = &named;
+      av::vkproto::serialize_VkSubmitInfo2(writer, identity(), info);
+      writer.write_pod<std::uint64_t>(0u);
+      return send(av::vkproto::kCmd_vkQueueSubmit2, writer) && result() == VK_SUCCESS; }
+
     bool execute(std::uint64_t primary, std::uint64_t secondary)
     { av::WireWriter writer = frame();
       writer.write_pod(primary);
@@ -152,6 +192,12 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice, VkQueryPool, const VkAll
 
 VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(VkCommandBuffer, uint32_t count, const VkCommandBuffer *)
 { queue_driver.executes += count; }
+
+VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice, const VkCommandBufferAllocateInfo *info,
+                                                        VkCommandBuffer *buffers)
+{ for (uint32_t at = 0u; at < info->commandBufferCount; at++)
+      buffers[at] = reinterpret_cast<VkCommandBuffer>(av::fake_handle());
+  return VK_SUCCESS; }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent2(VkCommandBuffer, VkEvent, const VkDependencyInfo *)
 { queue_driver.events_set++; }
@@ -301,12 +347,77 @@ TEST(vulkan_queue_gate, a_command_buffer_of_a_pool_the_backend_never_saw_made_is
 
 TEST(vulkan_queue_gate, a_secondary_of_another_family_than_its_primary_is_never_executed)
 { Rig rig;
-  CHECK(rig.execute(rig.recorder(graphics_family), rig.recorder(compute_family)));
+  CHECK(rig.execute(rig.recorder(graphics_family), rig.secondary(compute_family)));
   CHECK_EQ(queue_driver.executes, 0u);
   CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("of another queue family than its primary's was executed"));
   Rig fine;
-  CHECK(fine.execute(fine.recorder(graphics_family), fine.recorder(graphics_family)));
+  CHECK(fine.execute(fine.recorder(graphics_family), fine.secondary(graphics_family)));
   CHECK_EQ(queue_driver.executes, 1u);
+  CHECK(!fine.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_command_buffer_is_held_as_the_level_it_was_allocated_at_and_still_records)
+{ Rig rig;
+  const std::uint64_t primary = rig.allocate(rig.pool(0u), VK_COMMAND_BUFFER_LEVEL_PRIMARY);
+  const std::uint64_t secondary = rig.secondary(0u);
+  CHECK(primary != 0u);
+  CHECK(secondary != 0u);
+  CHECK(rig.backend().knows_handle(primary, av::VulkanObjectKind::command_buffer));
+  CHECK(!rig.backend().knows_handle(primary, av::VulkanObjectKind::secondary_command_buffer));
+  CHECK(rig.backend().knows_handle(secondary, av::VulkanObjectKind::secondary_command_buffer));
+  CHECK(!rig.backend().knows_handle(secondary, av::VulkanObjectKind::command_buffer));
+  CHECK(rig.fill(secondary, rig.buffer()));
+  CHECK_EQ(av::fake_vulkan.fills, 1u);
+  CHECK(!rig.backend().lost());
+  Rig video;
+  CHECK(video.fill(video.secondary(1u), video.buffer()));
+  CHECK_EQ(av::fake_vulkan.fills, 0u);
+  CHECK(video.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_secondary_command_buffer_submitted_to_a_queue_never_reaches_the_driver)
+{ Rig rig;
+  CHECK(!rig.submit(rig.queue, rig.secondary(0u), rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 0u);
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("a secondary command buffer was submitted to a queue"));
+  Rig second;
+  CHECK(!second.submit2(second.queue, second.secondary(0u)));
+  CHECK(second.backend().lost());
+  CHECK(second.sink().holding("a secondary command buffer was submitted to a queue"));
+  Rig fine;
+  CHECK(fine.submit(fine.queue, fine.allocate(fine.pool(0u), VK_COMMAND_BUFFER_LEVEL_PRIMARY), fine.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 1u);
+  CHECK(!fine.backend().lost()); }
+
+TEST(vulkan_queue_gate, a_primary_or_the_recording_buffer_itself_is_never_executed_as_a_secondary)
+{ Rig rig;
+  const std::uint64_t primary = rig.recorder(graphics_family);
+  CHECK(rig.execute(primary, primary));
+  CHECK_EQ(queue_driver.executes, 0u);
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("or the recording one itself, was executed as a secondary"));
+  Rig other;
+  CHECK(other.execute(other.recorder(graphics_family), other.recorder(graphics_family)));
+  CHECK_EQ(queue_driver.executes, 0u);
+  CHECK(other.backend().lost());
+  Rig nested;
+  const std::uint64_t outer = nested.secondary(graphics_family);
+  CHECK(nested.execute(outer, nested.secondary(graphics_family)));
+  CHECK_EQ(queue_driver.executes, 0u);
+  CHECK(nested.backend().lost());
+  CHECK(nested.sink().holding("a secondary command buffer executed other command buffers")); }
+
+TEST(vulkan_queue_gate, a_secondary_begun_with_nothing_to_inherit_never_reaches_the_driver)
+{ Rig rig;
+  CHECK(rig.begin(rig.secondary(0u)));
+  CHECK_EQ(rig.result(), static_cast<std::int32_t>(VK_ERROR_INITIALIZATION_FAILED));
+  CHECK(rig.backend().lost());
+  CHECK(rig.sink().holding("a secondary command buffer was begun with nothing to inherit"));
+  Rig fine;
+  CHECK(fine.begin(fine.recorder(0u)));
+  CHECK_EQ(fine.result(), static_cast<std::int32_t>(VK_SUCCESS));
+  CHECK(fine.begin_inherited(fine.secondary(0u)));
+  CHECK_EQ(fine.result(), static_cast<std::int32_t>(VK_SUCCESS));
   CHECK(!fine.backend().lost()); }
 
 TEST(vulkan_queue_gate, a_barrier_transferring_to_or_from_a_family_the_device_does_not_offer_never_reaches_the_driver)

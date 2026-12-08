@@ -552,6 +552,8 @@ public:
     void     on_vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout descriptorSetLayout, const VkAllocationCallbacks *pAllocator) override;
     void     on_vkDestroyDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, const VkAllocationCallbacks *pAllocator) override;
     void     on_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool, const VkAllocationCallbacks *pAllocator) override;
+    VkResult on_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *pAllocateInfo,
+                                         VkCommandBuffer *pCommandBuffers) override;
     void     on_vkFreeCommandBuffers(VkDevice device, VkCommandPool commandPool, uint32_t commandBufferCount, const VkCommandBuffer *pCommandBuffers) override;
     VkResult on_vkFreeDescriptorSets(VkDevice device, VkDescriptorPool descriptorPool, uint32_t descriptorSetCount, const VkDescriptorSet *pDescriptorSets) override;
     VkResult on_vkAllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *pAllocateInfo,
@@ -706,6 +708,8 @@ private:
     [[nodiscard]] bool learn_families(VkPhysicalDevice physical);
     bool     refuse_families(const char *what);
     void     took_queue(VkDevice device, uint32_t family, VkQueue *pQueue);
+    bool     submittable(VkQueue queue, uint64_t buffer);
+    bool     executes(VkCommandBuffer commandBuffer, uint32_t count, const VkCommandBuffer *buffers);
     bool     runs_on(VkQueue queue, const VkSubmitInfo *submits, uint32_t count);
     bool     runs_on(VkQueue queue, const VkSubmitInfo2 *submits, uint32_t count);
     bool     barriers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count, const VkBufferMemoryBarrier *buffers,
