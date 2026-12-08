@@ -272,6 +272,15 @@ void make_target(av::D3dLoopback &wire)
     CHECK(av_d3d9_SetRenderStates9(wire, 4u, states));
 }
 
+void declare_screen_vertices(av::D3dLoopback &wire, std::uint32_t declared)
+{
+    constexpr std::uint32_t usage_positiont = 9u;
+    const VertexElement elements[2] = {{0u, 0u, decl_float4, 0u, usage_positiont, 0u},
+                                       {0u, 16u, decl_d3dcolor, 0u, usage_color, 0u}};
+    CHECK(av_d3d9_CreateVertexDeclaration9(wire, declared, 2u, elements));
+    CHECK(av_d3d9_SetVertexDeclaration9(wire, declared));
+}
+
 }
 
 TEST(d3d9_session_device, a_shaded_triangle_lands_where_it_was_drawn)
@@ -359,7 +368,7 @@ TEST(d3d9_session_device, a_pretransformed_triangle_needs_no_shader)
                                       pool_managed));
     CHECK(av_d3d9_WriteBuffer9(wire, vertices, 0u, 0u, reinterpret_cast<const std::uint8_t *>(triangle),
                                sizeof(triangle)));
-    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    declare_screen_vertices(wire, declaration);
     CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, sizeof(ScreenVertex)));
     CHECK(av_d3d9_DrawPrimitive9(wire, triangle_list, 0u, 1u));
 
@@ -368,6 +377,26 @@ TEST(d3d9_session_device, a_pretransformed_triangle_needs_no_shader)
     CHECK_EQ(pixels.at(2u, size - 3u), green);
     CHECK_EQ(pixels.at(size - 3u, 2u), black);
     CHECK_EQ(wire.refused(), 0u);
+}
+
+TEST(d3d9_session_device, a_vertex_format_code_is_refused_since_the_guest_sends_declarations)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice    *device11 = nullptr;
+    av::D3d9HostDevice     *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    make_target(wire);
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK(hresult != 0u);
 }
 
 TEST(d3d9_session_device, the_last_pixel_of_a_line_is_drawn_only_while_last_pixel_is_on)
@@ -393,7 +422,7 @@ TEST(d3d9_session_device, the_last_pixel_of_a_line_is_drawn_only_while_last_pixe
     CHECK(av_d3d9_CreateVertexBuffer9(wire, vertices, sizeof(lines), usage_write_only, fvf_xyzrhw_diffuse,
                                       pool_managed));
     CHECK(av_d3d9_WriteBuffer9(wire, vertices, 0u, 0u, reinterpret_cast<const std::uint8_t *>(lines), sizeof(lines)));
-    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    declare_screen_vertices(wire, declaration);
     CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, sizeof(ScreenVertex)));
     const std::uint32_t off[] = {render_state_last_pixel, 0u};
     CHECK(av_d3d9_SetRenderStates9(wire, 2u, off));
@@ -432,6 +461,7 @@ TEST(d3d9_session_device, a_device_draws_line_ends_by_its_own_last_pixel_state_n
     constexpr std::uint32_t line_list = 2u;
     constexpr std::uint32_t render_state_last_pixel = 16u;
     constexpr std::uint32_t other_vertices = 40u;
+    constexpr std::uint32_t other_declaration = 41u;
     const std::uint32_t off[] = {render_state_last_pixel, 0u};
     CHECK(av_d3d9_SetRenderStates9(wire, 2u, off));
 
@@ -449,7 +479,7 @@ TEST(d3d9_session_device, a_device_draws_line_ends_by_its_own_last_pixel_state_n
                                       pool_managed));
     CHECK(av_d3d9_WriteBuffer9(wire, other_vertices, 0u, 0u, reinterpret_cast<const std::uint8_t *>(line),
                                sizeof(line)));
-    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    declare_screen_vertices(wire, other_declaration);
     CHECK(av_d3d9_SetStreamSource9(wire, 0u, other_vertices, 0u, sizeof(ScreenVertex)));
     CHECK(av_d3d9_DrawPrimitive9(wire, line_list, 0u, 1u));
     Pixels pixels;
@@ -461,7 +491,7 @@ TEST(d3d9_session_device, a_device_draws_line_ends_by_its_own_last_pixel_state_n
     CHECK(av_d3d9_CreateVertexBuffer9(wire, vertices, sizeof(line), usage_write_only, fvf_xyzrhw_diffuse,
                                       pool_managed));
     CHECK(av_d3d9_WriteBuffer9(wire, vertices, 0u, 0u, reinterpret_cast<const std::uint8_t *>(line), sizeof(line)));
-    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    declare_screen_vertices(wire, declaration);
     CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, sizeof(ScreenVertex)));
     CHECK(av_d3d9_DrawPrimitive9(wire, line_list, 0u, 1u));
     CHECK(read(wire, draw_target, pixels));
@@ -1489,7 +1519,7 @@ TEST(d3d9_session_device, a_buffer_copied_from_a_slice_whose_memory_the_guest_re
     CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
     CHECK_EQ(hresult, 0u);
     CHECK(av_d3d9_CreateVertexBuffer9(wire, vertices, slice_bytes, slice_usage, fvf_xyzrhw_diffuse, pool_default));
-    CHECK(av_d3d9_SetFvf9(wire, fvf_xyzrhw_diffuse));
+    declare_screen_vertices(wire, declaration);
     CHECK(av_d3d9_BindBufferSlice9(wire, vertices, memory, 0u, slice_bytes));
     CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, stride));
     CHECK(av_d3d9_DrawPrimitive9(wire, triangle_list, 0u, 1u));
@@ -1659,13 +1689,14 @@ void draw_wrapped(av::D3dLoopback &wire, const WrapDraw &draw, WrapPath path)
                                reinterpret_cast<const std::uint8_t *>(strip ? static_cast<const void *>(band)
                                                                             : static_cast<const void *>(quad)),
                                bytes));
+    const VertexElement elements[4] = {{0u, 0u, decl_float4, 0u, programmable_vs ? usage_position : usage_positiont, 0u},
+                                       {0u, 16u, decl_d3dcolor, 0u, usage_color, 0u},
+                                       {0u, 20u, decl_float2, 0u, usage_texcoord, 0u},
+                                       {0u, 28u, decl_float2, 0u, usage_texcoord, 1u}};
+    CHECK(av_d3d9_CreateVertexDeclaration9(wire, declaration, draw.second_set || programmable_vs || runtime_shader ? 4u : 3u,
+                                           elements));
+    CHECK(av_d3d9_SetVertexDeclaration9(wire, declaration));
     if (runtime_shader || programmable_vs) {
-        const VertexElement elements[4] = {{0u, 0u, decl_float4, 0u, programmable_vs ? usage_position : usage_positiont, 0u},
-                                           {0u, 16u, decl_d3dcolor, 0u, usage_color, 0u},
-                                           {0u, 20u, decl_float2, 0u, usage_texcoord, 0u},
-                                           {0u, 28u, decl_float2, 0u, usage_texcoord, 1u}};
-        CHECK(av_d3d9_CreateVertexDeclaration9(wire, declaration, 4u, elements));
-        CHECK(av_d3d9_SetVertexDeclaration9(wire, declaration));
         const bool          reads_t1 = programmable_vs && draw.second_set;
         const std::uint32_t *const code = reads_t1 ? texture_ps_t1 : runtime_texture_ps_t0;
         const std::uint64_t code_size = reads_t1 ? sizeof(texture_ps_t1) : sizeof(runtime_texture_ps_t0);
@@ -1676,8 +1707,6 @@ void draw_wrapped(av::D3dLoopback &wire, const WrapDraw &draw, WrapPath path)
                                               sizeof(texcoord_vs)));
             CHECK(av_d3d9_SetVertexShader9(wire, vertex_shader));
         }
-    } else {
-        CHECK(av_d3d9_SetFvf9(wire, draw.second_set ? fvf_xyzrhw_diffuse_tex2 : fvf_xyzrhw_diffuse_tex1));
     }
     CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, offset, sizeof(WrapVertex)));
     CHECK(av_d3d9_DrawPrimitive9(wire, strip ? triangle_strip : triangle_list, 0u, 2u));

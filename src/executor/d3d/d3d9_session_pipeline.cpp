@@ -125,10 +125,13 @@ bool D3d9Session::on_SetVertexDeclaration9(uint32_t declaration)
     return SUCCEEDED(device()->SetVertexDeclaration(bound));
 }
 
-bool D3d9Session::on_SetFvf9(uint32_t fvf)
+// The guest's driver never sends a vertex format code: the runtime hands it vertex declarations, which are made,
+// leased and destroyed like any other object. DXVK keeps a declaration for every code a device is ever set to until
+// the device is gone, so admitting codes would let a guest grow QEMU's heap past every lease, one code at a time.
+bool D3d9Session::on_SetFvf9(uint32_t)
 {
     AV_SCOPE("D3d9Session::on_SetFvf9");
-    return device() != nullptr && SUCCEEDED(device()->SetFVF(fvf));
+    return false;
 }
 
 bool D3d9Session::on_SetConstantsF9(uint32_t stage, uint32_t start, uint32_t value_count, const float *values)
