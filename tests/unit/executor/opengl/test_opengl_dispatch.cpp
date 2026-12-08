@@ -1157,3 +1157,37 @@ TEST(opengl_dispatch, a_charged_command_is_settled_once_the_driver_has_run_it_an
   CHECK(send_to(session, table, av::glproto::kCmd_glBufferData, buffer_data(64u)));
   CHECK_EQ(buffer_data_calls, 1u);
   CHECK_EQ(settled_after, ~0u); }
+
+namespace {
+
+GLuint64 waited_for = 0u;
+
+GLenum timed_wait(GLsync, GLbitfield, GLuint64 timeout)
+{
+    waited_for = timeout;
+    return 0x911Bu;
+}
+
+Frame client_wait(std::uint64_t timeout)
+{
+    return Frame().pod64(5u).varint(1u).varint(timeout);
+}
+
+}
+
+TEST(opengl_dispatch, a_guest_client_wait_holds_the_driver_no_longer_than_the_server_allows)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glClientWaitSync = timed_wait;
+  CHECK_EQ(table.av_longest_wait, ~std::uint64_t{0});
+  table.av_longest_wait = 500000000u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glClientWaitSync, client_wait(~std::uint64_t{0})));
+  CHECK_EQ(waited_for, 500000000u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glClientWaitSync, client_wait(500000001u)));
+  CHECK_EQ(waited_for, 500000000u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glClientWaitSync, client_wait(500000000u)));
+  CHECK_EQ(waited_for, 500000000u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glClientWaitSync, client_wait(1000u)));
+  CHECK_EQ(waited_for, 1000u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glClientWaitSync, client_wait(0u)));
+  CHECK_EQ(waited_for, 0u); }

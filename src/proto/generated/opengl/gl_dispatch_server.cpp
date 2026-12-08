@@ -2543,6 +2543,7 @@ static bool decode_glClientWaitSync(const RealGl& av_gl, ::av::WireReader& av_r,
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       timeout = static_cast<GLuint64>(av_v); }
     if (av_gl.glClientWaitSync == nullptr) return false;
+    if (timeout > av_gl.av_longest_wait) timeout = av_gl.av_longest_wait;
     const auto av_ret = av_gl.glClientWaitSync(sync, flags, timeout);
     av_reply.write_varint(static_cast<uint64_t>(av_ret));
     return true;

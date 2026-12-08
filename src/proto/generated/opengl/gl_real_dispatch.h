@@ -192,6 +192,12 @@ struct RealGl {
     void* (*av_forget_sync)(void*, uint64_t) = nullptr;
     void* av_sync_user = nullptr;
 
+    // The longest, in nanoseconds, a guest's glClientWaitSync may hold
+    // the decoder in the host driver: a session closes only between
+    // commands, so a longer wait answers that it timed out once this
+    // has passed, and the guest asks again.
+    uint64_t av_longest_wait = UINT64_MAX;
+
     // Whether the context has the compatibility profile's
     // fixed-function vertex arrays, which a draw's check of its
     // arrays asks after. Set by the server from what the host

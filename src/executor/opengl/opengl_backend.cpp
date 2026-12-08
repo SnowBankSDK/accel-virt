@@ -227,6 +227,7 @@ void OpenGlBackend::install_hooks()
     gl_.av_sync_for = sync_for;
     gl_.av_forget_sync = forget_sync;
     gl_.av_sync_user = this;
+    gl_.av_longest_wait = longest_wait_ns;
     gl_.av_guest = &guest_;
     gl_.av_pack_blob = pack_blob;
     gl_.av_unpack_blob = unpack_blob;

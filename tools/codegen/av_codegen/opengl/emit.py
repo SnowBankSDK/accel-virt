@@ -641,6 +641,12 @@ def emit_client(reg: Registry, out_dir: Path) -> None:
 
 SYNC_TAKEN = {"glDeleteSync"}
 
+# A guest's wait holds the session's worker in the host driver, and a session closes only between commands: a wait on a
+# sibling context's fence that is never flushed may block forever. Each of these timeouts is held to av_longest_wait, so
+# the driver answers that the wait timed out and an honest guest asks again. glWaitSync is not one: it never blocks the
+# caller and takes only GL_TIMEOUT_IGNORED.
+BOUNDED_WAITS = {"glClientWaitSync": "timeout"}
+
 BUFFER_HOOKED = (
     "glBufferStorageMemEXT", "glNamedBufferStorageMemEXT", "glDeleteMemoryObjectsEXT", "glDeleteBuffers",
 )
@@ -1915,6 +1921,11 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         c.extend(_server_framebuffer_names(cmd))
         c.extend(_server_buffer_names(cmd))
         c.append(f"    if (av_gl.{cmd.name} == nullptr) return false;")
+        if cmd.name in BOUNDED_WAITS:
+            bounded = BOUNDED_WAITS[cmd.name]
+            if bounded not in {p.name for p in cmd.params}:
+                raise ValueError(f"{cmd.name}: no parameter {bounded} to bound")
+            c.append(f"    if ({bounded} > av_gl.av_longest_wait) {bounded} = av_gl.av_longest_wait;")
         if _vram_act(cmd) is not None:
             scalars = ", ".join(
                 (f"static_cast<uint64_t>(reinterpret_cast<uintptr_t>({p.name}))" if "*" in p.type.cpp()
@@ -2071,6 +2082,12 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
            "    void* (*av_sync_for)(void*, uint64_t) = nullptr;",
            "    void* (*av_forget_sync)(void*, uint64_t) = nullptr;",
            "    void* av_sync_user = nullptr;",
+           "",
+           "    // The longest, in nanoseconds, a guest's glClientWaitSync may hold",
+           "    // the decoder in the host driver: a session closes only between",
+           "    // commands, so a longer wait answers that it timed out once this",
+           "    // has passed, and the guest asks again.",
+           "    uint64_t av_longest_wait = UINT64_MAX;",
            "",
            "    // Whether the context has the compatibility profile's",
            "    // fixed-function vertex arrays, which a draw's check of its",

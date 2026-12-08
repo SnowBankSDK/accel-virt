@@ -50,6 +50,9 @@ class ByteLedger;
 
 class OpenGlBackend final : public SessionBackend {
 public:
+    // The stock ICD slices every wait it sends to at most this, so its waits are never cut short.
+    static constexpr uint64_t longest_wait_ns = 500000000u;
+
     explicit OpenGlBackend(DriverLog &lines);
     OpenGlBackend(BlockSource &blocks, DriverLog &lines);
 

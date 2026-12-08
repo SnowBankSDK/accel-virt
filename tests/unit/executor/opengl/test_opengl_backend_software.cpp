@@ -551,6 +551,14 @@ TEST(opengl_backend_software, the_guest_is_offered_no_program_binary_format_and_
   CHECK_EQ(format, shaders == 1 ? 0x9551 : untouched);
   backend.shut_down(); }
 
+TEST(opengl_backend_software, a_guest_client_wait_reaches_the_driver_no_longer_than_the_stock_icd_slices_its_waits)
+{ if (skipped()) return;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  CHECK_EQ(OpenGlBackendProbe::gl(backend).av_longest_wait, OpenGlBackend::longest_wait_ns);
+  CHECK_EQ(OpenGlBackend::longest_wait_ns, 500000000u);
+  backend.shut_down(); }
+
 TEST(opengl_backend_software, a_negative_count_reaches_the_gl_error_state_and_the_context_keeps_decoding)
 { if (skipped()) return;
   OpenGlBackend backend(executor_log.opengl());
