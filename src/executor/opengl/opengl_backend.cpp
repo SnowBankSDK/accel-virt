@@ -160,6 +160,12 @@ void record_invalid(void *user, uint32_t error)
     static_cast<OpenGlBackend *>(user)->record_error(error);
 }
 
+bool buffer_reserved(void *user, GLuint name)
+{
+    AV_SCOPE("buffer_reserved");
+    return static_cast<GlPrivateBuffers *>(user)->holds(name);
+}
+
 }
 
 OpenGlBackend::OpenGlBackend(DriverLog &lines) : OpenGlBackend(heap_, lines)
@@ -227,6 +233,8 @@ void OpenGlBackend::install_hooks()
     gl_.av_blob_user = this;
     gl_.av_record_error = record_invalid;
     gl_.av_error_user = this;
+    gl_.av_buffer_reserved = buffer_reserved;
+    gl_.av_buffer_user = &privates_;
     slices_.install();
     textures_.install();
     framebuffers_.install();

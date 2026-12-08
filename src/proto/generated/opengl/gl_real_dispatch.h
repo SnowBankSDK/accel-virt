@@ -115,6 +115,15 @@ struct RealGl {
     void (*av_framebuffers_deleted)(void*, GLsizei, const GLuint*) = nullptr;
     void* av_framebuffer_user = nullptr;
 
+    // Whether a buffer name is one the executor made for itself in the
+    // guest's name space (a pack segment, an upload ring, a staging
+    // copy). The executor deletes those outside any guest command, so
+    // a guest that could bind one to its vertex arrays, or store into
+    // it, would see it vanish under a draw's verdict: no guest command
+    // reaches one, and asking about one answers that it is no buffer.
+    bool (*av_buffer_reserved)(void*, GLuint) = nullptr;
+    void* av_buffer_user = nullptr;
+
     // The vertex array objects a draw found reading only from
     // buffers (arrays_verified). Mutable because dispatch is handed
     // the table const: these are a cache of what the context would

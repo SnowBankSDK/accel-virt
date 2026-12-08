@@ -1755,6 +1755,32 @@ def _server_framebuffer_names(cmd: Command) -> list[str]:
     return out
 
 
+# glDeleteBuffers names the executor's buffers among the guest's and is spared them by its hook (GlPrivateBuffers::spare),
+# as GL ignores a name that is no buffer.
+BUFFER_NAMES_SPARED = ("glDeleteBuffers",)
+
+
+def _server_buffer_names(cmd: Command) -> list[str]:
+    out: list[str] = []
+    if cmd.name in BUFFER_NAMES_SPARED:
+        return out
+    reserved = "av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, {})"
+    for p in cmd.params:
+        if p.object_class != "buffer":
+            continue
+        if p.role is Role.SCALAR and cmd.name.startswith("glIs"):
+            out += [f"    if ({reserved.format(p.name)}) {{", "        av_reply.write_varint(0);", "        return true;",
+                    "    }"]
+        elif p.role is Role.SCALAR:
+            out.append(f"    if ({reserved.format(p.name)}) return av_refuse({GL_INVALID_OPERATION});")
+        elif p.role is Role.ARRAY_IN:
+            out += [f"    for (uint64_t av_at = 0; {p.name} != nullptr && av_at < {p.name}_elements; ++av_at)",
+                    f"        if ({reserved.format(f'{p.name}[av_at]')}) return av_refuse({GL_INVALID_OPERATION});"]
+        elif p.role is not Role.ARRAY_OUT:
+            raise ValueError(f"{cmd.name}.{p.name}: a buffer name the server cannot hold to the guest's buffers")
+    return out
+
+
 def _server_framebuffer_answers(cmd: Command) -> list[str]:
     out: list[str] = []
     for p in cmd.params:
@@ -1837,6 +1863,7 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
              else (f"({p.name}_packs ? {p.name}_packed : {p.name})" if p in packed else p.name))
             for p in cmd.params)
         c.extend(_server_framebuffer_names(cmd))
+        c.extend(_server_buffer_names(cmd))
         c.append(f"    if (av_gl.{cmd.name} == nullptr) return false;")
         if cmd.name in VRAM_GUARDED:
             scalars = ", ".join(
@@ -1996,6 +2023,15 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
            "    void (*av_framebuffers_made)(void*, GLsizei, GLuint*) = nullptr;",
            "    void (*av_framebuffers_deleted)(void*, GLsizei, const GLuint*) = nullptr;",
            "    void* av_framebuffer_user = nullptr;",
+           "",
+           "    // Whether a buffer name is one the executor made for itself in the",
+           "    // guest's name space (a pack segment, an upload ring, a staging",
+           "    // copy). The executor deletes those outside any guest command, so",
+           "    // a guest that could bind one to its vertex arrays, or store into",
+           "    // it, would see it vanish under a draw's verdict: no guest command",
+           "    // reaches one, and asking about one answers that it is no buffer.",
+           "    bool (*av_buffer_reserved)(void*, GLuint) = nullptr;",
+           "    void* av_buffer_user = nullptr;",
            "",
            "    // The vertex array objects a draw found reading only from",
            "    // buffers (arrays_verified). Mutable because dispatch is handed",

@@ -1011,3 +1011,76 @@ TEST(opengl_dispatch, the_room_an_output_is_given_is_the_room_the_driver_is_told
   CHECK(room_driver.held);
   CHECK_EQ(room_driver.calls, 1u);
   CHECK_EQ(room_driver.bound, 1); }
+
+namespace {
+
+constexpr GLuint executor_buffer = 40u;
+constexpr GLuint guest_buffer = 41u;
+constexpr std::uint32_t refused_operation = 0x0502u;
+std::uint32_t reserved_asked = 0u;
+
+bool executor_made(void *user, GLuint name)
+{
+    reserved_asked++;
+    return user == &reserved_asked && name == executor_buffer;
+}
+
+GLboolean answered_is_buffer(GLuint) { driver_buffer_calls++; return 1u; }
+void counted_vertex_buffers(GLuint, GLsizei, const GLuint *, const GLintptr *, const GLsizei *) { driver_buffer_calls++; }
+void counted_vertex_array_buffer(GLuint, GLuint, GLuint, GLintptr, GLsizei) { driver_buffer_calls++; }
+void counted_delete_buffers(GLsizei, const GLuint *) { driver_buffer_calls++; }
+
+Frame vertex_buffers(GLuint second)
+{
+    Frame frame;
+    frame.varint(0u).varint(2u).tag(inline_bytes).varint(8u);
+    const GLuint names[] = {guest_buffer, second};
+    for (const GLuint name : names)
+        for (std::uint32_t at = 0u; at < sizeof name; at++) frame.tag(static_cast<std::uint8_t>(name >> (8u * at)));
+    frame.tag(inline_bytes).varint(16u).pod64(0u).pod64(0u);
+    frame.tag(inline_bytes).varint(8u).tag(16u).tag(0u).tag(0u).tag(0u).tag(16u).tag(0u).tag(0u).tag(0u);
+    return frame;
+}
+
+}
+
+TEST(opengl_dispatch, no_guest_command_reaches_a_buffer_the_executor_made_and_asking_about_one_answers_no)
+{ GlSession session;
+  av::glproto::RealGl table = session.gl().table();
+  table.glBindBuffer = counted_bind;
+  table.glIsBuffer = answered_is_buffer;
+  table.glBindVertexBuffers = counted_vertex_buffers;
+  table.glVertexArrayVertexBuffer = counted_vertex_array_buffer;
+  table.glDeleteBuffers = counted_delete_buffers;
+  table.av_buffer_reserved = executor_made;
+  table.av_buffer_user = &reserved_asked;
+  driver_buffer_calls = 0u;
+  CHECK(send_to(session, table, av::glproto::kCmd_glBindBuffer, Frame().varint(array_buffer).varint(executor_buffer)));
+  CHECK_EQ(driver_buffer_calls, 0u);
+  CHECK_EQ(session.gl().errors(), 1u);
+  CHECK_EQ(session.gl().last_error(), refused_operation);
+  CHECK(send_to(session, table, av::glproto::kCmd_glBindBuffer, Frame().varint(array_buffer).varint(guest_buffer)));
+  CHECK_EQ(driver_buffer_calls, 1u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glIsBuffer, Frame().varint(executor_buffer)));
+  CHECK_EQ(session.answered(), 1u);
+  CHECK_EQ(session.reply()[0], 0u);
+  CHECK_EQ(driver_buffer_calls, 1u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glIsBuffer, Frame().varint(guest_buffer)));
+  CHECK_EQ(session.reply()[0], 1u);
+  CHECK_EQ(driver_buffer_calls, 2u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glBindVertexBuffers, vertex_buffers(executor_buffer)));
+  CHECK_EQ(driver_buffer_calls, 2u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glBindVertexBuffers, vertex_buffers(guest_buffer)));
+  CHECK_EQ(driver_buffer_calls, 3u);
+  CHECK(send_to(session, table, av::glproto::kCmd_glVertexArrayVertexBuffer,
+                Frame().varint(1u).varint(0u).varint(executor_buffer).varint(0u).varint(16u)));
+  CHECK_EQ(driver_buffer_calls, 3u);
+  CHECK_EQ(session.gl().errors(), 3u);
+  const GLuint both[] = {executor_buffer, guest_buffer};
+  Frame deleting;
+  deleting.varint(2u).tag(inline_bytes).varint(sizeof both);
+  for (const GLuint name : both)
+      for (std::uint32_t at = 0u; at < sizeof name; at++) deleting.tag(static_cast<std::uint8_t>(name >> (8u * at)));
+  CHECK(send_to(session, table, av::glproto::kCmd_glDeleteBuffers, deleting));
+  CHECK_EQ(driver_buffer_calls, 4u);
+  CHECK_EQ(session.gl().errors(), 3u); }

@@ -520,3 +520,22 @@ TEST(gl_buffer_slices, a_guest_delete_naming_the_staging_ring_frees_the_guest_s_
   rig.slices.release();
   CHECK_EQ(ring_calls.deleted, 1u);
   CHECK(rig.privates.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_slice_write_naming_a_buffer_the_executor_made_is_an_invalid_operation_that_writes_nothing)
+{ Rig rig;
+  ring_calls = RingCalls{};
+  rig.gl.glCreateBuffers = ring_create;
+  rig.gl.glNamedBufferStorage = ring_storage;
+  rig.gl.glNamedBufferSubData = ring_fill;
+  rig.gl.glCopyNamedBufferSubData = ring_copy;
+  rig.gl.glDeleteBuffers = ring_delete;
+  static std::uint8_t data[8] = {};
+  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  const GLuint ring = ring_calls.next_name;
+  CHECK(rig.privates.holds(ring));
+  const RingCalls before = ring_calls;
+  CHECK(rig.slices.on_WriteBufferSlice(ring, 0u, data, sizeof data));
+  CHECK_EQ(ring_calls.copies, before.copies);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  rig.slices.forget();
+  rig.slices.release(); }

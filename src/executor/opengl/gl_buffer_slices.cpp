@@ -136,7 +136,7 @@ bool GlBufferSlices::on_WriteBufferSlice(uint32_t buffer, uint64_t offset, const
         return true;
     }
     if (gl_.glCreateBuffers == nullptr || gl_.glNamedBufferStorage == nullptr ||
-        gl_.glCopyNamedBufferSubData == nullptr || gl_.glDeleteBuffers == nullptr) {
+        gl_.glCopyNamedBufferSubData == nullptr || gl_.glDeleteBuffers == nullptr || buffers_.holds(buffer)) {
         errors_.record(gl_invalid_operation);
         return true;
     }

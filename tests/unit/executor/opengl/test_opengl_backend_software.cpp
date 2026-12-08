@@ -838,6 +838,35 @@ TEST(opengl_backend_software, a_guest_delete_of_every_name_in_the_share_group_le
   sweeper.shut_down();
   CHECK_EQ(group.reserved_buffers().count(), 0u); }
 
+TEST(opengl_backend_software, no_guest_command_binds_or_finds_a_buffer_the_executor_made_for_itself)
+{ if (skipped()) return;
+  constexpr unsigned gl_array_buffer = 0x8892u, gl_array_buffer_binding = 0x8894u;
+  constexpr std::uint32_t invalid_operation_kind = 2u;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  CHECK(read_floats(backend));
+  unsigned own = 0u;
+  for (unsigned name = 1u; name <= swept_names && own == 0u; name++)
+      if (OpenGlBackendProbe::privates(backend).holds(name)) own = name;
+  CHECK(own != 0u);
+  CHECK(Command(av::glproto::kCmd_glBindBuffer).varint(gl_array_buffer).varint(own).run(backend));
+  GLint bound = -1;
+  OpenGlBackendProbe::gl(backend).glGetIntegerv(gl_array_buffer_binding, &bound);
+  CHECK_EQ(bound, 0);
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, invalid_operation_kind), 1u);
+  std::uint8_t reply[16];
+  std::size_t  replied = 0u;
+  CHECK(Command(av::glproto::kCmd_glIsBuffer).varint(own).run(backend, reply, sizeof reply, replied));
+  CHECK_EQ(replied, 1u);
+  CHECK_EQ(reply[0], 0u);
+  const unsigned guest = make_buffer(backend);
+  CHECK(Command(av::glproto::kCmd_glBindBuffer).varint(gl_array_buffer).varint(guest).run(backend));
+  OpenGlBackendProbe::gl(backend).glGetIntegerv(gl_array_buffer_binding, &bound);
+  CHECK_EQ(bound, static_cast<GLint>(guest));
+  CHECK(OpenGlBackendProbe::privates(backend).holds(own));
+  CHECK(read_floats(backend));
+  backend.shut_down(); }
+
 TEST(opengl_backend_software, a_leaked_backend_gives_up_its_own_buffer_names_and_its_slot_makes_new_ones)
 { if (skipped()) return;
   av::GlMemoryGroup                group;
