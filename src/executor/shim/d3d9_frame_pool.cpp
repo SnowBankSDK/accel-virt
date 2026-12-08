@@ -30,19 +30,20 @@ StagedFrame *D3d9FramePool::stage(IDirect3DDevice9 *device, IDirect3DSurface9 *s
     return chosen;
 }
 
-// A frame holds a reference to the guest's device, so the device it copied from is let go when that device goes.
+// A frame holds a reference to the guest's device, so the device it copied from is let go when that device goes. The
+// pool is the GPU's, shared by every session's thread, so a frame another session is staging or a reader holds is
+// left to it.
 void D3d9FramePool::forget_device(IDirect3DDevice9 *device)
 {
     AV_SCOPE("D3d9FramePool::forget_device");
-    frames_.each([device](Frame &frame) { frame.forget(device); });
+    frames_.sweep([device](Frame &frame) { frame.drop_from(device); },
+                  [device](Frame &frame) { frame.forsake_from(device); });
 }
 
 void D3d9FramePool::clear()
 {
     AV_SCOPE("D3d9FramePool::clear");
-    frames_.each([](Frame &frame) {
-        if (!frame.out()) frame.drop();
-    });
+    frames_.sweep([](Frame &frame) { frame.drop(); }, [](Frame &) {});
 }
 
 D3d9FramePool::Frame::Frame()
@@ -81,7 +82,7 @@ bool D3d9FramePool::Frame::make(IDirect3DDevice9 *device, uint32_t width, uint32
         return false;
     }
     device->AddRef();
-    device_ = device;
+    __atomic_store_n(&device_, device, __ATOMIC_RELEASE);
     multisampled_ = multisampled;
     size(width, height);
     format_ = format;
@@ -110,12 +111,18 @@ bool D3d9FramePool::Frame::copy_to_memory()
     return true;
 }
 
-void D3d9FramePool::Frame::forget(IDirect3DDevice9 *device)
+void D3d9FramePool::Frame::drop_from(IDirect3DDevice9 *device)
 {
-    AV_SCOPE("D3d9FramePool::Frame::forget");
-    if (device_ == nullptr || device_ != device) return;
-    if (out()) forsake();
-    else drop();
+    AV_SCOPE("D3d9FramePool::Frame::drop_from");
+    if (device_ == device) drop();
+}
+
+// Read while another thread holds the frame: at worst a frame just made over for another device is forsaken, and
+// is then read as failed once and dropped when given back.
+void D3d9FramePool::Frame::forsake_from(IDirect3DDevice9 *device)
+{
+    AV_SCOPE("D3d9FramePool::Frame::forsake_from");
+    if (__atomic_load_n(&device_, __ATOMIC_ACQUIRE) == device) forsake();
 }
 
 // A frame still read when its device went is dropped once the reader gives it back.
@@ -141,7 +148,7 @@ void D3d9FramePool::Frame::drop()
     multisampled_ = false;
     staged_ = false;
     copied_ = nullptr;
-    device_ = nullptr;
+    __atomic_store_n(&device_, nullptr, __ATOMIC_RELEASE);
     mapped_ = false;
     size(0u, 0u);
     format_ = 0u;

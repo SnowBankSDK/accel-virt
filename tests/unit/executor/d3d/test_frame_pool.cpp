@@ -13,6 +13,7 @@ public:
     Frame() : claim_(), size_(0u), busy_(false) {}
     bool claim() { return !busy_ && claim_.claim(); }
     void give_back() { claim_.give_back(); }
+    void release() { claim_.give_back(); }
     bool out() const { return claim_.out(); }
     bool fits(std::uint32_t size) const { return size_ == size; }
     void hold(std::uint32_t size) { size_ = size; }
@@ -78,3 +79,32 @@ TEST(frame_pool, with_every_frame_out_a_present_gets_none)
   std::uint32_t out = 0u;
   pool.each([&](Frame &frame) { out += frame.out() ? 1u : 0u; });
   CHECK_EQ(out, Pool::capacity); }
+
+TEST(frame_pool, a_sweep_changes_only_the_frames_it_claims_and_gives_each_back)
+{ Pool   pool;
+  Frame *const staging = pool.claim([](const Frame &) { return true; });
+  CHECK(staging != nullptr);
+  staging->hold(64u);
+  std::uint32_t visited = 0u, missed = 0u;
+  pool.sweep(
+      [&](Frame &frame) {
+          CHECK(frame.out());
+          CHECK(&frame != staging);
+          frame.hold(0u);
+          visited++;
+      },
+      [&](Frame &frame) {
+          CHECK(&frame == staging);
+          missed++;
+      });
+  CHECK_EQ(visited, Pool::capacity - 1u);
+  CHECK_EQ(missed, 1u);
+  CHECK(staging->out());
+  CHECK(staging->fits(64u));
+  std::uint32_t out = 0u;
+  pool.each([&](Frame &frame) { out += frame.out() ? 1u : 0u; });
+  CHECK_EQ(out, 1u);
+  staging->give_back();
+  pool.sweep([&](Frame &frame) { frame.hold(0u); }, [&](Frame &) { missed++; });
+  CHECK_EQ(missed, 1u);
+  CHECK(staging->fits(0u)); }

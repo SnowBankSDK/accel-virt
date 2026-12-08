@@ -37,7 +37,8 @@ private:
         bool    take(IDirect3DDevice9 *device, IDirect3DSurface9 *source, uint32_t width, uint32_t height,
                      uint32_t format, bool multisampled);
         bool    make(IDirect3DDevice9 *device, uint32_t width, uint32_t height, uint32_t format, bool multisampled);
-        void    forget(IDirect3DDevice9 *device);
+        void    drop_from(IDirect3DDevice9 *device);
+        void    forsake_from(IDirect3DDevice9 *device);
         void    drop_forsaken();
         void    drop();
 

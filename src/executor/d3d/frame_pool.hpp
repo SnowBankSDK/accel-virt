@@ -20,6 +20,8 @@ public:
     Frame *claim(Suits suits);
     template <typename Visit>
     void   each(Visit visit);
+    template <typename Visit, typename Missed>
+    void   sweep(Visit visit, Missed missed);
 
 private:
     Frame frames_[capacity];
@@ -49,6 +51,23 @@ void FramePool<Frame>::each(Visit visit)
 {
     AV_SCOPE("FramePool::each");
     for (Frame &frame : frames_) visit(frame);
+}
+
+// A frame's objects belong to whoever holds its claim, so a sweep changes only the frames it claims; a frame a stager
+// or a reader has out is only reported, for its holder to act on when it gives the frame back.
+template <typename Frame>
+template <typename Visit, typename Missed>
+void FramePool<Frame>::sweep(Visit visit, Missed missed)
+{
+    AV_SCOPE("FramePool::sweep");
+    for (Frame &frame : frames_) {
+        if (!frame.claim()) {
+            missed(frame);
+            continue;
+        }
+        visit(frame);
+        frame.release();
+    }
 }
 
 }
