@@ -173,7 +173,7 @@ cl_int CopiedGlSharing::copy_in(cl_command_queue queue, GlMirror &mirror)
     const GlLevel &level = mirror.level();
     cl_mem const   mem = static_cast<cl_mem>(const_cast<void *>(mirror.mem()));
     const bool     read = mirror.buffer() ? objects_.read_buffer(mirror.name(), mirror.bytes(), bytes)
-                                          : objects_.read_level(level, bytes);
+                                          : objects_.read_level(level, mirror.bytes(), bytes);
     if (!read) return CL_INVALID_GL_OBJECT;
     const size_t origin[3] = {0u, 0u, 0u};
     const size_t region[3] = {level.width(), level.height(), level.depth()};

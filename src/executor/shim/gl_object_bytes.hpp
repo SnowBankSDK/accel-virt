@@ -26,7 +26,7 @@ public:
     [[nodiscard]] bool write_buffer(uint32_t buffer, uint64_t bytes, const void *from);
     [[nodiscard]] bool level_shape(const GlLevel &level, uint32_t &internal_format, uint32_t &width,
                                    uint32_t &height, uint32_t &depth);
-    [[nodiscard]] bool read_level(const GlLevel &level, void *into);
+    [[nodiscard]] bool read_level(const GlLevel &level, uint64_t bytes, void *into);
     [[nodiscard]] bool write_level(const GlLevel &level, const void *from);
     void               finish();
 
@@ -43,7 +43,7 @@ private:
     GLboolean (APIENTRY *is_texture_)(GLuint);
     void (APIENTRY *bind_texture_)(GLenum, GLuint);
     void (APIENTRY *get_level_parameter_)(GLenum, GLint, GLenum, GLint *);
-    void (APIENTRY *get_tex_image_)(GLenum, GLint, GLenum, GLenum, void *);
+    void (APIENTRY *get_tex_image_)(GLenum, GLint, GLenum, GLenum, GLsizei, void *);
     void (APIENTRY *tex_sub_image_1d_)(GLenum, GLint, GLint, GLsizei, GLenum, GLenum, const void *);
     void (APIENTRY *tex_sub_image_2d_)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
     void (APIENTRY *tex_sub_image_3d_)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,

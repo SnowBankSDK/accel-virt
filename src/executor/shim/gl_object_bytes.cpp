@@ -16,6 +16,7 @@ constexpr GLenum texture_width = 0x1000u;
 constexpr GLenum texture_height = 0x1001u;
 constexpr GLenum texture_depth = 0x8071u;
 constexpr GLenum texture_internal_format = 0x1003u;
+constexpr uint64_t most_read_bytes = 0x7FFFFFFFu;
 
 }
 
@@ -43,7 +44,10 @@ void GlObjectBytes::configure(GlContext &context)
     bind_texture_ = reinterpret_cast<decltype(bind_texture_)>(context.resolve("glBindTexture"));
     get_level_parameter_ =
         reinterpret_cast<decltype(get_level_parameter_)>(context.resolve("glGetTexLevelParameteriv"));
-    get_tex_image_ = reinterpret_cast<decltype(get_tex_image_)>(context.resolve("glGetTexImage"));
+    // The level may have been redefined since its size was read, so the read is bounded by what it lands in.
+    get_tex_image_ = reinterpret_cast<decltype(get_tex_image_)>(context.resolve("glGetnTexImage"));
+    if (get_tex_image_ == nullptr)
+        get_tex_image_ = reinterpret_cast<decltype(get_tex_image_)>(context.resolve("glGetnTexImageARB"));
     tex_sub_image_1d_ = reinterpret_cast<decltype(tex_sub_image_1d_)>(context.resolve("glTexSubImage1D"));
     tex_sub_image_2d_ = reinterpret_cast<decltype(tex_sub_image_2d_)>(context.resolve("glTexSubImage2D"));
     tex_sub_image_3d_ = reinterpret_cast<decltype(tex_sub_image_3d_)>(context.resolve("glTexSubImage3D"));
@@ -145,12 +149,13 @@ bool GlObjectBytes::level_shape(const GlLevel &level, uint32_t &internal_format,
     return true;
 }
 
-bool GlObjectBytes::read_level(const GlLevel &level, void *into)
+bool GlObjectBytes::read_level(const GlLevel &level, uint64_t bytes, void *into)
 {
     AV_SCOPE("GlObjectBytes::read_level");
     if (current() == nullptr || !bound(level.bind_target(), level.texture())) return false;
     pixel_store_(pack_alignment, 1);
-    get_tex_image_(level.image_target(), level.level(), level.format(), level.type(), into);
+    const auto room = static_cast<GLsizei>(bytes < most_read_bytes ? bytes : most_read_bytes);
+    get_tex_image_(level.image_target(), level.level(), level.format(), level.type(), room, into);
     bind_texture_(level.bind_target(), 0u);
     return quiet();
 }

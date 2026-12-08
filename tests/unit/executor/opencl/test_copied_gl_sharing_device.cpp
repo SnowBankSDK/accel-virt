@@ -482,6 +482,50 @@ TEST(copied_gl_sharing_device, each_kind_of_texture_level_crosses_both_ways_byte
   }
   CHECK_EQ(sharing.mirrors(), 0u); }
 
+TEST(copied_gl_sharing_device, a_level_redefined_larger_after_it_was_mirrored_is_refused_at_the_acquire)
+{ HostGlRig rig;
+  Vehicle   vehicle(rig);
+  if (!rig.ready() || !vehicle.ready()) return;
+  av::MockPlatform platform;
+  CopiedGlSharing  sharing(platform, vehicle.objects(), vehicle.textures());
+  constexpr std::uint32_t mirrored = 2u, redefined = 2048u;
+  static std::uint8_t sent[mirrored * mirrored * 4u], larger[redefined * redefined * 4u], seen[sizeof sent];
+  fill(sent, sizeof sent, 3u);
+  const std::uint32_t name =
+      rig.texture(gl_texture_2d, 0, gl_rgba8, gl_rgba, gl_unsigned_byte, mirrored, mirrored, 1u, sent);
+  cl_int       error = CL_INVALID_VALUE;
+  cl_mem const mem = sharing.from_texture(rig.context(), CL_MEM_READ_WRITE, gl_texture_2d, 0, name, &error);
+  CHECK(mem != nullptr);
+  if (mem == nullptr) return;
+  CHECK(rig.gl().make_current());
+  auto const bind = reinterpret_cast<void (*)(std::uint32_t, std::uint32_t)>(rig.gl().resolve("glBindTexture"));
+  auto const image = reinterpret_cast<void (*)(std::uint32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t,
+                                               std::int32_t, std::uint32_t, std::uint32_t, const void *)>(
+      rig.gl().resolve("glTexImage2D"));
+  const auto define = [&](std::uint32_t side, const void *texels) {
+      CHECK(rig.gl().make_current());
+      bind(gl_texture_2d, name);
+      image(gl_texture_2d, 0, static_cast<std::int32_t>(gl_rgba8), static_cast<std::int32_t>(side),
+            static_cast<std::int32_t>(side), 0, gl_rgba, gl_unsigned_byte, texels);
+      bind(gl_texture_2d, 0u);
+      rig.finish();
+  };
+  fill(larger, sizeof larger, 11u);
+  define(redefined, larger);
+  CHECK_EQ(sharing.acquire(rig.queue(), 1u, &mem, 0u, nullptr, nullptr), CL_INVALID_GL_OBJECT);
+
+  define(mirrored, sent);
+  CHECK_EQ(sharing.acquire(rig.queue(), 1u, &mem, 0u, nullptr, nullptr), CL_SUCCESS);
+  const std::size_t origin[3] = {0u, 0u, 0u};
+  const std::size_t region[3] = {mirrored, mirrored, 1u};
+  CHECK_EQ(::clEnqueueReadImage(rig.queue(), mem, CL_TRUE, origin, region, 0u, 0u, seen, 0u, nullptr, nullptr),
+           CL_SUCCESS);
+  CHECK(std::memcmp(seen, sent, sizeof sent) == 0);
+  CHECK_EQ(sharing.release(rig.queue(), 1u, &mem, 0u, nullptr, nullptr), CL_SUCCESS);
+  sharing.forget(mem);
+  ::clReleaseMemObject(mem);
+  rig.delete_texture(name); }
+
 TEST(copied_gl_sharing_device, a_texture_question_is_answered_as_clGetGLTextureInfo_answers)
 { HostGlRig rig;
   Vehicle   vehicle(rig);
