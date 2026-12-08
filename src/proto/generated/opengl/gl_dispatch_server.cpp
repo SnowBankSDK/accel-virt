@@ -921,7 +921,6 @@ static bool decode_glBindTexture(const RealGl& av_gl, ::av::WireReader& av_r, ::
       texture = static_cast<GLuint>(av_v); }
     if (av_gl.glBindTexture == nullptr) return false;
     av_gl.glBindTexture(target, texture);
-    if (av_gl.av_after_glBindTexture != nullptr) av_gl.av_after_glBindTexture(av_gl.av_texture_user, target, texture);
     return true;
 }
 
@@ -4159,7 +4158,6 @@ static bool decode_glCreateTextures(const RealGl& av_gl, ::av::WireReader& av_r,
     }
     if (av_gl.glCreateTextures == nullptr) return false;
     av_gl.glCreateTextures(target, n, textures);
-    if (av_gl.av_after_glCreateTextures != nullptr) av_gl.av_after_glCreateTextures(av_gl.av_texture_user, target, n, textures);
     if (textures_answered) {
         av_reply.write_varint(static_cast<uint64_t>(textures_bytes));
         if (textures_bytes != 0) av_reply.write(textures, textures_bytes);
@@ -6129,7 +6127,6 @@ static bool decode_glGenTextures(const RealGl& av_gl, ::av::WireReader& av_r, ::
     }
     if (av_gl.glGenTextures == nullptr) return false;
     av_gl.glGenTextures(n, textures);
-    if (av_gl.av_after_glGenTextures != nullptr) av_gl.av_after_glGenTextures(av_gl.av_texture_user, n, textures);
     if (textures_answered) {
         av_reply.write_varint(static_cast<uint64_t>(textures_bytes));
         if (textures_bytes != 0) av_reply.write(textures, textures_bytes);
@@ -41989,7 +41986,6 @@ static bool decode_glTextureImage1DEXT(const RealGl& av_gl, ::av::WireReader& av
     }
     if (av_gl.glTextureImage1DEXT == nullptr) return false;
     av_gl.glTextureImage1DEXT(texture, target, level, internalformat, width, border, format, type, pixels);
-    if (av_gl.av_after_glTextureImage1DEXT != nullptr) av_gl.av_after_glTextureImage1DEXT(av_gl.av_texture_user, texture, target, level, internalformat, width, border, format, type, pixels);
     return true;
 }
 
@@ -42076,7 +42072,6 @@ static bool decode_glTextureImage2DEXT(const RealGl& av_gl, ::av::WireReader& av
     }
     if (av_gl.glTextureImage2DEXT == nullptr) return false;
     av_gl.glTextureImage2DEXT(texture, target, level, internalformat, width, height, border, format, type, pixels);
-    if (av_gl.av_after_glTextureImage2DEXT != nullptr) av_gl.av_after_glTextureImage2DEXT(av_gl.av_texture_user, texture, target, level, internalformat, width, height, border, format, type, pixels);
     return true;
 }
 
@@ -42734,7 +42729,6 @@ static bool decode_glTextureImage3DEXT(const RealGl& av_gl, ::av::WireReader& av
     }
     if (av_gl.glTextureImage3DEXT == nullptr) return false;
     av_gl.glTextureImage3DEXT(texture, target, level, internalformat, width, height, depth, border, format, type, pixels);
-    if (av_gl.av_after_glTextureImage3DEXT != nullptr) av_gl.av_after_glTextureImage3DEXT(av_gl.av_texture_user, texture, target, level, internalformat, width, height, depth, border, format, type, pixels);
     return true;
 }
 
@@ -42883,7 +42877,6 @@ static bool decode_glBindMultiTextureEXT(const RealGl& av_gl, ::av::WireReader& 
       texture = static_cast<GLuint>(av_v); }
     if (av_gl.glBindMultiTextureEXT == nullptr) return false;
     av_gl.glBindMultiTextureEXT(texunit, target, texture);
-    if (av_gl.av_after_glBindMultiTextureEXT != nullptr) av_gl.av_after_glBindMultiTextureEXT(av_gl.av_texture_user, texunit, target, texture);
     return true;
 }
 

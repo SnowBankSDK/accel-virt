@@ -669,10 +669,6 @@ VRAM_GUARDED = (
     "glTexPageCommitmentARB", "glTexturePageCommitmentEXT",
 )
 
-TEXTURE_FOLLOWED = ("glCreateTextures", "glGenTextures", "glBindTexture", "glBindMultiTextureEXT", "glTextureImage1DEXT",
-                    "glTextureImage2DEXT", "glTextureImage3DEXT")
-
-
 def _hook_user(name: str) -> str:
     return "av_texture_user" if name in TEXTURE_HOOKED else "av_hook_user"
 
@@ -1805,9 +1801,6 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         for p in cmd.params:
             if f"{cmd.name}.{p.name}" in MEASURED_ANSWERS:
                 c.extend(_measured_answer(cmd, p))
-        if cmd.name in TEXTURE_FOLLOWED:
-            after = f"av_gl.av_after_{cmd.name}"
-            c.append(f"    if ({after} != nullptr) {after}(av_gl.av_texture_user, {call_args});")
         c.extend(_server_framebuffer_answers(cmd))
         for p in packed:
             c.append(f"    if ({p.name}_packs) av_gl.av_unpack_blob(av_gl.av_blob_user);")
@@ -1951,10 +1944,6 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
         cmd = reg.commands[name]
         params = ", ".join(["void*"] + [p.type.cpp() for p in cmd.params])
         out.append(f"    bool (*av_hook_{name})({params}) = nullptr;")
-    for name in TEXTURE_FOLLOWED:
-        cmd = reg.commands[name]
-        params = ", ".join(["void*"] + [p.type.cpp() for p in cmd.params])
-        out.append(f"    void (*av_after_{name})({params}) = nullptr;")
     out += ["};", "",
             "// Fills the table. `load` is the platform's resolver:",
             "// eglGetProcAddress, glXGetProcAddress or wglGetProcAddress.",
