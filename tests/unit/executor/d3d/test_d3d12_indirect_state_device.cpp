@@ -373,6 +373,7 @@ void on_each_gpu(Judge judge)
         av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
         av::HostMemorySource *const source = apis.memory_source(index);
         if (device11 == nullptr || device12 == nullptr || source == nullptr || !is_wanted(apis, index)) continue;
+        source->honour_guest_pat();
         av::D3dBackend backend(rig.log);
         av::SessionShares session;
         session.bind(*apis.shares(index), 1u, backend);

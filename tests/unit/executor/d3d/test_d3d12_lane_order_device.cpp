@@ -57,6 +57,7 @@ bool host_devices(av::LoaderHostApis &apis, av::D3d11HostDevice *&device11, av::
         device12 = apis.d3d12_device(index);
         shares = apis.shares(index);
         memory = apis.memory_source(index);
+        if (memory != nullptr) memory->honour_guest_pat();
         if (device11 != nullptr && device12 != nullptr && memory != nullptr) return true;
     }
     std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");

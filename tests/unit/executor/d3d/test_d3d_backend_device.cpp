@@ -1435,6 +1435,7 @@ TEST(d3d_backend_device, what_the_host_has_no_memory_for_is_out_of_memory_to_the
         av::SessionShares unshared;
         CHECK(backend.initialize(unshared, rig.imports, device));
         constexpr std::size_t region_bytes = 16u * 4096u;
+        if (source != nullptr) source->honour_guest_pat();
         av::D3dLoopback wire(backend, rig.imports, source, source != nullptr ? region_bytes : 0u);
 
         std::uint32_t hresult = 0u, level = 0u, removed = 0u;
@@ -1490,6 +1491,7 @@ TEST(d3d_backend_device, what_the_host_has_no_memory_for_is_out_of_memory_to_the
         CHECK_EQ(removed, driver_internal_error);
 
         if (source != nullptr) {
+            CHECK(wire.guest(0u) != nullptr);
             CHECK(av_d3d_CreateDevice11(wire, 6u, 0u, 0u, &hresult, &level));
             constexpr std::uint32_t query_event = 0u;
             CHECK(av_d3d_CreateQuery(wire, 40u, query_event, 0u));
@@ -2248,6 +2250,7 @@ TEST(d3d_backend_device, constants_the_ring_kept_that_get_no_memory_to_be_writte
     av::HostRamLedger *const    host = apis.host_ram_ledger();
     av::HostMemorySource *const source = apis.memory_source(index);
     const bool                  slices = source != nullptr && device->slices();
+    if (slices) source->honour_guest_pat();
     if (!slices) std::fprintf(stderr, "no DXVK here renames a buffer to imported storage: the slice bind is not judged\n");
     const av::HostMemoryRequest upload(av::HostMemoryRequest::Kind::upload, 0u);
     for (std::uint32_t use = 0u; use < static_cast<std::uint32_t>(KeptUse::count); use++) {

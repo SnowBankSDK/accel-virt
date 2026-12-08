@@ -47,7 +47,10 @@ bool slice_host(av::LoaderHostApis &apis, av::D3d11HostDevice *&device, av::Host
     for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
         device = apis.d3d11_device(index);
         source = apis.memory_source(index);
-        if (device != nullptr && source != nullptr && device->slices()) return true;
+        if (device == nullptr || source == nullptr || !device->slices()) continue;
+        source->honour_guest_pat();
+        CHECK(source->mappable_types() != 0u);
+        return true;
     }
     std::fprintf(stderr, "no DXVK here renames a buffer to imported storage: nothing judged\n");
     return false;
@@ -368,6 +371,7 @@ TEST(buffer_slice_device, a_draw_reads_vertices_and_constants_from_slices)
     av::D3dLoopback &wire = session.wire();
     const std::uint64_t store = wire.open_memory(upload, store_bytes);
     CHECK(store != 0u);
+    if (store == 0u) return;
     std::uint32_t hresult = 1u;
 
     ResourceDesc target = {};

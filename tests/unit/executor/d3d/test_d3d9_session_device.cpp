@@ -1043,7 +1043,10 @@ bool slice_host(av::LoaderHostApis &apis, av::D3d11HostDevice *&device11, av::D3
         device11 = apis.d3d11_device(index);
         device9 = apis.d3d9_device(index);
         source = apis.memory_source(index);
-        if (device11 != nullptr && device9 != nullptr && source != nullptr) return true;
+        if (device11 == nullptr || device9 == nullptr || source == nullptr) continue;
+        source->honour_guest_pat();
+        CHECK(source->mappable_types() != 0u);
+        return true;
     }
     std::fprintf(stderr, "no GPU here runs DXVK's d3d9 with memory to share: nothing judged\n");
     return false;
@@ -1455,6 +1458,10 @@ TEST(d3d9_session_device, a_device_that_can_draw_from_a_slice_in_place_is_probed
                                                   4096u);
     av::SourceMemory *const store = rig.imports.named(memory);
     CHECK(store != nullptr);
+    if (store == nullptr) {
+        backend.shut_down();
+        return;
+    }
     for (std::uint32_t at = 0u; at < slice_bytes; at++) store->pointer()[at] = static_cast<std::uint8_t>(at * 5u + 2u);
 
     IDirect3DDevice9 *device = nullptr;
