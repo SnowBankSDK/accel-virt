@@ -53,6 +53,19 @@ TEST(cl_kernel_shape, an_argument_is_judged_by_the_kind_and_size_the_kernel_decl
   CHECK_EQ(shape.judge_argument(4u, sizeof(cl_sampler), &handle), CL_SUCCESS);
   CHECK(shape.invariants_hold()); }
 
+TEST(cl_kernel_shape, a_pipe_argument_is_a_memory_object_however_small_its_packet)
+{ MockPlatform platform;
+  ClKernelShape shape(platform);
+  CHECK(shape.size_to(1u) == av::Status::ok);
+  shape.describe(0u, ClKernelShape::ArgKind::pipe, 0u);
+  CHECK(shape.kind(0u) == ClKernelShape::ArgKind::pipe);
+  const void *handle = &platform;
+  CHECK_EQ(shape.judge_argument(0u, sizeof(cl_mem), &handle), CL_SUCCESS);
+  CHECK_EQ(shape.judge_argument(0u, sizeof(cl_mem) - 1u, &handle), CL_INVALID_ARG_SIZE);
+  CHECK_EQ(shape.judge_argument(0u, sizeof(cl_mem) + 1u, &handle), CL_INVALID_ARG_SIZE);
+  CHECK_EQ(shape.judge_argument(0u, sizeof(cl_mem), nullptr), CL_INVALID_ARG_VALUE);
+  CHECK(shape.invariants_hold()); }
+
 TEST(cl_kernel_shape, a_launch_needs_every_argument_set_and_a_sound_range)
 { MockPlatform platform;
   ClKernelShape shape(platform);
@@ -123,17 +136,32 @@ TEST(cl_kernel_shape, a_copy_keeps_the_arguments_and_the_limits)
   CHECK(second.kind(7u) == ClKernelShape::ArgKind::unknown); }
 
 TEST(cl_argument_type, a_type_name_is_a_kind_and_a_size)
-{ CHECK(ClArgumentType("uint", CL_KERNEL_ARG_ADDRESS_PRIVATE).kind() == ClKernelShape::ArgKind::value);
-  CHECK_EQ(ClArgumentType("uint", CL_KERNEL_ARG_ADDRESS_PRIVATE).bytes(), 4u);
-  CHECK_EQ(ClArgumentType("float4", CL_KERNEL_ARG_ADDRESS_PRIVATE).bytes(), 16u);
-  CHECK_EQ(ClArgumentType("char3", CL_KERNEL_ARG_ADDRESS_PRIVATE).bytes(), 4u);
-  CHECK_EQ(ClArgumentType("double16", CL_KERNEL_ARG_ADDRESS_PRIVATE).bytes(), 128u);
-  CHECK_EQ(ClArgumentType("uint5", CL_KERNEL_ARG_ADDRESS_PRIVATE).bytes(), 0u);
-  CHECK(ClArgumentType("struct pair", CL_KERNEL_ARG_ADDRESS_PRIVATE).kind() == ClKernelShape::ArgKind::unknown);
-  CHECK(ClArgumentType("uint*", CL_KERNEL_ARG_ADDRESS_GLOBAL).kind() == ClKernelShape::ArgKind::buffer);
-  CHECK(ClArgumentType("uint*", CL_KERNEL_ARG_ADDRESS_CONSTANT).kind() == ClKernelShape::ArgKind::buffer);
-  CHECK(ClArgumentType("uint*", CL_KERNEL_ARG_ADDRESS_LOCAL).kind() == ClKernelShape::ArgKind::local);
-  CHECK(ClArgumentType("image2d_t", CL_KERNEL_ARG_ADDRESS_GLOBAL).kind() == ClKernelShape::ArgKind::image);
-  CHECK(ClArgumentType("sampler_t", CL_KERNEL_ARG_ADDRESS_PRIVATE).kind() == ClKernelShape::ArgKind::sampler);
-  CHECK(ClArgumentType("", CL_KERNEL_ARG_ADDRESS_PRIVATE).kind() == ClKernelShape::ArgKind::unknown);
-  CHECK(ClArgumentType(nullptr, CL_KERNEL_ARG_ADDRESS_PRIVATE).kind() == ClKernelShape::ArgKind::unknown); }
+{ constexpr cl_kernel_arg_type_qualifier plain = CL_KERNEL_ARG_TYPE_NONE;
+  CHECK(ClArgumentType("uint", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).kind() == ClKernelShape::ArgKind::value);
+  CHECK_EQ(ClArgumentType("uint", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).bytes(), 4u);
+  CHECK_EQ(ClArgumentType("float4", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).bytes(), 16u);
+  CHECK_EQ(ClArgumentType("char3", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).bytes(), 4u);
+  CHECK_EQ(ClArgumentType("double16", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).bytes(), 128u);
+  CHECK_EQ(ClArgumentType("uint5", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).bytes(), 0u);
+  CHECK(ClArgumentType("struct pair", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).kind() == ClKernelShape::ArgKind::unknown);
+  CHECK(ClArgumentType("uint*", CL_KERNEL_ARG_ADDRESS_GLOBAL, plain).kind() == ClKernelShape::ArgKind::buffer);
+  CHECK(ClArgumentType("uint*", CL_KERNEL_ARG_ADDRESS_CONSTANT, plain).kind() == ClKernelShape::ArgKind::buffer);
+  CHECK(ClArgumentType("uint*", CL_KERNEL_ARG_ADDRESS_LOCAL, plain).kind() == ClKernelShape::ArgKind::local);
+  CHECK(ClArgumentType("image2d_t", CL_KERNEL_ARG_ADDRESS_GLOBAL, plain).kind() == ClKernelShape::ArgKind::image);
+  CHECK(ClArgumentType("sampler_t", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).kind() == ClKernelShape::ArgKind::sampler);
+  CHECK(ClArgumentType("", CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).kind() == ClKernelShape::ArgKind::unknown);
+  CHECK(ClArgumentType(nullptr, CL_KERNEL_ARG_ADDRESS_PRIVATE, plain).kind() == ClKernelShape::ArgKind::unknown); }
+
+TEST(cl_argument_type, a_pipe_is_known_by_its_type_qualifier_whatever_its_element_type)
+{ CHECK(ClArgumentType("int", CL_KERNEL_ARG_ADDRESS_GLOBAL, CL_KERNEL_ARG_TYPE_PIPE).kind() ==
+        ClKernelShape::ArgKind::pipe);
+  CHECK(ClArgumentType("float4", CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_PIPE).kind() ==
+        ClKernelShape::ArgKind::pipe);
+  CHECK(ClArgumentType("struct packet", CL_KERNEL_ARG_ADDRESS_GLOBAL, CL_KERNEL_ARG_TYPE_PIPE | CL_KERNEL_ARG_TYPE_CONST)
+            .kind() == ClKernelShape::ArgKind::pipe);
+  CHECK(ClArgumentType("", CL_KERNEL_ARG_ADDRESS_GLOBAL, CL_KERNEL_ARG_TYPE_PIPE).kind() ==
+        ClKernelShape::ArgKind::pipe);
+  CHECK(ClArgumentType("int", CL_KERNEL_ARG_ADDRESS_PRIVATE, CL_KERNEL_ARG_TYPE_CONST).kind() ==
+        ClKernelShape::ArgKind::value);
+  CHECK(ClArgumentType("int*", CL_KERNEL_ARG_ADDRESS_GLOBAL, CL_KERNEL_ARG_TYPE_VOLATILE).kind() ==
+        ClKernelShape::ArgKind::buffer); }

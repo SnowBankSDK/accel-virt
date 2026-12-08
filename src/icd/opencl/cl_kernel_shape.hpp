@@ -30,7 +30,7 @@ struct ClKernelLimits {
 
 class ClKernelShape {
 public:
-    enum class ArgKind : uint8_t { unknown, value, buffer, local, image, sampler };
+    enum class ArgKind : uint8_t { unknown, value, buffer, local, image, sampler, pipe };
 
     using Limits = ClKernelLimits;
 

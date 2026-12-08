@@ -479,3 +479,42 @@ TEST(cl_program_paths, the_root_s_own_calls_answer_as_the_entries_through_it_do)
                                      nullptr),
            CL_INVALID_KERNEL);
   CHECK(root.extension_function("clCreateProgramWithILKHR") == root.dispatch().clCreateProgramWithIL); }
+
+TEST(cl_program_paths, a_pipe_argument_is_judged_as_a_memory_object_and_crosses_as_the_pipe_s_handle)
+{ ClIcdRig rig;
+  Programs run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  const cl_icd_dispatch &table = *table_of(run.program());
+  rig.host().cl_result(CL_SUCCESS);
+  CHECK_EQ(table.clBuildProgram(run.program(), 0u, nullptr, nullptr, nullptr, nullptr), CL_SUCCESS);
+  constexpr std::uint64_t host_pipe = 0x6900u;
+  rig.host().cl_handle(host_pipe, CL_SUCCESS);
+  cl_int       error = CL_INVALID_VALUE;
+  cl_mem const pipe = rig.root().create_pipe(run.context(), CL_MEM_READ_WRITE, 4u, 16u, nullptr, &error);
+  CHECK(pipe != nullptr);
+  CHECK_EQ(error, CL_SUCCESS);
+  const cl_uint                         arguments = 1u;
+  const cl_kernel_arg_address_qualifier global = CL_KERNEL_ARG_ADDRESS_GLOBAL;
+  const cl_kernel_arg_type_qualifier    piped = CL_KERNEL_ARG_TYPE_PIPE;
+  rig.host().cl_handle(host_kernel, CL_SUCCESS);
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&arguments), sizeof arguments);
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&global), sizeof global);
+  rig.host().cl_info(CL_SUCCESS, reinterpret_cast<const char *>(&piped), sizeof piped);
+  rig.host().cl_info(CL_SUCCESS, "int", 4u);
+  for (std::uint32_t limit = 0u; limit < 7u; limit++) rig.host().cl_info(CL_INVALID_VALUE, nullptr, 0u);
+  const cl_kernel kernel = rig.root().create_kernel(run.program(), "k", &error);
+  CHECK(kernel != nullptr);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  if (kernel == nullptr) return;
+  const std::uint32_t sent = rig.kmt().commands();
+  const int           element = 7;
+  CHECK_EQ(rig.root().set_kernel_argument(kernel, 0u, sizeof element, &element), CL_INVALID_ARG_SIZE);
+  CHECK_EQ(rig.root().set_kernel_argument(kernel, 0u, sizeof pipe, nullptr), CL_INVALID_ARG_VALUE);
+  CHECK_EQ(rig.kmt().commands(), sent);
+  CHECK_EQ(rig.root().set_kernel_argument(kernel, 0u, sizeof pipe, &pipe), CL_SUCCESS);
+  rig.host().cl_info(CL_SUCCESS, "k", 2u);
+  char name[8] = {};
+  CHECK_EQ(table_of(kernel)->clGetKernelInfo(kernel, CL_KERNEL_FUNCTION_NAME, sizeof name, name, nullptr), CL_SUCCESS);
+  CHECK(carries(rig.kmt(), sent, host_pipe));
+  CHECK(rig.root().invariants_hold()); }

@@ -17,8 +17,9 @@ constexpr ScalarName scalars[] = {{"uchar", 1u}, {"char", 1u},  {"ushort", 2u}, 
 
 }
 
-ClArgumentType::ClArgumentType(const char *type_name, cl_kernel_arg_address_qualifier qualifier)
-    : name_(type_name != nullptr ? type_name : ""), qualifier_(qualifier), length_(0u)
+ClArgumentType::ClArgumentType(const char *type_name, cl_kernel_arg_address_qualifier qualifier,
+                               cl_kernel_arg_type_qualifier type_qualifier)
+    : name_(type_name != nullptr ? type_name : ""), qualifier_(qualifier), type_qualifier_(type_qualifier), length_(0u)
 {
     AV_SCOPE("ClArgumentType::ClArgumentType");
     while (name_[length_] != '\0') ++length_;
@@ -62,6 +63,7 @@ ClKernelShape::ArgKind ClArgumentType::kind() const
 {
     AV_SCOPE("ClArgumentType::kind");
     using Kind = ClKernelShape::ArgKind;
+    if ((type_qualifier_ & CL_KERNEL_ARG_TYPE_PIPE) != 0u) return Kind::pipe;
     if (length_ == 0u) return Kind::unknown;
     if (name_[length_ - 1u] == '*') {
         if (qualifier_ == CL_KERNEL_ARG_ADDRESS_LOCAL) return Kind::local;

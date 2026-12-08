@@ -63,6 +63,7 @@ cl_int ClKernelShape::judge_argument(uint32_t index, size_t bytes, const void *v
     case ArgKind::buffer:
         return bytes != sizeof(cl_mem) ? CL_INVALID_ARG_SIZE : CL_SUCCESS;
     case ArgKind::image:
+    case ArgKind::pipe:
         if (bytes != sizeof(cl_mem)) return CL_INVALID_ARG_SIZE;
         return value == nullptr ? CL_INVALID_ARG_VALUE : CL_SUCCESS;
     case ArgKind::sampler:

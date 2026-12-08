@@ -35,13 +35,16 @@ ClKernelShape *ClIcdRoot::kernel_shape(ClObject &kernel, ClientTransport &wire)
     if (owner != nullptr && (owner->traits() & ClObject::program_typed_arguments) != 0u) {
         for (cl_uint index = 0u; index < count; ++index) {
             cl_kernel_arg_address_qualifier qualifier = 0u;
+            cl_kernel_arg_type_qualifier    type_qualifier = 0u;
             char                            type_name[type_name_bytes] = {};
             if (av::clproto::av_clGetKernelArgInfo(wire, kernel.wire(), index, CL_KERNEL_ARG_ADDRESS_QUALIFIER,
                                                     sizeof qualifier, &qualifier, nullptr) != CL_SUCCESS ||
+                av::clproto::av_clGetKernelArgInfo(wire, kernel.wire(), index, CL_KERNEL_ARG_TYPE_QUALIFIER,
+                                                    sizeof type_qualifier, &type_qualifier, nullptr) != CL_SUCCESS ||
                 av::clproto::av_clGetKernelArgInfo(wire, kernel.wire(), index, CL_KERNEL_ARG_TYPE_NAME,
                                                     sizeof type_name - 1u, type_name, nullptr) != CL_SUCCESS)
                 break;
-            const ClArgumentType type(type_name, qualifier);
+            const ClArgumentType type(type_name, qualifier, type_qualifier);
             made->describe(index, type.kind(), type.bytes());
         }
     }
@@ -89,7 +92,7 @@ cl_int ClIcdRoot::judge_kernel_argument(ClKernelShape &shape, uint32_t index, si
     const ClKernelShape::ArgKind kind = shape.kind(index);
     if (value == nullptr || bytes != sizeof(void *)) return CL_SUCCESS;
     if (kind != ClKernelShape::ArgKind::buffer && kind != ClKernelShape::ArgKind::image &&
-        kind != ClKernelShape::ArgKind::sampler)
+        kind != ClKernelShape::ArgKind::sampler && kind != ClKernelShape::ArgKind::pipe)
         return CL_SUCCESS;
     void *named = nullptr;
     __builtin_memcpy(&named, value, sizeof named);

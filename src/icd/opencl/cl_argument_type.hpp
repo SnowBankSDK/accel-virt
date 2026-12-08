@@ -9,9 +9,12 @@
 
 namespace av::clicd {
 
+// A pipe argument's type name is its packet's element type ("int", "float4"): only its type qualifier tells it from a
+// value of that type.
 class ClArgumentType {
 public:
-    ClArgumentType(const char *type_name, cl_kernel_arg_address_qualifier qualifier);
+    ClArgumentType(const char *type_name, cl_kernel_arg_address_qualifier qualifier,
+                   cl_kernel_arg_type_qualifier type_qualifier);
     ClArgumentType(const ClArgumentType &) = delete;
     ClArgumentType &operator=(const ClArgumentType &) = delete;
 
@@ -25,6 +28,7 @@ private:
 
     const char                        *name_;
     cl_kernel_arg_address_qualifier    qualifier_;
+    cl_kernel_arg_type_qualifier       type_qualifier_;
     uint32_t                           length_;
 };
 
