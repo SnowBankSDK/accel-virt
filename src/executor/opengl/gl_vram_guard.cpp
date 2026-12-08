@@ -251,14 +251,25 @@ bool GlVramGuard::image(const Call &call)
     const GlTextureShape shape(face ? gl_texture_2d : target, call.word(glproto::kVramFormat), 1,
                                static_cast<int64_t>(samples), static_cast<int64_t>(width),
                                static_cast<int64_t>(height), static_cast<int64_t>(depth));
-    if (!shape.valid()) return true;
-    const uint32_t name = texture(call, face ? cube_binding : shape.binding());
-    const uint32_t level = call.word(glproto::kVramLevel);
-    if (name == 0u || level >= GlTextureShape::most_levels) return true;
+    uint32_t name = 0u, slot = 0u;
+    if (!shape.valid() || !level_image(call, shape.binding(), name, slot)) return true;
     uint64_t bytes = shape.least_bytes();
     if (bytes == UINT64_MAX) bytes = unshaped_bytes(width, height, depth, samples);
-    return pending_.raise(Kind::texture, name, face ? level + 32u * (target - gl_cube_face_first + 1u) : level, bytes) ||
-           refuse();
+    return pending_.raise(Kind::texture, name, slot, bytes) || refuse();
+}
+
+// A command that specifies one level of one image names a cube map's face by the face's target, which is an image of
+// the cube map bound at GL_TEXTURE_CUBE_MAP with a row of its own beside the other faces' at that level.
+bool GlVramGuard::level_image(const Call &call, uint32_t binding, uint32_t &name, uint32_t &slot)
+{
+    AV_SCOPE("GlVramGuard::level_image");
+    const uint32_t target = call.word(glproto::kVramTarget);
+    const uint32_t level = call.word(glproto::kVramLevel);
+    if (level >= GlTextureShape::most_levels) return false;
+    const bool face = cube_face(target);
+    name = texture(call, face ? cube_binding : binding);
+    slot = face ? level + GlTextureShape::most_levels * (target - gl_cube_face_first + 1u) : level;
+    return name != 0u;
 }
 
 // A texture named without its target, as core direct state access names one, is charged by the target the driver
@@ -298,11 +309,9 @@ bool GlVramGuard::compressed(const Call &call)
     const uint32_t       target = call.word(glproto::kVramTarget);
     const GlTextureShape shape(cube_face(target) ? gl_texture_2d : target, 0u, 1, 1, 1, 1, 1);
     const int64_t        bytes = call.signed_at(glproto::kVramBytes, 0);
-    const uint32_t       level = call.word(glproto::kVramLevel);
-    if (bytes <= 0 || !shape.tracked() || level >= GlTextureShape::most_levels) return true;
-    const uint32_t name = texture(call, shape.binding());
-    if (name == 0u) return true;
-    return pending_.raise(Kind::texture, name, level, static_cast<uint64_t>(bytes)) || refuse();
+    uint32_t             name = 0u, slot = 0u;
+    if (bytes <= 0 || !shape.tracked() || !level_image(call, shape.binding(), name, slot)) return true;
+    return pending_.raise(Kind::texture, name, slot, static_cast<uint64_t>(bytes)) || refuse();
 }
 
 bool GlVramGuard::renderbuffer(const Call &call)

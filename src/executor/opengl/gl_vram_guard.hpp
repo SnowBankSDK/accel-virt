@@ -65,6 +65,7 @@ private:
     uint32_t           texture(const Call &call, uint32_t binding);
     bool               sparse(const Call &call, uint32_t name, uint32_t target);
     bool               buffer(const Call &call, bool resident);
+    bool               level_image(const Call &call, uint32_t binding, uint32_t &name, uint32_t &slot);
     bool               image(const Call &call);
     bool               storage(const Call &call);
     bool               compressed(const Call &call);

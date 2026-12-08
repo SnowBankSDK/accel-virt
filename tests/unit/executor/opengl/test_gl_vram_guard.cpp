@@ -429,6 +429,28 @@ TEST(gl_vram_guard, a_compressed_image_costs_the_size_the_guest_gave)
   CHECK(rig.run(kVram_glCompressedTexImage2D, {texture_2d, 0, 0x83F1u, 256, 256, 0, 0, 0}));
   CHECK_EQ(rig.ledger().used(), 32768u); }
 
+TEST(gl_vram_guard, a_compressed_cube_face_is_charged_to_the_cube_map_in_a_row_of_its_own)
+{ Rig rig;
+  constexpr std::uint32_t cube_binding = 0x8514u, positive_x = 0x8515u, dxt5 = 0x83F3u;
+  bind(cube_binding, 7);
+  for (std::uint32_t face = 0u; face < 6u; face++)
+      CHECK(rig.run(kVram_glCompressedTexImage2D, {positive_x + face, 0, dxt5, 4096, 4096, 0, 16 * mib, 0}));
+  CHECK_EQ(rig.ledger().used(), 96 * mib);
+  bind(texture_2d_binding, 5);
+  CHECK(rig.run(kVram_glTexImage2D, {texture_2d, 0, rgba8, 8192, 8192, 0, 0, 0, 0}));
+  CHECK_EQ(rig.ledger().used(), 96 * mib + 256 * mib);
+  CHECK(rig.run(kVram_glCompressedTexImage2D, {positive_x + 2u, 0, dxt5, 4, 4, 0, 16, 0}));
+  CHECK_EQ(rig.ledger().used(), 80 * mib + 16u + 256 * mib);
+  for (std::uint32_t face = 0u; face < 6u; face++)
+      CHECK(rig.run(kVram_glCompressedTextureImage2DEXT, {9, positive_x + face, 1, dxt5, 2048, 2048, 0, 4 * mib, 0}));
+  CHECK_EQ(rig.ledger().used(), 80 * mib + 16u + 256 * mib + 24 * mib);
+  CHECK(rig.run(kVram_glCompressedTexImage2D, {positive_x, 32, dxt5, 4, 4, 0, 16, 0}));
+  CHECK_EQ(rig.ledger().used(), 80 * mib + 16u + 256 * mib + 24 * mib);
+  const std::uint32_t names[] = {7u, 9u};
+  CHECK(rig.run(kVram_glDeleteTextures, {2u, reinterpret_cast<std::uintptr_t>(names)}));
+  CHECK_EQ(rig.ledger().used(), 256 * mib);
+  CHECK(rig.guard().invariants_hold()); }
+
 TEST(gl_vram_guard, a_sparse_texture_costs_nothing_until_pages_are_committed_and_gives_them_back_on_decommit)
 { Rig rig;
   bind(texture_2d_binding, 5);
