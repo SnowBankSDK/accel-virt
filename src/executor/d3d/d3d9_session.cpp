@@ -181,9 +181,9 @@ bool D3d9Session::on_Destroy9(uint32_t object)
     if (refused_.forget(object)) return true;
     D3dObjectKind kind = D3dObjectKind::none;
     if (objects_.find_any(object, kind) == nullptr || kind < D3dObjectKind::surface9) return false;
+    slices_.forget(object, buffer_object(object));
     objects_.remove(object);
     static_cast<void>(aliases_.erase(object));
-    slices_.forget(object);
     return true;
 }
 

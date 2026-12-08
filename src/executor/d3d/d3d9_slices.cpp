@@ -106,7 +106,8 @@ bool D3d9Slices::bound_to_storage(D3d9Lane &lane, IDirect3DResource9 *buffer, ui
         return false;
     }
     if (lane.bind_storage(buffer, *storage, offset, bytes, slice)) return true;
-    forget(resource);
+    SliceBindings::Binding refused = {};
+    static_cast<void>(storages_.leave(resource, refused));
     abandon();
     return false;
 }
@@ -172,7 +173,8 @@ bool D3d9Slices::detach(uint32_t resource, IDirect3DResource9 *buffer)
     SliceBindings::Binding was = {};
     if (!storages_.bound(resource, was)) return true;
     if (!leave(buffer, was)) return false;
-    forget(resource);
+    copies_.drop(resource);
+    static_cast<void>(storages_.leave(resource, was));
     return true;
 }
 
@@ -184,12 +186,14 @@ void D3d9Slices::discard(const SliceBindings::Binding &bound, IDirect3DResource9
     if (lane != nullptr && buffer != nullptr) static_cast<void>(lane->unbind_storage(buffer));
 }
 
-void D3d9Slices::forget(uint32_t resource)
+void D3d9Slices::forget(uint32_t resource, IDirect3DResource9 *buffer)
 {
     AV_SCOPE("D3d9Slices::forget");
-    copies_.drop(resource);
+    // DXVK keeps a buffer the device still binds after the guest let go of its id, so the storage is
+    // unbound from it here; the storage itself goes when its memory does.
     SliceBindings::Binding was = {};
-    static_cast<void>(storages_.leave(resource, was));
+    if (storages_.leave(resource, was)) discard(was, buffer);
+    else copies_.drop(resource);
 }
 
 void D3d9Slices::forget_device(IDirect3DDevice9 *device)

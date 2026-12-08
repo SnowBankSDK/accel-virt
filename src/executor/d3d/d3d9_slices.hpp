@@ -38,7 +38,7 @@ public:
     [[nodiscard]] bool stream_bound(IDirect3DDevice9 *device, uint32_t stream, uint32_t resource);
     [[nodiscard]] bool indices_bound(IDirect3DDevice9 *device, uint32_t resource);
     void               discard(const SliceBindings::Binding &bound, IDirect3DResource9 *buffer);
-    void               forget(uint32_t resource);
+    void               forget(uint32_t resource, IDirect3DResource9 *buffer);
     void               forget_device(IDirect3DDevice9 *device);
     void               reclaim();
 

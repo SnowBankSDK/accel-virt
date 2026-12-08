@@ -19,6 +19,7 @@
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
 #include "harness/executor/lease_rig.hpp"
+#include "proto/d3d/buffer_slice_support.hpp"
 #include "proto/d3d/resource_footprint.hpp"
 #include "executor/shim/host_heap.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -40,6 +41,10 @@ namespace av {
 struct D3dBackendProbe {
     static WatchedBlocks &blocks(D3dBackend &backend) { return backend.blocks_; }
     static D3d9Session   &d3d9(D3dBackend &backend) { return backend.d3d9_; }
+};
+
+struct D3d9SessionProbe {
+    static IDirect3DDevice9 *device(const D3d9Session &session) { return session.device(); }
 };
 
 struct WatchedBlocksProbe {
@@ -1471,6 +1476,63 @@ TEST(d3d9_session_device, a_buffer_copied_from_a_slice_whose_memory_the_guest_re
     CHECK(av_d3d9_Finish9(wire, &hresult));
     CHECK_EQ(hresult, 0u);
     CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+}
+
+TEST(d3d9_session_device, a_buffer_destroyed_while_its_device_still_streams_from_it_no_longer_draws_from_its_slice)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice  *device11 = nullptr;
+    av::D3d9HostDevice   *device9 = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!slice_host(apis, device11, device9, source)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports, source, 16u << 20u, 8u << 20u);
+    const std::uint64_t memory = wire.open_memory(av::HostMemoryRequest(av::HostMemoryRequest::Kind::upload, 0u),
+                                                  4096u);
+    const av::SourceMemory *const store = rig.imports.named(memory);
+    CHECK(store != nullptr);
+    constexpr std::uint32_t vertices = 30u;
+    constexpr std::uint32_t stride = 20u;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    std::uint32_t supported = 0u;
+    CHECK(av_d3d9_QueryDeviceSlices9(wire, &supported));
+    if (supported != static_cast<std::uint32_t>(av::BufferSliceSupport::direct3d9)) {
+        std::fprintf(stderr, "this DXVK binds no buffer to imported storage: the in-place path is not judged\n");
+        wire.close_memory(memory);
+        backend.shut_down();
+        return;
+    }
+    IDirect3DDevice9 *const host = av::D3d9SessionProbe::device(av::D3dBackendProbe::d3d9(backend));
+    CHECK(host != nullptr);
+    const auto streams_from_slice = [host, store]() {
+        IDirect3DVertexBuffer9 *bound = nullptr;
+        UINT                    offset = 0u;
+        UINT                    step = 0u;
+        if (FAILED(host->GetStreamSource(0u, &bound, &offset, &step)) || bound == nullptr) return false;
+        void      *mapped = nullptr;
+        const bool locked = SUCCEEDED(bound->Lock(0u, 0u, &mapped, D3DLOCK_NOOVERWRITE)) && mapped != nullptr;
+        const auto *const at = static_cast<const std::uint8_t *>(mapped);
+        const bool inside = locked && at >= store->pointer() && at < store->pointer() + store->size();
+        if (locked) bound->Unlock();
+        bound->Release();
+        return inside;
+    };
+    CHECK(av_d3d9_CreateVertexBuffer9(wire, vertices, slice_bytes, slice_usage, fvf_xyzrhw_diffuse, pool_default));
+    CHECK(av_d3d9_BindBufferSlice9(wire, vertices, memory, 0u, slice_bytes));
+    CHECK(av_d3d9_SetStreamSource9(wire, 0u, vertices, 0u, stride));
+    CHECK(streams_from_slice());
+    CHECK(av_d3d9_Destroy9(wire, vertices));
+    CHECK(!streams_from_slice());
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    wire.close_memory(memory);
     backend.shut_down();
 }
 
