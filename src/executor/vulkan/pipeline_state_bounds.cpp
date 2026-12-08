@@ -192,6 +192,25 @@ bool PipelineStateBounds::sample_locations(const VkSampleLocationsInfoEXT &locat
            (wanted == 0u || locations.pSampleLocations != nullptr);
 }
 
+// A begin's sample locations are copied into the same fixed state a dynamic set of them fills.
+bool PipelineStateBounds::pass_locations(const VkRenderPassBeginInfo &begin) const
+{
+    AV_SCOPE("PipelineStateBounds::pass_locations");
+    const auto *const locations = reinterpret_cast<const VkRenderPassSampleLocationsBeginInfoEXT *>(
+        chained(begin.pNext, VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT));
+    if (locations == nullptr) return true;
+    const uint32_t initial = locations->attachmentInitialSampleLocationsCount;
+    const uint32_t after = locations->postSubpassSampleLocationsCount;
+    if ((initial != 0u && locations->pAttachmentInitialSampleLocations == nullptr) ||
+        (after != 0u && locations->pPostSubpassSampleLocations == nullptr))
+        return false;
+    for (uint32_t at = 0u; at < initial; at++)
+        if (!sample_locations(locations->pAttachmentInitialSampleLocations[at].sampleLocationsInfo)) return false;
+    for (uint32_t at = 0u; at < after; at++)
+        if (!sample_locations(locations->pPostSubpassSampleLocations[at].sampleLocationsInfo)) return false;
+    return true;
+}
+
 bool PipelineStateBounds::attachment_locations(const VkRenderingAttachmentLocationInfo &locations) const
 {
     AV_SCOPE("PipelineStateBounds::attachment_locations");
@@ -274,7 +293,9 @@ bool PipelineStateBounds::pass_chain(const VkRenderPassCreateInfo &create) const
 bool PipelineStateBounds::render_pass(const VkRenderPassCreateInfo &create) const
 {
     AV_SCOPE("PipelineStateBounds::render_pass");
-    if (create.subpassCount != 0u && create.pSubpasses == nullptr) return false;
+    if ((create.subpassCount != 0u && create.pSubpasses == nullptr) ||
+        (create.attachmentCount != 0u && create.pAttachments == nullptr))
+        return false;
     for (uint32_t at = 0u; at < create.subpassCount; at++)
         if (!subpass(create.pSubpasses[at], create.attachmentCount)) return false;
     return dependencies(create) && pass_chain(create);
@@ -283,7 +304,9 @@ bool PipelineStateBounds::render_pass(const VkRenderPassCreateInfo &create) cons
 bool PipelineStateBounds::render_pass(const VkRenderPassCreateInfo2 &create) const
 {
     AV_SCOPE("PipelineStateBounds::render_pass");
-    if (create.subpassCount != 0u && create.pSubpasses == nullptr) return false;
+    if ((create.subpassCount != 0u && create.pSubpasses == nullptr) ||
+        (create.attachmentCount != 0u && create.pAttachments == nullptr))
+        return false;
     for (uint32_t at = 0u; at < create.subpassCount; at++)
         if (!subpass(create.pSubpasses[at], create.attachmentCount)) return false;
     return dependencies(create);

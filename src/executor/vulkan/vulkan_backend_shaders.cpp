@@ -74,6 +74,12 @@ VkResult VulkanBackend::graphics_verdict(VkDevice device, const VkGraphicsPipeli
     const VkResult stages = stage_verdicts(device, create.pStages, create.stageCount);
     if (stages != VK_SUCCESS) return stages;
     learn_limits(reinterpret_cast<uint64_t>(device));
+    // The driver reads the pipeline's rendering state from the subpass it names without looking
+    // (vk_get_pipeline_rendering_create_info).
+    if (create.renderPass != VK_NULL_HANDLE && !passes_.has_subpass(number(create.renderPass), create.subpass)) {
+        lines_.write("a graphics pipeline names a subpass its render pass does not have; refused");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     if (state_bounds_.graphics(create)) return VK_SUCCESS;
     lines_.write("a graphics pipeline's state names bindings, locations, viewports or attachments past the device's "
                  "limits, or leaves out an array it uses; refused");

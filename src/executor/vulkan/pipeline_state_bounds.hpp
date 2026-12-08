@@ -29,6 +29,7 @@ public:
                       const VkVertexInputAttributeDescription2EXT *attributes, uint32_t attribute_count) const;
     bool attachments(uint32_t first, uint32_t count) const;
     bool sample_locations(const VkSampleLocationsInfoEXT &locations) const;
+    bool pass_locations(const VkRenderPassBeginInfo &begin) const;
     bool attachment_locations(const VkRenderingAttachmentLocationInfo &locations) const;
     bool input_indices(const VkRenderingInputAttachmentIndexInfo &indices) const;
     bool rendering(const VkRenderingInfo &rendering) const;

@@ -697,12 +697,21 @@ VkResult VulkanBackend::on_vkCreateFramebuffer(VkDevice device, const VkFramebuf
                                                const VkAllocationCallbacks *, VkFramebuffer *pFramebuffer)
 {
     AV_SCOPE("VulkanBackend::on_vkCreateFramebuffer");
+    if (!passes_.frames(*pCreateInfo)) {
+        lines_.write("a framebuffer holds another number of attachments than its render pass, or leaves one without a "
+                     "view; refused");
+        *pFramebuffer = VK_NULL_HANDLE;
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult made = RealVulkanDispatch::on_vkCreateFramebuffer(device, pCreateInfo, nullptr, pFramebuffer);
-    if (made != VK_SUCCESS || (pCreateInfo->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) != 0u) return made;
-    bool held = true;
-    for (uint32_t index = 0u; index < pCreateInfo->attachmentCount && held; index++)
-        held = guard_.depends(number(*pFramebuffer), number(pCreateInfo->pAttachments[index]), number(device));
+    if (made != VK_SUCCESS) return made;
+    const uint64_t framebuffer = number(*pFramebuffer);
+    const uint32_t viewed = (pCreateInfo->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) != 0u ? 0u : pCreateInfo->attachmentCount;
+    bool           held = passes_.take(framebuffer, number(device), *pCreateInfo) == Status::ok;
+    for (uint32_t index = 0u; index < viewed && held; index++)
+        held = guard_.depends(framebuffer, number(pCreateInfo->pAttachments[index]), number(device));
     if (held) return made;
+    passes_.forget(framebuffer);
     RealVulkanDispatch::on_vkDestroyFramebuffer(device, *pFramebuffer, nullptr);
     *pFramebuffer = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;

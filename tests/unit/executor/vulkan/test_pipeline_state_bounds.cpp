@@ -215,9 +215,11 @@ TEST(pipeline_state_bounds, a_render_pass_names_only_its_own_attachments_and_sub
   VkSubpassDependency dependency = {};
   dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
   dependency.dstSubpass = 0u;
+  const VkAttachmentDescription described[2] = {};
   VkRenderPassCreateInfo create = {};
   create.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
   create.attachmentCount = 2u;
+  create.pAttachments = described;
   create.subpassCount = 1u;
   create.pSubpasses = &subpass;
   create.dependencyCount = 1u;
@@ -250,6 +252,9 @@ TEST(pipeline_state_bounds, a_render_pass_names_only_its_own_attachments_and_sub
   subpass.inputAttachmentCount = 1u;
   subpass.pInputAttachments = refs;
   CHECK(bounds.render_pass(create));
+  create.pAttachments = nullptr;
+  CHECK(!bounds.render_pass(create));
+  create.pAttachments = described;
   create.pSubpasses = nullptr;
   CHECK(!bounds.render_pass(create)); }
 
@@ -269,12 +274,18 @@ TEST(pipeline_state_bounds, a_render_pass2_bounds_its_colour_and_depth_resolve_a
   subpass.pNext = &resolve;
   subpass.colorAttachmentCount = 4u;
   subpass.pColorAttachments = refs;
+  VkAttachmentDescription2 described[2] = {};
+  for (VkAttachmentDescription2 &attachment : described) attachment.sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
   VkRenderPassCreateInfo2 create = {};
   create.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2;
   create.attachmentCount = 2u;
+  create.pAttachments = described;
   create.subpassCount = 1u;
   create.pSubpasses = &subpass;
   CHECK(bounds.render_pass(create));
+  create.pAttachments = nullptr;
+  CHECK(!bounds.render_pass(create));
+  create.pAttachments = described;
   subpass.colorAttachmentCount = 5u;
   CHECK(!bounds.render_pass(create));
   subpass.colorAttachmentCount = 4u;
@@ -553,3 +564,35 @@ TEST(pipeline_state_bounds, descriptor_buffer_bindings_stay_inside_the_device_bi
   CHECK(bounds.descriptor_buffers(32u));
   CHECK(!bounds.descriptor_buffers(33u));
   CHECK(bounds.invariants_hold()); }
+
+TEST(pipeline_state_bounds, a_render_pass_begin_s_sample_locations_are_their_grid_of_one_offered_sample_count)
+{ PipelineStateBounds bounds;
+  bounds.learn(Learnt(16u, 32u, 32u, 8u).properties);
+  const VkSampleLocationEXT at[64] = {};
+  VkAttachmentSampleLocationsEXT initial = {};
+  initial.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_4_BIT, {2u, 2u}, 16u, at);
+  VkSubpassSampleLocationsEXT after = {};
+  after.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_2_BIT, {1u, 1u}, 2u, at);
+  VkRenderPassSampleLocationsBeginInfoEXT locations = {};
+  locations.sType = VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT;
+  locations.attachmentInitialSampleLocationsCount = 1u;
+  locations.pAttachmentInitialSampleLocations = &initial;
+  locations.postSubpassSampleLocationsCount = 1u;
+  locations.pPostSubpassSampleLocations = &after;
+  VkRenderPassBeginInfo begin = {};
+  begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+  CHECK(bounds.pass_locations(begin));
+  begin.pNext = &locations;
+  CHECK(bounds.pass_locations(begin));
+  initial.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_4_BIT, {4u, 4u}, 64u, at);
+  CHECK(!bounds.pass_locations(begin));
+  initial.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_4_BIT, {2u, 2u}, 16u, at);
+  after.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_2_BIT, {1u, 1u}, 64u, at);
+  CHECK(!bounds.pass_locations(begin));
+  after.sampleLocationsInfo = locations_of(VK_SAMPLE_COUNT_2_BIT, {1u, 1u}, 2u, at);
+  locations.pPostSubpassSampleLocations = nullptr;
+  CHECK(!bounds.pass_locations(begin));
+  locations.postSubpassSampleLocationsCount = 0u;
+  CHECK(bounds.pass_locations(begin));
+  locations.pAttachmentInitialSampleLocations = nullptr;
+  CHECK(!bounds.pass_locations(begin)); }

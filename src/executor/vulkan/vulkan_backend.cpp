@@ -297,7 +297,7 @@ void VulkanBackend::ended(uint64_t raw)
     query_pools_.forget(raw);
     groups_.forget(raw);
     subresources_.forget(raw);
-    passes_.forget_pass(raw);
+    passes_.forget(raw);
     dynamic_ranges_.forget(raw);
     handles_.forget(raw);
     buffer_device_ = BufferDevice{};

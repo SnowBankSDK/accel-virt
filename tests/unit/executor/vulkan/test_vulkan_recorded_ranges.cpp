@@ -81,6 +81,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass2(VkDevice, const VkRenderPassC
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyRenderPass(VkDevice, VkRenderPass, const VkAllocationCallbacks *) {}
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice, const VkFramebufferCreateInfo *, const VkAllocationCallbacks *,
+                                                   VkFramebuffer *framebuffer)
+{
+    *framebuffer = reinterpret_cast<VkFramebuffer>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFramebuffer(VkDevice, VkFramebuffer, const VkAllocationCallbacks *) {}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t,
                                                   const VkBufferImageCopy *)
 {
@@ -244,9 +253,19 @@ struct Rig : av::VulkanWireRig {
 
     void begin_pass(VkRenderPass pass)
     {
+        VkFramebufferCreateInfo frame = {};
+        frame.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        frame.renderPass = pass;
+        frame.width = 64u;
+        frame.height = 64u;
+        frame.layers = 1u;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        CHECK_EQ(static_cast<int>(backend().on_vkCreateFramebuffer(host(), &frame, nullptr, &framebuffer)),
+                 static_cast<int>(VK_SUCCESS));
         VkRenderPassBeginInfo begin = {};
         begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         begin.renderPass = pass;
+        begin.framebuffer = framebuffer;
         VkSubpassBeginInfo contents = {};
         contents.sType = VK_STRUCTURE_TYPE_SUBPASS_BEGIN_INFO;
         backend().on_vkCmdBeginRenderPass2(recording(), &begin, &contents);

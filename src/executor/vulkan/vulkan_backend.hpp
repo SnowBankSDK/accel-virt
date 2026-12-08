@@ -801,6 +801,7 @@ private:
     const PipelineStateBounds &state_of(VkCommandBuffer commandBuffer);
     VkResult         pass_verdict(bool fits, VkRenderPass *pRenderPass);
     VkResult         pass_kept(VkDevice device, Status kept, VkRenderPass *pRenderPass);
+    bool             pass_begun(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo &begin);
     bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,
                                    uint32_t count, uint32_t offsets, const uint32_t *values);
     uint32_t         sets_in(VkPipelineLayout layout, const void *next) const;

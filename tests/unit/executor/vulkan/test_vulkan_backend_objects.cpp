@@ -366,6 +366,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice, const VkFramebuffer
                                                    VkFramebuffer *framebuffer)
 { return invent(framebuffer, "vkCreateFramebuffer"); }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice, const VkRenderPassCreateInfo *, const VkAllocationCallbacks *,
+                                                  VkRenderPass *pass)
+{ return invent(pass, "vkCreateRenderPass"); }
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2 *properties)
+{ properties->properties = {}; }
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice, const VkBufferCreateInfo *, const VkAllocationCallbacks *,
                                               VkBuffer *buffer)
 { return invent(buffer, "vkCreateBuffer"); }
@@ -635,9 +642,21 @@ TEST(vulkan_backend_objects, a_view_keeps_what_it_was_made_from_and_a_failed_cre
 
 TEST(vulkan_backend_objects, a_framebuffer_keeps_each_attachment_and_an_imageless_one_keeps_none)
 { Rig rig;
+  const VkAttachmentDescription described[2] = {};
+  const VkSubpassDescription subpass = {};
+  VkRenderPassCreateInfo pass = {};
+  pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+  pass.attachmentCount = 2u;
+  pass.pAttachments = described;
+  pass.subpassCount = 1u;
+  pass.pSubpasses = &subpass;
+  VkRenderPass made_pass = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateRenderPass(rig.host_device(), &pass, nullptr, &made_pass)),
+           static_cast<int>(VK_SUCCESS));
   const VkImageView attachments[2] = {as_handle<VkImageView>(0xD01u), as_handle<VkImageView>(0xD02u)};
   VkFramebufferCreateInfo create = {};
   create.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+  create.renderPass = made_pass;
   create.attachmentCount = 2u;
   create.pAttachments = attachments;
   VkFramebuffer made = VK_NULL_HANDLE;
@@ -645,7 +664,13 @@ TEST(vulkan_backend_objects, a_framebuffer_keeps_each_attachment_and_an_imageles
            static_cast<int>(VK_SUCCESS));
   CHECK(rig.probe().guard().holding(as_wire(made), 0xD01u));
   CHECK(rig.probe().guard().holding(as_wire(made), 0xD02u));
+  VkFramebufferAttachmentImageInfo images[2] = {};
+  VkFramebufferAttachmentsCreateInfo imaged = {};
+  imaged.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_ATTACHMENTS_CREATE_INFO;
+  imaged.attachmentImageInfoCount = 2u;
+  imaged.pAttachmentImageInfos = images;
   create.flags = VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT;
+  create.pNext = &imaged;
   VkFramebuffer imageless = VK_NULL_HANDLE;
   CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateFramebuffer(rig.host_device(), &create, nullptr, &imageless)),
            static_cast<int>(VK_SUCCESS));

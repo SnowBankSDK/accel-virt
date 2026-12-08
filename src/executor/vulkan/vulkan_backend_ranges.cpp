@@ -18,6 +18,12 @@ constexpr const char *query_refused =
     "a recorded command names queries outside its query pool or of another type; refused and the device is lost";
 constexpr const char *pass_refused =
     "a recorded command names a subpass its render pass does not have; refused and the device is lost";
+constexpr const char *begin_refused =
+    "a render pass begin names a framebuffer of another attachment count, too few views for an imageless framebuffer, "
+    "too few clear values for the attachments its pass clears, or sample locations for attachments or subpasses its "
+    "pass does not have; refused and the device is lost";
+constexpr const char *locations_refused =
+    "a render pass begin's sample locations exceed the device's sample location grid; refused and the device is lost";
 
 uint64_t number(const void *handle)
 {
@@ -479,14 +485,19 @@ void VulkanBackend::on_vkCmdClearDepthStencilImage(VkCommandBuffer commandBuffer
                                                        pRanges);
 }
 
+bool VulkanBackend::pass_begun(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo &begin)
+{
+    AV_SCOPE("VulkanBackend::pass_begun");
+    if (!state_of(commandBuffer).pass_locations(begin)) return refuse_addresses(locations_refused);
+    if (passes_.begin(number(commandBuffer), begin) == Status::ok) return true;
+    return refuse_addresses(begin_refused);
+}
+
 void VulkanBackend::on_vkCmdBeginRenderPass(VkCommandBuffer commandBuffer,
                                             const VkRenderPassBeginInfo *pRenderPassBegin, VkSubpassContents contents)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdBeginRenderPass");
-    if (passes_.begin(number(commandBuffer), number(pRenderPassBegin->renderPass)) != Status::ok) {
-        refuse_addresses(pass_refused);
-        return;
-    }
+    if (!pass_begun(commandBuffer, *pRenderPassBegin)) return;
     RealVulkanDispatch::on_vkCmdBeginRenderPass(commandBuffer, pRenderPassBegin, contents);
 }
 
@@ -495,10 +506,7 @@ void VulkanBackend::on_vkCmdBeginRenderPass2(VkCommandBuffer commandBuffer,
                                              const VkSubpassBeginInfo *pSubpassBeginInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdBeginRenderPass2");
-    if (passes_.begin(number(commandBuffer), number(pRenderPassBegin->renderPass)) != Status::ok) {
-        refuse_addresses(pass_refused);
-        return;
-    }
+    if (!pass_begun(commandBuffer, *pRenderPassBegin)) return;
     RealVulkanDispatch::on_vkCmdBeginRenderPass2(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
 }
 
