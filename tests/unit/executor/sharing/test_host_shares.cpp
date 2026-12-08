@@ -106,6 +106,20 @@ TEST(host_shares, an_object_one_session_publishes_another_opens_as_its_own)
   CHECK_EQ(f.reader.imported_objects(), 1u);
   CHECK(f.shares.invariants_hold()); }
 
+TEST(host_shares, an_open_hands_the_importer_no_more_than_the_exported_memory_whatever_size_was_declared)
+{ Fixture f;
+  constexpr std::uint64_t declared = 256u << 20;
+  f.publisher.export_bytes(4096u);
+  CHECK_STATUS(f.shares.publish(domain, 0x2Au, kind, declared, f.publisher, handle), Status::ok);
+  std::uint64_t made = 0u;
+  CHECK_STATUS(f.shares.open(domain, 0x2Au, kind, declared, f.reader, 0u, made), Status::ok);
+  CHECK_EQ(f.reader.imported_size(), 4096u);
+  f.publisher.export_bytes(1u << 20);
+  CHECK_STATUS(f.shares.publish(domain, 0x2Bu, kind, size, f.publisher, handle), Status::ok);
+  CHECK_STATUS(f.shares.open(domain, 0x2Bu, kind, size, f.reader, 0u, made), Status::ok);
+  CHECK_EQ(f.reader.imported_size(), size);
+  CHECK(f.shares.invariants_hold()); }
+
 TEST(host_shares, an_open_hands_the_importer_the_image_the_publisher_described)
 { Fixture f;
   f.published(0x2Au);

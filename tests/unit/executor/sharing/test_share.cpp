@@ -170,3 +170,32 @@ TEST(share, is_indexed_until_a_reset_unindexes_it)
   CHECK(share.indexed());
   share.unindex();
   CHECK(!share.indexed()); }
+
+TEST(share, an_importer_is_handed_no_more_than_the_memory_its_descriptor_exports)
+{ Share lying(1u, 1u, 7u, 256u << 20, ShareOrigin::object);
+  CHECK_EQ(lying.importable(), 256u << 20);
+  const int small = ::memfd_create("share", MFD_CLOEXEC);
+  CHECK(small >= 0);
+  CHECK_EQ(::ftruncate(small, 4096), 0);
+  OwnedFd four_kib(small);
+  lying.keep_descriptor(2u, four_kib);
+  CHECK_EQ(lying.importable(), 4096u);
+  CHECK_EQ(lying.size(), 256u << 20);
+  CHECK(lying.accepts(7u, 256u << 20));
+  lying.drop_descriptor();
+  CHECK_EQ(lying.importable(), 256u << 20);
+
+  Share honest(1u, 2u, 7u, 1000u, ShareOrigin::object);
+  const int page = ::memfd_create("share", MFD_CLOEXEC);
+  CHECK_EQ(::ftruncate(page, 4096), 0);
+  OwnedFd padded(page);
+  honest.keep_descriptor(2u, padded);
+  CHECK_EQ(honest.importable(), 1000u);
+
+  Share unmeasured(1u, 3u, 7u, 8192u, ShareOrigin::object);
+  int ends[2] = {-1, -1};
+  CHECK_EQ(::pipe(ends), 0);
+  ::close(ends[1]);
+  OwnedFd piped(ends[0]);
+  unmeasured.keep_descriptor(2u, piped);
+  CHECK_EQ(unmeasured.importable(), 8192u); }

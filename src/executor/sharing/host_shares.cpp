@@ -77,10 +77,12 @@ Status HostShares::open(uint32_t domain, uint64_t id, uint32_t kind, uint64_t si
     Status   answer = Status::ok;
     uint32_t         handle_kind = 0u;
     int              fd = -1;
+    uint64_t         bytes = 0u;
     SharedImageShape shape;
     {
         const ThreadLockHold locked(lock_);
         shape = share->shape();
+        bytes = share->importable();
         if (share->descriptor() < 0) answer = Status::not_found;
         else if (!share->accepts(kind, size)) answer = Status::invalid_parameter;
         else if (share->holder_into(session, into) != nullptr) answer = Status::conflict;
@@ -89,7 +91,7 @@ Status HostShares::open(uint32_t domain, uint64_t id, uint32_t kind, uint64_t si
     }
     uint64_t made = 0u;
     uint64_t detail = 0u;
-    if (answer == Status::ok && !session.import_object(kind, handle_kind, fd, size, shape, into, made, detail))
+    if (answer == Status::ok && !session.import_object(kind, handle_kind, fd, bytes, shape, into, made, detail))
         answer = Status::not_supported;
     if (answer == Status::ok) {
         const ThreadLockHold locked(lock_);

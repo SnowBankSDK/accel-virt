@@ -2,6 +2,7 @@
 
 #include "device/abi/av_executor.h"
 
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include "proto/wire/wire_arena.hpp"
@@ -211,10 +212,17 @@ bool MockSessionBackend::export_object(std::uint32_t kind, std::uint64_t wire_ha
     handle_kind = 0u;
     descriptor.close();
     if (!shares_ || wire_handle == 0u || kind == 0u) return false;
-    int ends[2] = {-1, -1};
-    if (::pipe(ends) != 0) return false;
-    ::close(ends[1]);
-    descriptor.hold(ends[0]);
+    if (export_bytes_ != 0u) {
+        const int made = ::memfd_create("exported", MFD_CLOEXEC);
+        if (made < 0) return false;
+        descriptor.hold(made);
+        if (::ftruncate(made, static_cast<off_t>(export_bytes_)) != 0) return false;
+    } else {
+        int ends[2] = {-1, -1};
+        if (::pipe(ends) != 0) return false;
+        ::close(ends[1]);
+        descriptor.hold(ends[0]);
+    }
     handle_kind = AV_SHARED_HANDLE_DMA_BUF;
     exported_objects_++;
     void (*const during)(void *) = during_export_;
@@ -228,6 +236,7 @@ bool MockSessionBackend::import_object(std::uint32_t kind, std::uint32_t handle_
                                        std::uint64_t into, std::uint64_t &wire_handle, std::uint64_t &detail)
 {
     imported_shape_ = shape;
+    imported_size_ = size;
     wire_handle = 0u;
     detail = 0u;
     if (!shares_ || fd < 0 || kind == 0u || handle_kind == 0u || size == 0u) return false;

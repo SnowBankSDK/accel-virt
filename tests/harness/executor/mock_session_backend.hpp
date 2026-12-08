@@ -68,6 +68,8 @@ public:
                                      std::uint64_t size, const av::SharedImageShape &shape,
                                      std::uint64_t into, std::uint64_t &wire_handle, std::uint64_t &detail) override;
     const av::SharedImageShape &imported_shape() const { return imported_shape_; }
+    std::uint64_t               imported_size() const { return imported_size_; }
+    void                        export_bytes(std::uint64_t bytes) { export_bytes_ = bytes; }
     void               release_object(std::uint32_t kind, std::uint64_t wire_handle, std::uint64_t detail) override;
 
     void          use_host_ram(ByteLedger *ledger, std::uint64_t limit) override;
@@ -92,6 +94,8 @@ public:
 
 private:
     av::SharedImageShape imported_shape_;
+    std::uint64_t        imported_size_ = 0u;
+    std::uint64_t        export_bytes_ = 0u;
     std::size_t   answer_bytes_;
     std::uint32_t ran_;
     std::uint32_t adopted_;

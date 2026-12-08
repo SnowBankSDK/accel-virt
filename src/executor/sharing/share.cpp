@@ -6,7 +6,7 @@
 namespace av {
 
 Share::Share(uint32_t domain, uint64_t id, uint32_t kind, uint64_t size, ShareOrigin origin)
-    : id_(id), size_(size), direct3d_(origin), holders_(nullptr), publisher_(nullptr), domain_(domain), kind_(kind),
+    : id_(id), size_(size), extent_(0u), direct3d_(origin), holders_(nullptr), publisher_(nullptr), domain_(domain), kind_(kind),
       handle_kind_(0u), pins_(0u), descriptor_(), origin_(origin), guest_holds_(true), indexed_(true)
 {
     AV_SCOPE("Share::Share");
@@ -177,6 +177,7 @@ uint32_t Share::handle_kind() const
 void Share::keep_descriptor(uint32_t handle_kind, OwnedFd &descriptor)
 {
     AV_SCOPE("Share::keep_descriptor");
+    extent_ = descriptor.extent();
     handle_kind_ = handle_kind;
     descriptor_.hold(descriptor.take());
 }
@@ -185,6 +186,15 @@ void Share::drop_descriptor()
 {
     AV_SCOPE("Share::drop_descriptor");
     descriptor_.close();
+    extent_ = 0u;
+}
+
+// The size is the publishing guest's word alone: an importer is handed no more than the memory the descriptor exports,
+// where the descriptor can say, or a driver that trusts the size maps past the end of the buffer object.
+uint64_t Share::importable() const
+{
+    AV_SCOPE("Share::importable");
+    return extent_ != 0u && extent_ < size_ ? extent_ : size_;
 }
 
 D3dShareState &Share::direct3d()

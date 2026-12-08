@@ -48,6 +48,7 @@ public:
     uint32_t handle_kind() const;
     void     keep_descriptor(uint32_t handle_kind, OwnedFd &descriptor);
     void     drop_descriptor();
+    uint64_t importable() const;
 
     D3dShareState       &direct3d();
     const D3dShareState &direct3d() const;
@@ -58,6 +59,7 @@ public:
 private:
     uint64_t     id_;
     uint64_t     size_;
+    uint64_t     extent_;
     D3dShareState direct3d_;
     SharedImageShape shape_;
     ShareHolder *holders_;
