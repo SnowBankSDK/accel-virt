@@ -539,3 +539,51 @@ TEST(gl_buffer_slices, a_slice_write_naming_a_buffer_the_executor_made_is_an_inv
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
   rig.slices.forget();
   rig.slices.release(); }
+
+namespace av {
+
+struct GlHostImportProbe {
+    static void place_buffers(GlHostImport &import) { import.buffers_ = true; }
+};
+
+}
+
+namespace {
+
+GLuint next_private = 40u;
+
+void make_private(GLsizei, GLuint *names) { names[0] = next_private++; }
+
+void delete_private(GLsizei, const GLuint *) {}
+
+GLboolean is_buffer(GLuint) { return 1u; }
+
+void bind_any(GLenum, GLuint) {}
+
+void mutable_storage(GLuint, GLenum, GLint *value) { *value = 0; }
+
+}
+
+TEST(gl_buffer_slices, a_slice_placement_naming_a_buffer_the_executor_made_places_nothing_in_it)
+{ Rig rig;
+  av::GlHostImportProbe::place_buffers(rig.import);
+  rig.gl.glCreateBuffers = make_private;
+  rig.gl.glDeleteBuffers = delete_private;
+  rig.gl.glIsBuffer = is_buffer;
+  rig.gl.glBindBuffer = bind_any;
+  rig.gl.glGetNamedBufferParameteriv = mutable_storage;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  GLuint scratch = 0u;
+  CHECK(rig.privates.make(scratch));
+  std::uint32_t placed = 7u;
+  CHECK(rig.slices.on_PlaceBufferSlice(scratch, 7u, 0u, 4u, placed));
+  CHECK_EQ(placed, 0u);
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.memories.placed(), 0u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  CHECK(rig.slices.on_PlaceBufferSlice(3u, 7u, 0u, 0x1000u, placed));
+  CHECK_EQ(placed, 1u);
+  CHECK_EQ(stored_buffer, 3u);
+  CHECK_EQ(rig.memories.placed(), 1u);
+  CHECK(rig.memories.invariants_hold());
+  CHECK(rig.privates.invariants_hold()); }

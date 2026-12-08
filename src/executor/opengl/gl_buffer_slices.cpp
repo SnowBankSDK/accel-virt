@@ -105,6 +105,9 @@ bool GlBufferSlices::on_PlaceBufferSlice(uint32_t buffer, uint64_t memory, uint6
     AV_SCOPE("GlBufferSlices::on_PlaceBufferSlice");
     placed = 0u;
     if (!import_.places_buffers() || gl_.glNamedBufferStorageMemEXT == nullptr || memory > UINT32_MAX) return true;
+    // A name the executor made for itself is no buffer of the guest's: its storage is the executor's to specify, and
+    // a placement there would never be forgotten, since no guest delete reaches it.
+    if (buffers_.holds(buffer)) return true;
     const Status admitted = memories_.admit(buffer, static_cast<uint32_t>(memory), offset, bytes);
     if (admitted != Status::ok) {
         LogLine(lines_).text("a buffer slice was refused, status ").number(static_cast<uint32_t>(admitted)).write();
