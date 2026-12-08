@@ -18,6 +18,8 @@ private:
     bool     judge() const;
     bool     version_known(uint32_t version) const;
     bool     walks_to_end() const;
+    uint32_t operand_tokens(uint32_t token) const;
+    uint32_t sm1_operand_tokens(uint32_t opcode) const;
 
     const uint8_t *code_;
     uint64_t       dwords_;

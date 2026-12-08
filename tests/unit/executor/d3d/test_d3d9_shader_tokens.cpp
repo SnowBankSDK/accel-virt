@@ -14,6 +14,7 @@ constexpr std::uint32_t vs_3_0 = 0xfffe0300u;
 constexpr std::uint32_t ps_2_0 = 0xffff0200u;
 constexpr std::uint32_t ps_1_4 = 0xffff0104u;
 constexpr std::uint32_t vs_1_1 = 0xfffe0101u;
+constexpr std::uint32_t ps_1_1 = 0xffff0101u;
 constexpr std::uint32_t mov = 0x02000001u;
 constexpr std::uint32_t dst_opos = 0xc00f0000u;
 constexpr std::uint32_t src_v0 = 0x90e40000u;
@@ -93,4 +94,77 @@ TEST(d3d9_shader_tokens, survives_every_byte_flipped)
         const D3d9ShaderTokens code(bytes, sizeof(bytes));
         if (code.valid()) CHECK_EQ(code.dwords(), 8u);
     }
+}
+
+TEST(d3d9_shader_tokens, a_comment_is_walked_by_its_length_in_every_model)
+{
+    bool vertex = false;
+    const std::uint32_t vs11_comment[] = {vs_1_1, comment_2, 0x41414141u, 0x42424242u, mov, dst_opos, src_v0, end};
+    CHECK(judged(vs11_comment, 8u, vertex));
+    const std::uint32_t vs11_long_comment[] = {vs_1_1, 0x7ffffffeu, end};
+    CHECK(!judged(vs11_long_comment, 3u, vertex));
+    const std::uint32_t ps14_long_comment[] = {ps_1_4, 0x0003fffeu, end};
+    CHECK(!judged(ps14_long_comment, 3u, vertex));
+}
+
+TEST(d3d9_shader_tokens, a_phase_has_no_operands_whatever_its_length_bits_say)
+{
+    bool vertex = false;
+    const std::uint32_t ps2_phase_hides_comment[] = {ps_2_0, 0x0100fffdu, 0x7ffffffeu, end};
+    CHECK(!judged(ps2_phase_hides_comment, 4u, vertex));
+    const std::uint32_t ps14_phase[] = {ps_1_4, 0x0000fffdu, 0x00000001u, 0x800f0000u, 0xb0e40000u, end};
+    CHECK(judged(ps14_phase, 6u, vertex));
+    const std::uint32_t ps2_phase_skipping_end[] = {ps_2_0, 0x0100fffdu, end, end};
+    CHECK(!judged(ps2_phase_skipping_end, 4u, vertex));
+}
+
+TEST(d3d9_shader_tokens, a_model_1_instruction_spans_the_operands_of_its_opcode)
+{
+    bool vertex = false;
+    const std::uint32_t short_mad[] = {vs_1_1, 0x00000004u, dst_opos, src_v0, end};
+    CHECK(!judged(short_mad, 5u, vertex));
+    const std::uint32_t mad[] = {vs_1_1, 0x00000004u, dst_opos, src_v0, src_v0, src_v0, end};
+    CHECK(judged(mad, 7u, vertex));
+    const std::uint32_t def_like_a_comment[] = {ps_1_1, 0x00000051u, 0xa00f0000u, 0x3f7ffffeu, 0x0000ffffu, 0u, 0u,
+                                                end};
+    CHECK(judged(def_like_a_comment, 8u, vertex));
+    const std::uint32_t sincos[] = {vs_1_1, 0x00000025u, dst_opos, src_v0, src_v0, src_v0, end};
+    CHECK(judged(sincos, 7u, vertex));
+    const std::uint32_t unknown_opcode[] = {vs_1_1, 0x00000070u, end};
+    CHECK(judged(unknown_opcode, 3u, vertex));
+}
+
+TEST(d3d9_shader_tokens, model_1_texture_instructions_take_the_operands_of_their_minor_version)
+{
+    bool vertex = false;
+    const std::uint32_t ps11_tex[] = {ps_1_1, 0x00000042u, 0xb00f0000u, end};
+    CHECK(judged(ps11_tex, 4u, vertex));
+    const std::uint32_t ps14_texld[] = {ps_1_4, 0x00000042u, 0x800f0000u, 0xb0e40000u, end};
+    CHECK(judged(ps14_texld, 5u, vertex));
+    const std::uint32_t ps14_short_texld[] = {ps_1_4, 0x00000042u, 0x800f0000u, end};
+    CHECK(!judged(ps14_short_texld, 4u, vertex));
+    const std::uint32_t ps11_texcoord[] = {ps_1_1, 0x00000040u, 0xb00f0000u, end};
+    CHECK(judged(ps11_texcoord, 4u, vertex));
+    const std::uint32_t ps14_texcrd[] = {ps_1_4, 0x00000040u, 0x800f0000u, 0xb0e40000u, end};
+    CHECK(judged(ps14_texcrd, 5u, vertex));
+}
+
+TEST(d3d9_shader_tokens, opcodes_dxvk_folds_onto_its_texture_layouts_span_those_layouts)
+{
+    bool vertex = false;
+    const std::uint32_t folded_texcrd[] = {vs_1_1, 0x00000031u, dst_opos, src_v0, end};
+    CHECK(judged(folded_texcrd, 5u, vertex));
+    const std::uint32_t short_folded_texcrd[] = {vs_1_1, 0x00000031u, dst_opos, end};
+    CHECK(!judged(short_folded_texcrd, 4u, vertex));
+    const std::uint32_t folded_texld[] = {vs_1_1, 0x00000033u, dst_opos, src_v0, src_v0, end};
+    CHECK(judged(folded_texld, 6u, vertex));
+}
+
+TEST(d3d9_shader_tokens, an_end_opcode_with_control_bits_ends_the_walk_there)
+{
+    bool vertex = false;
+    const std::uint32_t early[] = {vs_2_0, 0x0100ffffu, mov, dst_opos, src_v0, end};
+    CHECK(!judged(early, 6u, vertex));
+    const std::uint32_t model_1_early[] = {vs_1_1, 0x0001ffffu, end};
+    CHECK(!judged(model_1_early, 3u, vertex));
 }
