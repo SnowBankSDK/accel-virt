@@ -30,6 +30,8 @@ struct Submit2Driver {
 
 Submit2Driver submit2_driver;
 
+std::uint32_t event_sets = 0u;
+
 struct Rig : av::VulkanWireRig {
     Rig() : probe(backend())
     {
@@ -37,6 +39,7 @@ struct Rig : av::VulkanWireRig {
         av::fake_vulkan.families = 1u;
         av::fake_vulkan.family_flags[0] = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
         submit2_driver = Submit2Driver{};
+        event_sets = 0u;
         probe.use_clock(clock);
         recorder = command_buffer(pool(0u));
     }
@@ -112,6 +115,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue, uint32_t count, const VkS
                               ? submits[0].pCommandBufferInfos[0].commandBuffer
                               : VK_NULL_HANDLE;
   return submit2_driver.result; }
+
+VKAPI_ATTR void VKAPI_CALL vkCmdSetEvent2(VkCommandBuffer, VkEvent, const VkDependencyInfo *)
+{ event_sets++; }
 
 }
 
@@ -274,7 +280,7 @@ TEST(vulkan_event_parking, closing_the_context_drops_parked_batches_without_subm
   CHECK_EQ(rig.probe.parked().count(), 0u);
   CHECK_EQ(av::fake_vulkan.submits, 0u); }
 
-TEST(vulkan_event_parking, a_dependency_with_no_barrier_or_a_host_barrier_is_host_settable_and_another_is_not)
+TEST(vulkan_event_parking, only_a_dependency_with_a_host_barrier_is_host_settable_and_one_with_no_barrier_is_not)
 { Armed rig;
   const std::uint64_t quiet = rig.command_buffer(rig.pool_);
   const std::uint64_t barred = rig.command_buffer(rig.pool_);
@@ -284,11 +290,34 @@ TEST(vulkan_event_parking, a_dependency_with_no_barrier_or_a_host_barrier_is_hos
   CHECK(rig.wait_events2(bare, rig.event_handle, 0u, false));
   CHECK(!rig.probe.host_waits().waits(quiet, rig.event_handle));
   CHECK(rig.probe.host_waits().waits(barred, rig.event_handle));
-  CHECK(rig.probe.host_waits().waits(bare, rig.event_handle));
+  CHECK(!rig.probe.host_waits().waits(bare, rig.event_handle));
   CHECK(rig.submit(rig.queue, quiet, rig.fence()));
   CHECK_EQ(av::fake_vulkan.submits, 1u);
+  CHECK(rig.submit(rig.queue, bare, rig.fence()));
+  CHECK_EQ(av::fake_vulkan.submits, 2u);
   CHECK(rig.submit(rig.other_queue, barred, rig.fence()));
   CHECK_EQ(rig.probe.parked().count(), 1u); }
+
+TEST(vulkan_event_parking, a_buffer_that_sets_an_event_and_waits_on_it_with_an_empty_dependency_submits_at_once_and_keeps_its_device)
+{ Armed rig;
+  const std::uint64_t buffer = rig.command_buffer(rig.pool_);
+  av::WireWriter writer = rig.frame();
+  writer.write_pod(buffer);
+  writer.write_pod(rig.event_handle);
+  VkDependencyInfo empty = {};
+  empty.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+  av::vkproto::serialize_VkDependencyInfo(writer, rig.identity(), empty);
+  CHECK(rig.send(av::vkproto::kCmd_vkCmdSetEvent2, writer));
+  CHECK_EQ(event_sets, 1u);
+  CHECK(rig.wait_events2(buffer, rig.event_handle, 0u, false));
+  CHECK(!rig.probe.host_waits().any());
+  CHECK(rig.submit2(rig.queue, buffer, rig.fence()));
+  CHECK_EQ(submit2_driver.submits, 1u);
+  CHECK_EQ(av::fake_vulkan.event_polls, 0u);
+  CHECK_EQ(rig.probe.parked().count(), 0u);
+  rig.clock.now += av::VulkanParkedSubmits::park_nanoseconds;
+  static_cast<void>(rig.backend().poll());
+  CHECK(!rig.backend().lost()); }
 
 TEST(vulkan_event_parking, a_parked_batch_keeps_its_buffers_pinned_until_it_is_released_or_dropped)
 { Armed rig;

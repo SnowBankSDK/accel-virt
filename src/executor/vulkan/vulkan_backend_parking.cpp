@@ -316,11 +316,13 @@ void VulkanBackend::on_vkCmdWaitEvents(VkCommandBuffer commandBuffer, uint32_t e
                                                 imageMemoryBarrierCount, pImageMemoryBarriers);
 }
 
+// A set on the device never names the host stage (VUID-vkCmdSetEvent2-srcStageMask-09391) and a wait must repeat
+// its set's dependency, so only a host set's wait names it. A dependency with no barrier orders nothing after the
+// event, whoever sets it, so there is nothing to hold back for the host: parking it would only hold the submission
+// that sets the event itself.
 bool VulkanBackend::host_settable(const VkDependencyInfo &dependency) const
 {
     AV_SCOPE("VulkanBackend::host_settable");
-    if (dependency.memoryBarrierCount + dependency.bufferMemoryBarrierCount + dependency.imageMemoryBarrierCount == 0u)
-        return true;
     for (uint32_t index = 0u; index < dependency.memoryBarrierCount; index++)
         if ((dependency.pMemoryBarriers[index].srcStageMask & VK_PIPELINE_STAGE_2_HOST_BIT) != 0u) return true;
     for (uint32_t index = 0u; index < dependency.bufferMemoryBarrierCount; index++)
