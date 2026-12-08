@@ -1,13 +1,17 @@
+#include "core/support/object_storage.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
 #include "executor/opencl/cl_freed_memory.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "executor/vram_ledger.hpp"
+#include "harness/executor/stalling_ledger.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
 
 #include <CL/cl.h>
 
 #include <cstdint>
+#include <cstdlib>
+#include <pthread.h>
 
 using av::ClDeviceMemory;
 using av::VramLedger;
@@ -41,11 +45,60 @@ void freed_by_the_driver(cl_mem memory)
     }
 }
 
+void the_driver_frees_everything()
+{
+    for (std::uint32_t index = 0u; index < destructors.count; index++) freed_by_the_driver(destructors.memory[index]);
+}
+
+void *freed_on_a_driver_thread(void *memory)
+{
+    freed_by_the_driver(static_cast<cl_mem>(memory));
+    return nullptr;
+}
+
+// What an owner keeps for the driver past its own end is freed when the process ends; these blocks end with the test,
+// after the driver's late callbacks have run into them.
+class OutlivingBlocks final : public av::BlockSource {
+public:
+    OutlivingBlocks() : blocks_(), live_(0u) {}
+    ~OutlivingBlocks()
+    {
+        for (std::uint32_t at = 0u; at < live_; at++) std::free(blocks_[at]);
+    }
+
+    void *allocate(size_t bytes, av::Pool) override
+    {
+        void *const block = live_ < most_blocks ? std::malloc(bytes) : nullptr;
+        if (block != nullptr) blocks_[live_++] = block;
+        return block;
+    }
+    void release(void *block) override
+    {
+        for (std::uint32_t at = 0u; at < live_; at++)
+            if (blocks_[at] == block) blocks_[at] = blocks_[--live_];
+        std::free(block);
+    }
+    void require_irql_at_most(av::Irql, const char *) override {}
+
+    std::uint32_t live() const { return live_; }
+
+private:
+    static constexpr std::uint32_t most_blocks = 16u;
+
+    void         *blocks_[most_blocks];
+    std::uint32_t live_;
+};
+
+// A test ends as a context does: the driver frees what is left and runs the callbacks of what it frees, so no record is
+// still lent to it when the owner goes.
 struct Rig {
     Rig() : blocks(), ledger(), memory(blocks)
     { destructors = Destructors{};
       ledger.learn(16 * gib);
       memory.bind(&ledger, nullptr); }
+    ~Rig() { the_driver_frees_everything(); }
+    Rig(const Rig &) = delete;
+    Rig &operator=(const Rig &) = delete;
 
     av::FailingBlocks blocks;
     VramLedger        ledger;
@@ -265,12 +318,12 @@ TEST(cl_device_memory, with_no_ledger_bound_nothing_is_ever_refused)
 namespace {
 
 struct HostRig {
-    HostRig() : rig(), host()
+    HostRig() : host(), rig()
     { host.budget(8 * gib);
       rig.memory.bind(&rig.ledger, &host); }
 
-    Rig               rig;
     av::HostRamLedger host;
+    Rig               rig;
 };
 
 }
@@ -413,3 +466,95 @@ TEST(cl_device_memory, with_no_ledger_bound_staging_is_made_and_charges_nothing)
   CHECK_EQ(status, CL_SUCCESS);
   CHECK_EQ(memory.objects(), 0u);
   CHECK(memory.invariants_hold()); }
+
+TEST(cl_device_memory, an_owner_that_ends_while_the_driver_holds_its_records_keeps_them_and_their_late_callbacks_reach_nothing_of_it)
+{ OutlivingBlocks   blocks;
+  VramLedger        ledger;
+  av::ClFreedMemory freed;
+  ledger.learn(16 * gib);
+  destructors = Destructors{};
+  {
+      ClDeviceMemory memory(blocks);
+      memory.bind(&ledger, nullptr);
+      memory.share(&freed);
+      std::uint64_t claimed = 0u;
+      CHECK_EQ(memory.claim(CL_MEM_READ_WRITE, 2 * gib, claimed), CL_SUCCESS);
+      CHECK(memory.keep(handle(0x10), claimed));
+      CHECK_EQ(memory.clear(), 2 * gib);
+      CHECK_EQ(memory.claim(CL_MEM_READ_WRITE, 3 * gib, claimed), CL_SUCCESS);
+      CHECK(memory.keep(handle(0x20), claimed));
+      CHECK_EQ(ledger.used(), 3 * gib);
+  }
+  CHECK(blocks.live() != 0u);
+  freed_by_the_driver(handle(0x10));
+  freed_by_the_driver(handle(0x20));
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(freed.total(), 0u); }
+
+TEST(cl_device_memory, an_owner_that_ends_with_every_record_back_from_the_driver_frees_them_all)
+{ OutlivingBlocks blocks;
+  VramLedger      ledger;
+  ledger.learn(16 * gib);
+  destructors = Destructors{};
+  {
+      ClDeviceMemory memory(blocks);
+      memory.bind(&ledger, nullptr);
+      std::uint64_t claimed = 0u;
+      CHECK_EQ(memory.claim(CL_MEM_READ_WRITE, gib, claimed), CL_SUCCESS);
+      CHECK(memory.keep(handle(0x10), claimed));
+      CHECK(blocks.live() != 0u);
+      freed_by_the_driver(handle(0x10));
+  }
+  CHECK_EQ(blocks.live(), 0u);
+  CHECK_EQ(ledger.used(), 0u); }
+
+TEST(cl_device_memory, an_owner_that_ends_while_a_callback_gives_a_claim_back_through_it_waits_for_the_callback_to_leave)
+{ OutlivingBlocks                   blocks;
+  av::StallingLedger                ledger;
+  av::ClFreedMemory                 freed;
+  av::ObjectStorage<ClDeviceMemory> owner;
+  destructors = Destructors{};
+  CHECK(owner.construct(blocks) == av::Status::ok);
+  owner.object().bind(&ledger, nullptr);
+  owner.object().share(&freed);
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(owner.object().claim(CL_MEM_READ_WRITE, 3 * gib, claimed), CL_SUCCESS);
+  CHECK(owner.object().keep(handle(0x10), claimed));
+  ledger.arm();
+  pthread_t driver = {};
+  CHECK_EQ(pthread_create(&driver, nullptr, &freed_on_a_driver_thread, handle(0x10)), 0);
+  CHECK(ledger.wait_inside());
+  ledger.ending();
+  owner.destroy();
+  ledger.ended();
+  CHECK_EQ(pthread_join(driver, nullptr), 0);
+  CHECK(!ledger.saw_end());
+  CHECK_EQ(ledger.used(), 0u);
+  CHECK_EQ(freed.total(), 8 * gib);
+  CHECK_EQ(blocks.live(), 0u); }
+
+TEST(cl_device_memory, abandoning_a_session_while_a_callback_gives_a_claim_back_waits_for_the_callback_to_leave)
+{ OutlivingBlocks    blocks;
+  av::StallingLedger ledger;
+  destructors = Destructors{};
+  ClDeviceMemory memory(blocks);
+  memory.bind(&ledger, nullptr);
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(memory.claim(CL_MEM_READ_WRITE, 3 * gib, claimed), CL_SUCCESS);
+  CHECK(memory.keep(handle(0x10), claimed));
+  CHECK_EQ(memory.claim(CL_MEM_READ_WRITE, gib, claimed), CL_SUCCESS);
+  CHECK(memory.keep(handle(0x20), claimed));
+  ledger.arm();
+  pthread_t driver = {};
+  CHECK_EQ(pthread_create(&driver, nullptr, &freed_on_a_driver_thread, handle(0x10)), 0);
+  CHECK(ledger.wait_inside());
+  ledger.ending();
+  memory.abandon();
+  ledger.ended();
+  CHECK_EQ(pthread_join(driver, nullptr), 0);
+  CHECK(!ledger.saw_end());
+  CHECK_EQ(ledger.used(), gib);
+  CHECK_EQ(memory.objects(), 0u);
+  CHECK(memory.invariants_hold());
+  freed_by_the_driver(handle(0x20));
+  CHECK_EQ(ledger.used(), gib); }

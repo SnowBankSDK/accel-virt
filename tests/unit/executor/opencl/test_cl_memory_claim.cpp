@@ -1,12 +1,14 @@
 #include "executor/opencl/cl_memory_claim.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
 #include "executor/vram_ledger.hpp"
+#include "harness/executor/stalling_ledger.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
 
 #include <CL/cl.h>
 
 #include <cstdint>
+#include <pthread.h>
 
 using av::ClMemoryClaim;
 
@@ -28,6 +30,12 @@ struct Rig {
     av::VramLedger      ledger;
     av::ClDeviceMemory  memory;
 };
+
+void *destroyed_on_a_driver_thread(void *record)
+{
+    static_cast<ClMemoryClaim *>(record)->destroyed();
+    return nullptr;
+}
 
 }
 
@@ -86,4 +94,42 @@ TEST(cl_memory_claim, a_callback_after_the_claim_was_retired_gives_back_nothing_
   record.destroyed();
   CHECK_EQ(rig.ledger.used(), gib);
   CHECK(!record.lent());
+  CHECK(record.invariants_hold()); }
+
+TEST(cl_memory_claim, settling_a_record_no_callback_is_giving_back_through_returns_at_once)
+{ Rig rig;
+  ClMemoryClaim record;
+  record.settle();
+  record.bind(rig.memory);
+  record.lend(rig.claim(gib));
+  record.settle();
+  CHECK(record.lent());
+  CHECK_EQ(record.claimed(), gib);
+  CHECK_EQ(record.take_back(), gib);
+  rig.memory.unclaim(gib); }
+
+TEST(cl_memory_claim, settling_waits_until_a_callback_that_took_the_claim_has_given_it_back_and_left)
+{ av::FailingBlocks  blocks;
+  av::StallingLedger ledger;
+  av::ClDeviceMemory memory(blocks);
+  memory.bind(&ledger, nullptr);
+  std::uint64_t claimed = 0u;
+  CHECK_EQ(memory.claim(CL_MEM_READ_WRITE, gib, claimed), CL_SUCCESS);
+  ClMemoryClaim record;
+  record.bind(memory);
+  record.lend(claimed);
+  ledger.arm();
+  pthread_t driver = {};
+  CHECK_EQ(pthread_create(&driver, nullptr, &destroyed_on_a_driver_thread, &record), 0);
+  CHECK(ledger.wait_inside());
+  CHECK(record.lent());
+  CHECK(record.invariants_hold());
+  CHECK_EQ(record.retire(), 0u);
+  ledger.ending();
+  record.settle();
+  ledger.ended();
+  CHECK_EQ(pthread_join(driver, nullptr), 0);
+  CHECK(!ledger.saw_end());
+  CHECK(!record.lent());
+  CHECK_EQ(ledger.used(), 0u);
   CHECK(record.invariants_hold()); }
