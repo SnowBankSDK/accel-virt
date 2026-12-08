@@ -11,6 +11,8 @@ constexpr const char *sets_refused = "a descriptor set bind runs past its pipeli
 constexpr const char *vertex_refused = "a vertex buffer bind runs past the device's vertex input bindings; refused";
 constexpr const char *feedback_refused =
     "a transform feedback range runs past the device's transform feedback buffers; refused";
+constexpr const char *bound_bytes_refused =
+    "a vertex, transform feedback or counter buffer bind names bytes outside its buffer; refused and the device is lost";
 constexpr const char *buffer_sets_refused = "a descriptor buffer set range runs past its pipeline layout's sets; refused";
 constexpr const char *placement_refused =
     "a descriptor buffer offset names a buffer binding this command buffer has not bound, a set layout made without "
@@ -129,6 +131,10 @@ void VulkanBackend::on_vkCmdBindVertexBuffers(VkCommandBuffer commandBuffer, uin
         refuse_addresses(vertex_refused);
         return;
     }
+    if (!ranges_.vertices(bindingCount, pBuffers, pOffsets, nullptr)) {
+        refuse_addresses(bound_bytes_refused);
+        return;
+    }
     RealVulkanDispatch::on_vkCmdBindVertexBuffers(commandBuffer, firstBinding, bindingCount, pBuffers, pOffsets);
 }
 
@@ -139,6 +145,10 @@ void VulkanBackend::on_vkCmdBindVertexBuffers2(VkCommandBuffer commandBuffer, ui
     AV_SCOPE("VulkanBackend::on_vkCmdBindVertexBuffers2");
     if (!state_of(commandBuffer).vertex_buffers(firstBinding, bindingCount)) {
         refuse_addresses(vertex_refused);
+        return;
+    }
+    if (!ranges_.vertices(bindingCount, pBuffers, pOffsets, pSizes)) {
+        refuse_addresses(bound_bytes_refused);
         return;
     }
     RealVulkanDispatch::on_vkCmdBindVertexBuffers2(commandBuffer, firstBinding, bindingCount, pBuffers, pOffsets, pSizes,
@@ -155,6 +165,10 @@ void VulkanBackend::on_vkCmdBindVertexBuffers2EXT(VkCommandBuffer commandBuffer,
         refuse_addresses(vertex_refused);
         return;
     }
+    if (!ranges_.vertices(bindingCount, pBuffers, pOffsets, pSizes)) {
+        refuse_addresses(bound_bytes_refused);
+        return;
+    }
     RealVulkanDispatch::on_vkCmdBindVertexBuffers2EXT(commandBuffer, firstBinding, bindingCount, pBuffers, pOffsets,
                                                       pSizes, pStrides);
 }
@@ -166,6 +180,10 @@ void VulkanBackend::on_vkCmdBindTransformFeedbackBuffersEXT(VkCommandBuffer comm
     AV_SCOPE("VulkanBackend::on_vkCmdBindTransformFeedbackBuffersEXT");
     if (!state_of(commandBuffer).feedback_buffers(firstBinding, bindingCount)) {
         refuse_addresses(feedback_refused);
+        return;
+    }
+    if (!ranges_.feedback(bindingCount, pBuffers, pOffsets, pSizes)) {
+        refuse_addresses(bound_bytes_refused);
         return;
     }
     RealVulkanDispatch::on_vkCmdBindTransformFeedbackBuffersEXT(commandBuffer, firstBinding, bindingCount, pBuffers,
@@ -181,6 +199,10 @@ void VulkanBackend::on_vkCmdBeginTransformFeedbackEXT(VkCommandBuffer commandBuf
         refuse_addresses(feedback_refused);
         return;
     }
+    if (!ranges_.counters(counterBufferCount, pCounterBuffers, pCounterBufferOffsets)) {
+        refuse_addresses(bound_bytes_refused);
+        return;
+    }
     RealVulkanDispatch::on_vkCmdBeginTransformFeedbackEXT(commandBuffer, firstCounterBuffer, counterBufferCount,
                                                           pCounterBuffers, pCounterBufferOffsets);
 }
@@ -192,6 +214,10 @@ void VulkanBackend::on_vkCmdEndTransformFeedbackEXT(VkCommandBuffer commandBuffe
     AV_SCOPE("VulkanBackend::on_vkCmdEndTransformFeedbackEXT");
     if (!state_of(commandBuffer).feedback_buffers(firstCounterBuffer, counterBufferCount)) {
         refuse_addresses(feedback_refused);
+        return;
+    }
+    if (!ranges_.counters(counterBufferCount, pCounterBuffers, pCounterBufferOffsets)) {
+        refuse_addresses(bound_bytes_refused);
         return;
     }
     RealVulkanDispatch::on_vkCmdEndTransformFeedbackEXT(commandBuffer, firstCounterBuffer, counterBufferCount,

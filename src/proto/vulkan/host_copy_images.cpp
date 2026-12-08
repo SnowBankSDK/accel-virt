@@ -2,18 +2,13 @@
 
 #include "core/trace/function_scope.hpp"
 #include "proto/generated/vulkan/vk_format_layout.h"
+#include "proto/vulkan/copy_footprint.hpp"
 
 namespace av {
 
 namespace {
 
 constexpr VkImageUsageFlags host_transfer_usage = 0x00400000u;
-
-uint64_t blocks_of(uint64_t texels, uint64_t block)
-{
-    AV_SCOPE("blocks_of");
-    return (texels + block - 1u) / block;
-}
 
 uint64_t mip_size(uint32_t size, uint32_t mip)
 {
@@ -87,23 +82,8 @@ bool HostCopyImages::bytes(uint64_t image, const VkImageSubresourceLayers &layer
     if (entry == nullptr || !layer_count(*entry, layers, count)) return false;
     vkproto::FormatLayout layout = {};
     if (!vkproto::format_layout(entry->format_, static_cast<VkImageAspectFlagBits>(layers.aspectMask), layout)) return false;
-    if (extent.width == 0u || extent.height == 0u || extent.depth == 0u) return false;
-    const uint64_t row = row_length != 0u ? row_length : extent.width;
-    const uint64_t height = image_height != 0u ? image_height : extent.height;
-    if (row < extent.width || height < extent.height) return false;
-    const uint64_t row_stride = blocks_of(row, layout.block_width) * layout.block_bytes;
-    const uint64_t last_row = blocks_of(extent.width, layout.block_width) * layout.block_bytes;
-    uint64_t       slice_stride = 0u;
-    uint64_t       slices = 0u;
-    uint64_t       total = 0u;
-    uint64_t       rows = 0u;
-    if (__builtin_mul_overflow(count, uint64_t{extent.depth}, &slices) ||
-        (slices > 1u && (__builtin_mul_overflow(row_stride, blocks_of(height, layout.block_height), &slice_stride) ||
-                         __builtin_mul_overflow(slices - 1u, slice_stride, &total))) ||
-        __builtin_mul_overflow(blocks_of(extent.height, layout.block_height) - 1u, row_stride, &rows) ||
-        __builtin_add_overflow(total, rows, &total) || __builtin_add_overflow(total, last_row, &total) ||
-        total > most_bytes)
-        return false;
+    uint64_t total = 0u;
+    if (!CopyFootprint(layout).bytes(count, extent, row_length, image_height, total) || total > most_bytes) return false;
     out = total;
     return true;
 }

@@ -347,7 +347,8 @@ TEST(vulkan_bind_bounds, vertex_buffers_bound_past_the_device_bindings_never_rea
 
 TEST(vulkan_bind_bounds, transform_feedback_ranges_past_the_device_buffers_never_reach_the_driver)
 { Rig rig;
-  const VkBuffer     buffers[4] = {};
+  const VkBuffer     held = as_handle<VkBuffer>(rig.buffer());
+  const VkBuffer     buffers[4] = {held, held, held, held};
   const VkDeviceSize offsets[4] = {};
   rig.backend().on_vkCmdBindTransformFeedbackBuffersEXT(rig.recorder, 0u, 4u, buffers, offsets, nullptr);
   rig.backend().on_vkCmdBeginTransformFeedbackEXT(rig.recorder, 3u, 1u, nullptr, nullptr);
@@ -363,4 +364,30 @@ TEST(vulkan_bind_bounds, transform_feedback_ranges_past_the_device_buffers_never
   Rig ended;
   ended.backend().on_vkCmdEndTransformFeedbackEXT(ended.recorder, 4u, 1u, buffers, offsets);
   CHECK(ended.backend().lost());
+  CHECK_EQ(binds.feedback, 0u); }
+
+TEST(vulkan_bind_bounds, a_vertex_feedback_or_counter_buffer_bound_past_its_end_never_reaches_the_driver)
+{ Rig rig;
+  const VkBuffer     buffers[2] = {as_handle<VkBuffer>(rig.buffer()), VK_NULL_HANDLE};
+  const VkDeviceSize inside[2] = {av::VulkanWireRig::buffer_bytes - 4u, 0u};
+  const VkDeviceSize past[2] = {av::VulkanWireRig::buffer_bytes, 0u};
+  const VkDeviceSize sizes[2] = {4u, VK_WHOLE_SIZE};
+  rig.backend().on_vkCmdBindVertexBuffers(rig.recorder, 0u, 2u, buffers, inside);
+  rig.backend().on_vkCmdBindVertexBuffers2(rig.recorder, 0u, 2u, buffers, inside, sizes, nullptr);
+  rig.backend().on_vkCmdBindTransformFeedbackBuffersEXT(rig.recorder, 0u, 1u, buffers, inside, sizes);
+  rig.backend().on_vkCmdBeginTransformFeedbackEXT(rig.recorder, 0u, 2u, buffers, inside);
+  rig.backend().on_vkCmdEndTransformFeedbackEXT(rig.recorder, 0u, 2u, buffers, nullptr);
+  CHECK_EQ(binds.vertex_binds, 2u);
+  CHECK_EQ(binds.feedback, 3u);
+  CHECK(!rig.backend().lost());
+  rig.backend().on_vkCmdBindVertexBuffers(rig.recorder, 0u, 1u, buffers, past);
+  CHECK_EQ(binds.vertex_binds, 2u);
+  CHECK(rig.backend().lost());
+  Rig unbound;
+  unbound.backend().on_vkCmdBindTransformFeedbackBuffersEXT(unbound.recorder, 0u, 2u, buffers, inside, nullptr);
+  CHECK(unbound.backend().lost());
+  Rig counted;
+  const VkBuffer counter = as_handle<VkBuffer>(counted.buffer());
+  counted.backend().on_vkCmdEndTransformFeedbackEXT(counted.recorder, 0u, 1u, &counter, past);
+  CHECK(counted.backend().lost());
   CHECK_EQ(binds.feedback, 0u); }

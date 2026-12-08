@@ -19,6 +19,8 @@ uint64_t number(const void *handle)
 
 constexpr const char *submitted_elsewhere = "a command buffer was submitted to a queue of another family than its pool's";
 constexpr const char *transfer_unoffered = "a barrier names a queue family its physical device does not offer";
+constexpr const char *barrier_refused =
+    "a barrier names bytes outside its buffer or a subresource outside its image; refused and the device is lost";
 
 }
 
@@ -343,18 +345,20 @@ void VulkanBackend::on_vkCmdWaitEvents(VkCommandBuffer commandBuffer, uint32_t e
                                            imageMemoryBarrierCount, pImageMemoryBarriers);
 }
 
-bool VulkanBackend::transfers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count,
+bool VulkanBackend::barriers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count,
                                        const VkBufferMemoryBarrier *buffers, uint32_t image_count,
                                        const VkImageMemoryBarrier *images)
 {
-    AV_SCOPE("VulkanBackend::transfers_admitted");
+    AV_SCOPE("VulkanBackend::barriers_admitted");
+    if (!ranges_.barriers(buffer_count, buffers, image_count, images)) return refuse_addresses(barrier_refused);
     if (families_.orders(owning_device(number(commandBuffer)), buffer_count, buffers, image_count, images)) return true;
     return refuse_families(transfer_unoffered);
 }
 
-bool VulkanBackend::transfers_admitted(VkCommandBuffer commandBuffer, const VkDependencyInfo &dependency)
+bool VulkanBackend::barriers_admitted(VkCommandBuffer commandBuffer, const VkDependencyInfo &dependency)
 {
-    AV_SCOPE("VulkanBackend::transfers_admitted");
+    AV_SCOPE("VulkanBackend::barriers_admitted");
+    if (!ranges_.barriers(1u, &dependency)) return refuse_addresses(barrier_refused);
     if (families_.orders(owning_device(number(commandBuffer)), dependency)) return true;
     return refuse_families(transfer_unoffered);
 }
@@ -368,7 +372,7 @@ void VulkanBackend::on_vkCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPip
                                             const VkImageMemoryBarrier *pImageMemoryBarriers)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdPipelineBarrier");
-    if (!transfers_admitted(commandBuffer, bufferMemoryBarrierCount, pBufferMemoryBarriers, imageMemoryBarrierCount,
+    if (!barriers_admitted(commandBuffer, bufferMemoryBarrierCount, pBufferMemoryBarriers, imageMemoryBarrierCount,
                             pImageMemoryBarriers))
         return;
     RealVulkanDispatch::on_vkCmdPipelineBarrier(commandBuffer, srcStageMask, dstStageMask, dependencyFlags,
@@ -379,21 +383,21 @@ void VulkanBackend::on_vkCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPip
 void VulkanBackend::on_vkCmdPipelineBarrier2(VkCommandBuffer commandBuffer, const VkDependencyInfo *pDependencyInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdPipelineBarrier2");
-    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+    if (barriers_admitted(commandBuffer, *pDependencyInfo))
         RealVulkanDispatch::on_vkCmdPipelineBarrier2(commandBuffer, pDependencyInfo);
 }
 
 void VulkanBackend::on_vkCmdPipelineBarrier2KHR(VkCommandBuffer commandBuffer, const VkDependencyInfo *pDependencyInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdPipelineBarrier2KHR");
-    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+    if (barriers_admitted(commandBuffer, *pDependencyInfo))
         RealVulkanDispatch::on_vkCmdPipelineBarrier2KHR(commandBuffer, pDependencyInfo);
 }
 
 void VulkanBackend::on_vkCmdSetEvent2(VkCommandBuffer commandBuffer, VkEvent event, const VkDependencyInfo *pDependencyInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdSetEvent2");
-    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+    if (barriers_admitted(commandBuffer, *pDependencyInfo))
         RealVulkanDispatch::on_vkCmdSetEvent2(commandBuffer, event, pDependencyInfo);
 }
 
@@ -401,7 +405,7 @@ void VulkanBackend::on_vkCmdSetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent 
                                          const VkDependencyInfo *pDependencyInfo)
 {
     AV_SCOPE("VulkanBackend::on_vkCmdSetEvent2KHR");
-    if (transfers_admitted(commandBuffer, *pDependencyInfo))
+    if (barriers_admitted(commandBuffer, *pDependencyInfo))
         RealVulkanDispatch::on_vkCmdSetEvent2KHR(commandBuffer, event, pDependencyInfo);
 }
 
@@ -469,19 +473,20 @@ void VulkanBackend::forget_recording(uint64_t buffer)
     AV_SCOPE("VulkanBackend::forget_recording");
     host_waits_.forget_buffer(buffer);
     bound_buffers_.forget(buffer);
+    passes_.forget_recording(buffer);
 }
 
 void VulkanBackend::forget_recordings_under(uint64_t pool)
 {
     AV_SCOPE("VulkanBackend::forget_recordings_under");
-    if (!host_waits_.any() && bound_buffers_.count() == 0u) return;
+    if (!host_waits_.any() && bound_buffers_.count() == 0u && passes_.recordings() == 0u) return;
     handles_.for_each_child(pool, [this](uint64_t child) { forget_recording(child); });
 }
 
 void VulkanBackend::forget_recordings_of(uint64_t device)
 {
     AV_SCOPE("VulkanBackend::forget_recordings_of");
-    if (!host_waits_.any() && bound_buffers_.count() == 0u) return;
+    if (!host_waits_.any() && bound_buffers_.count() == 0u && passes_.recordings() == 0u) return;
     handles_.for_each_child(device, [this](uint64_t child) {
         host_waits_.forget_event(child);
         forget_recordings_under(child);
@@ -494,58 +499,6 @@ void VulkanBackend::pace_window(uint64_t mark, uint64_t device)
     if (!work_window_.full()) return;
     const uint64_t before = work_window_.roll(mark);
     if (before != 0u) static_cast<void>(guard_.quiesce_marks(&before, 1u, device));
-}
-
-void VulkanBackend::on_vkCmdCopyBuffer(VkCommandBuffer commandBuffer, VkBuffer srcBuffer, VkBuffer dstBuffer,
-                                       uint32_t regionCount, const VkBufferCopy *pRegions)
-{
-    AV_SCOPE("VulkanBackend::on_vkCmdCopyBuffer");
-    for (uint32_t region = 0u; region < regionCount && pRegions != nullptr; region++) work_window_.add(pRegions[region].size);
-    RealVulkanDispatch::on_vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, regionCount, pRegions);
-}
-
-void VulkanBackend::on_vkCmdFillBuffer(VkCommandBuffer commandBuffer, VkBuffer dstBuffer, VkDeviceSize dstOffset,
-                                       VkDeviceSize size, uint32_t data)
-{
-    AV_SCOPE("VulkanBackend::on_vkCmdFillBuffer");
-    work_window_.add(size == VK_WHOLE_SIZE ? GpuWorkWindow::window_bytes : size);
-    RealVulkanDispatch::on_vkCmdFillBuffer(commandBuffer, dstBuffer, dstOffset, size, data);
-}
-
-void VulkanBackend::on_vkCmdCopyImage(VkCommandBuffer commandBuffer, VkImage srcImage, VkImageLayout srcImageLayout,
-                                      VkImage dstImage, VkImageLayout dstImageLayout, uint32_t regionCount,
-                                      const VkImageCopy *pRegions)
-{
-    AV_SCOPE("VulkanBackend::on_vkCmdCopyImage");
-    for (uint32_t region = 0u; region < regionCount && pRegions != nullptr; region++)
-        work_window_.add(uint64_t{pRegions[region].extent.width} * pRegions[region].extent.height *
-                         pRegions[region].extent.depth * 4u);
-    RealVulkanDispatch::on_vkCmdCopyImage(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout,
-                                          regionCount, pRegions);
-}
-
-void VulkanBackend::on_vkCmdCopyBufferToImage(VkCommandBuffer commandBuffer, VkBuffer srcBuffer, VkImage dstImage,
-                                              VkImageLayout dstImageLayout, uint32_t regionCount,
-                                              const VkBufferImageCopy *pRegions)
-{
-    AV_SCOPE("VulkanBackend::on_vkCmdCopyBufferToImage");
-    for (uint32_t region = 0u; region < regionCount && pRegions != nullptr; region++)
-        work_window_.add(uint64_t{pRegions[region].imageExtent.width} * pRegions[region].imageExtent.height *
-                         pRegions[region].imageExtent.depth * 4u);
-    RealVulkanDispatch::on_vkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount,
-                                                  pRegions);
-}
-
-void VulkanBackend::on_vkCmdCopyImageToBuffer(VkCommandBuffer commandBuffer, VkImage srcImage,
-                                              VkImageLayout srcImageLayout, VkBuffer dstBuffer, uint32_t regionCount,
-                                              const VkBufferImageCopy *pRegions)
-{
-    AV_SCOPE("VulkanBackend::on_vkCmdCopyImageToBuffer");
-    for (uint32_t region = 0u; region < regionCount && pRegions != nullptr; region++)
-        work_window_.add(uint64_t{pRegions[region].imageExtent.width} * pRegions[region].imageExtent.height *
-                         pRegions[region].imageExtent.depth * 4u);
-    RealVulkanDispatch::on_vkCmdCopyImageToBuffer(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount,
-                                                  pRegions);
 }
 
 }

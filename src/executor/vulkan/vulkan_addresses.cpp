@@ -76,8 +76,21 @@ const VulkanAddresses::Limits &VulkanAddresses::limits() const
 bool VulkanAddresses::note_buffer(uint64_t device, uint64_t buffer, uint64_t bytes)
 {
     AV_SCOPE("VulkanAddresses::note_buffer");
+    return keep(buffer, Buffer{device, bytes, true});
+}
+
+// A buffer made without address use still bounds every range a command names in it, but it has no device address,
+// so none is ever learned for it.
+bool VulkanAddresses::note_extent(uint64_t device, uint64_t buffer, uint64_t bytes)
+{
+    AV_SCOPE("VulkanAddresses::note_extent");
+    return keep(buffer, Buffer{device, bytes, false});
+}
+
+bool VulkanAddresses::keep(uint64_t buffer, const Buffer &row)
+{
+    AV_SCOPE("VulkanAddresses::keep");
     if (buffer == 0u) return false;
-    const Buffer row{device, bytes};
     Buffer *const known = buffers_.find(buffer);
     if (known != nullptr) {
         *known = row;
@@ -91,7 +104,7 @@ bool VulkanAddresses::note_address(uint64_t device, uint64_t buffer, uint64_t ad
 {
     AV_SCOPE("VulkanAddresses::note_address");
     const Buffer *const known = buffers_.find(buffer);
-    if (known == nullptr || known->device_ != device || address == 0u) return false;
+    if (known == nullptr || known->device_ != device || !known->addressed_ || address == 0u) return false;
     return registry_.learn(device, buffer, address, known->bytes_) == Status::ok;
 }
 
@@ -109,6 +122,33 @@ bool VulkanAddresses::buffer_bytes(uint64_t device, uint64_t buffer, uint64_t &b
     if (known == nullptr || known->device_ != device) return false;
     bytes = known->bytes_;
     return true;
+}
+
+bool VulkanAddresses::room_in(uint64_t buffer, uint64_t offset, uint64_t &room) const
+{
+    AV_SCOPE("VulkanAddresses::room_in");
+    room = 0u;
+    const Buffer *const known = buffers_.find(buffer);
+    if (known == nullptr || offset >= known->bytes_) return false;
+    room = known->bytes_ - offset;
+    return true;
+}
+
+// A range starts inside its buffer and ends inside it, or is VK_WHOLE_SIZE and runs to the buffer's end.
+bool VulkanAddresses::range_held(uint64_t buffer, uint64_t offset, uint64_t bytes) const
+{
+    AV_SCOPE("VulkanAddresses::range_held");
+    uint64_t room = 0u;
+    return room_in(buffer, offset, room) && (bytes == VK_WHOLE_SIZE || bytes <= room);
+}
+
+// count records of each bytes, stride apart from offset; no records read nothing, wherever the offset points.
+bool VulkanAddresses::records_held(uint64_t buffer, uint64_t offset, uint64_t count, uint64_t stride, uint64_t each) const
+{
+    AV_SCOPE("VulkanAddresses::records_held");
+    if (count == 0u) return buffers_.find(buffer) != nullptr;
+    uint64_t bytes = 0u;
+    return strided(count, stride, each, bytes) && bytes != VK_WHOLE_SIZE && range_held(buffer, offset, bytes);
 }
 
 bool VulkanAddresses::note_structure(uint64_t device, uint64_t structure, uint64_t bytes)

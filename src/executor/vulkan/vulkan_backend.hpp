@@ -40,7 +40,9 @@
 #include "executor/vulkan/shader_group_counts.hpp"
 #include "executor/vulkan/specialization_entries.hpp"
 #include "executor/vulkan/image_subresources.hpp"
+#include "executor/vulkan/command_ranges.hpp"
 #include "executor/vulkan/pipeline_state_bounds.hpp"
+#include "executor/vulkan/recorded_passes.hpp"
 #include "executor/vulkan/vulkan_timeline_waits.hpp"
 #include "executor/shim/physical_device_list.hpp"
 #include "proto/generated/vulkan/vk_real_dispatch.h"
@@ -165,6 +167,112 @@ public:
     void     on_vkCmdCopyImageToBuffer(VkCommandBuffer commandBuffer, VkImage srcImage, VkImageLayout srcImageLayout,
                                        VkBuffer dstBuffer, uint32_t regionCount,
                                        const VkBufferImageCopy *pRegions) override;
+    void on_vkCmdCopyBuffer2(VkCommandBuffer commandBuffer, const VkCopyBufferInfo2 *pCopyBufferInfo) override;
+    void on_vkCmdCopyBuffer2KHR(VkCommandBuffer commandBuffer, const VkCopyBufferInfo2 *pCopyBufferInfo) override;
+    void on_vkCmdUpdateBuffer(VkCommandBuffer commandBuffer, VkBuffer dstBuffer, VkDeviceSize dstOffset,
+                              VkDeviceSize dataSize, const void *pData) override;
+    void on_vkCmdBindIndexBuffer(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                 VkIndexType indexType) override;
+    void on_vkCmdBindIndexBuffer2KHR(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                     VkDeviceSize size, VkIndexType indexType) override;
+    void on_vkCmdDrawIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset, uint32_t drawCount,
+                              uint32_t stride) override;
+    void on_vkCmdDrawIndexedIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                     uint32_t drawCount, uint32_t stride) override;
+    void on_vkCmdDrawIndirectCount(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                   VkBuffer countBuffer, VkDeviceSize countBufferOffset, uint32_t maxDrawCount,
+                                   uint32_t stride) override;
+    void on_vkCmdDrawIndirectCountKHR(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                      VkBuffer countBuffer, VkDeviceSize countBufferOffset, uint32_t maxDrawCount,
+                                      uint32_t stride) override;
+    void on_vkCmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                          VkBuffer countBuffer, VkDeviceSize countBufferOffset, uint32_t maxDrawCount,
+                                          uint32_t stride) override;
+    void on_vkCmdDrawIndexedIndirectCountKHR(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                             VkBuffer countBuffer, VkDeviceSize countBufferOffset,
+                                             uint32_t maxDrawCount, uint32_t stride) override;
+    void on_vkCmdDispatchIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset) override;
+    void on_vkCmdDrawMeshTasksIndirectEXT(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                          uint32_t drawCount, uint32_t stride) override;
+    void on_vkCmdDrawMeshTasksIndirectCountEXT(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset,
+                                               VkBuffer countBuffer, VkDeviceSize countBufferOffset,
+                                               uint32_t maxDrawCount, uint32_t stride) override;
+    void on_vkCmdDrawIndirectByteCountEXT(VkCommandBuffer commandBuffer, uint32_t instanceCount, uint32_t firstInstance,
+                                          VkBuffer counterBuffer, VkDeviceSize counterBufferOffset,
+                                          uint32_t counterOffset, uint32_t vertexStride) override;
+    void on_vkCmdBeginConditionalRenderingEXT(
+        VkCommandBuffer commandBuffer, const VkConditionalRenderingBeginInfoEXT *pConditionalRenderingBegin) override;
+    void on_vkCmdWriteBufferMarkerAMD(VkCommandBuffer commandBuffer, VkPipelineStageFlagBits pipelineStage,
+                                      VkBuffer dstBuffer, VkDeviceSize dstOffset, uint32_t marker) override;
+    void on_vkCmdWriteBufferMarker2AMD(VkCommandBuffer commandBuffer, VkPipelineStageFlags2 stage, VkBuffer dstBuffer,
+                                       VkDeviceSize dstOffset, uint32_t marker) override;
+    void on_vkCmdCopyQueryPoolResults(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t firstQuery,
+                                      uint32_t queryCount, VkBuffer dstBuffer, VkDeviceSize dstOffset,
+                                      VkDeviceSize stride, VkQueryResultFlags flags) override;
+    void on_vkCmdResetQueryPool(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t firstQuery,
+                                uint32_t queryCount) override;
+    void on_vkCmdBeginQuery(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t query,
+                            VkQueryControlFlags flags) override;
+    void on_vkCmdEndQuery(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t query) override;
+    void on_vkCmdBeginQueryIndexedEXT(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t query,
+                                      VkQueryControlFlags flags, uint32_t index) override;
+    void on_vkCmdEndQueryIndexedEXT(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t query,
+                                    uint32_t index) override;
+    void on_vkCmdWriteTimestamp(VkCommandBuffer commandBuffer, VkPipelineStageFlagBits pipelineStage,
+                                VkQueryPool queryPool, uint32_t query) override;
+    void on_vkCmdWriteTimestamp2(VkCommandBuffer commandBuffer, VkPipelineStageFlags2 stage, VkQueryPool queryPool,
+                                 uint32_t query) override;
+    void on_vkCmdWriteTimestamp2KHR(VkCommandBuffer commandBuffer, VkPipelineStageFlags2 stage, VkQueryPool queryPool,
+                                    uint32_t query) override;
+    void on_vkCmdWriteAccelerationStructuresPropertiesKHR(VkCommandBuffer commandBuffer,
+                                                          uint32_t accelerationStructureCount,
+                                                          const VkAccelerationStructureKHR *pAccelerationStructures,
+                                                          VkQueryType queryType, VkQueryPool queryPool,
+                                                          uint32_t firstQuery) override;
+    void on_vkCmdCopyImage2(VkCommandBuffer commandBuffer, const VkCopyImageInfo2 *pCopyImageInfo) override;
+    void on_vkCmdCopyImage2KHR(VkCommandBuffer commandBuffer, const VkCopyImageInfo2 *pCopyImageInfo) override;
+    void on_vkCmdCopyBufferToImage2(VkCommandBuffer commandBuffer,
+                                    const VkCopyBufferToImageInfo2 *pCopyBufferToImageInfo) override;
+    void on_vkCmdCopyBufferToImage2KHR(VkCommandBuffer commandBuffer,
+                                       const VkCopyBufferToImageInfo2 *pCopyBufferToImageInfo) override;
+    void on_vkCmdCopyImageToBuffer2(VkCommandBuffer commandBuffer,
+                                    const VkCopyImageToBufferInfo2 *pCopyImageToBufferInfo) override;
+    void on_vkCmdCopyImageToBuffer2KHR(VkCommandBuffer commandBuffer,
+                                       const VkCopyImageToBufferInfo2 *pCopyImageToBufferInfo) override;
+    void on_vkCmdBlitImage(VkCommandBuffer commandBuffer, VkImage srcImage, VkImageLayout srcImageLayout,
+                           VkImage dstImage, VkImageLayout dstImageLayout, uint32_t regionCount,
+                           const VkImageBlit *pRegions, VkFilter filter) override;
+    void on_vkCmdBlitImage2(VkCommandBuffer commandBuffer, const VkBlitImageInfo2 *pBlitImageInfo) override;
+    void on_vkCmdBlitImage2KHR(VkCommandBuffer commandBuffer, const VkBlitImageInfo2 *pBlitImageInfo) override;
+    void on_vkCmdResolveImage(VkCommandBuffer commandBuffer, VkImage srcImage, VkImageLayout srcImageLayout,
+                              VkImage dstImage, VkImageLayout dstImageLayout, uint32_t regionCount,
+                              const VkImageResolve *pRegions) override;
+    void on_vkCmdResolveImage2(VkCommandBuffer commandBuffer, const VkResolveImageInfo2 *pResolveImageInfo) override;
+    void on_vkCmdResolveImage2KHR(VkCommandBuffer commandBuffer, const VkResolveImageInfo2 *pResolveImageInfo) override;
+    void on_vkCmdClearColorImage(VkCommandBuffer commandBuffer, VkImage image, VkImageLayout imageLayout,
+                                 const VkClearColorValue *pColor, uint32_t rangeCount,
+                                 const VkImageSubresourceRange *pRanges) override;
+    void on_vkCmdClearDepthStencilImage(VkCommandBuffer commandBuffer, VkImage image, VkImageLayout imageLayout,
+                                        const VkClearDepthStencilValue *pDepthStencil, uint32_t rangeCount,
+                                        const VkImageSubresourceRange *pRanges) override;
+    void on_vkCmdBeginRenderPass(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo *pRenderPassBegin,
+                                 VkSubpassContents contents) override;
+    void on_vkCmdBeginRenderPass2(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo *pRenderPassBegin,
+                                  const VkSubpassBeginInfo *pSubpassBeginInfo) override;
+    void on_vkCmdBeginRenderPass2KHR(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo *pRenderPassBegin,
+                                     const VkSubpassBeginInfo *pSubpassBeginInfo) override;
+    void on_vkCmdNextSubpass(VkCommandBuffer commandBuffer, VkSubpassContents contents) override;
+    void on_vkCmdNextSubpass2(VkCommandBuffer commandBuffer, const VkSubpassBeginInfo *pSubpassBeginInfo,
+                              const VkSubpassEndInfo *pSubpassEndInfo) override;
+    void on_vkCmdNextSubpass2KHR(VkCommandBuffer commandBuffer, const VkSubpassBeginInfo *pSubpassBeginInfo,
+                                 const VkSubpassEndInfo *pSubpassEndInfo) override;
+    void on_vkCmdEndRenderPass(VkCommandBuffer commandBuffer) override;
+    void on_vkCmdEndRenderPass2(VkCommandBuffer commandBuffer, const VkSubpassEndInfo *pSubpassEndInfo) override;
+    void on_vkCmdEndRenderPass2KHR(VkCommandBuffer commandBuffer, const VkSubpassEndInfo *pSubpassEndInfo) override;
+    void on_vkCmdEndRendering(VkCommandBuffer commandBuffer) override;
+    void on_vkCmdEndRenderingKHR(VkCommandBuffer commandBuffer) override;
+    VkResult on_vkTransitionImageLayoutEXT(VkDevice device, uint32_t transitionCount,
+                                           const VkHostImageLayoutTransitionInfo *pTransitions) override;
     void     on_vkCmdWaitEvents(VkCommandBuffer commandBuffer, uint32_t eventCount, const VkEvent *pEvents,
                                 VkPipelineStageFlags srcStageMask, VkPipelineStageFlags dstStageMask,
                                 uint32_t memoryBarrierCount, const VkMemoryBarrier *pMemoryBarriers,
@@ -598,9 +706,9 @@ private:
     void     took_queue(VkDevice device, uint32_t family, VkQueue *pQueue);
     bool     runs_on(VkQueue queue, const VkSubmitInfo *submits, uint32_t count);
     bool     runs_on(VkQueue queue, const VkSubmitInfo2 *submits, uint32_t count);
-    bool     transfers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count, const VkBufferMemoryBarrier *buffers,
-                                uint32_t image_count, const VkImageMemoryBarrier *images);
-    bool     transfers_admitted(VkCommandBuffer commandBuffer, const VkDependencyInfo &dependency);
+    bool     barriers_admitted(VkCommandBuffer commandBuffer, uint32_t buffer_count, const VkBufferMemoryBarrier *buffers,
+                               uint32_t image_count, const VkImageMemoryBarrier *images);
+    bool     barriers_admitted(VkCommandBuffer commandBuffer, const VkDependencyInfo &dependency);
     bool     shared_within(VkDevice device, const VkBufferCreateInfo &create);
     bool     shared_within(VkDevice device, const VkImageCreateInfo &create);
     bool     modifier_shared(VkPhysicalDevice physical, const void *next);
@@ -674,6 +782,7 @@ private:
     void             learn_limits(uint64_t device);
     const PipelineStateBounds &state_of(VkCommandBuffer commandBuffer);
     VkResult         pass_verdict(bool fits, VkRenderPass *pRenderPass);
+    VkResult         pass_kept(VkDevice device, Status kept, VkRenderPass *pRenderPass);
     bool             sets_admitted(VkPipelineLayout layout, const void *next, uint32_t first, const VkDescriptorSet *sets,
                                    uint32_t count, uint32_t offsets, const uint32_t *values);
     uint32_t         sets_in(VkPipelineLayout layout, const void *next) const;
@@ -763,6 +872,8 @@ private:
     size_t              descriptor_bytes_ = 0u;
     PipelineStateBounds state_bounds_;
     BoundDescriptorBuffers bound_buffers_{blocks_};
+    RecordedPasses         passes_{blocks_};
+    CommandRanges          ranges_{addresses_, subresources_, query_pools_};
 };
 
 }

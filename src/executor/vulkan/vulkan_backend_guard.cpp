@@ -7,6 +7,9 @@ namespace av {
 
 namespace {
 
+constexpr const char *view_refused = "a view names levels, layers or bytes outside what it views; refused";
+constexpr const char *described_refused = "a buffer descriptor names bytes outside its buffer; refused";
+
 uint64_t number(const void *handle)
 {
     AV_SCOPE("number");
@@ -408,6 +411,13 @@ VkResult VulkanBackend::on_vkBeginCommandBuffer(VkCommandBuffer commandBuffer, c
         refuse_reuse();
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
+    // Begin is sent without waiting for its result, so a secondary that continues a subpass its render pass does
+    // not have can only lose the device.
+    if (passes_.inherit(number(commandBuffer), *pBeginInfo) != Status::ok) {
+        lines_.write("a command buffer continues a subpass its render pass does not have; the device is lost");
+        lost_ = true;
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     return RealVulkanDispatch::on_vkBeginCommandBuffer(commandBuffer, pBeginInfo);
 }
 
@@ -605,6 +615,10 @@ VkResult VulkanBackend::on_vkCreateImageView(VkDevice device, const VkImageViewC
                                              const VkAllocationCallbacks *, VkImageView *pView)
 {
     AV_SCOPE("VulkanBackend::on_vkCreateImageView");
+    if (!ranges_.view(*pCreateInfo)) {
+        lines_.write(view_refused);
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult made = RealVulkanDispatch::on_vkCreateImageView(device, pCreateInfo, nullptr, pView);
     if (made != VK_SUCCESS || guard_.depends(number(*pView), number(pCreateInfo->image), number(device))) return made;
     RealVulkanDispatch::on_vkDestroyImageView(device, *pView, nullptr);
@@ -616,6 +630,10 @@ VkResult VulkanBackend::on_vkCreateBufferView(VkDevice device, const VkBufferVie
                                               const VkAllocationCallbacks *, VkBufferView *pView)
 {
     AV_SCOPE("VulkanBackend::on_vkCreateBufferView");
+    if (!ranges_.view(*pCreateInfo)) {
+        lines_.write(view_refused);
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult made = RealVulkanDispatch::on_vkCreateBufferView(device, pCreateInfo, nullptr, pView);
     if (made != VK_SUCCESS || guard_.depends(number(*pView), number(pCreateInfo->buffer), number(device))) return made;
     RealVulkanDispatch::on_vkDestroyBufferView(device, *pView, nullptr);
@@ -645,7 +663,11 @@ bool VulkanBackend::writes_admitted(const VkWriteDescriptorSet *writes, uint32_t
         uint32_t                     variable = pushed != nullptr ? pushed->most_variable() : 0u;
         const VulkanSetLayout *const layout =
             pushed != nullptr ? pushed : layouts_.of_set(number(writes[index].dstSet), variable);
-        if (layout != nullptr && layout->admits(writes[index], variable)) continue;
+        if (layout != nullptr && layout->admits(writes[index], variable)) {
+            if (ranges_.writes(writes[index])) continue;
+            lines_.write(described_refused);
+            return false;
+        }
         LogLine(lines_)
             .text("a descriptor write to binding ")
             .number(writes[index].dstBinding)
@@ -797,6 +819,11 @@ bool VulkanBackend::template_named(VkDescriptorUpdateTemplate made, const void *
         uint64_t first = 0u;
         uint64_t second = 0u;
         if (!resolved(at.first_, first) || !resolved(at.second_, second)) return false;
+        if (at.first_.kind_ == vkproto::HandleKind::buffer &&
+            !ranges_.described(reinterpret_cast<VkBuffer>(first), at.offset_, at.range_)) {
+            lines_.write(described_refused);
+            return false;
+        }
         if (set != 0u && !guard_.bound(set, at.binding_, at.element_, first, second, device)) held = false;
         return true;
     });

@@ -95,7 +95,7 @@ Status VulkanTemplates::describe(const VkDescriptorUpdateTemplateEntry &entry, u
                                  bool immutable_sampler, Descriptor &described) const
 {
     AV_SCOPE("VulkanTemplates::describe");
-    described = Descriptor{place.binding_, place.element_, none(), none()};
+    described = Descriptor{place.binding_, place.element_, none(), none(), 0u, 0u};
     const int32_t type = foreign_enum(entry.descriptorType);
     uint64_t      size = 0u;
     switch (type) {
@@ -153,6 +153,8 @@ Status VulkanTemplates::describe(const VkDescriptorUpdateTemplateEntry &entry, u
         VkDescriptorBufferInfo info = {};
         __builtin_memcpy(&info, read, sizeof info);
         described.first_ = named_as(HandleKind::buffer, number(info.buffer));
+        described.offset_ = info.offset;
+        described.range_ = info.range;
         return Status::ok;
     }
     }

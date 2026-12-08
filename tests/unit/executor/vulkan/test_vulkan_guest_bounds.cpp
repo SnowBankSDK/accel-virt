@@ -262,18 +262,7 @@ struct Rig : av::VulkanWireRig {
         return send(av::vkproto::kCmd_vkCmdPushConstants, writer);
     }
 
-    std::uint64_t query_pool(std::uint32_t queries)
-    {
-        av::WireWriter writer = frame();
-        writer.write_pod(device);
-        VkQueryPoolCreateInfo create = {};
-        create.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-        create.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        create.queryCount = queries;
-        av::vkproto::serialize_VkQueryPoolCreateInfo(writer, identity(), create);
-        if (!send(av::vkproto::kCmd_vkCreateQueryPool, writer) || result() != VK_SUCCESS) return 0u;
-        return answered_handle();
-    }
+    std::uint64_t query_pool(std::uint32_t queries) { return VulkanWireRig::query_pool(VK_QUERY_TYPE_TIMESTAMP, queries); }
 
     bool read_results(std::uint64_t pool, std::uint32_t first, std::uint32_t count, std::uint64_t bytes,
                       std::uint64_t stride, VkQueryResultFlags flags)

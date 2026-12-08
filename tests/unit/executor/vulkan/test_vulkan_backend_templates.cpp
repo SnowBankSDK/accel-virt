@@ -21,6 +21,7 @@ constexpr std::uint64_t set_handle = 0x1300u;
 constexpr std::uint64_t template_handle = 0x1400u;
 constexpr std::uint64_t buffer_a = 0x2000u;
 constexpr std::uint64_t buffer_b = 0x2100u;
+constexpr std::uint64_t buffer_bytes = 256u;
 constexpr std::uint64_t view_a = 0x2200u;
 constexpr std::uint64_t sampler_a = 0x2300u;
 constexpr std::uint64_t forged = 0x7777u;
@@ -61,6 +62,8 @@ struct Rig {
         make(HandleKind::buffer, buffer_b, device_handle);
         make(HandleKind::image_view, view_a, device_handle);
         make(HandleKind::sampler, sampler_a, device_handle);
+        CHECK(probe.addresses().note_buffer(device_handle, buffer_a, buffer_bytes));
+        CHECK(probe.addresses().note_buffer(device_handle, buffer_b, buffer_bytes));
     }
 
     void make(HandleKind kind, std::uint64_t handle, std::uint64_t parent)
@@ -129,10 +132,12 @@ struct Blob {
     std::uint8_t bytes[256] = {};
 
     void put(std::size_t at, const void *value, std::size_t size) { std::memcpy(bytes + at, value, size); }
-    void buffer_info(std::size_t at, std::uint64_t buffer)
+    void buffer_info(std::size_t at, std::uint64_t buffer, VkDeviceSize offset = 0u, VkDeviceSize range = VK_WHOLE_SIZE)
     {
         VkDescriptorBufferInfo info = {};
         info.buffer = handle_of<VkBuffer>(buffer);
+        info.offset = offset;
+        info.range = range;
         put(at, &info, sizeof info);
     }
     void image_info(std::size_t at, std::uint64_t view, std::uint64_t sampler)
@@ -386,3 +391,19 @@ TEST(vulkan_backend_templates, an_update_naming_a_handle_of_another_kind_than_it
   blob.buffer_info(64u, buffer_b);
   CHECK(rig.update(blob.bytes));
   CHECK(rig.held(1u, 0u, buffer_b)); }
+
+TEST(vulkan_backend_templates, an_update_naming_bytes_past_its_buffer_is_refused_and_holds_nothing)
+{ Rig rig;
+  const VkDescriptorUpdateTemplateEntry entries[] = {
+      entry_of(0u, 0u, 1u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 0u, sizeof(VkDescriptorBufferInfo))};
+  CHECK(rig.add(entries, 1u));
+  Blob blob;
+  blob.buffer_info(0u, buffer_a, buffer_bytes - 16u, 16u);
+  CHECK(rig.update(blob.bytes));
+  CHECK(rig.held(0u, 0u, buffer_a));
+  blob.buffer_info(0u, buffer_b, buffer_bytes - 16u, 17u);
+  CHECK(!rig.update(blob.bytes));
+  CHECK(!rig.held(0u, 0u, buffer_b));
+  blob.buffer_info(0u, buffer_b, buffer_bytes, VK_WHOLE_SIZE);
+  CHECK(!rig.update(blob.bytes));
+  CHECK(rig.sink.holding("a buffer descriptor names bytes outside its buffer; refused")); }

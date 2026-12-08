@@ -27,6 +27,7 @@ public:
     static constexpr std::uint64_t queue = 0x1400u;
     static constexpr std::uint64_t other_queue = 0x1500u;
     static constexpr std::size_t   frame_bytes = 4096u;
+    static constexpr std::uint64_t buffer_bytes = 4096u;
     static constexpr VkQueueFamilyProperties every_kind = {
         VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, 2u, 0u, {1u, 1u, 1u}};
 
@@ -131,7 +132,27 @@ public:
         return make(pool_handle, vkproto::HandleKind::command_buffer);
     }
 
-    std::uint64_t buffer() { return make(device, vkproto::HandleKind::buffer); }
+    // A buffer of a size the backend knows, as every buffer made through vkCreateBuffer is.
+    std::uint64_t buffer()
+    {
+        const std::uint64_t made = make(device, vkproto::HandleKind::buffer);
+        return VulkanBackendProbe(backend_).addresses().note_buffer(device, made, buffer_bytes) ? made : 0u;
+    }
+    // A 64x64 single-level, single-layer colour image whose shape the backend knows, as every image made through
+    // vkCreateImage is.
+    std::uint64_t image()
+    {
+        const std::uint64_t made = make(device, vkproto::HandleKind::image);
+        VkImageCreateInfo   create = {};
+        create.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        create.imageType = VK_IMAGE_TYPE_2D;
+        create.format = VK_FORMAT_R8G8B8A8_UNORM;
+        create.extent = {64u, 64u, 1u};
+        create.mipLevels = 1u;
+        create.arrayLayers = 1u;
+        create.samples = VK_SAMPLE_COUNT_1_BIT;
+        return VulkanBackendProbe(backend_).subresources().take(made, device, create) == Status::ok ? made : 0u;
+    }
     std::uint64_t event() { return make(device, vkproto::HandleKind::event); }
     std::uint64_t semaphore() { return make(device, vkproto::HandleKind::semaphore); }
     std::uint64_t fence() { return make(device, vkproto::HandleKind::fence); }
@@ -161,6 +182,20 @@ public:
         writer.write_pod(command_buffer_handle);
         for (std::uint32_t field = 0u; field < 3u; field++) writer.write_pod<std::uint32_t>(1u);
         return send(vkproto::kCmd_vkCmdDispatch, writer);
+    }
+
+    // The test defines the vkCreateQueryPool the backend calls.
+    std::uint64_t query_pool(VkQueryType type, std::uint32_t queries)
+    {
+        WireWriter writer = frame();
+        writer.write_pod(device);
+        VkQueryPoolCreateInfo create = {};
+        create.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        create.queryType = type;
+        create.queryCount = queries;
+        vkproto::serialize_VkQueryPoolCreateInfo(writer, identity(), create);
+        if (!send(vkproto::kCmd_vkCreateQueryPool, writer) || result() != VK_SUCCESS) return 0u;
+        return answered_handle();
     }
 
     bool reset_queries(std::uint64_t command_buffer_handle, std::uint64_t queries)

@@ -22,6 +22,9 @@ public:
     void                 forget(uint64_t pool);
     void                 forget_device(uint64_t device);
     bool                 covers(uint64_t pool, uint32_t first, uint32_t count) const;
+    bool                 begins(uint64_t pool, uint32_t query, uint32_t views) const;
+    bool                 stamps(uint64_t pool, uint32_t query, uint32_t views) const;
+    bool                 describes(uint64_t pool, uint32_t first, uint32_t count, VkQueryType type) const;
     bool                 results_fit(uint64_t pool, uint32_t first, uint32_t count, uint64_t bytes, uint64_t stride,
                                      VkQueryResultFlags flags) const;
     uint32_t             count() const;
@@ -29,10 +32,13 @@ public:
 
 private:
     struct Queries {
-        uint64_t device_;
-        uint32_t queries_;
-        uint32_t values_;
+        uint64_t    device_;
+        uint32_t    queries_;
+        uint32_t    values_;
+        VkQueryType type_;
     };
+
+    const Queries *covering(uint64_t pool, uint32_t first, uint32_t count) const;
 
     KeyedSlots<uint64_t, Queries> pools_;
 };

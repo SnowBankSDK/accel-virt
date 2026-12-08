@@ -114,6 +114,8 @@ VulkanHostWaits &VulkanBackendProbe::host_waits() { return backend.host_waits_; 
 
 VulkanAddresses &VulkanBackendProbe::addresses() { return backend.addresses_; }
 
+ImageSubresources &VulkanBackendProbe::subresources() { return backend.subresources_; }
+
 const BoundDescriptorBuffers &VulkanBackendProbe::bound_buffers() const { return backend.bound_buffers_; }
 
 void VulkanBackendProbe::use_clock(const PollClock &clock) { backend.parked_.clock_from(clock); }

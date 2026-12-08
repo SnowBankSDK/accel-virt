@@ -30,6 +30,8 @@ public:
         uint32_t  element_;
         Reference first_;
         Reference second_;
+        uint64_t  offset_;
+        uint64_t  range_;
     };
 
     explicit VulkanTemplates(BlockSource &blocks);

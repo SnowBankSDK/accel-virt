@@ -39,7 +39,7 @@ Status VulkanQueryPools::take(uint64_t pool, uint64_t device, const VkQueryPoolC
 {
     AV_SCOPE("VulkanQueryPools::take");
     if (pool == 0u) return Status::invalid_parameter;
-    const Queries kept{device, create.queryCount, values_per_query(create)};
+    const Queries kept{device, create.queryCount, values_per_query(create), create.queryType};
     Queries *const known = pools_.find(pool);
     if (known != nullptr) {
         *known = kept;
@@ -61,11 +61,56 @@ void VulkanQueryPools::forget_device(uint64_t device)
     pools_.erase_if([device](uint64_t, Queries &queries) { return queries.device_ == device; });
 }
 
+const VulkanQueryPools::Queries *VulkanQueryPools::covering(uint64_t pool, uint32_t first, uint32_t count) const
+{
+    AV_SCOPE("VulkanQueryPools::covering");
+    const Queries *const known = pools_.find(pool);
+    if (known == nullptr || first >= known->queries_ || uint64_t{first} + count > known->queries_) return nullptr;
+    return known;
+}
+
 bool VulkanQueryPools::covers(uint64_t pool, uint32_t first, uint32_t count) const
 {
     AV_SCOPE("VulkanQueryPools::covers");
-    const Queries *const known = pools_.find(pool);
-    return known != nullptr && first < known->queries_ && uint64_t{first} + count <= known->queries_;
+    return covering(pool, first, count) != nullptr;
+}
+
+// Inside a multiview render pass a query takes one slot per view, so the slots from query on must hold every view.
+// Drivers pick how to begin a query by its pool's type and have no way to begin a timestamp or a size query.
+bool VulkanQueryPools::begins(uint64_t pool, uint32_t query, uint32_t views) const
+{
+    AV_SCOPE("VulkanQueryPools::begins");
+    const Queries *const known = covering(pool, query, views);
+    if (known == nullptr) return false;
+    switch (known->type_) {
+    case VK_QUERY_TYPE_OCCLUSION:
+    case VK_QUERY_TYPE_PIPELINE_STATISTICS:
+    case VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT:
+    case VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT:
+    case VK_QUERY_TYPE_MESH_PRIMITIVES_GENERATED_EXT: return true;
+    default: return false;
+    }
+}
+
+bool VulkanQueryPools::stamps(uint64_t pool, uint32_t query, uint32_t views) const
+{
+    AV_SCOPE("VulkanQueryPools::stamps");
+    const Queries *const known = covering(pool, query, views);
+    return known != nullptr && known->type_ == VK_QUERY_TYPE_TIMESTAMP;
+}
+
+bool VulkanQueryPools::describes(uint64_t pool, uint32_t first, uint32_t count, VkQueryType type) const
+{
+    AV_SCOPE("VulkanQueryPools::describes");
+    const Queries *const known = covering(pool, first, count);
+    if (known == nullptr || known->type_ != type) return false;
+    switch (type) {
+    case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR:
+    case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_SIZE_KHR:
+    case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR:
+    case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_BOTTOM_LEVEL_POINTERS_KHR: return true;
+    default: return false;
+    }
 }
 
 bool VulkanQueryPools::results_fit(uint64_t pool, uint32_t first, uint32_t count, uint64_t bytes, uint64_t stride,

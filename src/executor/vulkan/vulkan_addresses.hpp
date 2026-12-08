@@ -29,9 +29,13 @@ public:
     const Limits &limits() const;
 
     [[nodiscard]] bool note_buffer(uint64_t device, uint64_t buffer, uint64_t bytes);
+    [[nodiscard]] bool note_extent(uint64_t device, uint64_t buffer, uint64_t bytes);
     [[nodiscard]] bool note_address(uint64_t device, uint64_t buffer, uint64_t address);
     void               forget_buffer(uint64_t buffer);
     bool               buffer_bytes(uint64_t device, uint64_t buffer, uint64_t &bytes) const;
+    bool               room_in(uint64_t buffer, uint64_t offset, uint64_t &room) const;
+    bool               range_held(uint64_t buffer, uint64_t offset, uint64_t bytes) const;
+    bool               records_held(uint64_t buffer, uint64_t offset, uint64_t count, uint64_t stride, uint64_t each) const;
     [[nodiscard]] bool note_structure(uint64_t device, uint64_t structure, uint64_t bytes);
     void               forget_structure(uint64_t structure);
     bool               structure_bytes(uint64_t device, uint64_t structure, uint64_t &bytes) const;
@@ -56,7 +60,10 @@ private:
     struct Buffer {
         uint64_t device_;
         uint64_t bytes_;
+        bool     addressed_;
     };
+
+    [[nodiscard]] bool keep(uint64_t buffer, const Buffer &row);
 
     struct Structure {
         uint64_t device_;

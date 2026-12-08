@@ -19,6 +19,7 @@ VkImageCreateInfo image_of(VkFormat format, std::uint32_t mips, std::uint32_t la
   create.extent = {64u, 64u, 1u};
   create.mipLevels = mips;
   create.arrayLayers = layers;
+  create.samples = VK_SAMPLE_COUNT_1_BIT;
   return create; }
 
 VkImageSubresource at(VkImageAspectFlags aspect, std::uint32_t mip, std::uint32_t layer)
@@ -84,3 +85,90 @@ TEST(image_subresources, a_create_info_admits_only_the_mip_levels_layers_and_pla
   CHECK(images.admits(planar, at(VK_IMAGE_ASPECT_PLANE_2_BIT, 1u, 2u)));
   CHECK(!images.admits(planar, at(VK_IMAGE_ASPECT_PLANE_2_BIT, 2u, 0u)));
   CHECK_EQ(images.count(), 0u); }
+
+TEST(image_subresources, a_range_names_levels_and_layers_the_image_has_and_aspects_its_format_has)
+{ av::MockPlatform platform;
+  ImageSubresources images(platform);
+  CHECK_STATUS(images.take(image, device, image_of(VK_FORMAT_R8G8B8A8_UNORM, 3u, 2u)), av::Status::ok);
+  CHECK_STATUS(images.take(image + 1u, device, image_of(VK_FORMAT_D32_SFLOAT_S8_UINT, 1u, 1u)), av::Status::ok);
+  const VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, VK_REMAINING_MIP_LEVELS, 0u,
+                                       VK_REMAINING_ARRAY_LAYERS};
+  const VkImageSubresourceRange last = {VK_IMAGE_ASPECT_COLOR_BIT, 2u, 1u, 1u, 1u};
+  const VkImageSubresourceRange past_level = {VK_IMAGE_ASPECT_COLOR_BIT, 2u, 2u, 0u, 1u};
+  const VkImageSubresourceRange past_layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 4096u, 1u};
+  const VkImageSubresourceRange empty = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 0u};
+  const VkImageSubresourceRange depth_stencil = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0u, 1u, 0u, 1u};
+  CHECK(images.admits(image, all));
+  CHECK(images.admits(image, last));
+  CHECK(!images.admits(image, past_level));
+  CHECK(!images.admits(image, past_layer));
+  CHECK(!images.admits(image, empty));
+  CHECK(!images.admits(image, depth_stencil));
+  CHECK(images.admits(image + 1u, depth_stencil));
+  CHECK(!images.admits(image + 1u, all));
+  CHECK(!images.admits(image + 2u, all)); }
+
+TEST(image_subresources, a_region_lies_in_whole_texel_blocks_of_its_level_and_a_buffer_holds_its_rows)
+{ av::MockPlatform platform;
+  ImageSubresources images(platform);
+  CHECK_STATUS(images.take(image, device, image_of(VK_FORMAT_BC3_UNORM_BLOCK, 2u, 1u)), av::Status::ok);
+  const VkImageSubresourceLayers level_one = {VK_IMAGE_ASPECT_COLOR_BIT, 1u, 0u, 1u};
+  CHECK(images.region_fits(image, level_one, {28, 28, 0}, {4u, 4u, 1u}));
+  CHECK(images.region_fits(image, level_one, {0, 0, 0}, {32u, 32u, 1u}));
+  CHECK(!images.region_fits(image, level_one, {32, 0, 0}, {4u, 4u, 1u}));
+  CHECK(!images.region_fits(image, level_one, {0, 0, 1}, {4u, 4u, 1u}));
+  CHECK(!images.region_fits(image, level_one, {-4, 0, 0}, {4u, 4u, 1u}));
+  std::uint64_t bytes = 0u;
+  CHECK(images.buffer_bytes(image, level_one, {32u, 32u, 1u}, 0u, 0u, bytes));
+  CHECK_EQ(bytes, 8u * 8u * 16u);
+  CHECK(!images.buffer_bytes(image, {VK_IMAGE_ASPECT_COLOR_BIT, 2u, 0u, 1u}, {4u, 4u, 1u}, 0u, 0u, bytes));
+  CHECK(!images.buffer_bytes(image + 1u, level_one, {4u, 4u, 1u}, 0u, 0u, bytes)); }
+
+TEST(image_subresources, a_copy_resolve_or_blit_holds_both_images_to_their_shapes)
+{ av::MockPlatform platform;
+  ImageSubresources images(platform);
+  CHECK_STATUS(images.take(image, device, image_of(VK_FORMAT_R8G8B8A8_UNORM, 1u, 2u)), av::Status::ok);
+  VkImageCreateInfo many = image_of(VK_FORMAT_R8G8B8A8_UNORM, 1u, 2u);
+  many.samples = VK_SAMPLE_COUNT_4_BIT;
+  CHECK_STATUS(images.take(image + 1u, device, many), av::Status::ok);
+  const VkImageSubresourceLayers both = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 2u};
+  const VkImageSubresourceLayers one = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 1u};
+  const VkImageCopy2 copy = {VK_STRUCTURE_TYPE_IMAGE_COPY_2, nullptr, both, {0, 0, 0}, both, {0, 0, 0}, {64u, 64u, 1u}};
+  const VkImageCopy2 uneven = {VK_STRUCTURE_TYPE_IMAGE_COPY_2, nullptr, both, {0, 0, 0}, one, {0, 0, 0}, {64u, 64u, 1u}};
+  CHECK(images.copy_fits(image, image, copy));
+  CHECK(!images.copy_fits(image, image, uneven));
+  CHECK(!images.copy_fits(image, image + 1u, copy));
+  const VkImageResolve2 resolve = {VK_STRUCTURE_TYPE_IMAGE_RESOLVE_2, nullptr, one, {0, 0, 0}, one, {32, 0, 0},
+                                   {32u, 64u, 1u}};
+  CHECK(images.resolve_fits(image + 1u, image, resolve));
+  CHECK(!images.resolve_fits(image, image + 1u, resolve));
+  const VkImageBlit2 blit = {VK_STRUCTURE_TYPE_IMAGE_BLIT_2, nullptr, one, {{64, 64, 1}, {0, 0, 0}}, one,
+                             {{0, 0, 0}, {65, 64, 1}}};
+  CHECK(!images.blit_fits(image, image, blit));
+  const VkImageBlit2 inside = {VK_STRUCTURE_TYPE_IMAGE_BLIT_2, nullptr, one, {{64, 64, 1}, {0, 0, 0}}, one,
+                               {{0, 0, 0}, {64, 64, 1}}};
+  CHECK(images.blit_fits(image, image, inside));
+  CHECK(!images.blit_fits(image + 1u, image, inside)); }
+
+TEST(image_subresources, a_view_of_a_volume_as_layers_needs_the_flag_and_names_slices_of_one_level)
+{ av::MockPlatform platform;
+  ImageSubresources images(platform);
+  VkImageCreateInfo volume = image_of(VK_FORMAT_R8G8B8A8_UNORM, 2u, 1u);
+  volume.imageType = VK_IMAGE_TYPE_3D;
+  volume.extent = {16u, 16u, 8u};
+  volume.flags = VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT;
+  CHECK_STATUS(images.take(image, device, volume), av::Status::ok);
+  VkImageViewCreateInfo view = {};
+  view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+  view.image = reinterpret_cast<VkImage>(image);
+  view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 1u, 1u, 3u, 1u};
+  CHECK(images.views(view));
+  view.subresourceRange.baseArrayLayer = 4u;
+  CHECK(!images.views(view));
+  view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 200u, 1u, 0u, 1u};
+  CHECK(!images.views(view));
+  view.viewType = VK_IMAGE_VIEW_TYPE_3D;
+  view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, VK_REMAINING_MIP_LEVELS, 0u, 1u};
+  CHECK(images.views(view));
+  CHECK(images.invariants_hold()); }

@@ -354,3 +354,46 @@ TEST(vulkan_addresses, generated_commands_are_admitted_only_with_every_address_i
   CHECK(rig.addresses().generated_admitted(device, counted));
   counted.sequenceCountAddress = 0xDEAD0000u;
   CHECK(!rig.addresses().generated_admitted(device, counted)); }
+
+TEST(vulkan_addresses, a_range_starts_inside_its_buffer_and_ends_inside_it_or_runs_to_its_end)
+{ Rig rig;
+  const VulkanAddresses &held = rig.addresses();
+  CHECK(held.range_held(1u, 0u, 4096u));
+  CHECK(held.range_held(1u, 4095u, VK_WHOLE_SIZE));
+  CHECK(!held.range_held(1u, 4096u, VK_WHOLE_SIZE));
+  CHECK(!held.range_held(1u, 8192u, VK_WHOLE_SIZE));
+  CHECK(!held.range_held(1u, 4000u, 97u));
+  CHECK(!held.range_held(1u, 8u, ~std::uint64_t{0} - 4u));
+  CHECK(!held.range_held(99u, 0u, 1u));
+  std::uint64_t room = 7u;
+  CHECK(held.room_in(1u, 4000u, room));
+  CHECK_EQ(room, 96u);
+  CHECK(!held.room_in(1u, 4096u, room));
+  CHECK_EQ(room, 0u); }
+
+TEST(vulkan_addresses, records_lie_stride_apart_and_none_read_nothing_from_a_known_buffer)
+{ Rig rig;
+  const VulkanAddresses &held = rig.addresses();
+  CHECK(held.records_held(1u, 0u, 256u, 16u, 16u));
+  CHECK(!held.records_held(1u, 0u, 257u, 16u, 16u));
+  CHECK(held.records_held(1u, 4076u, 1u, 0xFFFFFFFFu, 20u));
+  CHECK(!held.records_held(1u, std::uint64_t{1} << 40, 1u, 0u, 16u));
+  CHECK(held.records_held(1u, std::uint64_t{1} << 40, 0u, 16u, 16u));
+  CHECK(!held.records_held(99u, 0u, 0u, 16u, 16u));
+  CHECK(!held.records_held(1u, 0u, 1u, 0u, VK_WHOLE_SIZE));
+  CHECK(!held.records_held(1u, 0u, 0xFFFFFFFFu, ~std::uint64_t{0} / 2u, 16u));
+  rig.addresses().forget_buffer(1u);
+  CHECK(!held.records_held(1u, 0u, 1u, 0u, 4u)); }
+
+TEST(vulkan_addresses, a_buffer_made_without_address_use_bounds_its_ranges_but_never_learns_an_address)
+{ Rig rig;
+  CHECK(rig.addresses().note_extent(device, 9u, 256u));
+  CHECK(rig.addresses().range_held(9u, 128u, 128u));
+  CHECK(!rig.addresses().range_held(9u, 128u, 129u));
+  CHECK(!rig.addresses().note_address(device, 9u, 0x90000u));
+  CHECK(!rig.addresses().covers(device, 0x90000u, 4u));
+  CHECK(!rig.addresses().note_extent(device, 0u, 256u));
+  CHECK(rig.addresses().note_buffer(device, 9u, 256u));
+  CHECK(rig.addresses().note_address(device, 9u, 0x90000u));
+  CHECK(rig.addresses().covers(device, 0x90000u, 256u));
+  CHECK(rig.addresses().invariants_hold()); }

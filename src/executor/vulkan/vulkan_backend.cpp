@@ -270,6 +270,7 @@ void VulkanBackend::ended(uint64_t raw)
     query_pools_.forget(raw);
     groups_.forget(raw);
     subresources_.forget(raw);
+    passes_.forget_pass(raw);
     handles_.forget(raw);
     buffer_device_ = BufferDevice{};
 }
@@ -886,15 +887,18 @@ VkResult VulkanBackend::on_vkCreateBuffer(VkDevice device, const VkBufferCreateI
     VkExternalMemoryBufferCreateInfo external;
     for_source(device, create, external);
     const VkResult made = RealVulkanDispatch::on_vkCreateBuffer(device, &create, nullptr, pBuffer);
-    if (made == VK_SUCCESS && sparse_.note_buffer(reinterpret_cast<uint64_t>(*pBuffer), reinterpret_cast<uint64_t>(device),
-                                                  create) != Status::ok) {
-        RealVulkanDispatch::on_vkDestroyBuffer(device, *pBuffer, nullptr);
-        *pBuffer = VK_NULL_HANDLE;
-        return VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
-    if (made != VK_SUCCESS || (create.usage & (VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR)) == 0u) return made;
-    if (addresses_.note_buffer(reinterpret_cast<uint64_t>(device), reinterpret_cast<uint64_t>(*pBuffer), create.size))
-        return made;
+    if (made != VK_SUCCESS) return made;
+    // Every command that names a range of this buffer is held to its size, so a buffer whose size cannot be kept is
+    // not handed out.
+    const uint64_t buffer = reinterpret_cast<uint64_t>(*pBuffer);
+    const VkBufferUsageFlags addressing =
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    const bool addressed = (create.usage & addressing) != 0u;
+    const bool kept = addressed ? addresses_.note_buffer(reinterpret_cast<uint64_t>(device), buffer, create.size)
+                                : addresses_.note_extent(reinterpret_cast<uint64_t>(device), buffer, create.size);
+    if (sparse_.note_buffer(buffer, reinterpret_cast<uint64_t>(device), create) == Status::ok && kept) return made;
+    sparse_.forget(buffer);
+    addresses_.forget_buffer(buffer);
     RealVulkanDispatch::on_vkDestroyBuffer(device, *pBuffer, nullptr);
     *pBuffer = VK_NULL_HANDLE;
     return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -930,6 +934,7 @@ VkResult VulkanBackend::on_vkCreateImage(VkDevice device, const VkImageCreateInf
     if (result == VK_SUCCESS &&
         sparse_.note_image(reinterpret_cast<uint64_t>(*pImage), reinterpret_cast<uint64_t>(device), create) != Status::ok) {
         copies_.forget(reinterpret_cast<uint64_t>(*pImage));
+        subresources_.forget(reinterpret_cast<uint64_t>(*pImage));
         RealVulkanDispatch::on_vkDestroyImage(device, *pImage, nullptr);
         *pImage = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -1178,6 +1183,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     query_pools_.forget_device(reinterpret_cast<uint64_t>(device));
     groups_.forget_device(reinterpret_cast<uint64_t>(device));
     subresources_.forget_device(reinterpret_cast<uint64_t>(device));
+    passes_.forget_device(reinterpret_cast<uint64_t>(device));
     families_.close(reinterpret_cast<uint64_t>(device));
     fence_watch_.forget(device);
     progress_.forget(device);
@@ -1712,6 +1718,7 @@ void VulkanBackend::shut_down()
     parked_.drop_all();
     host_waits_.clear();
     bound_buffers_.clear();
+    passes_.clear();
     buffer_device_ = BufferDevice{};
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });

@@ -54,7 +54,7 @@ struct Rig : av::VulkanWireRig {
       image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
       image.srcQueueFamilyIndex = source;
       image.dstQueueFamilyIndex = destination;
-      image.image = reinterpret_cast<VkImage>(make(device, av::vkproto::HandleKind::image));
+      image.image = reinterpret_cast<VkImage>(VulkanWireRig::image());
       image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
       av::vkproto::serialize_VkImageMemoryBarrier(writer, identity(), image);
       return send(av::vkproto::kCmd_vkCmdPipelineBarrier, writer); }
@@ -141,6 +141,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice, const VkImageCreateInfo *
   *image = reinterpret_cast<VkImage>(av::fake_handle());
   return VK_SUCCESS; }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo *, const VkAllocationCallbacks *,
+                                                 VkQueryPool *pool)
+{
+    *pool = reinterpret_cast<VkQueryPool>(av::fake_handle());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice, VkQueryPool, const VkAllocationCallbacks *) {}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdExecuteCommands(VkCommandBuffer, uint32_t count, const VkCommandBuffer *)
 { queue_driver.executes += count; }
 
@@ -202,7 +211,7 @@ TEST(vulkan_queue_gate, a_query_reset_is_refused_on_a_transfer_only_command_buff
   CHECK_EQ(av::fake_vulkan.query_resets, 0u);
   CHECK(rig.backend().lost());
   Rig fine;
-  CHECK(fine.reset_queries(fine.recorder(3u), fine.make(fine.device, av::vkproto::HandleKind::query_pool)));
+  CHECK(fine.reset_queries(fine.recorder(3u), fine.query_pool(VK_QUERY_TYPE_OCCLUSION, 1u)));
   CHECK_EQ(av::fake_vulkan.query_resets, 1u);
   CHECK(!fine.backend().lost()); }
 

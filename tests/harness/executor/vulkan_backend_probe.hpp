@@ -43,6 +43,7 @@ struct VulkanBackendProbe {
     VulkanParkedSubmits    &parked();
     VulkanHostWaits        &host_waits();
     VulkanAddresses        &addresses();
+    ImageSubresources      &subresources();
     const BoundDescriptorBuffers &bound_buffers() const;
     void                    use_clock(const PollClock &clock);
     [[nodiscard]] Status    open_device(uint64_t physical, uint64_t device, const VkQueueFamilyProperties *offered,

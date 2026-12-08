@@ -591,20 +591,40 @@ TEST(vulkan_backend_objects, binding_images_in_a_batch_is_refused_whole_when_one
 
 TEST(vulkan_backend_objects, a_view_keeps_what_it_was_made_from_and_a_failed_create_keeps_nothing)
 { Rig rig;
+  VkImageCreateInfo image = {};
+  image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  image.imageType = VK_IMAGE_TYPE_2D;
+  image.format = VK_FORMAT_R8G8B8A8_UNORM;
+  image.extent = {4u, 4u, 1u};
+  image.mipLevels = 1u;
+  image.arrayLayers = 1u;
+  image.samples = VK_SAMPLE_COUNT_1_BIT;
+  VkImage viewed = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateImage(rig.host_device(), &image, nullptr, &viewed)),
+           static_cast<int>(VK_SUCCESS));
+  VkBufferCreateInfo buffer = {};
+  buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  buffer.size = 256u;
+  VkBuffer texels = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBuffer(rig.host_device(), &buffer, nullptr, &texels)),
+           static_cast<int>(VK_SUCCESS));
   VkImageViewCreateInfo image_view = {};
   image_view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-  image_view.image = as_handle<VkImage>(0xC01u);
+  image_view.image = viewed;
+  image_view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  image_view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
   VkImageView made_image_view = VK_NULL_HANDLE;
   CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateImageView(rig.host_device(), &image_view, nullptr, &made_image_view)),
            static_cast<int>(VK_SUCCESS));
-  CHECK(rig.probe().guard().holding(as_wire(made_image_view), 0xC01u));
+  CHECK(rig.probe().guard().holding(as_wire(made_image_view), as_wire(viewed)));
   VkBufferViewCreateInfo buffer_view = {};
   buffer_view.sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO;
-  buffer_view.buffer = as_handle<VkBuffer>(0xB01u);
+  buffer_view.buffer = texels;
+  buffer_view.range = VK_WHOLE_SIZE;
   VkBufferView made_buffer_view = VK_NULL_HANDLE;
   CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateBufferView(rig.host_device(), &buffer_view, nullptr, &made_buffer_view)),
            static_cast<int>(VK_SUCCESS));
-  CHECK(rig.probe().guard().holding(as_wire(made_buffer_view), 0xB01u));
+  CHECK(rig.probe().guard().holding(as_wire(made_buffer_view), as_wire(texels)));
   driver.create_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
   VkImageView refused = VK_NULL_HANDLE;
   CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateImageView(rig.host_device(), &image_view, nullptr, &refused)),

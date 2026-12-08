@@ -114,3 +114,26 @@ TEST(vulkan_query_pools, taking_again_replaces_a_pool_and_forgetting_drops_it)
   CHECK_EQ(pools.count(), 1u);
   CHECK(pools.covers(pool + 1u, 0u, 2u));
   CHECK(pools.invariants_hold()); }
+
+TEST(vulkan_query_pools, a_recorded_query_takes_one_slot_per_view_from_its_index_in_a_pool_of_a_type_that_has_it)
+{ av::MockPlatform platform;
+  VulkanQueryPools pools(platform);
+  CHECK_STATUS(pools.take(pool, device, pool_of(VK_QUERY_TYPE_OCCLUSION, 4u)), av::Status::ok);
+  CHECK_STATUS(pools.take(pool + 1u, device, pool_of(VK_QUERY_TYPE_TIMESTAMP, 4u)), av::Status::ok);
+  CHECK_STATUS(pools.take(pool + 2u, device, pool_of(VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR, 4u)), av::Status::ok);
+  CHECK(pools.begins(pool, 3u, 1u));
+  CHECK(pools.begins(pool, 2u, 2u));
+  CHECK(!pools.begins(pool, 3u, 2u));
+  CHECK(!pools.begins(pool, 1000000u, 1u));
+  CHECK(!pools.begins(pool + 1u, 0u, 1u));
+  CHECK(!pools.begins(pool + 2u, 0u, 1u));
+  CHECK(pools.stamps(pool + 1u, 3u, 1u));
+  CHECK(!pools.stamps(pool + 1u, 0x00FFFFFFu, 1u));
+  CHECK(!pools.stamps(pool + 1u, 3u, 2u));
+  CHECK(!pools.stamps(pool, 0u, 1u));
+  CHECK(pools.describes(pool + 2u, 0u, 4u, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR));
+  CHECK(!pools.describes(pool + 2u, 1u, 4u, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR));
+  CHECK(!pools.describes(pool + 2u, 0u, 1u, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR));
+  CHECK(!pools.describes(pool + 1u, 0u, 1u, VK_QUERY_TYPE_TIMESTAMP));
+  CHECK(!pools.covers(pool, 0u, 0x10000000u));
+  CHECK(pools.invariants_hold()); }
