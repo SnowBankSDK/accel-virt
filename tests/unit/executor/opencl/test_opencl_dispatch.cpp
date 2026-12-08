@@ -477,6 +477,43 @@ TEST(opencl_dispatch, a_rectangle_read_that_overflows_or_outgrows_its_room_is_re
   }
   CHECK_EQ(session.dispatch().calls(), before + ran); }
 
+TEST(opencl_dispatch, a_rectangle_read_with_a_host_row_pitch_and_no_slice_pitch_reaches_region_one_rows_per_slice)
+{ ClSession session;
+  std::uint64_t platform = 0u, device = 0u, context = 0u, queue = 0u;
+  session.make_chain(platform, device, context, queue);
+  const std::uint64_t buffer = session.make_buffer(context, 4096u);
+  const std::uint32_t before = session.dispatch().calls();
+  constexpr std::uint64_t host_row = 64u;
+  struct Case { std::uint64_t capacity; bool runs; };
+  const Case cases[] = {{host_row + 2u + 1u, false}, {host_row + 2u * host_row, false},
+                        {host_row + 2u * host_row + 1u, true}};
+  std::uint32_t ran = 0u;
+  for (const Case &item : cases) {
+      std::uint8_t bytes[frame_bytes];
+      WireWriter frame(bytes, sizeof bytes);
+      frame.write_pod<std::uint64_t>(queue);
+      frame.write_pod<std::uint64_t>(buffer);
+      frame.write_varint(CL_TRUE);
+      const std::uint64_t triples[3][3] = {{0u, 0u, 0u}, {0u, 0u, 0u}, {1u, 2u, 2u}};
+      for (const auto &triple : triples) {
+          frame.write_pod<std::uint8_t>(1u);
+          frame.write_varint(3u);
+          for (const std::uint64_t value : triple) frame.write_varint(value);
+      }
+      frame.write_varint(0u);
+      frame.write_varint(0u);
+      frame.write_varint(host_row);
+      frame.write_varint(0u);
+      frame.write_pod<std::uint8_t>(1u);
+      frame.write_varint(item.capacity);
+      frame.write_varint(0u);
+      frame.write_pod<std::uint8_t>(0u);
+      frame.write_pod<std::uint8_t>(0u);
+      CHECK_EQ(session.run(av::clproto::kCmd_clEnqueueReadBufferRect, frame, bytes), item.runs);
+      if (item.runs) ran++;
+  }
+  CHECK_EQ(session.dispatch().calls(), before + ran); }
+
 TEST(opencl_dispatch, kernel_exec_info_naming_host_pointers_is_refused)
 { ClSession session;
   constexpr std::uint64_t names[] = {CL_KERNEL_EXEC_INFO_SVM_PTRS, 0x40B8u, 0x4203u};

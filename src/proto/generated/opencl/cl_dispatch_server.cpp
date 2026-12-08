@@ -9,6 +9,7 @@
 #include "cl_protocol_ids.h"
 #include "core/trace/function_scope.hpp"
 #include "proto/resources/cl_blob_backing.hpp"
+#include "proto/resources/cl_rect_pitches.hpp"
 
 namespace av::clproto {
 
@@ -32,22 +33,19 @@ static bool pitched_reach(const size_t* region, uint64_t element, uint64_t row,
 }
 
 // A buffer rectangle: bytes, from the host origin, at the pitches the
-// specification defaults a 0 to.
+// specification defaults a 0 to - ClRectPitches, the rule the executor
+// bounds the buffer side of the same rectangle by, a slice pitch of 0
+// being region[1] rows of the row pitch. 0 for an empty region, which
+// the ICD refuses without touching anything; false for a pitch or a
+// size that overflows.
 static bool rect_bytes(const size_t* origin, const size_t* region, size_t row_pitch,
                        size_t slice_pitch, uint64_t& bytes) {
+    bytes = 0;
     if (origin == nullptr || region == nullptr) return false;
-    const uint64_t row = row_pitch != 0 ? row_pitch : region[0];
-    uint64_t slice = slice_pitch;
-    if (slice == 0 && __builtin_mul_overflow(static_cast<uint64_t>(region[0]),
-                                             static_cast<uint64_t>(region[1]), &slice)) return false;
-    uint64_t across = 0;
-    uint64_t down = 0;
-    uint64_t offset = 0;
-    if (__builtin_mul_overflow(static_cast<uint64_t>(origin[1]), row, &across) ||
-        __builtin_mul_overflow(static_cast<uint64_t>(origin[2]), slice, &down) ||
-        __builtin_add_overflow(across, down, &offset) ||
-        __builtin_add_overflow(offset, static_cast<uint64_t>(origin[0]), &offset)) return false;
-    return pitched_reach(region, 1, row, slice, offset, bytes);
+    if (region[0] == 0 || region[1] == 0 || region[2] == 0) return true;
+    const ::av::ClRectPitches pitches(region, row_pitch, slice_pitch);
+    uint64_t first = 0;
+    return pitches.reach(origin, first, bytes);
 }
 
 // An image transfer: elements of the image's own format and the layout
