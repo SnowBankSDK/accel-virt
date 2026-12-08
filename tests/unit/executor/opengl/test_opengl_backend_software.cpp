@@ -68,6 +68,7 @@ struct OpenGlBackendProbe {
     static GlDmaBufImages  &images(OpenGlBackend &backend) { return backend.images_; }
     static uint8_t          errors(OpenGlBackend &backend, uint32_t kind) { return backend.errors_.count(kind); }
     static GlHostImport    &import(OpenGlBackend &backend) { return backend.import_; }
+    static GlPrivateBuffers &privates(OpenGlBackend &backend) { return backend.privates_; }
 };
 
 struct GlHostImportProbe {
@@ -722,6 +723,102 @@ TEST(opengl_backend_software, a_backend_leaked_with_its_slot_leaves_its_share_gr
   kept.shut_down();
   CHECK_EQ(group.members(), 0u);
   CHECK_EQ(group.fences().count(), 0u); }
+
+namespace {
+
+using IsBuffer = unsigned char (*)(unsigned);
+
+constexpr std::uint32_t swept_names = 48u;
+
+bool read_floats(OpenGlBackend &backend)
+{
+    constexpr unsigned gl_float = 0x1406u;
+    std::uint8_t       reply[256];
+    std::size_t        replied = 0u;
+    return Command(av::glproto::kCmd_glReadPixels)
+        .varint(0u)
+        .varint(0u)
+        .varint(2u)
+        .varint(2u)
+        .varint(gl_rgba)
+        .varint(gl_float)
+        .pod8(1u)
+        .varint(64u)
+        .run(backend, reply, sizeof reply, replied) &&
+           replied == 65u;
+}
+
+unsigned make_buffer(OpenGlBackend &backend)
+{
+    std::uint8_t reply[32];
+    std::size_t  replied = 0u;
+    if (!Command(av::glproto::kCmd_glCreateBuffers).varint(1u).pod8(1u).varint(sizeof(unsigned)).run(backend, reply, sizeof reply, replied))
+        return 0u;
+    av::WireReader answer(reply, replied);
+    std::uint64_t  bytes = 0u;
+    unsigned       buffer = 0u;
+    return answer.read_varint(bytes) && bytes == sizeof buffer && answer.read(&buffer, sizeof buffer) ? buffer : 0u;
+}
+
+bool delete_every_name(OpenGlBackend &backend)
+{
+    Command sweep(av::glproto::kCmd_glDeleteBuffers);
+    sweep.varint(swept_names).pod8(1u).varint(swept_names * sizeof(unsigned));
+    for (std::uint32_t name = 1u; name <= swept_names; name++) sweep.pod32(name);
+    return sweep.run(backend);
+}
+
+}
+
+TEST(opengl_backend_software, a_guest_delete_of_every_name_in_the_share_group_leaves_the_executor_s_own_buffers_alive)
+{ if (skipped()) return;
+  av::GlMemoryGroup group;
+  OpenGlBackend     reader(executor_log.opengl());
+  OpenGlBackend     sweeper(executor_log.opengl());
+  CHECK(reader.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(sweeper.initialize(software().display(), nullptr, &reader, &group));
+  CHECK(read_floats(reader));
+  CHECK(group.reserved_buffers().count() >= 1u);
+  const unsigned guest = make_buffer(sweeper);
+  CHECK(guest != 0u && guest <= swept_names);
+  CHECK(delete_every_name(sweeper));
+  auto *const is_buffer = reinterpret_cast<IsBuffer>(eglGetProcAddress("glIsBuffer"));
+  OpenGlBackendProbe::gl(reader);
+  std::uint32_t held = 0u;
+  for (unsigned name = 1u; name <= swept_names; name++) {
+      if (!OpenGlBackendProbe::privates(reader).holds(name)) continue;
+      held++;
+      CHECK(is_buffer(name) != 0);
+  }
+  CHECK(held >= 1u);
+  CHECK(is_buffer(guest) == 0);
+  CHECK(read_floats(reader));
+  CHECK(OpenGlBackendProbe::privates(reader).invariants_hold());
+  reader.shut_down();
+  sweeper.shut_down();
+  CHECK_EQ(group.reserved_buffers().count(), 0u); }
+
+TEST(opengl_backend_software, a_leaked_backend_gives_up_its_own_buffer_names_and_its_slot_makes_new_ones)
+{ if (skipped()) return;
+  av::GlMemoryGroup                group;
+  OpenGlBackend                    kept(executor_log.opengl());
+  av::ObjectStorage<OpenGlBackend> slot;
+  CHECK(kept.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK_EQ(slot.construct(executor_log.opengl()), av::Status::ok);
+  CHECK(slot.object().initialize(software().display(), nullptr, &kept, &group));
+  CHECK(read_floats(slot.object()));
+  CHECK(group.reserved_buffers().count() >= 1u);
+  slot.object().leave_device();
+  CHECK_EQ(group.reserved_buffers().count(), 0u);
+  CHECK(OpenGlBackendProbe::privates(slot.object()).invariants_hold());
+  slot.forget();
+  CHECK_EQ(slot.construct(executor_log.opengl()), av::Status::ok);
+  CHECK(slot.object().initialize(software().display(), nullptr, &kept, &group));
+  CHECK(read_floats(slot.object()));
+  CHECK(group.reserved_buffers().count() >= 1u);
+  slot.object().shut_down();
+  kept.shut_down();
+  CHECK_EQ(group.reserved_buffers().count(), 0u); }
 
 TEST(opengl_backend_software, a_row_pitch_shorter_than_a_row_makes_no_image_and_the_memory_is_still_imported)
 { if (skipped() || foreign_memory_refused()) return;

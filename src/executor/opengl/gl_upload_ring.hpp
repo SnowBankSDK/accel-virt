@@ -8,6 +8,7 @@
 namespace av {
 
 class GlErrorQueue;
+class GlPrivateBuffers;
 class SliceProgress;
 
 class GlUploadRing {
@@ -17,7 +18,8 @@ public:
     static constexpr uint64_t alignment = 256u;
     static constexpr uint32_t most_spans = 64u;
 
-    GlUploadRing(const glproto::RealGl &gl, const SliceProgress &progress, GlErrorQueue &errors);
+    GlUploadRing(const glproto::RealGl &gl, GlPrivateBuffers &buffers, const SliceProgress &progress,
+                 GlErrorQueue &errors);
     GlUploadRing(const GlUploadRing &) = delete;
     GlUploadRing &operator=(const GlUploadRing &) = delete;
 
@@ -25,7 +27,7 @@ public:
     void               release();
     void               forget();
 
-    bool invariants_hold() const;
+    bool invariants_hold();
 
 private:
     struct Span {
@@ -40,6 +42,7 @@ private:
     void take(uint64_t at, uint64_t bytes);
 
     const glproto::RealGl &gl_;
+    GlPrivateBuffers      &buffers_;
     const SliceProgress   &progress_;
     GlErrorQueue          &errors_;
     Span                   spans_[most_spans];

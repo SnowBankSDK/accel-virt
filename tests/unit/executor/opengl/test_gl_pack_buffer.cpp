@@ -1,4 +1,5 @@
 #include "executor/opengl/gl_pack_buffer.hpp"
+#include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/owned_fd.hpp"
 #include "executor/shim/gl_shared_buffer.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -58,7 +59,8 @@ void delete_sync(GLsync) { deletes++; }
 struct Rig {
     av::glproto::RealGl gl;
     GlSharedBuffer      buffers;
-    GlPackBuffer        pack{gl, buffers};
+    av::GlPrivateBuffers privates{gl};
+    GlPackBuffer        pack{gl, buffers, privates};
 
     Rig()
     {
@@ -202,3 +204,19 @@ TEST(gl_pack_buffer, a_fence_the_driver_refuses_leaves_nothing_to_wait_for_or_de
   CHECK_EQ(fences, 1u);
   CHECK_EQ(waits, 0u);
   CHECK_EQ(deletes, 0u); }
+
+TEST(gl_pack_buffer, forgetting_every_segment_closes_its_descriptor_and_binds_nothing_after)
+{ Rig rig;
+  int  ends[2] = {};
+  OwnedFd descriptor(pipe_end(ends));
+  ::close(ends[1]);
+  rig.pack.adopt(descriptor, slot, slot);
+  void *offset = nullptr;
+  CHECK(!rig.pack.bind(slot + 64u, 128u, offset));
+  rig.pack.forget_all();
+  CHECK(!open_descriptor(ends[0]));
+  CHECK(!rig.pack.packing());
+  CHECK(!rig.pack.bind(slot + 64u, 128u, offset));
+  CHECK(offset == nullptr);
+  CHECK_EQ(binds, 0u);
+  CHECK(rig.privates.invariants_hold()); }

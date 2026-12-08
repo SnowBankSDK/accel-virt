@@ -15,11 +15,13 @@ class GlBufferBindings;
 class GlErrorQueue;
 class GlHostImport;
 class GlMemoryObjects;
+class GlPrivateBuffers;
 
 class GlBufferSlices final : public glmemproto::ServerDispatch {
 public:
     GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings, GlHostImport &import,
-                   const GlBatchProgress &progress, GlErrorQueue &errors, const GuestBytes &guest, DriverLog &lines);
+                   const GlBatchProgress &progress, GlErrorQueue &errors, GlPrivateBuffers &buffers,
+                   const GuestBytes &guest, DriverLog &lines);
     GlBufferSlices(const GlBufferSlices &) = delete;
     GlBufferSlices &operator=(const GlBufferSlices &) = delete;
 
@@ -53,6 +55,7 @@ private:
     GlErrorQueue    &errors_;
     DriverLog       &lines_;
     GlMemoryObjects &memories_;
+    GlPrivateBuffers &buffers_;
     GlUploadRing     ring_;
 };
 

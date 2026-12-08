@@ -1,6 +1,7 @@
 #include "executor/opengl/gl_pack_buffer.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/shim/gl_shared_buffer.hpp"
 #include "proto/generated/opengl/gl_real_dispatch.h"
 
@@ -16,7 +17,8 @@ constexpr GLuint64 most_wait_nanoseconds = 1000000000u;
 
 }
 
-GlPackBuffer::GlPackBuffer(const glproto::RealGl &gl, GlSharedBuffer &buffers) : gl_(gl), buffers_(buffers), segments_{}
+GlPackBuffer::GlPackBuffer(const glproto::RealGl &gl, GlSharedBuffer &buffers, GlPrivateBuffers &privates)
+    : gl_(gl), buffers_(buffers), privates_(privates), segments_{}
 {
     AV_SCOPE("GlPackBuffer::GlPackBuffer");
 }
@@ -113,10 +115,24 @@ void GlPackBuffer::release()
     for (Segment &segment : segments_) destroy(segment);
 }
 
+void GlPackBuffer::forget_all()
+{
+    AV_SCOPE("GlPackBuffer::forget_all");
+    for (Segment &segment : segments_) {
+        privates_.forget(segment.buffer_);
+        segment.fd_.close();
+        segment.size_ = 0u;
+        segment.memory_ = 0u;
+        segment.buffer_ = 0u;
+        segment.refused_ = false;
+        segment.stale_ = false;
+    }
+}
+
 void GlPackBuffer::destroy(Segment &segment)
 {
     AV_SCOPE("GlPackBuffer::destroy");
-    if (segment.buffer_ != 0u || segment.memory_ != 0u) buffers_.destroy(segment.memory_, segment.buffer_);
+    if (segment.buffer_ != 0u) privates_.destroy_over(buffers_, segment.memory_, segment.buffer_);
     segment.buffer_ = 0u;
     segment.memory_ = 0u;
     segment.stale_ = false;
@@ -127,7 +143,7 @@ bool GlPackBuffer::make(Segment &segment)
     AV_SCOPE("GlPackBuffer::make");
     segment.refused_ = gl_.glBindBuffer == nullptr || gl_.glFenceSync == nullptr || gl_.glClientWaitSync == nullptr ||
                        gl_.glDeleteSync == nullptr ||
-                       !buffers_.make(segment.fd_.fd(), segment.size_, segment.memory_, segment.buffer_);
+                       !privates_.make_over(buffers_, segment.fd_.fd(), segment.size_, segment.memory_, segment.buffer_);
     return !segment.refused_;
 }
 

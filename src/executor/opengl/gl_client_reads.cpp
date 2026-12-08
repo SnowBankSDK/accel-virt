@@ -1,6 +1,7 @@
 #include "executor/opengl/gl_client_reads.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opengl/gl_private_buffers.hpp"
 
 namespace av {
 
@@ -16,7 +17,7 @@ constexpr uint64_t most_bytes = 1u << 20u;
 
 }
 
-GlClientReads::GlClientReads() : scratch_(0u)
+GlClientReads::GlClientReads(GlPrivateBuffers &buffers) : buffers_(buffers), scratch_(0u)
 {
     AV_SCOPE("GlClientReads::GlClientReads");
 }
@@ -39,7 +40,7 @@ bool GlClientReads::run(const glproto::RealGl &gl, WireReader payload, WireWrite
     if (!wants(static_cast<uint32_t>(type)) || !payload.read_pod(present) || present != inline_client_pixels ||
         !payload.read_varint(bytes) || bytes == 0u || bytes > most_bytes)
         return false;
-    if (gl.glGenBuffers == nullptr || gl.glBindBuffer == nullptr || gl.glBufferData == nullptr ||
+    if (gl.glBindBuffer == nullptr || gl.glBufferData == nullptr ||
         gl.glGetBufferSubData == nullptr || gl.glReadPixels == nullptr || gl.glGetIntegerv == nullptr)
         return false;
     GLint bound = 0;
@@ -48,12 +49,9 @@ bool GlClientReads::run(const glproto::RealGl &gl, WireReader payload, WireWrite
     uint8_t *const zeros = arena.allocate<uint8_t>(static_cast<size_t>(bytes) + 1u);
     if (zeros == nullptr) return false;
     for (size_t at = 0u; at <= bytes; at++) zeros[at] = 0u;
-    if (scratch_ == 0u) {
-        GLuint made = 0u;
-        gl.glGenBuffers(1, &made);
-        scratch_ = made;
-    }
-    if (scratch_ == 0u) return false;
+    GLuint made = scratch_;
+    if (made == 0u && !buffers_.make(made)) return false;
+    scratch_ = made;
     gl.glBindBuffer(pixel_pack_buffer, scratch_);
     gl.glBufferData(pixel_pack_buffer, static_cast<GLsizeiptr>(bytes), zeros, stream_read);
     gl.glReadPixels(static_cast<GLint>(x), static_cast<GLint>(y), static_cast<GLsizei>(width),
@@ -65,20 +63,24 @@ bool GlClientReads::run(const glproto::RealGl &gl, WireReader payload, WireWrite
     return true;
 }
 
-void GlClientReads::release(const glproto::RealGl &gl)
+void GlClientReads::release()
 {
     AV_SCOPE("GlClientReads::release");
-    if (scratch_ != 0u && gl.glDeleteBuffers != nullptr) {
-        const GLuint name = scratch_;
-        gl.glDeleteBuffers(1, &name);
-    }
+    buffers_.destroy(scratch_);
     scratch_ = 0u;
 }
 
-bool GlClientReads::invariants_hold() const
+void GlClientReads::forget()
+{
+    AV_SCOPE("GlClientReads::forget");
+    buffers_.forget(scratch_);
+    scratch_ = 0u;
+}
+
+bool GlClientReads::invariants_hold()
 {
     AV_SCOPE("GlClientReads::invariants_hold");
-    return true;
+    return scratch_ == 0u || buffers_.holds(scratch_);
 }
 
 }

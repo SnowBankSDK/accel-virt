@@ -10,20 +10,24 @@
 
 namespace av {
 
+class GlPrivateBuffers;
+
 class GlClientReads {
 public:
-    GlClientReads();
+    explicit GlClientReads(GlPrivateBuffers &buffers);
     GlClientReads(const GlClientReads &) = delete;
     GlClientReads &operator=(const GlClientReads &) = delete;
 
     bool wants(uint32_t type) const;
     bool run(const glproto::RealGl &gl, WireReader payload, WireWriter &reply, WireArena &arena);
-    void release(const glproto::RealGl &gl);
+    void release();
+    void forget();
 
-    bool invariants_hold() const;
+    bool invariants_hold();
 
 private:
-    uint32_t scratch_;
+    GlPrivateBuffers &buffers_;
+    uint32_t          scratch_;
 };
 
 }

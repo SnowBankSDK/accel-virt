@@ -2,6 +2,7 @@
 #define AV_GL_MEMORY_GROUP_HPP
 
 #include "device/shim/posix_lock.hpp"
+#include "executor/opengl/gl_reserved_buffers.hpp"
 #include "executor/opengl/gl_shared_fences.hpp"
 
 #include <stdint.h>
@@ -24,7 +25,8 @@ public:
     [[nodiscard]] bool join(GlMemoryObjects &member);
     void               part(GlMemoryObjects &member);
 
-    GlSharedFences  &fences();
+    GlSharedFences    &fences();
+    GlReservedBuffers &reserved_buffers();
     uint32_t         members() const;
     GlMemoryObjects *at(uint32_t index) const;
 
@@ -33,6 +35,7 @@ private:
     GlMemoryObjects *members_[most_members];
     uint32_t         count_;
     GlSharedFences   fences_;
+    GlReservedBuffers reserved_;
 };
 
 }

@@ -6,6 +6,7 @@
 #include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
+#include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "proto/generated/glmem/glmem_command_names.h"
 
@@ -48,9 +49,9 @@ bool hook_delete_buffers(void *user, GLsizei count, const GLuint *buffers)
 
 GlBufferSlices::GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings,
                                GlHostImport &import, const GlBatchProgress &progress, GlErrorQueue &errors,
-                               const GuestBytes &guest, DriverLog &lines)
+                               GlPrivateBuffers &buffers, const GuestBytes &guest, DriverLog &lines)
     : glmemproto::ServerDispatch(guest), gl_(gl), bindings_(bindings), import_(import), progress_(progress), errors_(errors),
-      lines_(lines), memories_(memories), ring_(gl, progress, errors)
+      lines_(lines), memories_(memories), buffers_(buffers), ring_(gl, buffers, progress, errors)
 {
     AV_SCOPE("GlBufferSlices::GlBufferSlices");
 }
@@ -141,14 +142,13 @@ bool GlBufferSlices::on_WriteBufferSlice(uint32_t buffer, uint64_t offset, const
     }
     if (ring_.write(buffer, offset, data, data_size)) return true;
     GLuint staging = 0u;
-    gl_.glCreateBuffers(1, &staging);
-    if (staging == 0u) {
+    if (!buffers_.make(staging)) {
         errors_.record(gl_out_of_memory);
         return true;
     }
     gl_.glNamedBufferStorage(staging, static_cast<GLsizeiptr>(data_size), data, 0u);
     gl_.glCopyNamedBufferSubData(staging, buffer, 0, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(data_size));
-    gl_.glDeleteBuffers(1, &staging);
+    buffers_.destroy(staging);
     return true;
 }
 
@@ -182,7 +182,8 @@ bool GlBufferSlices::on_delete_buffers(GLsizei count, const GLuint *buffers)
 {
     AV_SCOPE("GlBufferSlices::on_delete_buffers");
     for (GLsizei at = 0; buffers != nullptr && at < count; at++) memories_.leave(buffers[at]);
-    return true;
+    buffers_.spare(count, buffers);
+    return false;
 }
 
 bool GlBufferSlices::object_ready(uint32_t buffer)

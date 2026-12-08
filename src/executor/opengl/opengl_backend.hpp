@@ -17,6 +17,7 @@
 #include "executor/opengl/gl_framebuffer_names.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
+#include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/opengl/gl_texture_slices.hpp"
 #include "executor/opengl/gl_transfer_pacer.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
@@ -109,6 +110,7 @@ private:
     GlBufferBindings buffer_bindings_;
     GlHostImport    import_;
     GlSharedBuffer  buffers_;
+    GlPrivateBuffers privates_;
     GlNativeFences  natives_;
     EventfdWake     wake_;
     GlPackBuffer    pack_;

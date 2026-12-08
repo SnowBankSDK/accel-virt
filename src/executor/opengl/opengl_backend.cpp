@@ -127,7 +127,7 @@ OpenGlBackend::OpenGlBackend(DriverLog &lines) : OpenGlBackend(heap_, lines)
 }
 
 OpenGlBackend::OpenGlBackend(BlockSource &blocks, DriverLog &lines)
-    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), natives_(), wake_(), pack_(gl_, buffers_), fences_(blocks), pacer_(), shared_fences_(nullptr), progress_(gl_, natives_, wake_), pending_(gl_, errors_), vram_guard_(blocks, gl_, buffer_bindings_, pending_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, guest_, lines),
+    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), progress_(gl_, natives_, wake_), pending_(gl_, errors_), vram_guard_(blocks, gl_, buffer_bindings_, pending_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, guest_, lines),
       textures_(blocks, gl_, memories_, images_, pending_), framebuffers_(blocks, gl_, pending_), guest_(), region_(guest_, lines), published_(guest_), errors_(),
       resolved_(0u), ran_(0u), submitted_(0u), fenced_at_(0u), drained_at_(0u), drain_fence_(nullptr),
       current_(false), fence_owed_(false), poll_failure_logged_(false), lines_(lines)
@@ -159,6 +159,7 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
         context_.close();
         return false;
     }
+    if (group != nullptr) privates_.join(group->reserved_buffers());
     shared_fences_ = group != nullptr ? &group->fences() : nullptr;
     resolved_ = static_cast<uint32_t>(load_real_gl(gl_, resolve_through, &context_));
     install_hooks();
@@ -250,7 +251,7 @@ void OpenGlBackend::shut_down()
     if (context_.make_current()) {
         if (drain_fence_ != nullptr && gl_.glDeleteSync != nullptr) gl_.glDeleteSync(static_cast<GLsync>(drain_fence_));
         if (gl_.glFinish != nullptr && drained_at_ != submitted_) gl_.glFinish();
-        client_reads_.release(gl_);
+        client_reads_.release();
         framebuffers_.release();
         pack_.release();
         pack_.abandon_all();
@@ -266,9 +267,9 @@ void OpenGlBackend::shut_down()
             if (shared_fences_ != nullptr) shared_fences_->withdraw(fence);
             if (gl_.glDeleteSync != nullptr) gl_.glDeleteSync(static_cast<GLsync>(fence));
         }
+        privates_.part();
     } else {
         framebuffers_.forget_all();
-        slices_.forget();
         memories_.forget_all();
         progress_.forget();
         leave_group();
@@ -295,9 +296,15 @@ void OpenGlBackend::leave_device()
     leave_group();
 }
 
+// The executor's own buffer names are cached by the objects that made them; once this context can no longer delete
+// them, the names may become anyone's, so every cache forgets them before the share group lets them go.
 void OpenGlBackend::leave_group()
 {
     AV_SCOPE("OpenGlBackend::leave_group");
+    client_reads_.forget();
+    pack_.forget_all();
+    slices_.forget();
+    privates_.part();
     memories_.part();
     void *fence = nullptr;
     while (fences_.take_any(fence))

@@ -6,6 +6,7 @@
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_upload_ring.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
+#include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/shim/gl_native_fences.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -97,7 +98,8 @@ struct Rig {
     av::GuestBytes         guest;
     GlMemoryObjects        memories{platform, progress};
     av::GlBufferBindings   bindings{gl};
-    GlBufferSlices         slices{memories, gl, bindings, import, progress, errors, guest, lines};
+    av::GlPrivateBuffers   privates{gl};
+    GlBufferSlices         slices{memories, gl, bindings, import, progress, errors, privates, guest, lines};
 
     Rig()
     {
@@ -116,6 +118,19 @@ struct Rig {
         gl.glGetIntegerv = integer;
     }
 };
+
+}
+
+namespace {
+
+std::uint32_t guest_deleted = 0u;
+GLuint        last_guest_deleted = 0u;
+
+void guest_deletes(GLsizei count, const GLuint *names)
+{
+    guest_deleted += static_cast<std::uint32_t>(count);
+    last_guest_deleted = names[count - 1];
+}
 
 }
 
@@ -245,15 +260,20 @@ TEST(gl_buffer_slices, a_host_without_the_named_store_records_an_invalid_operati
 
 TEST(gl_buffer_slices, a_buffer_deleted_or_forgotten_leaves_its_memory_and_the_driver_still_deletes_it)
 { Rig rig;
+  rig.gl.glDeleteBuffers = guest_deletes;
+  guest_deleted = 0u;
   CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
   CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x1000, 7u, 0u));
   CHECK(!rig.slices.on_named_buffer_storage_mem(4u, 0x1000, 7u, 0x1000u));
   CHECK_EQ(rig.memories.placed(), 2u);
   const GLuint gone[] = {3u, 99u};
-  CHECK(rig.slices.on_delete_buffers(2, gone));
+  CHECK(!rig.slices.on_delete_buffers(2, gone));
+  CHECK_EQ(guest_deleted, 2u);
+  CHECK_EQ(last_guest_deleted, 99u);
   CHECK_EQ(rig.memories.placed(), 1u);
-  CHECK(rig.slices.on_delete_buffers(0, gone));
-  CHECK(rig.slices.on_delete_buffers(2, nullptr));
+  CHECK(!rig.slices.on_delete_buffers(0, gone));
+  CHECK(!rig.slices.on_delete_buffers(2, nullptr));
+  CHECK_EQ(guest_deleted, 2u);
   CHECK_EQ(rig.memories.placed(), 1u);
   CHECK(rig.slices.on_ForgetBufferSlice(4u));
   CHECK_EQ(rig.memories.placed(), 0u);
@@ -268,7 +288,7 @@ TEST(gl_buffer_slices, a_memory_deleted_is_kept_until_nothing_is_placed_in_it_an
   CHECK(!rig.slices.on_delete_memory_objects(1, memories));
   CHECK_EQ(rig.memories.count(), 1u);
   const GLuint buffers[] = {3u};
-  CHECK(rig.slices.on_delete_buffers(1, buffers));
+  CHECK(!rig.slices.on_delete_buffers(1, buffers));
   rig.memories.reclaim(rig.import);
   CHECK_EQ(rig.memories.count(), 1u);
   rig.progress.fence();
@@ -474,3 +494,29 @@ TEST(gl_buffer_slices, slice_writes_share_one_staging_ring_and_a_region_comes_ba
   rig.slices.release();
   CHECK_EQ(ring_calls.deleted, 3u);
   CHECK_EQ(ring_calls.deleted_name, ring); }
+
+TEST(gl_buffer_slices, a_guest_delete_naming_the_staging_ring_frees_the_guest_s_buffers_and_the_ring_stays)
+{ Rig rig;
+  ring_calls = RingCalls{};
+  rig.gl.glCreateBuffers = ring_create;
+  rig.gl.glNamedBufferStorage = ring_storage;
+  rig.gl.glNamedBufferSubData = ring_fill;
+  rig.gl.glCopyNamedBufferSubData = ring_copy;
+  rig.gl.glDeleteBuffers = ring_delete;
+  static std::uint8_t data[8] = {};
+  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  const GLuint ring = ring_calls.next_name;
+  CHECK(rig.privates.holds(ring));
+  const GLuint sweep[] = {ring + 1u, ring, 0u};
+  CHECK(!rig.slices.on_delete_buffers(3, sweep));
+  CHECK_EQ(ring_calls.deleted, 1u);
+  CHECK_EQ(ring_calls.deleted_name, ring + 1u);
+  CHECK(rig.privates.holds(ring));
+  CHECK(rig.slices.on_WriteBufferSlice(6u, 0u, data, sizeof data));
+  CHECK_EQ(ring_calls.made, 1u);
+  CHECK_EQ(ring_calls.copy_from, ring);
+  rig.slices.forget();
+  CHECK(!rig.privates.holds(ring));
+  rig.slices.release();
+  CHECK_EQ(ring_calls.deleted, 1u);
+  CHECK(rig.privates.invariants_hold()); }

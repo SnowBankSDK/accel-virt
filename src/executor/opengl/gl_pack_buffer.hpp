@@ -12,11 +12,12 @@ struct RealGl;
 
 namespace av {
 
+class GlPrivateBuffers;
 class GlSharedBuffer;
 
 class GlPackBuffer {
 public:
-    GlPackBuffer(const glproto::RealGl &gl, GlSharedBuffer &buffers);
+    GlPackBuffer(const glproto::RealGl &gl, GlSharedBuffer &buffers, GlPrivateBuffers &privates);
     ~GlPackBuffer();
     GlPackBuffer(const GlPackBuffer &) = delete;
     GlPackBuffer &operator=(const GlPackBuffer &) = delete;
@@ -29,6 +30,7 @@ public:
     bool               packing() const;
     void               sweep();
     void               release();
+    void               forget_all();
 
 private:
     struct Segment {
@@ -47,6 +49,7 @@ private:
 
     const glproto::RealGl &gl_;
     GlSharedBuffer        &buffers_;
+    GlPrivateBuffers      &privates_;
     Segment                segments_[GuestBytes::slot_count];
 };
 
