@@ -11,6 +11,8 @@
 #include "executor/vram_ledger.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d9_host_device.hpp"
+#include "executor/shim/dxvk_vulkan_device.hpp"
+#include "executor/shim/vulkan_device_table.hpp"
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/av_lifecycle_gates.h"
 #include "executor/host_lifecycle_gates.hpp"
@@ -120,6 +122,33 @@ std::uint32_t pixel(const std::uint8_t *pixels, std::uint32_t x, std::uint32_t y
     std::uint32_t value = 0u;
     std::memcpy(&value, pixels + (y * size + x) * 4u, sizeof(value));
     return value;
+}
+
+// The memory types the device's driver answers, none when DXVK offers no Vulkan interop.
+VkPhysicalDeviceMemoryProperties memory_of(av::D3d11HostDevice &device)
+{
+    VkPhysicalDeviceMemoryProperties memory = {};
+    device.vulkan().table().memory_properties(memory);
+    return memory;
+}
+
+// A squeeze refuses a large copy's temporary only where DXVK gives large resources memory of their own. Where every
+// device-local memory type is host-visible, as on a CPU device or an integrated GPU without private memory, DXVK packs
+// even large resources into shared chunks, and the temporary fits in their spare room.
+bool squeezes_temporaries(av::D3d11HostDevice &device)
+{
+    const VkPhysicalDeviceMemoryProperties memory = memory_of(device);
+    bool local = false;
+    for (std::uint32_t type = 0u; type < memory.memoryTypeCount; type++) {
+        const VkMemoryPropertyFlags flags = memory.memoryTypes[type].propertyFlags;
+        if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0u) continue;
+        if ((flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0u) return true;
+        local = true;
+    }
+    if (!local) return true;
+    std::fprintf(stderr, "every device-local memory type here is host-visible, so DXVK packs large resources into shared "
+                         "chunks whose spare room holds a copy's temporary and no squeeze refuses it: nothing judged\n");
+    return false;
 }
 
 void make_triangle(av::D3dLoopback &wire, std::uint64_t shared_key = 0u)
@@ -1686,6 +1715,7 @@ TEST(d3d_backend_device, a_copy_the_shared_command_thread_has_no_memory_for_remo
         std::fprintf(stderr, "less than 256 MiB of video memory free: nothing judged\n");
         return;
     }
+    if (!squeezes_temporaries(*device)) return;
     {
         HeldBackend     copier(first_backend, rig.log);
         HeldBackend     other(second_backend, rig.log);
@@ -1765,6 +1795,7 @@ TEST(d3d_backend_device, a_copy_the_shared_command_thread_skips_for_want_of_memo
         std::fprintf(stderr, "less than 192 MiB of video memory free: nothing judged\n");
         return;
     }
+    if (!squeezes_temporaries(*device)) return;
     {
         HeldBackend     copier(first_backend, rig.log);
         HeldBackend     other(second_backend, rig.log);
