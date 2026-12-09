@@ -127,9 +127,13 @@ void GlBatchProgress::release()
     finished();
 }
 
+// The context's work is no longer waited for: unreached fences are dropped unread and stand reached, so nothing waits on
+// them, but whether the work they stood for finished stays unknown: no later moment is covered until a fence made
+// afterwards is reached.
 void GlBatchProgress::forget()
 {
     AV_SCOPE("GlBatchProgress::forget");
+    const bool unknown = count_ != 0u || __atomic_load_n(&owed_, __ATOMIC_ACQUIRE);
     while (count_ != 0u) {
         Pending &oldest = pending_[first_];
         if (oldest.fd_ >= 0) close(oldest.fd_);
@@ -137,10 +141,11 @@ void GlBatchProgress::forget()
         first_ = (first_ + 1u) % most_pending;
         count_--;
     }
-    finished();
+    __atomic_store_n(&reached_, __atomic_load_n(&marked_, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    if (unknown) __atomic_store_n(&owed_, true, __ATOMIC_RELEASE);
 }
 
-// The context's work is done (release) or no longer waited for (forget): its fences stand reached and nothing is owed.
+// The context's work is done: its fences stand reached and nothing is owed.
 void GlBatchProgress::finished()
 {
     AV_SCOPE("GlBatchProgress::finished");

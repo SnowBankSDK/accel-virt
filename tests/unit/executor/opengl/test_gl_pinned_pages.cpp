@@ -192,6 +192,7 @@ TEST(gl_pinned_pages, a_member_parting_stops_holding_pins_and_the_last_one_gives
   rig.pins.end(1, ended);
   rig.pins.reclaim();
   CHECK_EQ(rig.lent.unmapped(), 0u);
+  rig.second.release();
   rig.pins.part(rig.second);
   rig.pins.part(rig.second);
   rig.pins.reclaim();
@@ -239,3 +240,44 @@ TEST(gl_pinned_pages, room_the_heap_cannot_give_refuses_the_pin_and_a_pin_with_n
   CHECK_EQ(rig.pins.room(), av::Status::ok);
   CHECK(rig.pins.invariants_hold());
   rig.pins.give_back(pages); }
+
+TEST(gl_pinned_pages, a_member_that_parts_with_work_no_reached_fence_covers_keeps_every_pin_of_the_group_for_good)
+{ Rig rig;
+  rig.pin(3u, 1u);
+  rig.pin(4u, 2u);
+  rig.lent.give_back(1u);
+  rig.lent.give_back(2u);
+  const std::uint32_t ended[] = {3u};
+  rig.pins.end(1, ended);
+  rig.second.owe();
+  rig.second.fence();
+  rig.pins.part(rig.second);
+  CHECK_EQ(rig.pins.kept_for_good(), 2u);
+  CHECK_EQ(rig.pins.pinned(), 0u);
+  CHECK_EQ(rig.pins.ending(), 0u);
+  rig.pins.reclaim();
+  const std::uint32_t later[] = {4u};
+  rig.pins.end(1, later);
+  rig.pins.reclaim();
+  rig.pins.part(rig.first);
+  CHECK_EQ(rig.lent.unmapped(), 0u);
+  CHECK(rig.pins.invariants_hold()); }
+
+TEST(gl_pinned_pages, a_forgotten_member_is_never_taken_for_finished_and_one_whose_work_was_reached_holds_nothing)
+{ Rig rig;
+  rig.pin(3u, 1u);
+  rig.lent.give_back(1u);
+  rig.second.owe();
+  rig.second.forget();
+  rig.pins.part(rig.second);
+  CHECK_EQ(rig.pins.kept_for_good(), 1u);
+  rig.pin(4u, 2u);
+  rig.lent.give_back(2u);
+  rig.first.owe();
+  rig.first.fence();
+  signalled_through = 1u;
+  CHECK(!rig.first.settle());
+  rig.pins.part(rig.first);
+  CHECK_EQ(rig.pins.kept_for_good(), 1u);
+  CHECK_EQ(rig.lent.unmapped(), 1u);
+  CHECK(rig.pins.invariants_hold()); }

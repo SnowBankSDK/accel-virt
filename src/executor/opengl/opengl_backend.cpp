@@ -373,8 +373,8 @@ void OpenGlBackend::leave_group()
     while (fences_.take_any(fence)) static_cast<void>(lets_go_of(fence));
 }
 
-// The group's pins wait on this context's work no longer: it is finished and its context closed, or it will never be
-// waited for. The last member gives every pin's pages back, once no context of the group is left to read them.
+// The context leaves its group's pins: finished and closed, its work holds none of them; leaked or forgotten with work no
+// reached fence covers, it keeps every pin of the group for good (GlPinnedPages::part).
 void OpenGlBackend::part_pins()
 {
     AV_SCOPE("OpenGlBackend::part_pins");

@@ -142,6 +142,8 @@ TEST(gl_batch_progress, release_and_forget_call_everything_reached_and_differ_in
   forgotten.forget();
   CHECK_EQ(deleted, 2u);
   CHECK_EQ(forgotten.reached(), forgotten.marked());
+  CHECK(!forgotten.covers(0u));
+  CHECK(released.covers(0u));
   CHECK(forgotten.invariants_hold()); }
 
 TEST(gl_batch_progress, covers_a_moment_once_a_fence_made_after_it_is_reached_or_once_nothing_is_owed)
@@ -173,10 +175,32 @@ TEST(gl_batch_progress, covers_a_moment_once_a_fence_made_after_it_is_reached_or
   progress.fence();
   CHECK(!progress.covers(third));
   progress.forget();
+  CHECK(!progress.covers(third));
+  CHECK(!progress.pending());
+  refuse_sync = false;
+  progress.fence();
+  signalled_through = 3u;
+  CHECK(!progress.settle());
   CHECK(progress.covers(third));
   progress.owe();
   const std::uint64_t fourth = clock.now_nanoseconds();
   CHECK(!progress.covers(fourth));
   progress.release();
   CHECK(progress.covers(fourth));
+  CHECK(progress.invariants_hold()); }
+
+TEST(gl_batch_progress, forgetting_with_every_fence_reached_and_nothing_owed_keeps_the_work_covered)
+{ Rig rig;
+  GlBatchProgress    progress(rig.gl, rig.natives, rig.wake);
+  av::MonotonicClock clock;
+  progress.owe();
+  progress.fence();
+  signalled_through = 1u;
+  CHECK(!progress.settle());
+  const std::uint64_t moment = clock.now_nanoseconds();
+  progress.forget();
+  CHECK(progress.covers(moment));
+  progress.owe();
+  progress.forget();
+  CHECK(!progress.covers(moment));
   CHECK(progress.invariants_hold()); }

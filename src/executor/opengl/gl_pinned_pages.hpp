@@ -18,8 +18,8 @@ class SourceMemory;
 // (AMD_pinned_memory): each pin holds a reference on that memory, so the mapping stays whatever the guest does with it.
 // A pin ends when its buffer's store is replaced or the buffer is deleted, and any context of the group may still run
 // work it issued before then, so the reference goes back only once every member has finished that work
-// (GlBatchProgress::covers). Room for one more pin per member is kept ahead, since a context has one pin call open at a
-// time, so a pin the GL took is always kept.
+// (GlBatchProgress::covers); a member that parts without its work known finished keeps them for good. Room for one more
+// pin per member is kept ahead, since a context has one pin call open at a time, so a pin the GL took is always kept.
 class GlPinnedPages {
 public:
     static constexpr uint32_t most_members = 64u;
@@ -52,6 +52,7 @@ private:
     void end_locked(uint32_t buffer);
     void spare_locked();
     bool passed_locked(uint64_t moment) const;
+    void keep_all_locked();
     void give_back_all_locked();
 
     PosixLock                 lock_;

@@ -29,14 +29,16 @@ bool GlPinnedPages::join(const GlBatchProgress &member)
     return joined;
 }
 
-// A member parts once its work is finished or will never be waited for. With the last one the group's contexts are
-// gone, and every pin with them.
+// A member parts when its context is closed or leaked. A leaked context is never known to be torn down, so when the
+// member's progress does not cover the moment it parts, its work may still read any page pinned now, and every such pin
+// is kept for good. With the last member the group's contexts are gone, and every other pin with them.
 void GlPinnedPages::part(const GlBatchProgress &member)
 {
     AV_SCOPE("GlPinnedPages::part");
     lock_.acquire();
     for (uint32_t index = 0u; index < count_; index++) {
         if (members_[index] != &member) continue;
+        if (!member.covers(clock_.now_nanoseconds())) keep_all_locked();
         members_[index] = members_[--count_];
         members_[count_] = nullptr;
         if (count_ == 0u) give_back_all_locked();
@@ -132,6 +134,15 @@ bool GlPinnedPages::passed_locked(uint64_t moment) const
     for (uint32_t index = 0u; index < count_; index++)
         if (!members_[index]->covers(moment)) return false;
     return true;
+}
+
+// The pins leave the table, so no end or reclaim reaches them, and their references are never given back.
+void GlPinnedPages::keep_all_locked()
+{
+    AV_SCOPE("GlPinnedPages::keep_all_locked");
+    kept_ += pins_.erase_if([](uint64_t, const Pin &) { return true; });
+    __atomic_store_n(&live_, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&ending_, 0u, __ATOMIC_RELEASE);
 }
 
 void GlPinnedPages::give_back_all_locked()

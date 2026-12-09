@@ -1431,6 +1431,56 @@ TEST(opengl_backend_software, a_pin_another_context_of_the_share_group_ends_give
   CHECK_EQ(lent.unmapped(), 2u);
   CHECK(group.pinned_pages().invariants_hold()); }
 
+// A leaked session's context is never torn down, and the thread wedged in it may still run what it issued: the pages
+// under its group's pins outlive every other context of the group and the guest's own allocation. The leaked backend
+// is shut down only to end the test.
+TEST(opengl_backend_software, the_pages_under_a_pin_a_leaked_context_may_still_read_stay_mapped_after_the_rest_of_its_share_group_is_gone)
+{ if (skipped()) return;
+  av::LentPages     lent;
+  av::GlMemoryGroup group;
+  OpenGlBackend     kept(executor_log.opengl());
+  OpenGlBackend     leaked(executor_log.opengl());
+  CHECK(kept.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(leaked.initialize(software().display(), nullptr, &kept, &group));
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, leaked, 1u, handle);
+  const unsigned    buffer = make_buffer_of(leaked);
+  CHECK(pin(leaked, buffer, handle, 0x100u));
+  retired(leaked, pages, handle);
+  leaked.leave_device();
+  CHECK_EQ(group.pinned_pages().kept_for_good(), 1u);
+  kept.end_batch();
+  CHECK(kept.drain(av::GenerousBudget().budget()));
+  kept.shut_down();
+  if (still_mapped(lent, 0u)) CHECK(stored_bytes_of(leaked, buffer, pinned_bytes));
+  CHECK(group.pinned_pages().invariants_hold());
+  leaked.shut_down(); }
+
+TEST(opengl_backend_software, a_context_leaked_once_its_fences_were_reached_holds_no_pin_of_its_share_group)
+{ if (skipped()) return;
+  av::LentPages     lent;
+  av::GlMemoryGroup group;
+  OpenGlBackend     kept(executor_log.opengl());
+  OpenGlBackend     leaked(executor_log.opengl());
+  CHECK(kept.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(leaked.initialize(software().display(), nullptr, &kept, &group));
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, leaked, 1u, handle);
+  const unsigned    buffer = make_buffer_of(leaked);
+  CHECK(pin(leaked, buffer, handle, 0x100u));
+  retired(leaked, pages, handle);
+  leaked.end_batch();
+  CHECK(leaked.drain(av::GenerousBudget().budget()));
+  leaked.leave_device();
+  CHECK_EQ(group.pinned_pages().kept_for_good(), 0u);
+  CHECK(delete_buffer(kept, buffer));
+  kept.end_batch();
+  CHECK(kept.drain(av::GenerousBudget().budget()));
+  CHECK_EQ(lent.unmapped(), 1u);
+  CHECK(group.pinned_pages().invariants_hold());
+  kept.shut_down();
+  leaked.shut_down(); }
+
 TEST(opengl_backend_software, a_pin_of_memory_the_context_was_not_lent_or_past_its_end_is_refused_and_keeps_no_pages)
 { if (skipped()) return;
   av::LentPages     lent;
