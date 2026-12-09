@@ -381,7 +381,7 @@ foreach(src ${AV_UNIT_TESTS})
      name STREQUAL "test_compositor_memory_device" OR name STREQUAL "test_executor_root" OR
      name STREQUAL "test_loader_host_apis" OR name STREQUAL "test_loader_host_apis_device")
     set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT
-      "ASAN_OPTIONS=detect_leaks=0;AV_D3D_PATH=${AV_D3D_RUNTIME_DIR};DXVK_LOG_PATH=${CMAKE_BINARY_DIR}")
+      "AV_D3D_PATH=${AV_D3D_RUNTIME_DIR};DXVK_LOG_PATH=${CMAKE_BINARY_DIR}")
   endif()
   if(name STREQUAL "test_fullstack_av" OR name STREQUAL "test_fullstack_device_loss")
     target_sources(${name} PRIVATE ${AV_EXECUTOR_ENTRY})
