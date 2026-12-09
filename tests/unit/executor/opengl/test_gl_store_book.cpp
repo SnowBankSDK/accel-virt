@@ -148,3 +148,18 @@ TEST(gl_store_book, a_deleted_buffer_loses_its_store_and_its_refusal)
   CHECK(!told.refused);
   CHECK(answer(rig.other, 4u).recorded);
   CHECK(rig.one.invariants_hold()); }
+
+TEST(gl_store_book, a_buffer_is_held_in_the_share_group_from_the_store_the_gl_takes_until_any_member_deletes_it)
+{ SharedRig rig;
+  CHECK(!rig.other.holds(3u));
+  made(rig.one, 3u, first, invalid_operation);
+  CHECK(!rig.one.holds(3u));
+  made(rig.one, 3u, first, 0u);
+  CHECK(rig.one.holds(3u));
+  CHECK(rig.other.holds(3u));
+  made(rig.other, 3u, second, invalid_operation);
+  CHECK(rig.other.holds(3u));
+  const std::uint32_t deleted[] = {3u};
+  rig.other.forget(1, deleted);
+  CHECK(!rig.one.holds(3u));
+  CHECK(!rig.other.holds(3u)); }

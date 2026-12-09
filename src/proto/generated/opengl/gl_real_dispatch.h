@@ -214,6 +214,7 @@ struct RealGl {
 
     void* av_hook_user = nullptr;
     void* av_texture_user = nullptr;
+    void* av_binding_user = nullptr;
 
     // Called with a command's scalar arguments before the host driver
     // is asked to allocate; false refuses the command (the hook has
@@ -1688,6 +1689,17 @@ struct RealGl {
     bool (*av_hook_glTextureStorageMem3DMultisampleEXT)(void*, GLuint, GLsizei, GLenum, GLsizei, GLsizei, GLsizei, GLboolean, GLuint, GLuint64) = nullptr;
     bool (*av_hook_glDeleteTextures)(void*, GLsizei, const GLuint*) = nullptr;
     bool (*av_hook_glTextureView)(void*, GLuint, GLenum, GLuint, GLenum, GLuint, GLuint, GLuint, GLuint) = nullptr;
+    bool (*av_hook_glBindBuffer)(void*, GLenum, GLuint) = nullptr;
+    bool (*av_hook_glBindBufferBase)(void*, GLenum, GLuint, GLuint) = nullptr;
+    bool (*av_hook_glBindBufferRange)(void*, GLenum, GLuint, GLuint, GLintptr, GLsizeiptr) = nullptr;
+    bool (*av_hook_glBindVertexArray)(void*, GLuint) = nullptr;
+    bool (*av_hook_glVertexArrayElementBuffer)(void*, GLuint, GLuint) = nullptr;
+    bool (*av_hook_glDeleteVertexArrays)(void*, GLsizei, const GLuint*) = nullptr;
+    bool (*av_hook_glBindTransformFeedback)(void*, GLenum, GLuint) = nullptr;
+    bool (*av_hook_glDeleteTransformFeedbacks)(void*, GLsizei, const GLuint*) = nullptr;
+    bool (*av_hook_glPopClientAttrib)(void*) = nullptr;
+    bool (*av_hook_glClientAttribDefaultEXT)(void*, GLbitfield) = nullptr;
+    bool (*av_hook_glPushClientAttribDefaultEXT)(void*, GLbitfield) = nullptr;
 };
 
 // Fills the table. `load` is the platform's resolver:

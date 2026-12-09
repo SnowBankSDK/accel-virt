@@ -354,6 +354,22 @@ class ServerBufferStorage(unittest.TestCase):
             self.assertIn(hook, body, name)
             self.assertLess(body.index(hook), body.index(f"    av_gl.{name}("), name)
 
+    def test_every_bind_is_followed_by_the_executors_binding_hook_before_the_driver_runs_it(self):
+        server = self.server_of([command("glBindBuffer", [scalar("target", "GLenum"), scalar("buffer", "GLuint")], ident=1),
+                                 command("glPopClientAttrib", [], ident=2),
+                                 command("glBindVertexArray", [scalar("array", "GLuint")], ident=3)])
+        for name, args in (("glBindBuffer", "av_gl.av_binding_user, target, buffer"),
+                           ("glPopClientAttrib", "av_gl.av_binding_user"),
+                           ("glBindVertexArray", "av_gl.av_binding_user, array")):
+            match = re.search(r"static bool decode_" + name + r"\(.*?\n\}\n", server, re.S)
+            self.assertIsNotNone(match, name)
+            body = match.group(0)
+            hook = f"!av_gl.av_hook_{name}({args})) return true;"
+            self.assertIn(hook, body, name)
+            self.assertLess(body.index(hook), body.index(f"    av_gl.{name}("), name)
+        for name in emit.BINDING_HOOKED:
+            self.assertNotIn(name, emit.BUFFER_HOOKED + emit.TEXTURE_HOOKED)
+
     def test_a_storage_command_with_no_flags_to_make_dynamic_is_refused(self):
         with self.assertRaisesRegex(emit.GenerationError, "glNamedBufferStorage"):
             self.server_of([command("glNamedBufferStorage", [scalar("buffer", "GLuint"), scalar("size", "GLsizeiptr")],

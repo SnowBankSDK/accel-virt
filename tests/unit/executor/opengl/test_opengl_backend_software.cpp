@@ -1154,6 +1154,78 @@ TEST(opengl_backend_software, a_sub_data_into_storage_made_without_dynamic_stora
   sharer.shut_down();
   maker.shut_down(); }
 
+namespace {
+
+std::uint32_t binding_asks = 0u;
+void (*real_get_integerv)(GLenum, GLint *) = nullptr;
+
+void counted_get_integerv(GLenum pname, GLint *value)
+{
+    constexpr GLenum array_buffer_binding = 0x8894u;
+    if (pname == array_buffer_binding) binding_asks++;
+    real_get_integerv(pname, value);
+}
+
+}
+
+TEST(opengl_backend_software, a_sub_data_or_a_store_through_a_bound_target_asks_the_driver_for_no_binding)
+{ if (skipped()) return;
+  constexpr unsigned     array_buffer = 0x8892u, dynamic_storage = 0x0100u;
+  constexpr std::uint8_t first[16] = {9u, 9u, 9u, 9u, 8u, 8u, 8u, 8u, 7u, 7u, 7u, 7u, 6u, 6u, 6u, 6u};
+  constexpr std::uint8_t written[16] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u};
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  const unsigned buffer = make_buffer_of(backend);
+  CHECK(buffer != 0u);
+  CHECK(Command(av::glproto::kCmd_glBindBuffer).varint(array_buffer).varint(buffer).run(backend));
+  av::glproto::RealGl &gl = OpenGlBackendProbe::writable(backend);
+  real_get_integerv = gl.glGetIntegerv;
+  gl.glGetIntegerv = counted_get_integerv;
+  binding_asks = 0u;
+  Command store(av::glproto::kCmd_glBufferStorage);
+  CHECK(carrying(store.varint(array_buffer).varint(sizeof first), first).varint(dynamic_storage).run(backend));
+  CHECK(binding_asks <= 1u);
+  binding_asks = 0u;
+  for (std::uint32_t round = 0u; round < 100u; round++) {
+      Command sub(av::glproto::kCmd_glBufferSubData);
+      CHECK(carrying(sub.varint(array_buffer).varint(0u).varint(sizeof written), written).run(backend));
+  }
+  CHECK_EQ(binding_asks, 0u);
+  CHECK(stored_bytes_of(backend, buffer, written));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 0u);
+  gl.glGetIntegerv = real_get_integerv;
+  backend.shut_down(); }
+
+TEST(opengl_backend_software, a_bind_the_gl_refuses_leaves_the_binding_that_calls_through_the_target_use)
+{ if (skipped()) return;
+  constexpr unsigned      uniform_buffer = 0x8A11u, map_write = 0x0002u, static_draw = 0x88E4u;
+  constexpr unsigned      far_index = 1u << 20;
+  constexpr std::uint32_t invalid_value_kind = 1u, invalid_operation_kind = 2u;
+  constexpr std::uint8_t  first[16] = {9u, 9u, 9u, 9u, 8u, 8u, 8u, 8u, 7u, 7u, 7u, 7u, 6u, 6u, 6u, 6u};
+  constexpr std::uint8_t  written[16] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u};
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  const unsigned bound = make_buffer_of(backend);
+  const unsigned refused = make_buffer_of(backend);
+  CHECK(bound != 0u && refused != 0u);
+  Command made(av::glproto::kCmd_glNamedBufferData);
+  CHECK(carrying(made.varint(bound).varint(sizeof first), first).varint(static_draw).run(backend));
+  CHECK(storage(backend, refused, first, map_write));
+  CHECK(Command(av::glproto::kCmd_glBindBuffer).varint(uniform_buffer).varint(bound).run(backend));
+  CHECK(Command(av::glproto::kCmd_glBindBufferBase).varint(uniform_buffer).varint(far_index).varint(refused).run(backend));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, invalid_value_kind), 1u);
+  Command sub(av::glproto::kCmd_glBufferSubData);
+  CHECK(carrying(sub.varint(uniform_buffer).varint(0u).varint(sizeof written), written).run(backend));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, invalid_operation_kind), 0u);
+  CHECK(stored_bytes_of(backend, bound, written));
+  CHECK(stored_bytes_of(backend, refused, first));
+  Command data(av::glproto::kCmd_glBufferData);
+  CHECK(data.varint(uniform_buffer).varint(48u).pod8(0u).varint(static_draw).run(backend));
+  CHECK_EQ(store_state_in(backend, bound).size, 48u);
+  CHECK_EQ(store_state_in(backend, refused).size, 16u);
+  CHECK_EQ(store_state_in(backend, refused).flags, map_write);
+  backend.shut_down(); }
+
 TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)
 { if (skipped()) return;
   constexpr std::uint64_t mib = 1ull << 20;

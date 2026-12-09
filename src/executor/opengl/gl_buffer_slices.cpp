@@ -79,7 +79,7 @@ bool hook_named_buffer_sub_data(void *user, GLuint buffer, GLintptr offset, GLsi
 
 }
 
-GlBufferSlices::GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings,
+GlBufferSlices::GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, GlBufferBindings &bindings,
                                GlHostImport &import, const GlBatchProgress &progress, GlErrorQueue &errors,
                                GlPrivateBuffers &buffers, GlStoreBook &book, const GuestBytes &guest, DriverLog &lines)
     : glmemproto::ServerDispatch(guest), gl_(gl), bindings_(bindings), import_(import), progress_(progress), errors_(errors),
@@ -355,6 +355,7 @@ bool GlBufferSlices::on_delete_buffers(GLsizei count, const GLuint *buffers)
     AV_SCOPE("GlBufferSlices::on_delete_buffers");
     for (GLsizei at = 0; buffers != nullptr && at < count; at++) memories_.leave(buffers[at]);
     book_.forget(count, buffers);
+    bindings_.forget_buffers(count, buffers);
     buffers_.spare(count, buffers);
     return false;
 }

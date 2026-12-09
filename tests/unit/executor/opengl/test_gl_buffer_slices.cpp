@@ -98,9 +98,9 @@ struct Rig {
     GlBatchProgress        progress{gl, natives, wake};
     av::GuestBytes         guest;
     GlMemoryObjects        memories{platform, progress};
-    av::GlBufferBindings   bindings{gl};
-    av::GlPrivateBuffers   privates{gl};
     av::GlStoreBook        book{platform};
+    av::GlBufferBindings   bindings{platform, gl, book};
+    av::GlPrivateBuffers   privates{gl};
     GlBufferSlices         slices{memories, gl, bindings, import, progress, errors, privates, book, guest, lines};
 
     Rig()
@@ -609,9 +609,9 @@ TEST(gl_buffer_slices, the_application_s_sub_data_into_storage_made_without_dyna
   CHECK(!rig.slices.on_buffer_sub_data(array_buffer, 0, sizeof data, data));
   CHECK_EQ(asked_binding, array_buffer_binding);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);
-  bound_buffer = 4;
+  rig.bindings.bind(array_buffer, 4u);
   CHECK(rig.slices.on_buffer_sub_data(array_buffer, 0, sizeof data, data));
-  bound_buffer = 0;
+  rig.bindings.bind(array_buffer, 0u);
   CHECK(rig.slices.on_buffer_sub_data(array_buffer, 0, sizeof data, data));
   CHECK(rig.slices.on_buffer_sub_data(0x1234u, 0, sizeof data, data));
   CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);

@@ -437,6 +437,7 @@ static bool decode_glBindBuffer(const RealGl& av_gl, ::av::WireReader& av_r, ::a
     if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, buffer)) return av_refuse(0x0502);
     if (av_gl.glBindBuffer == nullptr) return false;
+    if (av_gl.av_hook_glBindBuffer != nullptr && !av_gl.av_hook_glBindBuffer(av_gl.av_binding_user, target, buffer)) return true;
     av_gl.glBindBuffer(target, buffer);
     return true;
 }
@@ -460,6 +461,7 @@ static bool decode_glBindBufferBase(const RealGl& av_gl, ::av::WireReader& av_r,
     if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, buffer)) return av_refuse(0x0502);
     if (av_gl.glBindBufferBase == nullptr) return false;
+    if (av_gl.av_hook_glBindBufferBase != nullptr && !av_gl.av_hook_glBindBufferBase(av_gl.av_binding_user, target, index, buffer)) return true;
     av_gl.glBindBufferBase(target, index, buffer);
     return true;
 }
@@ -489,6 +491,7 @@ static bool decode_glBindBufferRange(const RealGl& av_gl, ::av::WireReader& av_r
     if (::av::glproto::buffer_target_binding(static_cast<uint32_t>(target)) == 0u) return av_refuse(0x0500);
     if (av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, buffer)) return av_refuse(0x0502);
     if (av_gl.glBindBufferRange == nullptr) return false;
+    if (av_gl.av_hook_glBindBufferRange != nullptr && !av_gl.av_hook_glBindBufferRange(av_gl.av_binding_user, target, index, buffer, offset, size)) return true;
     av_gl.glBindBufferRange(target, index, buffer, offset, size);
     return true;
 }
@@ -1043,6 +1046,7 @@ static bool decode_glBindTransformFeedback(const RealGl& av_gl, ::av::WireReader
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       id = static_cast<GLuint>(av_v); }
     if (av_gl.glBindTransformFeedback == nullptr) return false;
+    if (av_gl.av_hook_glBindTransformFeedback != nullptr && !av_gl.av_hook_glBindTransformFeedback(av_gl.av_binding_user, target, id)) return true;
     av_gl.glBindTransformFeedback(target, id);
     return true;
 }
@@ -1054,6 +1058,7 @@ static bool decode_glBindVertexArray(const RealGl& av_gl, ::av::WireReader& av_r
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       array = static_cast<GLuint>(av_v); }
     if (av_gl.glBindVertexArray == nullptr) return false;
+    if (av_gl.av_hook_glBindVertexArray != nullptr && !av_gl.av_hook_glBindVertexArray(av_gl.av_binding_user, array)) return true;
     av_gl.glBindVertexArray(array);
     return true;
 }
@@ -4959,6 +4964,7 @@ static bool decode_glDeleteTransformFeedbacks(const RealGl& av_gl, ::av::WireRea
     if (__builtin_mul_overflow(ids_elements, static_cast<uint64_t>(sizeof(GLuint)), &ids_needed)) return false;
     if (ids == nullptr ? (ids_needed != 0 && !(false)) : ids_room < ids_needed) return false;
     if (av_gl.glDeleteTransformFeedbacks == nullptr) return false;
+    if (av_gl.av_hook_glDeleteTransformFeedbacks != nullptr && !av_gl.av_hook_glDeleteTransformFeedbacks(av_gl.av_binding_user, n, ids)) return true;
     av_gl.glDeleteTransformFeedbacks(n, ids);
     return true;
 }
@@ -5010,6 +5016,7 @@ static bool decode_glDeleteVertexArrays(const RealGl& av_gl, ::av::WireReader& a
     if (__builtin_mul_overflow(arrays_elements, static_cast<uint64_t>(sizeof(GLuint)), &arrays_needed)) return false;
     if (arrays == nullptr ? (arrays_needed != 0 && !(false)) : arrays_room < arrays_needed) return false;
     if (av_gl.glDeleteVertexArrays == nullptr) return false;
+    if (av_gl.av_hook_glDeleteVertexArrays != nullptr && !av_gl.av_hook_glDeleteVertexArrays(av_gl.av_binding_user, n, arrays)) return true;
     av_gl.glDeleteVertexArrays(n, arrays);
     return true;
 }
@@ -23514,6 +23521,7 @@ static bool decode_glVertexArrayElementBuffer(const RealGl& av_gl, ::av::WireRea
     };
     if (av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, buffer)) return av_refuse(0x0502);
     if (av_gl.glVertexArrayElementBuffer == nullptr) return false;
+    if (av_gl.av_hook_glVertexArrayElementBuffer != nullptr && !av_gl.av_hook_glVertexArrayElementBuffer(av_gl.av_binding_user, vaobj, buffer)) return true;
     av_gl.glVertexArrayElementBuffer(vaobj, buffer);
     return true;
 }
@@ -32538,6 +32546,7 @@ static bool decode_glPopClientAttrib(const RealGl& av_gl, ::av::WireReader& av_r
     AV_SCOPE("server:glPopClientAttrib");
     (void)av_arena; (void)av_reply; (void)av_r;
     if (av_gl.glPopClientAttrib == nullptr) return false;
+    if (av_gl.av_hook_glPopClientAttrib != nullptr && !av_gl.av_hook_glPopClientAttrib(av_gl.av_binding_user)) return true;
     av_gl.glPopClientAttrib();
     return true;
 }
@@ -42523,6 +42532,7 @@ static bool decode_glClientAttribDefaultEXT(const RealGl& av_gl, ::av::WireReade
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       mask = static_cast<GLbitfield>(av_v); }
     if (av_gl.glClientAttribDefaultEXT == nullptr) return false;
+    if (av_gl.av_hook_glClientAttribDefaultEXT != nullptr && !av_gl.av_hook_glClientAttribDefaultEXT(av_gl.av_binding_user, mask)) return true;
     av_gl.glClientAttribDefaultEXT(mask);
     return true;
 }
@@ -42534,6 +42544,7 @@ static bool decode_glPushClientAttribDefaultEXT(const RealGl& av_gl, ::av::WireR
     { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
       mask = static_cast<GLbitfield>(av_v); }
     if (av_gl.glPushClientAttribDefaultEXT == nullptr) return false;
+    if (av_gl.av_hook_glPushClientAttribDefaultEXT != nullptr && !av_gl.av_hook_glPushClientAttribDefaultEXT(av_gl.av_binding_user, mask)) return true;
     av_gl.glPushClientAttribDefaultEXT(mask);
     return true;
 }

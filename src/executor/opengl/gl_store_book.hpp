@@ -29,6 +29,7 @@ public:
     void                 drop();
     bool                 pending() const;
     bool                 answer(uint32_t buffer, GlBufferStores::Store &store, bool &refused);
+    bool                 holds(uint32_t buffer);
     void                 forget(int32_t count, const uint32_t *buffers);
 
     bool invariants_hold();

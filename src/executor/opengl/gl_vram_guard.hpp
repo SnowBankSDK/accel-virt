@@ -19,7 +19,7 @@ class SessionLease;
 
 class GlVramGuard {
 public:
-    GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
+    GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlBufferBindings &bindings, GlErrorQueue &errors,
                 GlTextureTargets &targets, GlStoreBook &stores);
     GlVramGuard(const GlVramGuard &) = delete;
     GlVramGuard &operator=(const GlVramGuard &) = delete;
@@ -82,7 +82,7 @@ private:
     void               forget(const Call &call, Kind kind);
 
     glproto::RealGl &gl_;
-    const GlBufferBindings &bindings_;
+    GlBufferBindings &bindings_;
     GlErrorQueue    &errors_;
     GlTextureTargets &targets_;
     GlStoreBook      &stores_;

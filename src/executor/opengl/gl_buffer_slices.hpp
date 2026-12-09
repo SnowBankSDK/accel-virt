@@ -21,7 +21,7 @@ class GlStoreBook;
 
 class GlBufferSlices final : public glmemproto::ServerDispatch {
 public:
-    GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings, GlHostImport &import,
+    GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, GlBufferBindings &bindings, GlHostImport &import,
                    const GlBatchProgress &progress, GlErrorQueue &errors, GlPrivateBuffers &buffers, GlStoreBook &book,
                    const GuestBytes &guest, DriverLog &lines);
     GlBufferSlices(const GlBufferSlices &) = delete;
@@ -63,7 +63,7 @@ private:
     void     copy_into(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
 
     glproto::RealGl &gl_;
-    const GlBufferBindings &bindings_;
+    GlBufferBindings &bindings_;
     GlHostImport    &import_;
     const GlBatchProgress &progress_;
     GlErrorQueue    &errors_;

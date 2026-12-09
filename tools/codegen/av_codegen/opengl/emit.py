@@ -659,7 +659,17 @@ TEXTURE_HOOKED = (
     "glDeleteTextures", "glTextureView",
 )
 
-HOST_HOOKED = BUFFER_HOOKED + TEXTURE_HOOKED
+# Each context's buffer bindings are kept on the host from the binds it decodes, so a call made through a target is
+# judged without asking the driver (a glGet waits for a threaded driver to drain its queue). These are every command
+# that sets a generic binding, switches the vertex array whose element binding is read, or may change bindings in a way
+# the executor does not follow, which has the binding asked of the driver once more.
+BINDING_HOOKED = (
+    "glBindBuffer", "glBindBufferBase", "glBindBufferRange", "glBindVertexArray", "glVertexArrayElementBuffer",
+    "glDeleteVertexArrays", "glBindTransformFeedback", "glDeleteTransformFeedbacks", "glPopClientAttrib",
+    "glClientAttribDefaultEXT", "glPushClientAttribDefaultEXT",
+)
+
+HOST_HOOKED = BUFFER_HOOKED + TEXTURE_HOOKED + BINDING_HOOKED
 
 # The host's storage always takes sub-data, the cheapest way the ICD's own bytes (a store's data sent in pieces, what a map
 # changed: glmem WriteBuffer) reach it. The flags the application gave are what the executor records for the share group
@@ -737,7 +747,9 @@ def _vram_layout(cmd: Command) -> str:
     return f"    {{VramAct::{_vram_act(cmd)}, {{{', '.join(slots)}}}}},  // {cmd.name}"
 
 def _hook_user(name: str) -> str:
-    return "av_texture_user" if name in TEXTURE_HOOKED else "av_hook_user"
+    if name in TEXTURE_HOOKED:
+        return "av_texture_user"
+    return "av_binding_user" if name in BINDING_HOOKED else "av_hook_user"
 
 
 # A leased input array lies in memory the guest can rewrite while the command runs. Everything that reads it (the
@@ -1947,7 +1959,8 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
             c.append("    }")
         if cmd.name in HOST_HOOKED:
             hook = f"av_gl.av_hook_{cmd.name}"
-            c.append(f"    if ({hook} != nullptr && !{hook}(av_gl.{_hook_user(cmd.name)}, {call_args})) return true;")
+            hooked_args = ", ".join([f"av_gl.{_hook_user(cmd.name)}"] + ([call_args] if call_args else []))
+            c.append(f"    if ({hook} != nullptr && !{hook}({hooked_args})) return true;")
         if cmd.name in HOST_DYNAMIC_STORAGE:
             if "flags" not in {p.name for p in cmd.params}:
                 raise GenerationError(f"{cmd.name}: no storage flags to make dynamic")
@@ -2112,6 +2125,7 @@ def emit_real_dispatch(reg: Registry, out_dir: Path) -> None:
            "",
            "    void* av_hook_user = nullptr;",
            "    void* av_texture_user = nullptr;",
+           "    void* av_binding_user = nullptr;",
            "",
            "    // Called with a command's scalar arguments before the host driver",
            "    // is asked to allocate; false refuses the command (the hook has",

@@ -4,6 +4,7 @@
 #include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
+#include "proto/generated/opengl/gl_sizes.h"
 #include "executor/host_ram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "executor/vram_ledger.hpp"
@@ -21,11 +22,11 @@ using namespace av::glproto;
 namespace {
 
 constexpr std::uint64_t mib = 1ull << 20;
-constexpr std::uint32_t array_buffer = 0x8892u, array_buffer_binding = 0x8894u;
+constexpr std::uint32_t array_buffer = 0x8892u;
 constexpr std::uint32_t texture_2d = 0x0DE1u, texture_2d_binding = 0x8069u;
 constexpr std::uint32_t rgba8 = 0x8058u;
 constexpr std::uint32_t invalid_enum_kind = 0u, out_of_memory_kind = 5u;
-constexpr std::uint32_t texture_buffer = 0x8C2Au, parameter_buffer = 0x80EEu, parameter_buffer_binding = 0x80EFu;
+constexpr std::uint32_t texture_buffer = 0x8C2Au, parameter_buffer = 0x80EEu;
 
 struct Bindings {
     std::uint32_t binding[8] = {};
@@ -116,8 +117,8 @@ void fake_active_texture(GLenum unit)
 
 class Rig {
 public:
-    Rig() : blocks_(), gl_(), bindings_(gl_), word_(), queue_(gl_, word_), targets_(gl_, queue_), ledger_(),
-            store_blocks_(), stores_(store_blocks_), guard_(blocks_, gl_, bindings_, queue_, targets_, stores_)
+    Rig() : blocks_(), gl_(), store_blocks_(), stores_(store_blocks_), bindings_(blocks_, gl_, stores_), word_(),
+            queue_(gl_, word_), targets_(gl_, queue_), ledger_(), guard_(blocks_, gl_, bindings_, queue_, targets_, stores_)
     { bindings = Bindings{};
       for (std::uint32_t &target : texture_target_of) target = 0u;
       for (std::int32_t &texture : unit_texture) texture = 0;
@@ -151,6 +152,9 @@ public:
       for (const std::uint64_t value : args) padded[at++] = value;
       return gl_.av_vram_hook(gl_.av_vram_user, command, padded); }
 
+    void bind_buffer(std::uint32_t target, std::int32_t name)
+    { bind(av::glproto::buffer_target_binding(target), name);
+      bindings_.bind(target, static_cast<std::uint32_t>(name)); }
     av::FailingBlocks &blocks() { return blocks_; }
     RealGl            &gl() { return gl_; }
     av::GlErrorWord   &word() { return word_; }
@@ -160,16 +164,16 @@ public:
     av::GlStoreBook   &stores() { return stores_; }
 
 private:
-    av::FailingBlocks blocks_;
-    RealGl            gl_;
+    av::FailingBlocks    blocks_;
+    RealGl               gl_;
+    av::FailingBlocks    store_blocks_;
+    av::GlStoreBook      stores_;
     av::GlBufferBindings bindings_;
-    av::GlErrorWord   word_;
-    av::GlErrorQueue  queue_;
+    av::GlErrorWord      word_;
+    av::GlErrorQueue     queue_;
     av::GlTextureTargets targets_;
-    av::VramLedger    ledger_;
-    av::FailingBlocks store_blocks_;
-    av::GlStoreBook   stores_;
-    GlVramGuard       guard_;
+    av::VramLedger       ledger_;
+    GlVramGuard          guard_;
 };
 
 }
@@ -251,10 +255,10 @@ TEST(gl_vram_guard, direct_state_access_storage_and_renderbuffers_are_charged_by
 
 TEST(gl_vram_guard, a_buffer_that_fits_is_counted_and_one_past_the_cap_is_out_of_memory)
 { Rig rig;
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 600 * mib}));
   CHECK_EQ(rig.ledger().used(), 600 * mib);
-  bind(array_buffer_binding, 4);
+  rig.bind_buffer(array_buffer, 4);
   CHECK(!rig.run(kVram_glBufferData, {array_buffer, 500 * mib}));
   CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
   CHECK_EQ(rig.ledger().used(), 600 * mib);
@@ -264,7 +268,7 @@ TEST(gl_vram_guard, a_buffer_that_fits_is_counted_and_one_past_the_cap_is_out_of
 
 TEST(gl_vram_guard, respecifying_a_buffer_replaces_its_size_in_both_directions)
 { Rig rig;
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 800 * mib}));
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib}));
   CHECK_EQ(rig.ledger().used(), 100 * mib);
@@ -277,19 +281,19 @@ TEST(gl_vram_guard, a_respecification_the_driver_refuses_leaves_the_storage_it_k
 { Rig rig;
   constexpr std::uint32_t invalid_operation = 0x0502u, static_draw = 0x88E4u;
   for (std::int32_t name = 3; name < 6; name++) {
-      bind(array_buffer_binding, name);
+      rig.bind_buffer(array_buffer, name);
       CHECK(rig.run(kVram_glBufferStorage, {array_buffer, 256 * mib, 0u, 0u}));
       CHECK(rig.judged(kVram_glBufferData, {array_buffer, 1u, 0u, static_draw}, invalid_operation));
   }
   CHECK_EQ(rig.ledger().used(), 768 * mib);
   CHECK_EQ(rig.word().count(2u), 3u);
-  bind(array_buffer_binding, 6);
+  rig.bind_buffer(array_buffer, 6);
   CHECK(!rig.run(kVram_glBufferStorage, {array_buffer, 512 * mib, 0u, 0u}));
   CHECK(rig.guard().invariants_hold()); }
 
 TEST(gl_vram_guard, a_growth_the_driver_refuses_gives_back_what_it_took)
 { Rig rig;
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
   CHECK(rig.judged(kVram_glBufferData, {array_buffer, 900 * mib, 0u, 0xDEADu}, 0x0500u));
   CHECK_EQ(rig.ledger().used(), 100 * mib);
@@ -297,7 +301,7 @@ TEST(gl_vram_guard, a_growth_the_driver_refuses_gives_back_what_it_took)
   CHECK_EQ(rig.ledger().used(), 100 * mib);
   CHECK_EQ(rig.word().count(invalid_enum_kind), 1u);
   CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
-  bind(array_buffer_binding, 4);
+  rig.bind_buffer(array_buffer, 4);
   CHECK(rig.judged(kVram_glBufferData, {array_buffer, 900 * mib, 0u, 0xDEADu}, 0x0500u));
   CHECK_EQ(rig.ledger().used(), 100 * mib);
   CHECK_EQ(rig.guard().objects(), 1u);
@@ -305,7 +309,7 @@ TEST(gl_vram_guard, a_growth_the_driver_refuses_gives_back_what_it_took)
 
 TEST(gl_vram_guard, a_shrink_is_given_back_only_once_the_driver_has_kept_it)
 { Rig rig;
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 800 * mib, 0u, 0x88E4u}));
   CHECK(rig.admit(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
   CHECK_EQ(rig.ledger().used(), 800 * mib);
@@ -320,7 +324,7 @@ TEST(gl_vram_guard, a_shrink_is_given_back_only_once_the_driver_has_kept_it)
 
 TEST(gl_vram_guard, an_error_an_earlier_command_left_is_the_guests_and_not_the_drivers_verdict)
 { Rig rig;
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 800 * mib, 0u, 0x88E4u}));
   pending_error = 0x0501u;
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
@@ -369,14 +373,14 @@ TEST(gl_vram_guard, a_named_buffer_and_its_storage_variants_count_by_name)
 TEST(gl_vram_guard, a_buffer_target_nothing_is_bound_to_or_a_negative_size_is_the_drivers_to_judge)
 { Rig fresh;
   CHECK(fresh.run(kVram_glBufferData, {array_buffer, 5000 * mib}));
-  bind(array_buffer_binding, 1);
+  fresh.bind_buffer(array_buffer, 1);
   CHECK(fresh.run(kVram_glBufferData, {array_buffer, static_cast<std::uint64_t>(-1)}));
   CHECK_EQ(fresh.ledger().used(), 0u);
   CHECK_EQ(fresh.word().count(out_of_memory_kind), 0u); }
 
 TEST(gl_vram_guard, a_store_into_no_buffer_target_cannot_be_accounted_and_never_reaches_the_driver)
 { Rig rig;
-  bind(array_buffer_binding, 1);
+  rig.bind_buffer(array_buffer, 1);
   CHECK(!rig.run(kVram_glBufferData, {0x1234u, 5000 * mib}));
   CHECK(!rig.run(kVram_glBufferData, {0x9160u, 64 * 1024}));
   CHECK(!rig.run(kVram_glBufferStorage, {0x9160u, 64 * 1024}));
@@ -386,8 +390,8 @@ TEST(gl_vram_guard, a_store_into_no_buffer_target_cannot_be_accounted_and_never_
 
 TEST(gl_vram_guard, the_texture_and_parameter_buffers_are_counted_against_the_buffer_bound_to_them)
 { Rig rig;
-  bind(texture_buffer, 3);
-  bind(parameter_buffer_binding, 4);
+  rig.bind_buffer(texture_buffer, 3);
+  rig.bind_buffer(parameter_buffer, 4);
   CHECK(rig.run(kVram_glBufferData, {texture_buffer, 512 * mib}));
   CHECK(rig.run(kVram_glBufferStorage, {parameter_buffer, 256 * mib}));
   CHECK_EQ(rig.ledger().used(), 768 * mib);
@@ -655,17 +659,17 @@ TEST(gl_vram_guard, arguments_the_driver_would_call_invalid_are_passed_through_u
 TEST(gl_vram_guard, a_context_with_no_ledger_is_never_refused)
 { Rig rig;
   rig.guard().bind(nullptr, nullptr);
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 100000 * mib}));
   CHECK_EQ(rig.guard().objects(), 0u); }
 
 TEST(gl_vram_guard, an_object_that_cannot_be_recorded_is_refused_and_returns_its_bytes)
 { Rig rig;
-  bind(array_buffer_binding, 3);
+  rig.bind_buffer(array_buffer, 3);
   rig.blocks().fail_from(rig.blocks().requests() + 1u);
   bool refused = false;
   for (std::uint32_t name = 1u; name < 200u && !refused; name++) {
-      bind(array_buffer_binding, static_cast<std::int32_t>(name));
+      rig.bind_buffer(array_buffer, static_cast<std::int32_t>(name));
       refused = !rig.run(kVram_glBufferData, {array_buffer, mib});
   }
   CHECK(refused);
@@ -774,7 +778,7 @@ TEST(gl_vram_guard_share_group, a_context_on_another_gpu_keeps_its_own_books)
 
 namespace {
 
-constexpr std::uint32_t pixel_pack_buffer = 0x88EBu, pixel_pack_buffer_binding = 0x88EDu;
+constexpr std::uint32_t pixel_pack_buffer = 0x88EBu;
 constexpr std::uint32_t stream_draw = 0x88E0u, static_read = 0x88E5u;
 constexpr std::uint64_t map_write_bit = 0x2u, persistent_bit = 0x40u, dynamic_storage_bit = 0x100u;
 
@@ -791,12 +795,12 @@ struct HostRig {
 
 TEST(gl_vram_guard_host_ram, a_buffer_the_driver_keeps_for_reading_back_also_counts_against_the_vms_host_ram)
 { HostRig fixture;
-  bind(array_buffer_binding, 3);
+  fixture.rig.bind_buffer(array_buffer, 3);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0, static_read}));
   CHECK_EQ(fixture.host.used(), 100 * mib);
   CHECK_EQ(fixture.rig.ledger().used(), 100 * mib);
   CHECK_EQ(fixture.rig.guard().host_held(), 100 * mib);
-  bind(array_buffer_binding, 4);
+  fixture.rig.bind_buffer(array_buffer, 4);
   CHECK(!fixture.rig.run(kVram_glBufferData, {array_buffer, 250 * mib, 0, static_read}));
   CHECK_EQ(fixture.rig.word().count(out_of_memory_kind), 1u);
   CHECK_EQ(fixture.host.used(), 100 * mib);
@@ -805,14 +809,14 @@ TEST(gl_vram_guard_host_ram, a_buffer_the_driver_keeps_for_reading_back_also_cou
 
 TEST(gl_vram_guard_host_ram, a_buffer_for_drawing_is_the_cards_and_never_touches_host_ram)
 { HostRig fixture;
-  bind(array_buffer_binding, 3);
+  fixture.rig.bind_buffer(array_buffer, 3);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0, stream_draw}));
   CHECK_EQ(fixture.host.used(), 0u);
   CHECK_EQ(fixture.rig.ledger().used(), 100 * mib); }
 
 TEST(gl_vram_guard_host_ram, pixel_transfer_buffers_and_mappable_storage_count_as_host_ram)
 { HostRig fixture;
-  bind(pixel_pack_buffer_binding, 5);
+  fixture.rig.bind_buffer(pixel_pack_buffer, 5);
   CHECK(fixture.rig.run(kVram_glBufferData, {pixel_pack_buffer, 40 * mib, 0, stream_draw}));
   CHECK_EQ(fixture.host.used(), 40 * mib);
   CHECK(fixture.rig.run(kVram_glNamedBufferStorage, {9, 60 * mib, 0, map_write_bit | persistent_bit}));
@@ -824,7 +828,7 @@ TEST(gl_vram_guard_host_ram, pixel_transfer_buffers_and_mappable_storage_count_a
 
 TEST(gl_vram_guard_host_ram, respecifying_a_buffer_follows_its_new_residency_in_both_directions)
 { HostRig fixture;
-  bind(array_buffer_binding, 3);
+  fixture.rig.bind_buffer(array_buffer, 3);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0, static_read}));
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 50 * mib, 0, static_read}));
   CHECK_EQ(fixture.host.used(), 50 * mib);
@@ -846,11 +850,11 @@ TEST(gl_vram_guard_host_ram, deleting_the_buffer_gives_its_host_ram_back_and_cle
 
 TEST(gl_vram_guard_host_ram, a_card_refusal_after_the_host_side_took_its_share_gives_that_share_back)
 { HostRig fixture;
-  bind(array_buffer_binding, 3);
+  fixture.rig.bind_buffer(array_buffer, 3);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0, static_read}));
-  bind(array_buffer_binding, 4);
+  fixture.rig.bind_buffer(array_buffer, 4);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 800 * mib, 0, stream_draw}));
-  bind(array_buffer_binding, 5);
+  fixture.rig.bind_buffer(array_buffer, 5);
   CHECK(!fixture.rig.run(kVram_glBufferData, {array_buffer, 200 * mib, 0, static_read}));
   CHECK_EQ(fixture.host.used(), 100 * mib);
   CHECK_EQ(fixture.rig.guard().host_held(), 100 * mib);
@@ -858,7 +862,7 @@ TEST(gl_vram_guard_host_ram, a_card_refusal_after_the_host_side_took_its_share_g
 
 TEST(gl_vram_guard_host_ram, a_failed_record_of_the_card_side_leaves_the_host_side_as_it_was)
 { HostRig fixture;
-  bind(array_buffer_binding, 3);
+  fixture.rig.bind_buffer(array_buffer, 3);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0, static_read}));
   CHECK(!fixture.rig.run(kVram_glBufferData, {array_buffer, 2000 * mib, 0, static_read}));
   CHECK_EQ(fixture.host.used(), 100 * mib);
@@ -871,11 +875,11 @@ TEST(gl_vram_guard_host_ram, a_readback_buffer_the_host_cannot_spare_is_out_of_m
   gauge.free_bytes = 100 * mib;
   fixture.host.watch(&gauge);
   fixture.host.floor(90 * mib);
-  bind(array_buffer_binding, 3);
+  fixture.rig.bind_buffer(array_buffer, 3);
   CHECK(!fixture.rig.run(kVram_glBufferData, {array_buffer, 50 * mib, 0, static_read}));
   CHECK_EQ(fixture.rig.word().count(out_of_memory_kind), 1u);
   CHECK_EQ(fixture.host.used(), 0u);
-  bind(array_buffer_binding, 4);
+  fixture.rig.bind_buffer(array_buffer, 4);
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 50 * mib, 0, stream_draw}));
   CHECK_EQ(fixture.host.used(), 0u);
   CHECK(fixture.rig.guard().invariants_hold()); }
@@ -906,7 +910,7 @@ TEST(gl_vram_guard, a_buffer_store_the_driver_takes_is_recorded_as_the_applicati
   CHECK_EQ(told.store.flags_, 0x42u);
   CHECK_EQ(told.store.size_, 4096u);
   CHECK(!told.refused);
-  bind(array_buffer_binding, 11);
+  rig.bind_buffer(array_buffer, 11);
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 512, 0, stream_draw}));
   told = recorded(rig, 11u);
   CHECK(told.store.kind_ == av::GlBufferStores::Kind::data);

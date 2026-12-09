@@ -129,7 +129,7 @@ int64_t GlVramGuard::Call::signed_at(glproto::VramSlot slot, int64_t absent) con
     return static_cast<int64_t>(at(slot, static_cast<uint64_t>(absent)));
 }
 
-GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
+GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlBufferBindings &bindings, GlErrorQueue &errors,
                          GlTextureTargets &targets, GlStoreBook &stores)
     : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), stores_(stores), own_(blocks), books_(&own_),
       pending_(),

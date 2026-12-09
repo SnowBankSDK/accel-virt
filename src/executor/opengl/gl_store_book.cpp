@@ -90,6 +90,14 @@ bool GlStoreBook::answer(uint32_t buffer, GlBufferStores::Store &store, bool &re
     return stores_->find(buffer, store);
 }
 
+// A store the share group holds is a buffer's that no context has deleted since.
+bool GlStoreBook::holds(uint32_t buffer)
+{
+    AV_SCOPE("GlStoreBook::holds");
+    GlBufferStores::Store store = {};
+    return stores_->find(buffer, store);
+}
+
 void GlStoreBook::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("GlStoreBook::forget");
