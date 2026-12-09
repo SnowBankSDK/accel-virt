@@ -128,7 +128,10 @@ void VramLedger::refresh()
     }
     const uint64_t mine = used();
     // The budget is expected to shrink with free memory: a fixed one with no usage lets the cap grow with what is held.
-    const uint64_t room = budget > usage ? budget - usage + mine : mine;
+    // Only charged bytes are added back: the driver counts a reservation's idle room free, so adding it back too
+    // would let another session be admitted into the room the reservation was promised.
+    const uint64_t allocated = charged();
+    const uint64_t room = budget > usage ? budget - usage + allocated : allocated;
     const uint64_t followed = room < policy ? room : policy;
     set_cap(followed < mine ? mine : followed);
 }
@@ -148,6 +151,7 @@ uint64_t VramLedger::total() const
 bool VramLedger::invariants_hold() const
 {
     AV_SCOPE("VramLedger::invariants_hold");
+    if (reserved() > used()) return false;
     if (source_ != nullptr) return true;
     return cap() == policy_cap();
 }

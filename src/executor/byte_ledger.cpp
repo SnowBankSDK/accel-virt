@@ -4,7 +4,7 @@
 
 namespace av {
 
-ByteLedger::ByteLedger() : cap_(UINT64_MAX), used_(0u), refusals_(0u), relief_(nullptr)
+ByteLedger::ByteLedger() : cap_(UINT64_MAX), used_(0u), reserved_(0u), refusals_(0u), relief_(nullptr)
 {
     AV_SCOPE("ByteLedger::ByteLedger");
 }
@@ -60,6 +60,47 @@ void ByteLedger::hold(uint64_t bytes)
     }
 }
 
+// Reserved bytes are room a reservation holds for its session before anything is allocated in it: used like any
+// other, but no driver has allocated them, so what the driver counts used is only the charged part (VramLedger).
+bool ByteLedger::reserve(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::reserve");
+    if (!take(bytes)) return false;
+    refill_reserved(bytes);
+    return true;
+}
+
+void ByteLedger::release(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::release");
+    give(bytes);
+    lessen_reserved(bytes);
+}
+
+void ByteLedger::spend_reserved(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::spend_reserved");
+    lessen_reserved(bytes);
+}
+
+void ByteLedger::refill_reserved(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::refill_reserved");
+    uint64_t reserved = __atomic_load_n(&reserved_, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&reserved_, &reserved, bytes > UINT64_MAX - reserved ? UINT64_MAX : reserved + bytes,
+                                        true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+    }
+}
+
+void ByteLedger::lessen_reserved(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::lessen_reserved");
+    uint64_t reserved = __atomic_load_n(&reserved_, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&reserved_, &reserved, bytes > reserved ? 0u : reserved - bytes, true,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+    }
+}
+
 void ByteLedger::relieve_by(LedgerRelief *relief)
 {
     AV_SCOPE("ByteLedger::relieve_by");
@@ -94,6 +135,20 @@ uint64_t ByteLedger::used() const
 {
     AV_SCOPE("ByteLedger::used");
     return __atomic_load_n(&used_, __ATOMIC_ACQUIRE);
+}
+
+uint64_t ByteLedger::reserved() const
+{
+    AV_SCOPE("ByteLedger::reserved");
+    return __atomic_load_n(&reserved_, __ATOMIC_ACQUIRE);
+}
+
+uint64_t ByteLedger::charged() const
+{
+    AV_SCOPE("ByteLedger::charged");
+    const uint64_t reserved = this->reserved();
+    const uint64_t used = this->used();
+    return used > reserved ? used - reserved : 0u;
 }
 
 uint64_t ByteLedger::free_bytes() const

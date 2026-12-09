@@ -40,9 +40,9 @@ uint64_t SessionReservation::grant(uint64_t bytes, uint64_t least)
 bool SessionReservation::reserve(uint64_t bytes)
 {
     AV_SCOPE("SessionReservation::reserve");
-    if (!ledger_->take(bytes)) return false;
+    if (!ledger_->reserve(bytes)) return false;
     if (keep(bytes)) return true;
-    ledger_->give(bytes);
+    ledger_->release(bytes);
     return false;
 }
 
@@ -51,6 +51,7 @@ bool SessionReservation::take(uint64_t bytes, bool session)
     AV_SCOPE("SessionReservation::take");
     if (ledger_ == nullptr) return true;
     const uint64_t claimed = claim(bytes);
+    ledger_->spend_reserved(claimed);
     const uint64_t rest = bytes - claimed;
     if (rest == 0u || (session ? ledger_->take_session(rest) : ledger_->take(rest))) return true;
     give(claimed);
@@ -60,8 +61,9 @@ bool SessionReservation::take(uint64_t bytes, bool session)
 void SessionReservation::give(uint64_t bytes)
 {
     AV_SCOPE("SessionReservation::give");
-    if (ledger_ == nullptr || bytes == 0u || keep(bytes)) return;
-    ledger_->give(bytes);
+    if (ledger_ == nullptr || bytes == 0u) return;
+    if (keep(bytes)) ledger_->refill_reserved(bytes);
+    else ledger_->give(bytes);
 }
 
 uint64_t SessionReservation::draw(uint64_t bytes)
@@ -69,7 +71,7 @@ uint64_t SessionReservation::draw(uint64_t bytes)
     AV_SCOPE("SessionReservation::draw");
     if (ledger_ == nullptr) return 0u;
     const uint64_t claimed = claim(bytes);
-    if (claimed != 0u) ledger_->give(claimed);
+    if (claimed != 0u) ledger_->release(claimed);
     return claimed;
 }
 
@@ -78,7 +80,8 @@ void SessionReservation::restore(uint64_t bytes)
     AV_SCOPE("SessionReservation::restore");
     if (ledger_ == nullptr || bytes == 0u || (__atomic_load_n(&state_, __ATOMIC_ACQUIRE) & closed_bit) != 0u) return;
     ledger_->hold(bytes);
-    if (!keep(bytes)) ledger_->give(bytes);
+    if (keep(bytes)) ledger_->refill_reserved(bytes);
+    else ledger_->give(bytes);
 }
 
 void SessionReservation::surrender(uint64_t bytes)
@@ -92,7 +95,7 @@ uint64_t SessionReservation::close()
     AV_SCOPE("SessionReservation::close");
     const uint64_t claimed = __atomic_exchange_n(&state_, closed_bit, __ATOMIC_ACQ_REL) & ~closed_bit;
     if (ledger_ == nullptr) return 0u;
-    if (claimed != 0u) ledger_->give(claimed);
+    if (claimed != 0u) ledger_->release(claimed);
     return claimed;
 }
 

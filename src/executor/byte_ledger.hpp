@@ -17,6 +17,10 @@ public:
     [[nodiscard]] virtual bool take_session(uint64_t bytes);
     virtual void       give(uint64_t bytes);
     virtual void       hold(uint64_t bytes);
+    [[nodiscard]] bool reserve(uint64_t bytes);
+    void               release(uint64_t bytes);
+    void               spend_reserved(uint64_t bytes);
+    void               refill_reserved(uint64_t bytes);
     void               relieve_by(LedgerRelief *relief);
     LedgerRelief      *relief() const;
 
@@ -24,6 +28,8 @@ public:
     virtual uint64_t advertised() const;
     virtual uint64_t admissible() const;
     uint64_t used() const;
+    uint64_t reserved() const;
+    uint64_t charged() const;
     uint64_t free_bytes() const;
     uint64_t refusals() const;
 
@@ -34,8 +40,11 @@ protected:
     void refuse();
 
 private:
+    void lessen_reserved(uint64_t bytes);
+
     uint64_t      cap_;
     uint64_t      used_;
+    uint64_t      reserved_;
     uint64_t      refusals_;
     LedgerRelief *relief_;
 };

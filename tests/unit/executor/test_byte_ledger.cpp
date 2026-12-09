@@ -123,3 +123,43 @@ TEST(byte_ledger, a_relief_that_frees_too_little_leaves_the_take_refused_and_wit
   CHECK_EQ(relief.asked(), 1u);
   CHECK_EQ(ledger.used(), 7 * gib);
   CHECK_EQ(account.held(), 0u); }
+
+TEST(byte_ledger, reserved_room_is_used_like_any_and_only_what_is_spent_of_it_is_charged)
+{ HostRamLedger ledger;
+  ledger.budget(8 * gib);
+  CHECK(ledger.reserve(3 * gib));
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(ledger.reserved(), 3 * gib);
+  CHECK_EQ(ledger.charged(), 0u);
+  CHECK(ledger.take(gib));
+  CHECK_EQ(ledger.charged(), gib);
+  ledger.spend_reserved(2 * gib);
+  CHECK_EQ(ledger.reserved(), gib);
+  CHECK_EQ(ledger.charged(), 3 * gib);
+  ledger.refill_reserved(gib);
+  CHECK_EQ(ledger.reserved(), 2 * gib);
+  ledger.release(2 * gib);
+  CHECK_EQ(ledger.used(), 2 * gib);
+  CHECK_EQ(ledger.reserved(), 0u);
+  CHECK_EQ(ledger.charged(), 2 * gib); }
+
+TEST(byte_ledger, a_refused_reservation_reserves_nothing_and_is_counted)
+{ HostRamLedger ledger;
+  ledger.budget(2 * gib);
+  CHECK(!ledger.reserve(3 * gib));
+  CHECK_EQ(ledger.used(), 0u);
+  CHECK_EQ(ledger.reserved(), 0u);
+  CHECK_EQ(ledger.refusals(), 1u); }
+
+TEST(byte_ledger, the_reserved_count_neither_wraps_below_zero_nor_past_the_top_and_charged_never_goes_negative)
+{ HostRamLedger ledger;
+  CHECK(ledger.reserve(gib));
+  ledger.spend_reserved(2 * gib);
+  CHECK_EQ(ledger.reserved(), 0u);
+  ledger.release(gib);
+  CHECK_EQ(ledger.used(), 0u);
+  CHECK_EQ(ledger.reserved(), 0u);
+  ledger.refill_reserved(gib);
+  CHECK_EQ(ledger.charged(), 0u);
+  ledger.refill_reserved(UINT64_MAX);
+  CHECK_EQ(ledger.reserved(), UINT64_MAX); }

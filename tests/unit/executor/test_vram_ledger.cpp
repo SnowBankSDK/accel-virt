@@ -29,6 +29,24 @@ private:
     std::uint64_t usage_;
 };
 
+// A driver whose budget stays and whose usage grows with what is allocated in it.
+class AllocatingSource final : public av::VramBudgetSource {
+public:
+    AllocatingSource(std::uint64_t budget) : budget_(budget), usage_(0u), reads_(0u) {}
+    bool device_local(std::uint64_t &budget, std::uint64_t &usage) override
+    { reads_++;
+      budget = budget_;
+      usage = usage_;
+      return true; }
+    void          allocate(std::uint64_t bytes) { usage_ += bytes; }
+    std::uint32_t reads() const { return reads_; }
+
+private:
+    std::uint64_t budget_;
+    std::uint64_t usage_;
+    std::uint32_t reads_;
+};
+
 }
 
 TEST(vram_ledger, a_ledger_that_has_learnt_no_card_answers_to_nobody)
@@ -179,3 +197,39 @@ TEST(vram_ledger_uma, a_host_ram_refusal_gives_the_video_memory_back)
   CHECK(!ledger.take(gib));
   CHECK_EQ(ledger.used(), 0u);
   CHECK_EQ(host.used(), 2 * gib); }
+
+TEST(vram_ledger, the_room_a_reservation_holds_idle_is_not_admitted_again_when_the_driver_counts_it_free)
+{ VramLedger       ledger;
+  AllocatingSource driver(4 * gib);
+  ledger.learn(16 * gib);
+  static_cast<void>(ledger.follow(&driver));
+  CHECK(ledger.reserve(3 * gib));
+  CHECK_EQ(ledger.cap(), 4 * gib);
+  ledger.reserve_vram(0u);
+  CHECK(!ledger.take(2 * gib));
+  CHECK_EQ(ledger.cap(), 4 * gib);
+  CHECK(ledger.take(gib));
+  CHECK_EQ(driver.reads(), 2u);
+  CHECK(ledger.invariants_hold()); }
+
+TEST(vram_ledger, room_a_reservation_spends_on_an_allocation_counts_as_the_drivers_and_leaves_the_room_as_it_was)
+{ VramLedger       ledger;
+  AllocatingSource driver(4 * gib);
+  ledger.learn(16 * gib);
+  static_cast<void>(ledger.follow(&driver));
+  CHECK(ledger.reserve(3 * gib));
+  ledger.spend_reserved(gib);
+  driver.allocate(gib);
+  ledger.reserve_vram(0u);
+  CHECK(!ledger.take(gib + 1u));
+  CHECK_EQ(ledger.cap(), 4 * gib);
+  CHECK(ledger.take(gib));
+  CHECK_EQ(ledger.free_bytes(), 0u);
+  CHECK(ledger.invariants_hold()); }
+
+TEST(vram_ledger, reserved_room_past_what_is_used_breaks_the_invariant)
+{ VramLedger ledger;
+  ledger.learn(16 * gib);
+  CHECK(ledger.invariants_hold());
+  ledger.refill_reserved(gib);
+  CHECK(!ledger.invariants_hold()); }
