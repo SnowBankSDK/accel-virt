@@ -4,11 +4,14 @@
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/gl_icd_root.hpp"
 #include "icd/opengl/guest_gl_context.hpp"
+#include "icd/opengl/manual_calls.hpp"
+#include "icd/opengl/mapped_buffers.hpp"
 #include "proto/context/gl_context_options.hpp"
 #include "proto/escape/av_context_record.hpp"
 #include "proto/submission/command_header.hpp"
 
 #include <cstdint>
+#include <cstring>
 
 namespace av::glicd {
 
@@ -333,3 +336,99 @@ TEST(gl_share_lists, a_lost_context_cannot_be_shared_with)
   CHECK(!rig.opengl32().share_lists(lost, other));
   check_error(rig, Root::error_invalid_operation);
   CHECK(rig.root().invariants_hold()); }
+
+namespace {
+
+constexpr std::uint32_t map_write = 0x0002u, invalidate_range = 0x0004u, static_draw = 0x88E4u;
+constexpr std::uint32_t invalid_operation = 0x0502u;
+
+void answer_int64(GlIcdRig &rig, std::int64_t value)
+{
+    rig.host().gl_bytes(reinterpret_cast<const std::uint8_t *>(&value), sizeof value);
+}
+
+struct SharedPair {
+    GlIcdRig        rig;
+    void           *first = nullptr;
+    void           *second = nullptr;
+    GuestGlContext *lender = nullptr;
+    GuestGlContext *sharer = nullptr;
+
+    SharedPair()
+    {
+        rig.load_with_format();
+        first = rig.opengl32().create_context(rig.dc());
+        second = rig.opengl32().create_context(rig.dc());
+        CHECK(rig.opengl32().share_lists(first, second));
+        rig.host().gl_make("host gpu", "4.6");
+        rig.host().gl_policy(0);
+        lender = current_on(rig, first);
+        rig.host().gl_make("host gpu", "4.6");
+        rig.host().gl_policy(0);
+        sharer = current_on(rig, second);
+    }
+    std::uint8_t *map_in_sharer(std::uint32_t buffer)
+    {
+        CHECK(rig.root().current() == sharer);
+        answer_int64(rig, 8);
+        auto *const bytes = static_cast<std::uint8_t *>(rig.root().manual().map_named_buffer_range(buffer, 0, 8,
+                                                                                                        map_write | invalidate_range));
+        CHECK(bytes != nullptr);
+        CHECK_EQ(sharer->take_error(), 0u);
+        if (bytes != nullptr) std::memset(bytes, 0x5A, 8u);
+        return bytes;
+    }
+    std::uint32_t commands()
+    {
+        rig.root().current()->flush();
+        return rig.kmt().commands();
+    }
+    GuestGlContext *switch_to(void *context)
+    {
+        CHECK(rig.opengl32().make_current(rig.dc(), context));
+        return rig.root().current();
+    }
+};
+
+}
+
+TEST(gl_share_lists, a_new_store_made_in_one_context_ends_the_map_another_context_of_the_group_holds)
+{ SharedPair pair;
+  CHECK(pair.lender != nullptr && pair.sharer != nullptr);
+  if (pair.lender == nullptr || pair.sharer == nullptr) return;
+  std::uint8_t *const mapped = pair.map_in_sharer(5u);
+  if (mapped == nullptr) return;
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  answer_int64(pair.rig, 0);
+  pair.rig.root().manual().named_buffer_data(5u, 16, nullptr, static_draw);
+  CHECK_EQ(pair.lender->take_error(), 0u);
+  CHECK(pair.switch_to(pair.second) == pair.sharer);
+  const std::uint32_t mark = pair.commands();
+  CHECK(!pair.rig.root().manual().unmap_named_buffer(5u));
+  CHECK_EQ(pair.sharer->take_error(), invalid_operation);
+  CHECK_EQ(pair.commands(), mark);
+  CHECK_EQ(pair.sharer->mappings().held(), 0u);
+  CHECK(pair.rig.root().invariants_hold()); }
+
+TEST(gl_share_lists, a_buffer_deleted_in_one_context_ends_the_map_and_storage_flags_another_context_of_the_group_holds)
+{ SharedPair pair;
+  CHECK(pair.lender != nullptr && pair.sharer != nullptr);
+  if (pair.lender == nullptr || pair.sharer == nullptr) return;
+  std::uint8_t *const mapped = pair.map_in_sharer(5u);
+  if (mapped == nullptr) return;
+  pair.rig.root().manual().named_buffer_storage(7u, 8, nullptr, map_write);
+  CHECK_EQ(pair.sharer->take_error(), 0u);
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  const std::uint32_t deleted[] = {5u, 7u};
+  pair.rig.root().manual().delete_buffers(2, deleted);
+  CHECK(pair.switch_to(pair.second) == pair.sharer);
+  std::uint32_t mark = pair.commands();
+  CHECK(!pair.rig.root().manual().unmap_named_buffer(5u));
+  CHECK_EQ(pair.sharer->take_error(), invalid_operation);
+  CHECK_EQ(pair.commands(), mark);
+  const std::uint8_t word[4] = {1u, 2u, 3u, 4u};
+  pair.rig.root().manual().named_buffer_sub_data(7u, 0, sizeof word, word);
+  CHECK_EQ(pair.sharer->take_error(), 0u);
+  CHECK_EQ(pair.commands() - mark, 1u);
+  CHECK_EQ(pair.sharer->mappings().held(), 0u);
+  CHECK(pair.rig.root().invariants_hold()); }

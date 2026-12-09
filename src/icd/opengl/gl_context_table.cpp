@@ -12,7 +12,7 @@ GlContextTable::GlContextTable(BlockSource &memory, icd::IcdConnection &connecti
                                const GlExtensionPolicy &extensions, icd::SharedHandles &handles)
     : memory_(memory), connection_(connection), lock_(lock), send_lock_(send_lock), lines_(lines),
       extensions_(extensions), handles_(handles), groups_(memory, slice_lock), bindless_(memory), pool_(memory),
-      contexts_(memory, Pool::paged), retired_(memory, Pool::paged), retired_count_(0u), next_(1u)
+      contexts_(memory, Pool::paged), retired_(memory, Pool::paged), retired_count_(0u), joined_(0u), next_(1u)
 {
     AV_SCOPE("GlContextTable::GlContextTable");
 }
@@ -58,6 +58,7 @@ Status GlContextTable::join(uint64_t joiner, uint64_t target)
     const Status grouped = groups_.join(sharer->slice_group(), lender->slice_group());
     if (grouped != Status::ok) return grouped;
     lender->lend();
+    __atomic_store_n(&joined_, 1u, __ATOMIC_RELEASE);
     return Status::ok;
 }
 
@@ -89,6 +90,37 @@ void GlContextTable::forget_handles(uint32_t group, int32_t count, const uint32_
     AV_SCOPE("GlContextTable::forget_handles");
     const ThreadLockHold hold(lock_);
     bindless_.forget_textures(group, count, textures);
+}
+
+// A buffer's store and name belong to its share group, while the ICD keeps maps of it and the flags of its immutable
+// storage per context: a context that replaces the store or deletes the buffer asks the others of its group, from its
+// own thread, under the table lock that keeps them alive and the group lock that guards what they show.
+bool GlContextTable::held_elsewhere(const GuestGlContext &caller, uint32_t buffer) const
+{
+    AV_SCOPE("GlContextTable::held_elsewhere");
+    if (buffer == 0u || __atomic_load_n(&joined_, __ATOMIC_ACQUIRE) == 0u) return false;
+    const ThreadLockHold hold(lock_);
+    bool held = false;
+    contexts_.for_each([this, &caller, buffer, &held](uint64_t, GuestGlContext *const &other) {
+        held = held || (other != &caller && groups_.same(other->slice_group(), caller.slice_group()) &&
+                        other->mappings().holds_for_sharer(buffer));
+    });
+    return held;
+}
+
+void GlContextTable::end_elsewhere(const GuestGlContext &caller, int32_t count, const uint32_t *buffers)
+{
+    AV_SCOPE("GlContextTable::end_elsewhere");
+    if (buffers == nullptr || count <= 0 || __atomic_load_n(&joined_, __ATOMIC_ACQUIRE) == 0u) return;
+    const ThreadLockHold hold(lock_);
+    bool queued = true;
+    contexts_.for_each([this, &caller, count, buffers, &queued](uint64_t, GuestGlContext *const &other) {
+        if (other == &caller || !groups_.same(other->slice_group(), caller.slice_group())) return;
+        for (int32_t at = 0; at < count; at++)
+            queued = other->mappings().end_for_sharer(buffers[at]) == Status::ok && queued;
+    });
+    if (!queued)
+        lines_.write("a buffer whose store was replaced or that was deleted stays mapped in a context sharing it");
 }
 
 GuestGlContext *GlContextTable::resolve(uint64_t handle) const

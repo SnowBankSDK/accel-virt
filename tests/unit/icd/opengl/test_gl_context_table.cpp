@@ -3,6 +3,7 @@
 #include "harness/icd/gl_context_rig.hpp"
 #include "icd/opengl/buffer_mapping.hpp"
 #include "icd/opengl/gl_context_table.hpp"
+#include "icd/opengl/mapped_buffers.hpp"
 #include "icd/opengl/sliced_buffers.hpp"
 
 #include <cstring>
@@ -612,4 +613,73 @@ TEST(gl_context_table, a_context_whose_group_holds_bindless_handles_cannot_join_
   CHECK_STATUS(table.join(other, holder), Status::ok);
   CHECK_EQ(root_of(table, other), group);
   CHECK(table.knows_handle(root_of(table, other), 0x40u, Kind::texture));
+  CHECK(table.invariants_hold()); }
+
+TEST(gl_context_table, a_store_replaced_or_deleted_reaches_what_the_other_contexts_of_its_group_hold_of_the_buffer)
+{ Table fixture;
+  GlContextTable &table = fixture.table;
+  std::uint64_t first = 0u, second = 0u, third = 0u, outside = 0u;
+  CHECK_STATUS(table.create(1, GlContextOptions(), first), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), second), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), third), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), outside), Status::ok);
+  constexpr std::uint32_t write = av::glicd::BufferMapping::map_write;
+  constexpr std::uint32_t storage_flags = av::glicd::MappedBuffers::gl_buffer_storage_flags;
+  GuestGlContext *const contexts[] = {table.resolve(first), table.resolve(second), table.resolve(third),
+                                      table.resolve(outside)};
+  for (GuestGlContext *const context : contexts) context->mappings().keep_flags(5u, write);
+  const std::uint32_t names[] = {5u, 6u};
+  fixture.rig.trace().clear();
+  CHECK(!table.held_elsewhere(*contexts[0], 5u));
+  table.end_elsewhere(*contexts[0], 2, names);
+  CHECK_EQ(std::strcmp(fixture.rig.trace().text(), ""), 0);
+  CHECK_STATUS(table.join(second, first), Status::ok);
+  CHECK_STATUS(table.join(third, second), Status::ok);
+  fixture.rig.trace().clear();
+  CHECK(!table.held_elsewhere(*contexts[0], 0u));
+  CHECK(!table.held_elsewhere(*contexts[0], 6u));
+  table.end_elsewhere(*contexts[0], 0, names);
+  table.end_elsewhere(*contexts[0], 2, nullptr);
+  CHECK_EQ(fixture.rig.trace().text()[0], 'T');
+  CHECK(table.held_elsewhere(*contexts[0], 5u));
+  CHECK(table.held_elsewhere(*contexts[2], 5u));
+  fixture.rig.trace().clear();
+  table.end_elsewhere(*contexts[0], 2, names);
+  const char *const walked = fixture.rig.trace().text();
+  const std::size_t length = std::strlen(walked);
+  CHECK(length > 2u);
+  if (length > 2u) {
+      CHECK_EQ(walked[0], 'T');
+      CHECK_EQ(walked[length - 1u], 't');
+      CHECK(std::strchr(walked + 1, 'T') == nullptr);
+  }
+  CHECK(!fixture.lock.held());
+  CHECK(!fixture.slice_lock.held());
+  std::int64_t value = 0;
+  CHECK(contexts[0]->mappings().map_state(5u, storage_flags, value));
+  CHECK(!contexts[1]->mappings().map_state(5u, storage_flags, value));
+  CHECK(!contexts[2]->mappings().map_state(5u, storage_flags, value));
+  CHECK(contexts[3]->mappings().map_state(5u, storage_flags, value));
+  CHECK(!table.held_elsewhere(*contexts[0], 5u));
+  CHECK(table.held_elsewhere(*contexts[1], 5u));
+  CHECK(table.invariants_hold()); }
+
+TEST(gl_context_table, a_store_that_cannot_be_ended_in_a_sharer_for_want_of_memory_is_logged)
+{ Table fixture;
+  GlContextTable &table = fixture.table;
+  std::uint64_t first = 0u, second = 0u;
+  CHECK_STATUS(table.create(1, GlContextOptions(), first), Status::ok);
+  CHECK_STATUS(table.create(1, GlContextOptions(), second), Status::ok);
+  CHECK_STATUS(table.join(second, first), Status::ok);
+  table.resolve(second)->mappings().keep_flags(5u, av::glicd::BufferMapping::map_write);
+  const std::uint32_t five = 5u;
+  fixture.rig.platform().fail_allocation_at(1u);
+  table.end_elsewhere(*table.resolve(first), 1, &five);
+  fixture.rig.platform().fail_allocation_at(0u);
+  CHECK_EQ(fixture.rig.log().holding("stays mapped in a context sharing it"), 1u);
+  CHECK(table.held_elsewhere(*table.resolve(first), 5u));
+  table.end_elsewhere(*table.resolve(first), 1, &five);
+  std::int64_t value = 0;
+  CHECK(!table.resolve(second)->mappings().map_state(5u, av::glicd::MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK_EQ(fixture.rig.log().holding("stays mapped in a context sharing it"), 1u);
   CHECK(table.invariants_hold()); }

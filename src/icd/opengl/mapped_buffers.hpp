@@ -5,6 +5,7 @@
 #include "icd/common/open_mappings.hpp"
 #include "icd/opengl/buffer_map_transfer.hpp"
 #include "icd/opengl/buffer_mapping.hpp"
+#include "icd/opengl/queued_forgets.hpp"
 #include "icd/opengl/sliced_buffers.hpp"
 
 #include "core/support/keyed_slots.hpp"
@@ -19,6 +20,7 @@ namespace av {
 class BlockSource;
 class ClientTransport;
 class StateWriter;
+class ThreadLock;
 }
 
 namespace av::glicd {
@@ -38,7 +40,8 @@ public:
         gl_buffer_immutable_storage = 0x821Fu,
     };
 
-    MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, DriverLog &log);
+    MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
+                  DriverLog &log);
     ~MappedBuffers();
     MappedBuffers(const MappedBuffers &) = delete;
     MappedBuffers &operator=(const MappedBuffers &) = delete;
@@ -47,18 +50,20 @@ public:
                  void *&pointer);
     uint32_t unmap(ClientTransport &wire, uint32_t buffer);
     uint32_t flush_range(ClientTransport &wire, uint32_t buffer, int64_t offset, int64_t length);
-    void    *pointer_of(uint32_t buffer) const;
-    bool     map_state(uint32_t buffer, uint32_t pname, int64_t &value) const;
+    void    *pointer_of(uint32_t buffer);
+    bool     map_state(uint32_t buffer, uint32_t pname, int64_t &value);
     void     keep_flags(uint32_t buffer, uint32_t flags);
     void     refresh_persistent(ClientTransport &wire);
     void     wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes);
     void     host_writes(ClientTransport &wire, uint32_t buffer);
     void     host_writes_any(ClientTransport &wire);
-    void     respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data);
-    bool     refuses_subdata(uint32_t buffer) const;
+    bool     respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data, bool held_elsewhere);
+    bool     refuses_subdata(uint32_t buffer);
     void     flush_persistent(ClientTransport &wire);
     void     order_persistent(ClientTransport &wire);
     void     forget(int32_t count, const uint32_t *buffers);
+    bool     holds_for_sharer(uint32_t buffer) const;
+    [[nodiscard]] Status end_for_sharer(uint32_t buffer);
     void     release();
     uint32_t held() const;
 
@@ -70,11 +75,18 @@ private:
     BufferMapping       *find(uint32_t buffer);
     const BufferMapping *find(uint32_t buffer) const;
     void                 drop(BufferMapping &mapping);
+    void                 settle();
+    void                 end(uint32_t buffer);
+    [[nodiscard]] Status show(uint32_t buffer);
+    void                 unshow(uint32_t buffer);
     void                 log_once();
 
     BufferShadows                     &shadows_;
     SlicedBuffers                     &slices_;
+    ThreadLock                        &group_lock_;
     KeyedSlots<uint32_t, uint32_t>     kept_flags_;
+    KeyedSlots<uint32_t, uint8_t>      shown_;
+    QueuedForgets                      ended_;
     DriverLog                         &log_;
     BufferMapTransfer                  transfer_;
     icd::OpenMappings<BufferMapping>   mappings_;

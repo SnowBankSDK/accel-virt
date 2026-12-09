@@ -1,5 +1,6 @@
 #include "icd/opengl/mapped_buffers.hpp"
 
+#include "core/platform/thread_lock_hold.hpp"
 #include "core/trace/function_scope.hpp"
 #include "core/trace/state_writer.hpp"
 #include "core/log/driver_log.hpp"
@@ -36,8 +37,11 @@ uint32_t access_error(uint32_t access)
 
 }
 
-MappedBuffers::MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, DriverLog &log)
-    : shadows_(shadows), slices_(slices), kept_flags_(memory, Pool::paged), log_(log), transfer_(memory, shadows), mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
+MappedBuffers::MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
+                             DriverLog &log)
+    : shadows_(shadows), slices_(slices), group_lock_(group_lock), kept_flags_(memory, Pool::paged),
+      shown_(memory, Pool::paged), ended_(memory), log_(log), transfer_(memory, shadows), mappings_(memory),
+      persistent_writers_(0u), seen_writers_(0u), logged_()
 {
     AV_SCOPE("MappedBuffers::MappedBuffers");
 }
@@ -53,6 +57,7 @@ uint32_t MappedBuffers::map(ClientTransport &wire, uint32_t buffer, int64_t offs
 {
     AV_SCOPE("MappedBuffers::map");
     pointer = nullptr;
+    settle();
     if (slices_.holds(buffer)) return slices_.map(buffer, offset, length, access, pointer);
     const uint32_t refused = access_error(access);
     if (refused != gl_no_error) return refused;
@@ -76,8 +81,13 @@ uint32_t MappedBuffers::map(ClientTransport &wire, uint32_t buffer, int64_t offs
     if (mappings_.stage(BufferMapping(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(mapped), access),
                         mapping) != Status::ok)
         return gl_out_of_memory;
+    if (show(buffer) != Status::ok) {
+        mappings_.close(*mapping);
+        return gl_out_of_memory;
+    }
     if (transfer_.start(wire, *mapping) != Status::ok) {
         mappings_.close(*mapping);
+        unshow(buffer);
         return gl_out_of_memory;
     }
     log_once();
@@ -91,6 +101,7 @@ uint32_t MappedBuffers::map(ClientTransport &wire, uint32_t buffer, int64_t offs
 uint32_t MappedBuffers::unmap(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::unmap");
+    settle();
     if (slices_.holds(buffer)) return slices_.unmap(buffer);
     BufferMapping *const mapping = find(buffer);
     if (mapping == nullptr) return gl_invalid_operation;
@@ -104,6 +115,7 @@ uint32_t MappedBuffers::unmap(ClientTransport &wire, uint32_t buffer)
 uint32_t MappedBuffers::flush_range(ClientTransport &wire, uint32_t buffer, int64_t offset, int64_t length)
 {
     AV_SCOPE("MappedBuffers::flush_range");
+    settle();
     if (slices_.holds(buffer)) return slices_.mark(buffer, offset, length);
     BufferMapping *const mapping = find(buffer);
     if (offset < 0 || length < 0) return gl_invalid_value;
@@ -115,9 +127,10 @@ uint32_t MappedBuffers::flush_range(ClientTransport &wire, uint32_t buffer, int6
     return gl_no_error;
 }
 
-void *MappedBuffers::pointer_of(uint32_t buffer) const
+void *MappedBuffers::pointer_of(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::pointer_of");
+    settle();
     if (slices_.holds(buffer)) return slices_.pointer_of(buffer);
     const BufferMapping *const mapping = find(buffer);
     return mapping != nullptr ? mapping->at() : nullptr;
@@ -126,18 +139,22 @@ void *MappedBuffers::pointer_of(uint32_t buffer) const
 void MappedBuffers::keep_flags(uint32_t buffer, uint32_t flags)
 {
     AV_SCOPE("MappedBuffers::keep_flags");
+    settle();
     if (buffer == 0u) return;
     if (uint32_t *const kept = kept_flags_.find(buffer)) {
         *kept = flags;
         return;
     }
     uint32_t slot = 0u;
-    static_cast<void>(kept_flags_.insert(buffer, flags, slot));
+    if (kept_flags_.insert(buffer, flags, slot) != Status::ok) return;
+    if (show(buffer) == Status::ok) return;
+    static_cast<void>(kept_flags_.erase(buffer));
 }
 
-bool MappedBuffers::refuses_subdata(uint32_t buffer) const
+bool MappedBuffers::refuses_subdata(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::refuses_subdata");
+    settle();
     constexpr uint32_t dynamic_storage = 0x0100u;
     const uint32_t *const kept = kept_flags_.find(buffer);
     if (kept != nullptr && (*kept & dynamic_storage) == 0u) return true;
@@ -145,9 +162,10 @@ bool MappedBuffers::refuses_subdata(uint32_t buffer) const
     return mapping != nullptr && (mapping->access() & BufferMapping::map_persistent) == 0u;
 }
 
-bool MappedBuffers::map_state(uint32_t buffer, uint32_t pname, int64_t &value) const
+bool MappedBuffers::map_state(uint32_t buffer, uint32_t pname, int64_t &value)
 {
     AV_SCOPE("MappedBuffers::map_state");
+    settle();
     const BufferMapping *mapping = find(buffer);
     uint32_t             access = mapping != nullptr ? mapping->access() : 0u;
     uint64_t             offset = mapping != nullptr ? mapping->offset() : 0u;
@@ -187,6 +205,7 @@ bool MappedBuffers::map_state(uint32_t buffer, uint32_t pname, int64_t &value) c
 void MappedBuffers::flush_persistent(ClientTransport &wire)
 {
     AV_SCOPE("MappedBuffers::flush_persistent");
+    settle();
     if (seen_writers_ == 0u) return;
     mappings_.for_each([this, &wire](BufferMapping &mapping) {
         if (mapping.writes_readers_see()) transfer_.write_back(wire, mapping);
@@ -196,6 +215,7 @@ void MappedBuffers::flush_persistent(ClientTransport &wire)
 void MappedBuffers::order_persistent(ClientTransport &wire)
 {
     AV_SCOPE("MappedBuffers::order_persistent");
+    settle();
     if (persistent_writers_ == 0u) return;
     mappings_.for_each([this, &wire](BufferMapping &mapping) {
         if (mapping.persistent_writes()) transfer_.write_back(wire, mapping);
@@ -205,6 +225,7 @@ void MappedBuffers::order_persistent(ClientTransport &wire)
 void MappedBuffers::refresh_persistent(ClientTransport &wire)
 {
     AV_SCOPE("MappedBuffers::refresh_persistent");
+    settle();
     mappings_.for_each([this, &wire](BufferMapping &mapping) {
         if ((mapping.access() & BufferMapping::map_persistent) != 0u) transfer_.refresh(wire, mapping);
     });
@@ -216,6 +237,7 @@ void MappedBuffers::refresh_persistent(ClientTransport &wire)
 void MappedBuffers::wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes)
 {
     AV_SCOPE("MappedBuffers::wrote");
+    settle();
     shadows_.wrote(buffer, offset, length, bytes);
     BufferMapping *const mapping = find(buffer);
     if (mapping == nullptr || bytes == nullptr) return;
@@ -228,6 +250,7 @@ void MappedBuffers::wrote(uint32_t buffer, uint64_t offset, uint64_t length, con
 void MappedBuffers::host_writes(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::host_writes");
+    settle();
     shadows_.forget(buffer);
     BufferMapping *const mapping = find(buffer);
     if (mapping == nullptr) return;
@@ -238,6 +261,7 @@ void MappedBuffers::host_writes(ClientTransport &wire, uint32_t buffer)
 void MappedBuffers::host_writes_any(ClientTransport &wire)
 {
     AV_SCOPE("MappedBuffers::host_writes_any");
+    settle();
     shadows_.forget_all();
     mappings_.for_each([this, &wire](BufferMapping &mapping) {
         if (mapping.persistent_writes()) transfer_.write_back(wire, mapping);
@@ -248,35 +272,61 @@ void MappedBuffers::host_writes_any(ClientTransport &wire)
 // glBufferData, glBufferStorage and their pinned and memory-object forms give a buffer a new store (GL 4.6 6.2): the
 // shadow of the old one is gone, and a mapping of it ends as though glUnmapBuffer ran first, with nothing the client
 // wrote into it reaching the new store. Immutable storage takes none of them (INVALID_OPERATION), so its shadow and
-// mapping stay; the host is asked only when a mapping depends on it and the ICD did not see the storage made.
-void MappedBuffers::respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data)
+// mapping stay; the host is asked only when a mapping here or in a context sharing the buffer depends on it and the
+// ICD did not see the storage made. Answers whether the store is replaced.
+bool MappedBuffers::respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data,
+                              bool held_elsewhere)
 {
     AV_SCOPE("MappedBuffers::respecify");
-    if (kept_flags_.find(buffer) != nullptr) return;
+    settle();
+    if (kept_flags_.find(buffer) != nullptr) return false;
     BufferMapping *const mapping = find(buffer);
-    if (mapping != nullptr) {
+    if (mapping != nullptr || held_elsewhere) {
         int64_t immutable = -1;
         glproto::av_glGetNamedBufferParameteri64v(wire, buffer, gl_buffer_immutable_storage, &immutable);
-        if (immutable != 0) return;
-        drop(*mapping);
+        if (immutable != 0) return false;
+        if (mapping != nullptr) drop(*mapping);
     }
     shadows_.respecify(buffer, size, with_data);
+    return true;
 }
 
 void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("MappedBuffers::forget");
+    settle();
     if (buffers == nullptr) return;
-    for (int32_t at = 0; at < count; at++) {
-        BufferMapping *const mapping = find(buffers[at]);
-        if (mapping != nullptr) drop(*mapping);
-        static_cast<void>(kept_flags_.erase(buffers[at]));
-    }
+    for (int32_t at = 0; at < count; at++) end(buffers[at]);
+}
+
+// Another context of the share group reads which buffers this one maps or keeps storage flags for, under the group
+// lock, from its own thread: a store it replaces or a buffer it deletes ends that state here too (GL 4.6 6.2, 5.1.3),
+// but only this context's thread may touch its mappings, so the name waits in ended_ until this context next uses
+// them.
+bool MappedBuffers::holds_for_sharer(uint32_t buffer) const
+{
+    AV_SCOPE("MappedBuffers::holds_for_sharer");
+    const ThreadLockHold hold(group_lock_);
+    return buffer != 0u && shown_.find(buffer) != nullptr;
+}
+
+Status MappedBuffers::end_for_sharer(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::end_for_sharer");
+    const ThreadLockHold hold(group_lock_);
+    if (buffer == 0u || shown_.find(buffer) == nullptr) return Status::ok;
+    return ended_.add(buffer);
 }
 
 void MappedBuffers::release()
 {
     AV_SCOPE("MappedBuffers::release");
+    {
+        const ThreadLockHold hold(group_lock_);
+        shown_.clear();
+        ended_.clear();
+    }
+    kept_flags_.clear();
     mappings_.for_each([this](BufferMapping &mapping) { transfer_.close(mapping); });
     mappings_.close_all();
     persistent_writers_ = 0u;
@@ -309,7 +359,18 @@ bool MappedBuffers::invariants_hold() const
         writers += mapping.persistent_writes() ? 1u : 0u;
         seen += mapping.writes_readers_see() ? 1u : 0u;
     });
-    return writers == persistent_writers_ && seen == seen_writers_ && mappings_.invariants_hold();
+    bool shown = true;
+    mappings_.for_each([this, &shown](const BufferMapping &mapping) {
+        shown = shown && shown_.find(static_cast<uint32_t>(mapping.object())) != nullptr;
+    });
+    kept_flags_.for_each([this, &shown](uint32_t buffer, const uint32_t &) {
+        shown = shown && shown_.find(buffer) != nullptr;
+    });
+    shown_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
+        shown = shown && (find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr);
+    });
+    return writers == persistent_writers_ && seen == seen_writers_ && shown && mappings_.invariants_hold() &&
+           shown_.invariants_hold() && ended_.invariants_hold();
 }
 
 BufferMapping *MappedBuffers::find(uint32_t buffer)
@@ -329,8 +390,49 @@ void MappedBuffers::drop(BufferMapping &mapping)
     AV_SCOPE("MappedBuffers::drop");
     if (mapping.persistent_writes()) persistent_writers_--;
     if (mapping.writes_readers_see()) seen_writers_--;
+    const uint32_t buffer = static_cast<uint32_t>(mapping.object());
     transfer_.close(mapping);
     mappings_.close(mapping);
+    unshow(buffer);
+}
+
+void MappedBuffers::settle()
+{
+    AV_SCOPE("MappedBuffers::settle");
+    if (ended_.waiting() == 0u) return;
+    for (;;) {
+        uint32_t buffer = 0u;
+        {
+            const ThreadLockHold hold(group_lock_);
+            if (!ended_.take(buffer)) return;
+        }
+        end(buffer);
+    }
+}
+
+void MappedBuffers::end(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::end");
+    BufferMapping *const mapping = find(buffer);
+    if (mapping != nullptr) drop(*mapping);
+    if (kept_flags_.erase(buffer)) unshow(buffer);
+}
+
+Status MappedBuffers::show(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::show");
+    const ThreadLockHold hold(group_lock_);
+    if (shown_.find(buffer) != nullptr) return Status::ok;
+    uint32_t slot = 0u;
+    return shown_.insert(buffer, 1u, slot);
+}
+
+void MappedBuffers::unshow(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::unshow");
+    if (find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr) return;
+    const ThreadLockHold hold(group_lock_);
+    static_cast<void>(shown_.erase(buffer));
 }
 
 void MappedBuffers::log_once()

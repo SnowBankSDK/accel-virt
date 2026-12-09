@@ -38,6 +38,8 @@ public:
     bool                 knows_handle(uint32_t group, uint64_t handle, BindlessHandles::Kind kind) const;
     bool                 knows_handles(uint32_t group, int32_t count, const uint64_t *handles) const;
     void                 forget_handles(uint32_t group, int32_t count, const uint32_t *textures);
+    bool                 held_elsewhere(const GuestGlContext &caller, uint32_t buffer) const;
+    void                 end_elsewhere(const GuestGlContext &caller, int32_t count, const uint32_t *buffers);
     [[nodiscard]] Status destroy(uint64_t handle);
     void                 reap();
     void                 reap_held();
@@ -69,6 +71,7 @@ private:
     KeyedSlots<uint64_t, GuestGlContext *> contexts_;
     KeyedSlots<uint64_t, GuestGlContext *> retired_;
     uint32_t                    retired_count_;
+    uint32_t                    joined_;
     uint32_t                    next_;
 
     friend struct GlContextTableProbe;

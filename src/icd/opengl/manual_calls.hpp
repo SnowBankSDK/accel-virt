@@ -207,6 +207,7 @@ private:
     uint32_t        sliced_buffer(GuestGlContext &context, uint32_t target);
     void            host_writes_bound(GuestGlContext &context, uint32_t target);
     void            respecify_bound(GuestGlContext &context, uint32_t target, intptr_t size, bool with_data);
+    void            replace_store(GuestGlContext &context, uint32_t buffer, intptr_t size, bool with_data);
     void            pin_storage(GuestGlContext &context, intptr_t size, const void *data);
     void            wrote_bound(GuestGlContext &context, uint32_t target, intptr_t offset, intptr_t size,
                                 const void *data);
