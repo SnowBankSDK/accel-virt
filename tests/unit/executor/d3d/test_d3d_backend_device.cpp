@@ -2618,6 +2618,8 @@ struct CountedGate {
     std::atomic<std::uint32_t> returned{0u};
     std::atomic<std::uint32_t> ungated{0u};
     std::atomic<bool>          full{false};
+    std::atomic<std::uint32_t> refusals{0u};
+    std::atomic<std::uint32_t> turned_away{0u};
 };
 
 void *counted_gate_of(void *self, const std::uint8_t *uuid)
@@ -2629,7 +2631,10 @@ void *counted_gate_of(void *self, const std::uint8_t *uuid)
 int counted_enter(void *self)
 {
     CountedGate &gate = *static_cast<CountedGate *>(self);
-    if (gate.refuses.load()) return 0;
+    if (gate.refuses.load()) {
+        gate.refusals++;
+        return 0;
+    }
     if (gate.held.fetch_add(1u) != 0u) gate.unbalanced++;
     return 1;
 }
@@ -2648,7 +2653,10 @@ int counted_admit_device(void *self, VkPhysicalDevice_T *, const VkDeviceCreateI
 {
     CountedGate &gate = *static_cast<CountedGate *>(self);
     if (gate.held.load() != 1u) gate.ungated++;
-    if (gate.full.load()) return 0;
+    if (gate.full.load()) {
+        gate.turned_away++;
+        return 0;
+    }
     *slots = create->queueCreateInfoCount;
     gate.admitted += *slots;
     return 1;
@@ -2727,6 +2735,46 @@ TEST(d3d_backend_device, every_host_d3d_runtime_creates_and_destroys_its_vulkan_
     if (adapter != nullptr) adapter->Release();
     CHECK_EQ(counted.held.load(), 0u);
     CHECK_EQ(counted.unbalanced.load(), 0u);
+    static av::HostLifecycleGates none;
+    CHECK_EQ(runtime.give_lifecycle_gates(none.abi()), 3u);
+}
+
+TEST(d3d_backend_device, a_device_the_lifecycle_gate_refuses_is_asked_for_once_and_not_again_in_safe_mode)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    if (host_device(apis) == nullptr) return;
+    std::uint32_t index = 0u;
+    while (apis.d3d11_device(index) == nullptr) index++;
+    av::D3dRuntime runtime;
+    CHECK(runtime.open());
+    CountedGate counted;
+    apis.gpu_uuid(index, counted.uuid);
+    const AvLifecycleGates table = {sizeof(AvLifecycleGates), &counted, counted_gate_of, counted_enter,
+                                    counted_leave, counted_share, counted_unshare, counted_admit_device,
+                                    counted_return_device};
+    CHECK_EQ(runtime.give_lifecycle_gates(table), 3u);
+    IDXGIAdapter1 *const adapter = runtime.adapter_for(counted.uuid);
+    CHECK(adapter != nullptr);
+    ID3D11Device        *device = nullptr;
+    ID3D11DeviceContext *context = nullptr;
+    std::uint32_t        level = 0u;
+    counted.refuses = true;
+    CHECK(adapter != nullptr && FAILED(runtime.create_device11(adapter, device, context, level)));
+    CHECK(device == nullptr);
+    CHECK_EQ(counted.refusals.load(), 1u);
+    CHECK_EQ(counted.entries.load(), 0u);
+    counted.refuses = false;
+    counted.full = true;
+    CHECK(adapter != nullptr && FAILED(runtime.create_device11(adapter, device, context, level)));
+    CHECK(device == nullptr);
+    CHECK_EQ(counted.turned_away.load(), 1u);
+    CHECK_EQ(counted.entries.load(), 1u);
+    counted.full = false;
+    CHECK_EQ(counted.admitted.load(), 0u);
+    CHECK_EQ(counted.held.load(), 0u);
+    CHECK_EQ(counted.unbalanced.load(), 0u);
+    if (adapter != nullptr) adapter->Release();
     static av::HostLifecycleGates none;
     CHECK_EQ(runtime.give_lifecycle_gates(none.abi()), 3u);
 }
