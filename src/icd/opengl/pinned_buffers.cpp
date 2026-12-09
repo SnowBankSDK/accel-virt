@@ -25,9 +25,11 @@ uint32_t PinnedBuffers::bound() const
     return bound_;
 }
 
-Status PinnedBuffers::pin(const void *address, uint64_t bytes, HostAllocation *&lent, uint64_t &offset)
+// The pages under a pin, lent to the host for the bound buffer's store; the buffer holds them only once the GL takes
+// the store (keep), and a refused store gives them back.
+Status PinnedBuffers::lend(const void *address, uint64_t bytes, HostAllocation *&lent, uint64_t &offset)
 {
-    AV_SCOPE("PinnedBuffers::pin");
+    AV_SCOPE("PinnedBuffers::lend");
     lent = nullptr;
     offset = 0u;
     if (bound_ == 0u) return Status::invalid_state;
@@ -40,10 +42,22 @@ Status PinnedBuffers::pin(const void *address, uint64_t bytes, HostAllocation *&
         channel_.adopt_memory(reinterpret_cast<void *>(first), end - first,
                               HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u), this, lent);
     if (lent_status != Status::ok) return lent_status;
-    uint32_t slot = 0u;
-    static_cast<void>(pinned_.insert(bound_, lent, slot));
     offset = at - first;
     return Status::ok;
+}
+
+void PinnedBuffers::keep(uint32_t buffer, HostAllocation &lent)
+{
+    AV_SCOPE("PinnedBuffers::keep");
+    uint32_t slot = 0u;
+    static_cast<void>(pinned_.insert(buffer, &lent, slot));
+}
+
+// A store the GL refused has no effect (GL 4.6 2.3.1): no buffer holds the pages, which go back once the host is done.
+void PinnedBuffers::give_back(HostAllocation &lent)
+{
+    AV_SCOPE("PinnedBuffers::give_back");
+    channel_.retire_memory(lent);
 }
 
 void PinnedBuffers::forget(int32_t count, const uint32_t *buffers)

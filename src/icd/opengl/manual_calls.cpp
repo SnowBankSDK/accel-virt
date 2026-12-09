@@ -707,17 +707,21 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     HostAllocation *lent = nullptr;
     uint64_t        offset = 0u;
     const uint32_t  buffer = context.pinned().bound();
-    if (context.pinned().pin(data, static_cast<uint64_t>(size), lent, offset) != Status::ok)
+    if (context.pinned().lend(data, static_cast<uint64_t>(size), lent, offset) != Status::ok)
         return context.record(gl_invalid_operation);
-    StoreReplacement store(contexts_, context, buffer, size, true);
-    store.open();
     ClientTransport &wire = *context.wire();
-    uint32_t previous = 0u;
+    StoreReplacement store(contexts_, context, buffer, size, true);
+    uint32_t         previous = 0u;
     static_cast<void>(bound_to(context, copy_write_buffer, previous));
+    store.keeps();
+    store.open();
     glproto::av_glBindBuffer(wire, copy_write_buffer, buffer);
     glproto::av_glNamedBufferStorageMemEXT(wire, buffer, size, static_cast<uint32_t>(lent->handle()), offset);
     glproto::av_glBindBuffer(wire, copy_write_buffer, previous);
-    store.taken();
+    if (store.taken())
+        context.pinned().keep(buffer, *lent);
+    else
+        context.pinned().give_back(*lent);
 }
 
 void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, uint32_t usage)
@@ -751,7 +755,7 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
         return store.took();
     BufferPieces pieces(wire);
     const bool   cut = store.cut(pieces, data);
-    store.flag(flags);
+    store.keeps();
     store.open();
     glproto::av_glBufferStorage(wire, target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
     if (!store.taken()) return;
@@ -787,7 +791,7 @@ void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const voi
         return store.took();
     BufferPieces pieces(*context->wire());
     const bool   cut = store.cut(pieces, data);
-    store.flag(flags);
+    store.keeps();
     store.open();
     glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data,
                                      flags | gl_dynamic_storage_bit);
@@ -824,7 +828,7 @@ void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const
         return store.took();
     BufferPieces pieces(*context->wire());
     const bool   cut = store.cut(pieces, data);
-    store.flag(flags);
+    store.keeps();
     store.open();
     glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data,
                                         flags | gl_dynamic_storage_bit);

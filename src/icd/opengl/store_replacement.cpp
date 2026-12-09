@@ -28,17 +28,17 @@ bool StoreReplacement::cut(BufferPieces &pieces, const void *data)
     return cut;
 }
 
-// Bits GL 4.6 does not define are INVALID_VALUE unless an extension of the host's defines them, and the flags are kept
-// only for storage the GL made.
-void StoreReplacement::flag(uint32_t flags)
+// The call leaves state here that only a taken call may: the flags of the storage it makes, the pages a pin lends.
+// Kept for a call the GL refused (a name that is no buffer, storage already immutable, flag bits the host does not
+// define), that state would answer for a store that is not there, so the host is asked.
+void StoreReplacement::keeps()
 {
-    AV_SCOPE("StoreReplacement::flag");
-    constexpr uint32_t core_bits = 0x0001u | 0x0002u | 0x0040u | 0x0080u | 0x0100u | 0x0200u;
-    doubted_ = doubted_ || (flags & ~core_bits) != 0u;
+    AV_SCOPE("StoreReplacement::keeps");
+    doubted_ = true;
 }
 
-// Before the call is sent. The host is asked only when a refusal it alone can see (immutable storage made where the
-// ICD did not keep its flags, a name that is no buffer, unknown flag bits, no memory) would leave state here wrong.
+// Before the call is sent. The host is asked only when a refusal it alone can see (a name that is no buffer, immutable
+// storage, unknown flag bits, no memory) would leave state here wrong.
 void StoreReplacement::open()
 {
     AV_SCOPE("StoreReplacement::open");

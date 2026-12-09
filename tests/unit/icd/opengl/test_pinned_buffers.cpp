@@ -79,7 +79,7 @@ TEST(pinned_buffers, nothing_is_pinned_for_a_buffer_that_is_not_bound)
   CHECK_EQ(rig.pinned().bound(), 0u);
   HostAllocation *lent = reinterpret_cast<HostAllocation *>(&rig);
   std::uint64_t   offset = 9u;
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, lent, offset), Status::invalid_state);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::invalid_state);
   CHECK(lent == nullptr);
   CHECK_EQ(offset, 0u);
   CHECK_EQ(rig.channel().memories(), 0u); }
@@ -91,7 +91,7 @@ TEST(pinned_buffers, a_pin_lends_the_pages_under_the_address_and_names_where_in_
   rig.host().blob_import(0u, first_memory);
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
-  CHECK_STATUS(rig.pinned().pin(pages + 100u, 200u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().lend(pages + 100u, 200u, lent, offset), Status::ok);
   CHECK(lent != nullptr);
   CHECK(lent->view() == pages);
   CHECK_EQ(lent->bytes(), page);
@@ -102,7 +102,7 @@ TEST(pinned_buffers, a_pin_lends_the_pages_under_the_address_and_names_where_in_
   rig.pinned().bind(8u);
   rig.host().blob_import(0u, first_memory + 1u);
   HostAllocation *across = nullptr;
-  CHECK_STATUS(rig.pinned().pin(pages + page - 6u, 20u, across, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().lend(pages + page - 6u, 20u, across, offset), Status::ok);
   CHECK(across->view() == pages);
   CHECK_EQ(across->bytes(), 2u * page);
   CHECK_EQ(offset, page - 6u);
@@ -114,14 +114,15 @@ TEST(pinned_buffers, a_buffer_is_pinned_once_and_a_pin_the_channel_refuses_pins_
   rig.host().blob_import(0u, first_memory);
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  rig.pinned().keep(7u, *lent);
   HostAllocation *again = reinterpret_cast<HostAllocation *>(&rig);
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, again, offset), Status::conflict);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, again, offset), Status::conflict);
   CHECK(again == nullptr);
   CHECK_EQ(rig.channel().memories(), 1u);
   rig.pinned().bind(9u);
   rig.host().blob_import(av::BlobImportAnswer::executor_refused, 0u);
-  CHECK(rig.pinned().pin(pages + page, 64u, again, offset) != Status::ok);
+  CHECK(rig.pinned().lend(pages + page, 64u, again, offset) != Status::ok);
   CHECK(again == nullptr);
   CHECK_EQ(rig.channel().memories(), 1u);
   CHECK_EQ(rig.pinned().bound(), 9u); }
@@ -132,11 +133,11 @@ TEST(pinned_buffers, a_pin_with_no_memory_to_keep_it_pins_nothing)
   rig.platform().fail_allocation_at(1u);
   HostAllocation *lent = reinterpret_cast<HostAllocation *>(&rig);
   std::uint64_t   offset = 0u;
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, lent, offset), Status::no_memory);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::no_memory);
   CHECK(lent == nullptr);
   CHECK_EQ(rig.channel().memories(), 0u);
   rig.host().blob_import(0u, first_memory);
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
   CHECK_EQ(rig.channel().memories(), 1u); }
 
 TEST(pinned_buffers, forgetting_a_buffer_retires_its_pin_until_reclaimed_and_unbinds_it)
@@ -145,7 +146,8 @@ TEST(pinned_buffers, forgetting_a_buffer_retires_its_pin_until_reclaimed_and_unb
   rig.host().blob_import(0u, first_memory);
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  rig.pinned().keep(7u, *lent);
   const std::uint32_t others[] = {3u, 4u};
   rig.pinned().forget(2, others);
   CHECK_EQ(rig.pinned().bound(), 7u);
@@ -160,5 +162,27 @@ TEST(pinned_buffers, forgetting_a_buffer_retires_its_pin_until_reclaimed_and_unb
   CHECK_EQ(rig.channel().memories(), 0u);
   rig.pinned().bind(7u);
   rig.host().blob_import(0u, first_memory + 1u);
-  CHECK_STATUS(rig.pinned().pin(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK(rig.channel().invariants_hold()); }
+
+TEST(pinned_buffers, pages_a_refused_store_gives_back_are_retired_and_pin_no_buffer)
+{ Rig rig;
+  rig.pinned().bind(7u);
+  rig.host().blob_import(0u, first_memory);
+  HostAllocation *lent = nullptr;
+  std::uint64_t   offset = 0u;
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  rig.pinned().give_back(*lent);
+  CHECK_EQ(rig.channel().memories(), 1u);
+  rig.host().nop();
+  rig.pinned().reclaim();
+  CHECK_EQ(rig.channel().memories(), 0u);
+  rig.host().blob_import(0u, first_memory + 1u);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_EQ(rig.channel().memories(), 1u);
+  const std::uint32_t going[] = {7u};
+  rig.pinned().forget(1, going);
+  rig.host().nop();
+  rig.pinned().reclaim();
+  CHECK_EQ(rig.channel().memories(), 1u);
   CHECK(rig.channel().invariants_hold()); }

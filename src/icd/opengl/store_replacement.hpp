@@ -22,7 +22,7 @@ public:
     StoreReplacement &operator=(const StoreReplacement &) = delete;
 
     bool cut(BufferPieces &pieces, const void *data);
-    void flag(uint32_t flags);
+    void keeps();
     void open();
     bool taken();
     void took();

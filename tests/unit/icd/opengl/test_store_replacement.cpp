@@ -76,7 +76,6 @@ TEST(store_replacement, a_store_nothing_here_or_in_the_group_depends_on_is_taken
   alone->flush();
   const std::uint32_t mark = group.rig.kmt().commands();
   StoreReplacement    store(group.table, *alone, 5u, 16, false);
-  store.flag(0x0001u | 0x0002u | 0x0040u | 0x0080u | 0x0100u | 0x0200u);
   store.open();
   CHECK(store.taken());
   alone->flush();
@@ -136,7 +135,7 @@ TEST(store_replacement, what_another_context_of_the_group_holds_is_judged_and_en
   CHECK(!group.keeps(*group.sharer, 5u));
   CHECK(group.table.invariants_hold()); }
 
-TEST(store_replacement, pieces_after_the_call_or_flags_gl_does_not_define_need_the_hosts_verdict)
+TEST(store_replacement, pieces_after_the_call_or_state_kept_for_it_need_the_hosts_verdict)
 { Group group;
   av::ClientTransport   &wire = *group.owner->wire();
   av::glicd::BufferPieces pieces(wire);
@@ -158,10 +157,17 @@ TEST(store_replacement, pieces_after_the_call_or_flags_gl_does_not_define_need_t
   CHECK_EQ(group.commands() - mark, 2u);
   mark = group.commands();
   { StoreReplacement store(group.table, *group.owner, 7u, 16, false);
-    store.flag(write | 0x10000u);
+    store.keeps();
     store.open();
     group.rig.host().gl_errors_since_mark(0x0501u);
     CHECK(!store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 8u, 16, false);
+    store.keeps();
+    store.open();
+    group.rig.host().gl_errors_since_mark(0u);
+    CHECK(store.taken()); }
   CHECK_EQ(group.commands() - mark, 2u);
   CHECK(group.owner->mappings().invariants_hold()); }
 

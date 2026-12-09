@@ -27,7 +27,9 @@ public:
 
     void     bind(uint32_t buffer);
     uint32_t bound() const;
-    [[nodiscard]] Status pin(const void *address, uint64_t bytes, HostAllocation *&lent, uint64_t &offset);
+    [[nodiscard]] Status lend(const void *address, uint64_t bytes, HostAllocation *&lent, uint64_t &offset);
+    void                 keep(uint32_t buffer, HostAllocation &lent);
+    void                 give_back(HostAllocation &lent);
     void                 forget(int32_t count, const uint32_t *buffers);
     void                 reclaim();
 
