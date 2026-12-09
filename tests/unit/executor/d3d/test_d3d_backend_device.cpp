@@ -634,6 +634,27 @@ bool vertex_shader_ran_within(const std::uint64_t *counts)
     return counts[2] >= 1u && counts[2] <= counts[0];
 }
 
+// Lavapipe answers vkGetQueryPoolResults on the caller's thread without its queue lock, after a QueueWaitIdle that
+// a submission arriving just after it escapes (lvp_query.c in Mesa 26.2 and on main): a pipeline statistics query
+// whose begin that submission has run and whose end it has not is answered as available, with the counts it began
+// with. An event ended after the query signals only once the query's end has run, so the counts read after it are
+// the query's own.
+void read_statistics_once_the_device_passed_them(av::D3dLoopback &wire, std::uint32_t statistics, std::uint32_t event,
+                                                 std::uint64_t (&counts)[16], std::uint64_t &answered)
+{
+    constexpr int patience = 5000;
+    CHECK(av_d3d_EndQuery(wire, event));
+    std::uint32_t passed = 0u, ready = 0u;
+    for (int attempt = 0; attempt < patience && ready == 0u; attempt++)
+        CHECK(av_d3d_GetQueryData(wire, event, 0u, &ready, &passed, sizeof(passed), &answered));
+    CHECK_EQ(ready, 1u);
+    CHECK_EQ(passed, 1u);
+    ready = 0u;
+    for (int attempt = 0; attempt < patience && ready == 0u; attempt++)
+        CHECK(av_d3d_GetQueryData(wire, statistics, 0u, &ready, counts, sizeof(counts), &answered));
+    CHECK_EQ(ready, 1u);
+}
+
 }
 
 TEST(d3d_backend_device, a_pipeline_statistics_query_counts_the_vertices_and_primitives_of_the_draw_it_brackets)
@@ -651,17 +672,15 @@ TEST(d3d_backend_device, a_pipeline_statistics_query_counts_the_vertices_and_pri
     CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
     make_triangle(wire);
     bind_triangle(wire);
-    constexpr std::uint32_t query_pipeline_statistics = 4u;
+    constexpr std::uint32_t query_event = 0u, query_pipeline_statistics = 4u;
     CHECK(av_d3d_CreateQuery(wire, 50u, query_pipeline_statistics, 0u));
+    CHECK(av_d3d_CreateQuery(wire, 51u, query_event, 0u));
     CHECK(av_d3d_BeginQuery(wire, 50u));
     CHECK(av_d3d_Draw(wire, 3u, 0u));
     CHECK(av_d3d_EndQuery(wire, 50u));
     std::uint64_t counts[16] = {};
-    std::uint32_t ready = 0u;
     std::uint64_t answered = 0u;
-    for (int attempt = 0; attempt < 200 && ready == 0u; attempt++)
-        CHECK(av_d3d_GetQueryData(wire, 50u, 0u, &ready, counts, sizeof(counts), &answered));
-    CHECK_EQ(ready, 1u);
+    read_statistics_once_the_device_passed_them(wire, 50u, 51u, counts, answered);
     CHECK_EQ(answered, 88u);
     CHECK_EQ(counts[0], 3u);
     CHECK_EQ(counts[1], 1u);
@@ -687,18 +706,16 @@ TEST(d3d_backend_device, a_pipeline_statistics_query_counts_every_draw_it_bracke
     CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
     make_triangle(wire);
     bind_triangle(wire);
-    constexpr std::uint32_t query_pipeline_statistics = 4u;
+    constexpr std::uint32_t query_event = 0u, query_pipeline_statistics = 4u;
     CHECK(av_d3d_CreateQuery(wire, 50u, query_pipeline_statistics, 0u));
+    CHECK(av_d3d_CreateQuery(wire, 51u, query_event, 0u));
     CHECK(av_d3d_BeginQuery(wire, 50u));
     CHECK(av_d3d_Draw(wire, 3u, 0u));
     CHECK(av_d3d_DrawInstanced(wire, 3u, 2u, 0u, 0u));
     CHECK(av_d3d_EndQuery(wire, 50u));
     std::uint64_t counts[16] = {};
-    std::uint32_t ready = 0u;
     std::uint64_t answered = 0u;
-    for (int attempt = 0; attempt < 200 && ready == 0u; attempt++)
-        CHECK(av_d3d_GetQueryData(wire, 50u, 0u, &ready, counts, sizeof(counts), &answered));
-    CHECK_EQ(ready, 1u);
+    read_statistics_once_the_device_passed_them(wire, 50u, 51u, counts, answered);
     CHECK_EQ(counts[0], 9u);
     CHECK_EQ(counts[1], 3u);
     CHECK(vertex_shader_ran_within(counts));
@@ -1028,7 +1045,8 @@ TEST(d3d_backend_device, a_draw_auto_of_each_stream_of_a_four_stream_output_draw
         streamed[stream * 2u + 1u] = StreamOutEntry{stream, stream, 1u, 0x7u};
     }
     const std::uint32_t strides[4] = {28u, 28u, 28u, 28u};
-    constexpr std::uint32_t stage_geometry = 3u, gs = 50u, out = 60u, points = 70u, layout = 71u, statistics = 72u;
+    constexpr std::uint32_t stage_geometry = 3u, gs = 50u, out = 60u, points = 70u, layout = 71u, statistics = 72u,
+                            passed = 73u;
     constexpr std::uint32_t point_count = 24u, stride = 28u, rasterized_stream = 2u, format_r32g32b32 = 6u;
     CHECK(av_d3d_CreateShader(wire, gs, stage_geometry, triangle_vs::outputs_count, triangle_vs::outputs, 8u, outputs, 0u,
                               nullptr, 8u, streamed, 4u, strides, rasterized_stream, four_stream_tokens,
@@ -1050,8 +1068,9 @@ TEST(d3d_backend_device, a_draw_auto_of_each_stream_of_a_four_stream_output_draw
     for (std::uint32_t stream = 0u; stream < 4u; stream++) CHECK(av_d3d_CreateResource(wire, out + stream, buffer, 0u, 0u, 0u));
     const InputElement streamed_layout[2] = {{0u, 0u, format_r32g32, 0u, 0u, 0u}, {0u, 16u, format_r32g32b32, 0u, 0u, 1u}};
     CHECK(av_d3d_CreateInputLayout(wire, layout, 2u, streamed_layout));
-    constexpr std::uint32_t query_pipeline_statistics = 4u;
+    constexpr std::uint32_t query_event = 0u, query_pipeline_statistics = 4u;
     CHECK(av_d3d_CreateQuery(wire, statistics, query_pipeline_statistics, 0u));
+    CHECK(av_d3d_CreateQuery(wire, passed, query_event, 0u));
     CHECK_EQ(wire.refused(), 0u);
 
     bind_triangle(wire);
@@ -1084,11 +1103,8 @@ TEST(d3d_backend_device, a_draw_auto_of_each_stream_of_a_four_stream_output_draw
         CHECK(av_d3d_DrawAuto(wire));
         CHECK(av_d3d_EndQuery(wire, statistics));
         std::uint64_t counts[16] = {};
-        std::uint32_t ready = 0u;
         std::uint64_t answered = 0u;
-        for (int attempt = 0; attempt < 200 && ready == 0u; attempt++)
-            CHECK(av_d3d_GetQueryData(wire, statistics, 0u, &ready, counts, sizeof(counts), &answered));
-        CHECK_EQ(ready, 1u);
+        read_statistics_once_the_device_passed_them(wire, statistics, passed, counts, answered);
         std::fprintf(stderr, "draw auto of stream %u: %llu vertices\n", stream, static_cast<unsigned long long>(counts[0]));
         CHECK_EQ(counts[0], static_cast<std::uint64_t>(point_count));
     }
