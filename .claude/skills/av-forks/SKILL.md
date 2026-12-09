@@ -40,6 +40,12 @@ dxbc-spirv (inside DXVK) and dxil-spirv (inside vkd3d-proton) are not forked. Th
 patch with `git format-patch` inside the subproject, numbered after the last one, and send it upstream too; delete it
 when a release has it.
 
+## The DirectX headers
+
+DXVK's `include/native/directx` (mingw-w64's headers) is not forked either. Where they differ from the Windows SDK,
+`tools/directx-headers-patches/` corrects them; `tools/apply_patch_series.sh` applies the series from
+`tools/build_d3d_runtime.sh` and from the CMake configure, because the executor includes these headers too.
+
 ## Upstream first
 
 A fix that any Direct3D user would want goes upstream (doitsujin/dxvk, HansKristian-Work/vkd3d-proton) as well: it

@@ -202,3 +202,9 @@ TEST(host_surface_copy, a_region_fits_only_whole_inside_both_textures)
   CHECK(!HostSurfaceCopyProbe::fits(copy, AvCopyRegion{0u, 0u, 0u, 25u, 8u, 8u}, 64u, 32u));
   CHECK(!HostSurfaceCopyProbe::fits(copy, AvCopyRegion{0xFFFFFFF0u, 0u, 0u, 0u, 0x20u, 8u}, 64u, 32u));
   CHECK(!HostSurfaceCopyProbe::fits(copy, AvCopyRegion{0u, 0u, 0xFFFFFFF0u, 0u, 0x20u, 8u}, 64u, 32u)); }
+
+TEST(host_surface_copy, the_fence_it_arms_asks_for_no_flags_since_d3d11_fence_flag_none_is_zero_as_in_the_windows_sdk)
+{ CHECK_EQ(static_cast<std::uint32_t>(D3D11_FENCE_FLAG_NONE), 0u);
+  CHECK_EQ(static_cast<std::uint32_t>(D3D11_FENCE_FLAG_SHARED), 0x2u);
+  CHECK_EQ(static_cast<std::uint32_t>(D3D11_FENCE_FLAG_SHARED_CROSS_ADAPTER), 0x4u);
+  CHECK_EQ(static_cast<std::uint32_t>(D3D11_FENCE_FLAG_NON_MONITORED), 0x8u); }

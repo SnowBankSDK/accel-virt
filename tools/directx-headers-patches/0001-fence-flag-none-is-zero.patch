@@ -1,0 +1,24 @@
+From: accel-virt
+Subject: [PATCH] d3d11_3.h: D3D11_FENCE_FLAG_NONE is 0, as in the Windows SDK
+
+The Windows SDK defines D3D11_FENCE_FLAG_NONE as 0, beside SHARED (0x2),
+SHARED_CROSS_ADAPTER (0x4) and NON_MONITORED (0x8). The header had 0x1, a
+flag Windows does not define, so a fence created with no flags asked for an
+unknown one and DXVK logged it as unsupported. The other three values are
+the SDK's. Applied to DXVK's include/native/directx by
+tools/apply_patch_series.sh, from tools/build_d3d_runtime.sh and from the
+CMake configure, since the executor includes these headers too.
+---
+diff --git a/d3d11_3.h b/d3d11_3.h
+index b0401b1..b751d1b 100644
+--- a/d3d11_3.h
++++ b/d3d11_3.h
+@@ -135,7 +135,7 @@ typedef enum D3D11_CONSERVATIVE_RASTERIZATION_MODE {
+     D3D11_CONSERVATIVE_RASTERIZATION_MODE_ON = 0x1
+ } D3D11_CONSERVATIVE_RASTERIZATION_MODE;
+ typedef enum D3D11_FENCE_FLAG {
+-    D3D11_FENCE_FLAG_NONE = 0x1,
++    D3D11_FENCE_FLAG_NONE = 0x0,
+     D3D11_FENCE_FLAG_SHARED = 0x2,
+     D3D11_FENCE_FLAG_SHARED_CROSS_ADAPTER = 0x4,
+     D3D11_FENCE_FLAG_NON_MONITORED = 0x8

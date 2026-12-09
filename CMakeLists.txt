@@ -129,6 +129,12 @@ endif()
 if(AV_GENERATED)
   target_include_directories(av_core PUBLIC ${AV_KHRONOS_INCLUDE} ${AV_GENERATED_OPENGL_INCLUDE})
 endif()
+# The executor includes DXVK's DirectX headers, so it takes the same patch series the runtime build applies.
+file(GLOB AV_DIRECTX_HEADER_PATCHES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/directx-headers-patches/*.patch)
+execute_process(COMMAND ${CMAKE_SOURCE_DIR}/tools/apply_patch_series.sh
+                        ${CMAKE_SOURCE_DIR}/third_party/dxvk/include/native/directx ${AV_DIRECTX_HEADER_PATCHES}
+                COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AV_DIRECTX_HEADER_PATCHES})
 set(AV_DXVK_INCLUDE ${CMAKE_SOURCE_DIR}/third_party/dxvk/include/native/directx
                     ${CMAKE_SOURCE_DIR}/third_party/dxvk/include/native/windows)
 target_include_directories(av_core SYSTEM PUBLIC ${AV_DXVK_INCLUDE})
