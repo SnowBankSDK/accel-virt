@@ -211,14 +211,19 @@ class VirtioGpuExport(unittest.TestCase):
         ninth = self.consumer()
         self.assertEqual(ninth.receive(), b"")
         consumers[0].close()
-        tenth = None
 
+        # The first consumer's slot is free once its serving thread has seen it close; a consumer that comes before
+        # that is closed as the ninth was, which one that has already sent its request sees as a reset, or as a broken
+        # pipe when the close comes before the request.
         def served():
-            nonlocal tenth
             tenth = self.consumer()
-            tenth.socket.send(request(HELLO, 0, 10))
-            answer = tenth.receive(2.0)
-            return isinstance(answer, Answer) and answer.status == OK
+            try:
+                tenth.socket.send(request(HELLO, 0, 10))
+                answer = tenth.receive(2.0)
+            except (BrokenPipeError, ConnectionResetError):
+                return False
+            self.expect(answer, HELLO, OK, tag=10)
+            return True
         self.assertTrue(wait_for(served))
 
     def test_a_dead_qemu_s_socket_is_replaced_and_a_live_one_s_is_not(self):
