@@ -55,6 +55,7 @@ public:
                     uint32_t handle_type, void *handle);
     uint32_t destroy(ClientTransport &wire, uint32_t kind, int32_t count, const uint32_t *names);
     uint32_t made(uint32_t kind, uint32_t name) const;
+    uint32_t substitute(uint32_t kind, uint32_t name, uint32_t &host_name) const;
     bool     holds(uint32_t kind, uint32_t name) const;
     uint32_t set_parameter(uint32_t kind, uint32_t name, uint32_t pname, int32_t value);
     uint32_t get_parameter(uint32_t kind, uint32_t name, uint32_t pname, int32_t *value) const;

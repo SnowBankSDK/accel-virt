@@ -2115,6 +2115,12 @@ TEST(manual_calls, an_imported_objects_name_is_the_hosts_by_the_time_it_crosses)
 
   calls.buffer_storage_mem(0x8892u, 4096, memory, 0u);
   CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_operation});
+  calls.buffer_storage_mem(0x8892u, 4096, 0u, 0u);
+  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_value});
+  calls.texture_storage_mem_2d(1u, 1, 0x8058u, 4, 4, 0u, 0u);
+  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_value});
+  calls.named_buffer_storage_mem(1u, 4096, memory + 0x1000u, 0u);
+  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_operation});
   CHECK_EQ(rig.kmt().commands(), quiet);
 
   calls.import_memory_win32(memory, 4096u, 0x9587u, reinterpret_cast<void *>(0xDEADu));
@@ -2127,7 +2133,9 @@ TEST(manual_calls, an_imported_objects_name_is_the_hosts_by_the_time_it_crosses)
   calls.wait_semaphore(semaphore, 0u, nullptr, 0u, nullptr, nullptr);
   CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_operation});
   calls.signal_semaphore(memory, 0u, nullptr, 0u, nullptr, nullptr);
-  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_operation});
+  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_value});
+  calls.wait_semaphore(0u, 0u, nullptr, 0u, nullptr, nullptr);
+  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_value});
   CHECK_EQ(rig.kmt().commands(), quiet);
 
   calls.delete_memory_objects(1, &memory);

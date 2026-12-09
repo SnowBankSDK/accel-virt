@@ -1491,12 +1491,10 @@ bool ManualCalls::substituted(uint32_t kind, uint32_t name, GuestGlContext *&con
     AV_SCOPE("ManualCalls::substituted");
     context = sending();
     if (context == nullptr) return false;
-    made = context->externals().made(kind, name);
-    if (made == 0u) {
-        context->record(gl_invalid_operation);
-        return false;
-    }
-    return true;
+    const uint32_t error = context->externals().substitute(kind, name, made);
+    if (error == GlExternalObjects::gl_no_error) return true;
+    context->record(error);
+    return false;
 }
 
 bool ManualCalls::is_memory_object(uint32_t memory)

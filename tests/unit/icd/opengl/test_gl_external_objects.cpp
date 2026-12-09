@@ -501,6 +501,35 @@ TEST(gl_external_objects, a_created_name_is_an_object_before_it_is_imported)
   CHECK(!one.objects().holds(SharedObjectKind::memory, memory));
   CHECK(one.objects().invariants_hold()); }
 
+TEST(gl_external_objects, a_name_is_substituted_by_the_hosts_or_refused_with_the_error_the_gl_raises_for_it)
+{ Process       one;
+  std::uint32_t memory = 0u;
+  std::uint32_t semaphore = 0u;
+  std::uint32_t host = 7u;
+  CHECK_EQ(one.objects().create(SharedObjectKind::memory, 1, &memory), GlExternalObjects::gl_no_error);
+  CHECK_EQ(one.objects().create(SharedObjectKind::monitored_fence, 1, &semaphore), GlExternalObjects::gl_no_error);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::memory, 0u, host), GlExternalObjects::gl_invalid_value);
+  CHECK_EQ(host, 0u);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::memory, memory, host), GlExternalObjects::gl_invalid_operation);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::memory, memory + 0x1000u, host),
+           GlExternalObjects::gl_invalid_operation);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::memory, semaphore, host), GlExternalObjects::gl_invalid_operation);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::monitored_fence, 0u, host), GlExternalObjects::gl_invalid_value);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::monitored_fence, memory, host),
+           GlExternalObjects::gl_invalid_value);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::monitored_fence, semaphore, host),
+           GlExternalObjects::gl_invalid_operation);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::native_fence + 1u, memory, host),
+           GlExternalObjects::gl_invalid_value);
+  const Answer made(SharedObjectAnswer::done, host_name);
+  one.wire().set_reply(made.bytes(), SharedObjectAnswer::encoded_size);
+  CHECK_EQ(one.objects().import(one.wire(), one.device(), SharedObjectKind::memory, memory, object_bytes,
+                                GlExternalObjects::opaque_win32, one.handle()),
+           GlExternalObjects::gl_no_error);
+  CHECK_EQ(one.objects().substitute(SharedObjectKind::memory, memory, host), GlExternalObjects::gl_no_error);
+  CHECK_EQ(host, host_name);
+  CHECK(one.objects().invariants_hold()); }
+
 TEST(gl_external_objects, a_dedicated_memory_object_imports_like_any_other)
 { Process       one;
   std::uint32_t name = 0u;

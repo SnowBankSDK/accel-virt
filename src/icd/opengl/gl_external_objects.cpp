@@ -169,6 +169,20 @@ uint32_t GlExternalObjects::made(uint32_t kind, uint32_t name) const
     return row != nullptr ? row->made_ : 0u;
 }
 
+// The host's name for a memory object or semaphore a call names, or the error the GL raises for it. EXT_external_objects
+// makes memory 0 INVALID_VALUE and a memory object with no memory imported INVALID_OPERATION (BufferStorageMemEXT,
+// TexStorageMem*EXT); it names no error for a name that is no object or for any semaphore, where NVIDIA 620 raises
+// INVALID_OPERATION for memory and INVALID_VALUE for a semaphore, and those are kept.
+uint32_t GlExternalObjects::substitute(uint32_t kind, uint32_t name, uint32_t &host_name) const
+{
+    AV_SCOPE("GlExternalObjects::substitute");
+    host_name = made(kind, name);
+    if (host_name != 0u) return gl_no_error;
+    if (holds(kind, name)) return gl_invalid_operation;
+    bool memory = false;
+    return known(kind, memory) && memory && name != 0u ? gl_invalid_operation : gl_invalid_value;
+}
+
 void GlExternalObjects::release_all(ClientTransport &wire)
 {
     AV_SCOPE("GlExternalObjects::release_all");
