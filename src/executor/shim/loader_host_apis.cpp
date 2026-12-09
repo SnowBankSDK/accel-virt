@@ -107,6 +107,8 @@ void LoaderHostApis::enumerate()
             if (d3d11_devices_[i].object().open(d3d_runtime_, uuids_[i].raw(), shares_[i].object())) {
                 sub_apis_[i] |= AV_EXECUTOR_SUB_API_D3D;
                 if (compositors_[i].opened()) d3d11_devices_[i].object().use_compositor(&compositors_[i]);
+                if (gl_displays_[i].open())
+                    d3d11_devices_[i].object().lay_out_for(&gl_displays_[i].texture_modifiers());
                 if (d3d12_devices_[i].object().open(d3d_runtime_, uuids_[i].raw()))
                     d3d11_devices_[i].object().pair(&d3d12_devices_[i].object());
                 static_cast<void>(d3d9_devices_[i].open(d3d_runtime_, uuids_[i].raw()));
@@ -120,6 +122,7 @@ void LoaderHostApis::close()
     for (uint32_t i = 0u; i < count_; i++)
         if (sources_[i].constructed()) sources_[i].object().release_aliases();
     for (uint32_t i = 0u; i < count_; i++) {
+        d3d11_devices_[i].object().lay_out_for(nullptr);
         gl_displays_[i].close();
         d3d12_devices_[i].object().close();
         d3d9_devices_[i].close();

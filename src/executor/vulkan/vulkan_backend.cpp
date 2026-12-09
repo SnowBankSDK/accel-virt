@@ -1649,14 +1649,13 @@ bool VulkanBackend::import_object(uint32_t kind, const SharedPayload &payload, u
                                   uint64_t &wire_handle, uint64_t &detail)
 {
     AV_SCOPE("VulkanBackend::import_object");
-    static_cast<void>(shape);
     wire_handle = 0u;
     detail = 0u;
     if (!payload.held() || into == 0u) return false;
     if (kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE)
         return import_payload(payload, into, wire_handle, detail);
     const int fd = payload.dma_buf();
-    if (kind != AV_SHARED_MEMORY || size == 0u || fd < 0) return false;
+    if (kind != AV_SHARED_MEMORY || size == 0u || fd < 0 || !shape.rows()) return false;
     GuestDevice *const device = device_of(into);
     return device != nullptr && import_memory(*device, fd, size, wire_handle);
 }

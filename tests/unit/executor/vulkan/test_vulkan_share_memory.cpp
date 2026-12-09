@@ -233,6 +233,21 @@ TEST(vulkan_share_memory, memory_imported_from_a_share_is_freed_only_by_closing_
   rig.backend().release_object(AV_SHARED_MEMORY, imported, 0u);
   CHECK_EQ(driver.frees, 1u); }
 
+TEST(vulkan_share_memory, a_shared_image_laid_out_in_tiles_never_reaches_the_driver_as_memory_to_read_as_rows)
+{ Rig rig;
+  std::uint64_t made = 0u, detail = 0u;
+  const av::SharedImageShape tiled(64u, 64u, 87u, 256u, 0x0300000000606010ull, 0u, 0x28u);
+  CHECK(!rig.backend().import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, rig.fd()), page, tiled,
+                                     device, made, detail));
+  CHECK_EQ(made, 0u);
+  CHECK_EQ(driver.imports, 0u);
+  const av::SharedImageShape rows(64u, 16u, 87u, 256u, 0u, 0u, 0x28u);
+  CHECK(rig.backend().import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, rig.fd()), page, rows,
+                                    device, made, detail));
+  CHECK(made != 0u);
+  CHECK_EQ(driver.imports, 1u);
+  rig.backend().release_object(AV_SHARED_MEMORY, made, detail); }
+
 TEST(vulkan_share_memory, memory_the_guest_allocated_itself_is_still_freed_by_vkFreeMemory)
 { Rig rig;
   const std::uint64_t imported = rig.import();

@@ -51,8 +51,14 @@ bool HostGlAnswers::takes_memory_object(int fd, std::uint64_t bytes) const
 // and not as external only; NVIDIA 620 lists them for external textures alone.
 bool HostGlAnswers::takes_rows(std::uint32_t fourcc) const
 {
+    return takes(fourcc, drm_format_mod_linear);
+}
+
+// A dma-buf of this format and modifier binds as a 2D texture's storage.
+bool HostGlAnswers::takes(std::uint32_t fourcc, std::uint64_t modifier) const
+{
     bool external = true;
-    return listed(fourcc, drm_format_mod_linear, external) && !external;
+    return listed(fourcc, modifier, external) && !external;
 }
 
 // An image of a format and modifier the driver lists as external only binds to GL_TEXTURE_EXTERNAL_OES alone.

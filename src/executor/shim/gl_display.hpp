@@ -1,6 +1,8 @@
 #ifndef AV_GL_DISPLAY_HPP
 #define AV_GL_DISPLAY_HPP
 
+#include "executor/shim/gl_texture_modifiers.hpp"
+
 #include <stdint.h>
 
 namespace av {
@@ -23,13 +25,17 @@ public:
     void *create_context(const GlContextAttributes &attributes, void *share) const;
     void *handle() const;
     HostLifecycleGate *lifecycle() const;
+    const GlTextureModifiers &texture_modifiers() const;
     [[nodiscard]] bool make_current(void *context) const;
     void  destroy_context(void *context) const;
     void  release_current() const;
 
 private:
+    void learn_texture_modifiers();
+
     void              *display_;
     HostLifecycleGate *gate_;
+    GlTextureModifiers textures_;
 };
 
 }

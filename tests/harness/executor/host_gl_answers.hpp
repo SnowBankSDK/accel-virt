@@ -13,6 +13,7 @@ public:
 
     bool takes_memory_object(int fd, std::uint64_t bytes) const;
     bool takes_rows(std::uint32_t fourcc) const;
+    bool takes(std::uint32_t fourcc, std::uint64_t modifier) const;
     bool external_only(std::uint32_t fourcc, std::uint64_t modifier) const;
 
 private:

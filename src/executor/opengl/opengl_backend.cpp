@@ -661,7 +661,10 @@ bool OpenGlBackend::import_object(uint32_t kind, const SharedPayload &payload, u
 bool OpenGlBackend::import_memory(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name)
 {
     AV_SCOPE("OpenGlBackend::import_memory");
-    if (!import_.import_dedicated_memory(fd, bytes, name)) return import_image_only(fd, bytes, shape, name);
+    // A memory object's textures are laid out by the GL itself, or as rows: a tiled share is read only through an
+    // image that names its modifier.
+    if (!shape.rows() || !import_.import_dedicated_memory(fd, bytes, name))
+        return import_image_only(fd, bytes, shape, name);
     if (memories_.add(name, bytes) != Status::ok) {
         import_.delete_memory(name);
         return false;

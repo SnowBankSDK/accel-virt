@@ -59,9 +59,24 @@ struct OpenGlBackendProbe {
 struct GlHostImportProbe {
     using ImportFd = void(APIENTRY *)(GLuint, GLuint64, GLenum, GLint);
 
-    static ImportFd real;
+    static ImportFd      real;
+    static std::uint32_t asked;
 
     static void with_a_bad_handle_type(GLuint memory, GLuint64 size, GLenum, GLint fd) { real(memory, size, 0u, fd); }
+    static void counted(GLuint memory, GLuint64 size, GLenum type, GLint fd)
+    {
+        asked++;
+        real(memory, size, type, fd);
+    }
+
+    // Every memory object import still reaches the host GL, and is counted on its way.
+    static void count_memory(GlHostImport &import)
+    {
+        CHECK(import.import_memory_fd_ != nullptr);
+        asked = 0u;
+        real = import.import_memory_fd_;
+        import.import_memory_fd_ = counted;
+    }
 
     // The host GL refuses every memory object import, with the error a real refusal leaves.
     static void refuse_memory(GlHostImport &import)
@@ -73,6 +88,7 @@ struct GlHostImportProbe {
 };
 
 GlHostImportProbe::ImportFd GlHostImportProbe::real = nullptr;
+std::uint32_t               GlHostImportProbe::asked = 0u;
 }
 
 using av::GlHostImportProbe;
@@ -675,6 +691,51 @@ TEST(opengl_backend_software, an_importer_keeps_the_pixels_of_a_dma_buf_after_th
   auto *const get_image = reinterpret_cast<GetTextureImage>(eglGetProcAddress("glGetTextureImage"));
   get_image(texture, 0, gl_rgba, gl_unsigned_byte, sizeof read, read);
   CHECK_EQ(std::memcmp(read, expected, sizeof read), 0);
+  backend.shut_down(); }
+
+TEST(opengl_backend_software, rows_shared_at_an_offset_and_a_wider_pitch_are_read_from_that_offset_at_that_pitch)
+{ if (skipped()) return;
+  constexpr std::uint32_t offset = 4096u;
+  constexpr std::uint32_t pitch = row_bytes * 2u;
+  Udmabuf buffer(memory_bytes);
+  if (!buffer.made()) return;
+  std::uint32_t expected[side * side];
+  for (std::uint32_t texel = 0u; texel < memory_bytes / 4u; texel++) buffer.pixels()[texel] = 0xFF00FF00u;
+  for (std::uint32_t row = 0u; row < side; row++)
+      for (std::uint32_t column = 0u; column < side; column++) {
+          expected[row * side + column] = 0xFF000000u | ((row * side + column) * 0x030507u);
+          buffer.pixels()[(offset + row * pitch) / 4u + column] = expected[row * side + column];
+      }
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  std::uint64_t name = 0u, detail = 0u;
+  CHECK(import_memory(backend, buffer.fd(), memory_bytes,
+                      av::SharedImageShape(side, side, dxgi_r8g8b8a8_unorm, pitch, 0u, offset, 0u), name, detail));
+  const unsigned texture = make_texture(backend);
+  CHECK(store_in_memory(backend, texture, side, name, 0u));
+  std::uint32_t read[side * side] = {};
+  auto *const get_image = reinterpret_cast<GetTextureImage>(eglGetProcAddress("glGetTextureImage"));
+  get_image(texture, 0, gl_rgba, gl_unsigned_byte, sizeof read, read);
+  CHECK_EQ(std::memcmp(read, expected, sizeof read), 0);
+  backend.shut_down(); }
+
+TEST(opengl_backend_software, a_tiled_share_is_never_a_memory_object_and_a_layout_llvmpipe_does_not_list_is_refused)
+{ if (skipped()) return;
+  Udmabuf buffer(memory_bytes);
+  if (!buffer.made()) return;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  GlHostImportProbe::count_memory(OpenGlBackendProbe::import(backend));
+  std::uint64_t name = 0u, detail = 0u;
+  const av::SharedImageShape tiled(side, side, dxgi_r8g8b8a8_unorm, row_bytes, 0x0300000000606010ull, 0u, 0u);
+  CHECK(!import_memory(backend, buffer.fd(), memory_bytes, tiled, name, detail));
+  CHECK_EQ(GlHostImportProbe::asked, 0u);
+  CHECK_EQ(OpenGlBackendProbe::images(backend).count(), 0u);
+  CHECK_EQ(name, 0u);
+  const bool rows = import_memory(backend, buffer.fd(), memory_bytes,
+                                  av::SharedImageShape(side, side, dxgi_r8g8b8a8_unorm, row_bytes), name, detail);
+  CHECK_EQ(GlHostImportProbe::asked, 1u);
+  if (rows) backend.release_object(AV_SHARED_MEMORY, name, detail);
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_memory_object_imported_by_one_session_is_stored_into_by_a_session_sharing_its_context)

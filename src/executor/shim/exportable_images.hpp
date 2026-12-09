@@ -22,6 +22,8 @@ class OwnedFd;
 class SharedPayload;
 class DxvkVulkanDevice;
 class ExportableImageInfo;
+class GlTextureModifiers;
+class SharedImageShape;
 class StateWriter;
 class Vkd3dImageExport;
 
@@ -32,6 +34,7 @@ public:
     ExportableImages(const ExportableImages &) = delete;
     ExportableImages &operator=(const ExportableImages &) = delete;
 
+    void             lay_out_for(const GlTextureModifiers *gl);
     ID3D11Texture2D *import(Vkd3dImageExport &image, const SharedPayload &memory, const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D *make_rows(const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D *make_tiled(const D3D11_TEXTURE2D_DESC1 &desc);
@@ -41,7 +44,7 @@ public:
     [[nodiscard]] bool carry(ID3D11Texture2D *texture, OwnedFd &descriptor, uint64_t &modifier, uint64_t &offset,
                              uint64_t &pitch);
     [[nodiscard]] bool export_memory(ID3D11Texture2D *texture, SharedPayload &payload);
-    [[nodiscard]] bool row_pitch(ID3D11Texture2D *texture, uint32_t &pitch);
+    [[nodiscard]] bool shape(ID3D11Texture2D *texture, SharedImageShape &shape);
     [[nodiscard]] bool export_image(ID3D11Texture2D *texture, AvExportedImage &image);
     [[nodiscard]] bool export_twin(ID3D11Texture2D *texture, AvExportedImage &image);
     [[nodiscard]] bool refresh_twin(ID3D11DeviceContext4 *context, ID3D11Texture2D *texture, uint64_t writes);
@@ -61,6 +64,7 @@ private:
     ID3D11Texture2D *wrap(ExportableImage &made, uint64_t modifier, const D3D11_TEXTURE2D_DESC1 &desc);
 
     DxvkVulkanDevice           &vulkan_;
+    const GlTextureModifiers   *gl_;
     HostHeap                    heap_;
     ObjectPool<ExportableImage> images_;
     ObjectPool<SystemMemoryTwin> twins_;

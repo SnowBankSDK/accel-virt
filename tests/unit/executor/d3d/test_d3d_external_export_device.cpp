@@ -9,6 +9,7 @@
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
 #include "harness/executor/host_gl_answers.hpp"
+#include "harness/executor/mock_session_backend.hpp"
 #include "harness/executor/root_under_test.hpp"
 #include "executor/sharing/shared_payload.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -331,6 +332,8 @@ public:
     std::uint32_t      domain() const { return domain_; }
     av::D3dLoopback   &wire() { return wire_; }
     av::D3dBackend    &backend() { return direct3d_; }
+    av::SessionShares &session() { return session_; }
+    av::HostShares    &shares() { return *apis_.shares(gpu_); }
     void              *display() { return apis_.gl_display(gpu_)->handle(); }
 
     void fill(std::uint32_t id, std::uint32_t across, std::uint32_t down)
@@ -488,26 +491,48 @@ TEST(d3d_external_export_device, every_texel_reaches_an_egl_consumer_through_the
     }
 }
 
-TEST(d3d_external_export_device, only_a_texture_asked_for_as_rows_is_opened_by_an_api_reading_rows)
+// A texture is shared in the layout it was made in, and its share says which: rows for one the guest asked for as
+// rows, the host's own layout otherwise, which only an importer that names that layout reads.
+TEST(d3d_external_export_device, a_shared_texture_is_handed_with_the_layout_it_was_made_in)
 {
     constexpr std::uint32_t across = 614u, down = 289u;
     ExportRig rig;
     if (!rig.usable()) return;
     CHECK(av_d3d_CreateResource(rig.wire(), 1u, texture(across, down, misc_shared_rows), surface, 0u, 0u));
     CHECK(av_d3d_CreateResource(rig.wire(), 2u, texture(across, down, misc_shared), surface + 1u, 0u, 0u));
-    av::SharedPayload rows;
-    CHECK(rig.backend().export_object(AV_SHARED_MEMORY, 1u, rows));
-    CHECK_EQ(rows.handle_kind(), std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
-    CHECK(rows.dma_buf() >= 0);
-    AvExportedImage image = {};
-    CHECK(rig.root().export_surface(rig.domain(), surface + 1u, 0u, image));
-    close(image.fd);
-    av::SharedPayload tiled;
-    const bool        handed = rig.backend().export_object(AV_SHARED_MEMORY, 2u, tiled);
-    CHECK_EQ(handed, image.modifier == drm_format_mod_linear);
-    CHECK_EQ(tiled.held(), handed);
-    std::fprintf(stderr, "a shared %ux%u texture not asked for as rows: modifier %016llx\n", across, down,
-                 static_cast<unsigned long long>(image.modifier));
+    const std::uint32_t ids[] = {1u, 2u};
+    for (const std::uint32_t id : ids) {
+        const std::uint64_t key = surface + id - 1u;
+        AvExportedImage     image = {};
+        CHECK(rig.root().export_surface(rig.domain(), key, 0u, image));
+        close(image.fd);
+        if (id == 1u) CHECK_EQ(image.modifier, drm_format_mod_linear);
+        av::SharedPayload memory;
+        CHECK(rig.backend().export_object(AV_SHARED_MEMORY, id, memory));
+        CHECK_EQ(memory.handle_kind(), std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
+        CHECK(memory.dma_buf() >= 0);
+        const std::uint64_t bytes = memory.extent();
+        CHECK(bytes > 0u);
+        CHECK(rig.session().publish(key, AV_SHARED_MEMORY, bytes, id) == av::Status::ok);
+        av::MockSessionBackend reader;
+        av::SessionShares      reading;
+        reading.bind(rig.shares(), rig.domain(), reader);
+        std::uint64_t handle = 0u;
+        CHECK(reading.open(key, AV_SHARED_MEMORY, bytes, 0u, handle) == av::Status::ok);
+        const av::SharedImageShape &shape = reader.imported_shape();
+        CHECK(shape.described());
+        CHECK_EQ(shape.width(), across);
+        CHECK_EQ(shape.height(), down);
+        CHECK_EQ(shape.modifier(), image.modifier);
+        CHECK_EQ(shape.offset(), std::uint64_t{image.offset});
+        CHECK_EQ(shape.pitch(), image.stride);
+        CHECK_EQ(shape.rows(), id == 1u);
+        reading.close(key, handle);
+        reading.end();
+        std::fprintf(stderr, "a shared %ux%u texture %s: modifier %016llx, pitch %u\n", across, down,
+                     id == 1u ? "asked for as rows" : "laid out by the host",
+                     static_cast<unsigned long long>(image.modifier), image.stride);
+    }
 }
 
 TEST(d3d_external_export_device, the_direct_export_and_a_linear_copy_are_timed_at_a_desktop_s_size)

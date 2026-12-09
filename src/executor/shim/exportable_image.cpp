@@ -5,7 +5,6 @@
 namespace av {
 
 namespace {
-constexpr uint64_t drm_format_mod_linear = 0u;
 constexpr uint64_t drm_format_mod_invalid = 0x00ffffffffffffffull;
 
 }
@@ -38,12 +37,6 @@ uint64_t ExportableImage::modifier() const
 {
     AV_SCOPE("ExportableImage::modifier");
     return modifier_;
-}
-
-bool ExportableImage::rows() const
-{
-    AV_SCOPE("ExportableImage::rows");
-    return modifier_ == drm_format_mod_linear;
 }
 
 void ExportableImage::free()

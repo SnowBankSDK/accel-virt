@@ -791,16 +791,22 @@ void D3d11HostDevice::use_compositor(CompositorDevice *compositor)
     compositor_ = compositor;
 }
 
+void D3d11HostDevice::lay_out_for(const GlTextureModifiers *gl)
+{
+    AV_SCOPE("D3d11HostDevice::lay_out_for");
+    images_.lay_out_for(gl);
+}
+
 CompositorDevice *D3d11HostDevice::compositor() const
 {
     AV_SCOPE("D3d11HostDevice::compositor");
     return compositor_;
 }
 
-bool D3d11HostDevice::exportable_pitch(ID3D11Texture2D *texture, uint32_t &pitch)
+bool D3d11HostDevice::exportable_shape(ID3D11Texture2D *texture, SharedImageShape &shape)
 {
-    AV_SCOPE("D3d11HostDevice::exportable_pitch");
-    return images_.row_pitch(texture, pitch);
+    AV_SCOPE("D3d11HostDevice::exportable_shape");
+    return images_.shape(texture, shape);
 }
 
 ID3D11Texture2D *D3d11HostDevice::adopt_exportable(OwnedFd &descriptor, const D3D11_TEXTURE2D_DESC1 &desc)

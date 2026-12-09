@@ -5,9 +5,11 @@
 #include "core/trace/state_writer.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/shared_image_shape.hpp"
 #include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/dxvk_vulkan_device.hpp"
 #include "executor/shim/exported_image_layout.hpp"
+#include "executor/shim/gl_texture_modifiers.hpp"
 #include "executor/shim/vkd3d_image_export.hpp"
 #include "proto/vulkan/exportable_image_info.hpp"
 
@@ -25,7 +27,7 @@ constexpr uint32_t most_tilings = 16u;
 }
 
 ExportableImages::ExportableImages(DxvkVulkanDevice &vulkan, DriverLog &lines)
-    : vulkan_(vulkan), heap_(), images_(heap_), twins_(heap_), twin_refused_(false), retired_(0u), lines_(lines)
+    : vulkan_(vulkan), gl_(nullptr), heap_(), images_(heap_), twins_(heap_), twin_refused_(false), retired_(0u), lines_(lines)
 {
     AV_SCOPE("ExportableImages::ExportableImages");
 }
@@ -34,6 +36,12 @@ ExportableImages::~ExportableImages()
 {
     AV_SCOPE("ExportableImages::~ExportableImages");
     release();
+}
+
+void ExportableImages::lay_out_for(const GlTextureModifiers *gl)
+{
+    AV_SCOPE("ExportableImages::lay_out_for");
+    gl_ = gl;
 }
 
 ID3D11Texture2D *ExportableImages::import(Vkd3dImageExport &image, const SharedPayload &memory,
@@ -141,9 +149,15 @@ ID3D11Texture2D *ExportableImages::make_tiled(const D3D11_TEXTURE2D_DESC1 &desc)
     uint64_t       tilings[most_tilings] = {};
     const uint32_t count = vulkan_.table().tiled_modifiers(rows.info(), tilings, most_tilings);
     if (count == 0u) return make_rows(desc);
+    // A shared texture may be opened by this GPU's GL, which reads a dma-buf as a 2D texture only in the layouts its
+    // EGL display lists for every target: among DXVK's layouts those come first, and with none in common the GL is
+    // refused the share and every other consumer still reads it.
+    uint64_t       readable[most_tilings] = {};
+    const uint32_t common =
+        gl_ != nullptr ? gl_->common(static_cast<uint32_t>(desc.Format), tilings, count, readable) : 0u;
     const ExportableImageInfo described(desc.Width, desc.Height, desc.MipLevels, desc.ArraySize,
                                         desc.SampleDesc.Count, static_cast<uint32_t>(desc.Format), desc.BindFlags,
-                                        tilings, count);
+                                        common != 0u ? readable : tilings, common != 0u ? common : count);
     collect();
     ExportableImage *const made = record();
     if (made == nullptr) return nullptr;
@@ -157,14 +171,21 @@ ID3D11Texture2D *ExportableImages::make_tiled(const D3D11_TEXTURE2D_DESC1 &desc)
     return wrap(*made, modifier, desc);
 }
 
-bool ExportableImages::row_pitch(ID3D11Texture2D *texture, uint32_t &pitch)
+// The layout an importer reads the texture's memory in: its modifier, and the offset and pitch of its one plane.
+bool ExportableImages::shape(ID3D11Texture2D *texture, SharedImageShape &shape)
 {
-    AV_SCOPE("ExportableImages::row_pitch");
-    pitch = 0u;
+    AV_SCOPE("ExportableImages::shape");
+    shape = SharedImageShape();
     const ExportableImage *const made = image_of(texture);
-    if (made == nullptr || !made->rows()) return false;
-    pitch = static_cast<uint32_t>(made->image().row_layout().rowPitch);
-    return pitch != 0u;
+    if (made == nullptr || made->modifier() == drm_format_mod_invalid) return false;
+    D3D11_TEXTURE2D_DESC desc = {};
+    texture->GetDesc(&desc);
+    if (desc.MipLevels != 1u || desc.ArraySize != 1u || desc.SampleDesc.Count != 1u) return false;
+    const VkSubresourceLayout laid = made->image().row_layout();
+    if (laid.rowPitch == 0u || laid.rowPitch > UINT32_MAX) return false;
+    shape = SharedImageShape(desc.Width, desc.Height, static_cast<uint32_t>(desc.Format),
+                             static_cast<uint32_t>(laid.rowPitch), made->modifier(), laid.offset, desc.BindFlags);
+    return true;
 }
 
 bool ExportableImages::carry(ID3D11Texture2D *texture, OwnedFd &descriptor, uint64_t &modifier, uint64_t &offset,
@@ -187,7 +208,7 @@ bool ExportableImages::export_memory(ID3D11Texture2D *texture, SharedPayload &pa
     AV_SCOPE("ExportableImages::export_memory");
     payload.drop();
     const ExportableImage *const made = image_of(texture);
-    return made != nullptr && made->rows() && made->image().share(payload);
+    return made != nullptr && made->modifier() != drm_format_mod_invalid && made->image().share(payload);
 }
 
 bool ExportableImages::export_image(ID3D11Texture2D *texture, AvExportedImage &image)

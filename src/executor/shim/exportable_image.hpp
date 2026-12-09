@@ -18,7 +18,6 @@ public:
     const VulkanImage &image() const;
     void               laid_out_by(uint64_t modifier);
     uint64_t           modifier() const;
-    bool               rows() const;
     void               free();
 
 private:

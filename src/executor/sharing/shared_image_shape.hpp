@@ -13,6 +13,7 @@ public:
                      uint64_t offset, uint32_t bind);
 
     bool     described() const;
+    bool     rows() const;
     uint32_t width() const;
     uint32_t height() const;
     uint32_t format() const;

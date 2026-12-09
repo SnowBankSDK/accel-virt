@@ -1610,7 +1610,7 @@ bool OpenClBackend::import_object(uint32_t kind, const SharedPayload &payload, u
     wire_handle = 0u;
     detail = 0u;
     const int fd = payload.dma_buf();
-    if (kind != AV_SHARED_MEMORY || fd < 0 || size == 0u || into != 0u) return false;
+    if (kind != AV_SHARED_MEMORY || fd < 0 || size == 0u || into != 0u || !shape.rows()) return false;
     if (!imports_ || !imports_into_guest_context()) return false;
     if (acquire_queue() == nullptr) { AV_UNTESTABLE("no host beside a test here refuses a command queue"); return false; }
     uint32_t memory = 0u, buffer = 0u;

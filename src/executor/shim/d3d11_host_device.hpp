@@ -39,6 +39,7 @@ namespace av {
 class DriverLog;
 class OwnedFd;
 class SharedImageShape;
+class GlTextureModifiers;
 class SharedPayload;
 class VulkanBuffer;
 
@@ -99,10 +100,11 @@ public:
     void               forget_direct3d12();
     void               pair(D3d12HostDevice *device12);
     void               use_compositor(CompositorDevice *compositor);
+    void               lay_out_for(const GlTextureModifiers *gl);
     CompositorDevice  *compositor() const;
     ID3D11Texture2D   *adopt_exportable(OwnedFd &descriptor, const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D   *adopt_rows(OwnedFd &descriptor, const D3D11_TEXTURE2D_DESC1 &desc, uint32_t pitch);
-    [[nodiscard]] bool exportable_pitch(ID3D11Texture2D *texture, uint32_t &pitch);
+    [[nodiscard]] bool exportable_shape(ID3D11Texture2D *texture, SharedImageShape &shape);
     ID3D11Texture2D   *make_rows(const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D   *make_tiled(const D3D11_TEXTURE2D_DESC1 &desc);
     [[nodiscard]] bool export_memory(ID3D11Texture2D *texture, SharedPayload &payload);

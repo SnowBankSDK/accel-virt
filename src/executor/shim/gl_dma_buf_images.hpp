@@ -5,6 +5,7 @@
 #include "device/shim/posix_lock.hpp"
 #include "executor/shim/egl_extensions.hpp"
 #include "executor/shim/gl_extensions.hpp"
+#include "executor/shim/gl_texture_modifiers.hpp"
 
 #include <stdint.h>
 
@@ -36,9 +37,7 @@ public:
 private:
     friend struct GlDmaBufImagesProbe;
 
-    bool learn_rows();
-    bool takes_rows(uint32_t fourcc) const;
-    bool imports_rows(uint32_t fourcc) const;
+    bool learn_modifiers(GlTextureModifiers::Query query);
 
     struct Image {
         void    *image_;
@@ -50,14 +49,12 @@ private:
     void *(*create_image_)(void *, void *, unsigned, void *, const int *);
     unsigned (*destroy_image_)(void *, void *);
     void (*target_storage_)(unsigned, void *, const int *);
-    unsigned (*query_modifiers_)(void *, int, int, uint64_t *, unsigned *, int *);
     EglExtensions                egl_;
     GlExtensions                 gl_;
     mutable PosixLock            lock_;
     KeyedSlots<uint32_t, Image>  images_;
     void                        *display_;
-    bool                         abgr_rows_;
-    bool                         argb_rows_;
+    GlTextureModifiers           modifiers_;
 };
 
 }

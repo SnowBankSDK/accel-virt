@@ -1066,13 +1066,8 @@ void D3dBackend::describe_shared_image(uint64_t shared_key, IUnknown *made)
     AV_SCOPE("D3dBackend::describe_shared_image");
     ID3D11Texture2D *texture = nullptr;
     if (FAILED(made->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&texture)))) return;
-    D3D11_TEXTURE2D_DESC described = {};
-    texture->GetDesc(&described);
-    uint32_t pitch = 0u;
-    if (described.MipLevels == 1u && described.ArraySize == 1u && described.SampleDesc.Count == 1u &&
-        device11_->exportable_pitch(texture, pitch))
-        static_cast<void>(shares_->describe_image(
-            shared_key, SharedImageShape(described.Width, described.Height, static_cast<uint32_t>(described.Format), pitch)));
+    SharedImageShape shape;
+    if (device11_->exportable_shape(texture, shape)) static_cast<void>(shares_->describe_image(shared_key, shape));
     texture->Release();
 }
 

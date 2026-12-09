@@ -4,6 +4,7 @@
 #include "executor/egl_entry_gate.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/opengl/gl_context_attributes.hpp"
+#include "executor/shim/egl_extensions.hpp"
 #include "proto/context/device_uuid.hpp"
 
 #include <dlfcn.h>
@@ -27,7 +28,7 @@ using GetUnsignedBytev = void (*)(unsigned, unsigned char *);
 
 }
 
-GlDisplay::GlDisplay() : display_(nullptr), gate_(nullptr)
+GlDisplay::GlDisplay() : display_(nullptr), gate_(nullptr), textures_()
 {
     AV_SCOPE("GlDisplay::GlDisplay");
 }
@@ -80,7 +81,19 @@ bool GlDisplay::open(const uint8_t *uuid, HostLifecycleGate &gate)
         destroy_context(context);
         if (!told || !DeviceUuid(mine).equals(uuid)) display_ = nullptr;
     }
+    if (display_ != nullptr) learn_texture_modifiers();
     return display_ != nullptr;
+}
+
+// What an exporter on this GPU may lay a shared image out by for the GL to read it as a 2D texture.
+void GlDisplay::learn_texture_modifiers()
+{
+    AV_SCOPE("GlDisplay::learn_texture_modifiers");
+    EglExtensions extensions;
+    extensions.configure(display_);
+    if (!extensions.lists("EGL_EXT_image_dma_buf_import_modifiers")) return;
+    textures_.learn(display_,
+                    reinterpret_cast<GlTextureModifiers::Query>(eglGetProcAddress("eglQueryDmaBufModifiersEXT")));
 }
 
 void GlDisplay::close()
@@ -91,6 +104,7 @@ void GlDisplay::close()
     const EglEntry          entered;
     if (hold.held()) (void)eglTerminate(display_);
     display_ = nullptr;
+    textures_.forget();
 }
 
 void *GlDisplay::create_context(const GlContextAttributes &attributes, void *share) const
@@ -114,6 +128,12 @@ HostLifecycleGate *GlDisplay::lifecycle() const
 {
     AV_SCOPE("GlDisplay::lifecycle");
     return gate_;
+}
+
+const GlTextureModifiers &GlDisplay::texture_modifiers() const
+{
+    AV_SCOPE("GlDisplay::texture_modifiers");
+    return textures_;
 }
 
 bool GlDisplay::make_current(void *context) const

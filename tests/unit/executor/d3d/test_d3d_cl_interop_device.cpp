@@ -6,6 +6,7 @@
 #include "executor/sharing/d3d_shares.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
+#include "executor/sharing/shared_image_shape.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/loader_host_apis.hpp"
@@ -83,13 +84,13 @@ std::uint32_t texture_pitch(av::HostShares &shares, av::D3d11HostDevice &device)
         if (held != nullptr) held->Release();
         return 0u;
     }
-    std::uint32_t pitch = 0u;
+    av::SharedImageShape shape;
     device.lock(nullptr);
-    if (!device.exportable_pitch(texture, pitch)) pitch = 0u;
+    const bool laid_out = device.exportable_shape(texture, shape);
     device.unlock();
     texture->Release();
     held->Release();
-    return pitch;
+    return laid_out ? shape.pitch() : 0u;
 }
 
 void opened_by_opencl(std::uint32_t dxgi)

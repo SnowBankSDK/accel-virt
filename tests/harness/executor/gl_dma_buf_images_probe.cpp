@@ -9,9 +9,8 @@ bool GlDmaBufImagesProbe::install(Create create, Destroy destroy, Target target,
     images.create_image_ = create;
     images.destroy_image_ = destroy;
     images.target_storage_ = target;
-    images.query_modifiers_ = modifiers;
     images.display_ = &images;
-    return images.learn_rows();
+    return images.learn_modifiers(modifiers);
 }
 
 void GlDmaBufImagesProbe::uninstall()

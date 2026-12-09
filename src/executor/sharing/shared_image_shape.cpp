@@ -4,6 +4,11 @@
 
 namespace av {
 
+namespace {
+constexpr uint64_t drm_format_mod_linear = 0u;
+
+}
+
 SharedImageShape::SharedImageShape()
     : width_(0u), height_(0u), format_(0u), pitch_(0u), bind_(0u), modifier_(0u), offset_(0u)
 {
@@ -28,6 +33,14 @@ bool SharedImageShape::described() const
 {
     AV_SCOPE("SharedImageShape::described");
     return width_ != 0u && height_ != 0u && format_ != 0u && pitch_ != 0u;
+}
+
+// Rows of texels, or memory that is no image: what a consumer reading the memory as bytes or pitched rows reads
+// as the exporter wrote it. A tiled layout is read only by an importer that names its modifier.
+bool SharedImageShape::rows() const
+{
+    AV_SCOPE("SharedImageShape::rows");
+    return modifier_ == drm_format_mod_linear;
 }
 
 uint32_t SharedImageShape::width() const
