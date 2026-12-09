@@ -35,6 +35,7 @@
 #include "executor/import_table.hpp"
 #include "core/platform/poll_budget.hpp"
 #include "executor/d3d/query_result_publisher.hpp"
+#include "executor/d3d/read_window.hpp"
 #include "executor/shim/conversion_target.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/host_memory_types.hpp"
@@ -2401,13 +2402,21 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
     }
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
+    D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+    found->GetType(&dimension);
+    const DxgiFormatLayout layout(format);
+    const ReadWindow       window(layout, dimension == D3D11_RESOURCE_DIMENSION_BUFFER, width, height, depth, offset,
+                                  data_capacity);
+    D3D11_BOX              staged = {};
+    window.box(staged);
     ID3D11Resource *staging = nullptr;
-    const HRESULT   made = staging_for(found, subresource, width, height, depth, format, staging);
+    const HRESULT   made = staging_for(found, subresource, staged.right - staged.left, staged.bottom - staged.top,
+                                       staged.back - staged.front, format, staging);
     if (FAILED(made)) {
         hresult = static_cast<uint32_t>(made);
         return true;
     }
-    device11_->context()->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, found, subresource, nullptr);
+    device11_->context()->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, found, subresource, &staged);
     await_gpu_unlocked();
     if (device11_->lost()) {
         staging->Release();
@@ -2421,29 +2430,14 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
         hresult = static_cast<uint32_t>(result);
         return true;
     }
-    const DxgiFormatLayout layout(format);
-    const uint32_t row = layout.copied_row_bytes(width);
-    const uint32_t rows = layout.rows(height);
-    total = static_cast<uint64_t>(row) * rows * depth;
-    const uint64_t end = offset + data_capacity < offset ? total : (offset + data_capacity < total ? offset + data_capacity : total);
+    total = window.total();
     rows_->open(static_cast<const uint8_t *>(mapped.pData));
-    for (uint32_t slice = 0u; slice < depth; slice++)
-        for (uint32_t line = 0u; line < rows; line++) {
-            const uint64_t from = (static_cast<uint64_t>(slice) * rows + line) * row;
-            const uint64_t first = from > offset ? from : offset;
-            const uint64_t last = from + row < end ? from + row : end;
-            if (first >= last) continue;
-            rows_->copy(data + (first - offset),
-                        static_cast<uint64_t>(slice) * mapped.DepthPitch +
-                            static_cast<uint64_t>(line) * mapped.RowPitch + (first - from),
-                        last - first);
-        }
-    data_size = end > offset ? end - offset : 0u;
+    data_size = window.copy(*rows_, data, mapped.RowPitch, mapped.DepthPitch);
     hresult = static_cast<uint32_t>(S_OK);
     device11_->context()->Unmap(staging, 0u);
     staging->Release();
-    row_pitch = row;
-    depth_pitch = row * rows;
+    row_pitch = window.row_bytes();
+    depth_pitch = window.slice_bytes();
     return true;
 }
 
