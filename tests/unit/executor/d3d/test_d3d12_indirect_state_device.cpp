@@ -51,22 +51,27 @@ constexpr std::uint32_t clear_colour = 0xff0000ffu;
 constexpr std::uint64_t vertices_at = 0u;
 constexpr std::uint64_t indices_at = 1024u;
 constexpr std::uint64_t tints_at = 2048u;
+constexpr std::uint64_t bases_at = 3072u;
 constexpr std::uint64_t arguments_at = 4096u;
 constexpr std::uint64_t counts_at = 8192u;
 
 constexpr std::uint32_t argument_draw_indexed = 1u;
+constexpr std::uint32_t argument_dispatch = 2u;
 constexpr std::uint32_t argument_vertex_buffer_view = 3u;
 constexpr std::uint32_t argument_index_buffer_view = 4u;
 constexpr std::uint64_t local_indices_at = 1536u;
 constexpr std::uint32_t argument_constant = 5u;
 constexpr std::uint32_t argument_constant_buffer_view = 6u;
+constexpr std::uint32_t argument_unordered_access_view = 8u;
 constexpr std::uint32_t parameter_constants = 1u;
 constexpr std::uint32_t parameter_cbv = 2u;
+constexpr std::uint32_t parameter_uav = 4u;
+constexpr std::uint32_t visibility_all = 0u;
 constexpr std::uint32_t visibility_pixel = 5u;
 
 enum : std::uint32_t {
     queue = 1u, allocator, list, target, rtv_heap, readback_heap, readback, upload_heap, upload, root, pipeline,
-    signature, bundle_allocator, bundle
+    signature, bundle_allocator, bundle, written
 };
 
 constexpr std::uint32_t list_type_bundle = 1u;
@@ -100,6 +105,38 @@ struct DrawIndexed {
     std::int32_t base_vertex;
     std::uint32_t first_instance;
 };
+
+struct Groups {
+    std::uint32_t x, y, z;
+};
+
+// The root constant buffer view, root unordered access view and group counts of one indirect dispatch; the arguments
+// are packed, the padding only makes the stride a multiple of eight.
+struct ViewDispatch {
+    std::uint64_t view, output;
+    Groups groups;
+    std::uint32_t padding;
+};
+
+// The base as a root constant and the group counts of one indirect dispatch.
+struct ConstantDispatch {
+    std::uint32_t base;
+    Groups groups;
+};
+
+constexpr std::uint64_t written_address = 0x300000000ull;
+constexpr std::uint32_t written_bytes = 256u * regions;
+constexpr std::uint32_t flag_unordered_access = 0x4u;
+constexpr std::uint32_t state_unordered_access = 0x8u;
+constexpr std::uint32_t view_unordered_access = 2u;
+constexpr Groups one_group = {1u, 1u, 1u};
+
+// fill_cs writes base + 3 * thread for each of its 64 threads.
+constexpr std::uint32_t fill_threads = 64u;
+// The most groups D3D12 defines in each dimension of a dispatch (D3D11.3 18.6.5).
+constexpr std::uint32_t most_groups = 65535u;
+
+std::uint32_t base_of(std::uint32_t k) { return 1000u * (k + 1u); }
 
 const char *const wanted_gpu = std::getenv("AV_TEST_HOST_GPU");
 
@@ -203,6 +240,80 @@ public:
         CHECK(av_d3d12_CreateCommandSignature12(wire_, signature, state_count == 0u ? 0u : root, command_bytes,
                                                  state_count + 1u, taken));
         CHECK_EQ(wire_.refused(), 0u);
+    }
+
+    // fill_cs dispatches. With root views each sets the root constant buffer view holding the base it writes and the
+    // root unordered access view it writes through; without, each sets the base as a root constant and all write
+    // through the view the list sets.
+    void make_dispatches(bool root_views)
+    {
+        open();
+        ResourceDesc output = buffer_of(written_bytes);
+        output.flags = flag_unordered_access;
+        CHECK(av_d3d12_CreateCommittedResource12(wire_, written, HeapProperties{1u, 0u, 0u, 0u}, 0u, output,
+                                                  state_unordered_access, ClearValue{}, written_address));
+        const RootParameter parameters[2] = {
+            {root_views ? parameter_cbv : parameter_constants, visibility_all, 0u, 0u, root_views ? 0u : 1u, 0u, 0u, 0u},
+            {parameter_uav, visibility_all, 0u, 0u, 0u, 0u, 0u, 0u}};
+        CHECK(av_d3d12_CreateRootSignature12(wire_, root, 0u, 2u, parameters, 0u, nullptr, 0u, nullptr));
+        CHECK(av_d3d12_CreateComputePipeline12(wire_, pipeline, root, fill_cs::program, fill_cs::program_bytes, nullptr,
+                                                0u));
+        const IndirectArgument by_views[3] = {{argument_constant_buffer_view, 0u, 0u, 0u},
+                                              {argument_unordered_access_view, 1u, 0u, 0u},
+                                              {argument_dispatch, 0u, 0u, 0u}};
+        const IndirectArgument by_constant[2] = {{argument_constant, 0u, 0u, 1u}, {argument_dispatch, 0u, 0u, 0u}};
+        root_views_ = root_views;
+        command_bytes_ = root_views ? sizeof(ViewDispatch) : sizeof(ConstantDispatch);
+        CHECK(av_d3d12_CreateCommandSignature12(wire_, signature, root, command_bytes_, root_views ? 3u : 2u,
+                                                 root_views ? by_views : by_constant));
+        for (std::uint32_t k = 0u; k < regions; k++) {
+            const std::uint32_t base = base_of(k);
+            std::memcpy(wire_.memory(upload_memory_, bases_at + 256u * k), &base, sizeof(base));
+        }
+        CHECK_EQ(wire_.refused(), 0u);
+    }
+
+    // Dispatch index writes base_of(k) into region k, or region 0 when the list sets the view.
+    void dispatch_command(std::uint32_t index, std::uint32_t k, Groups groups)
+    {
+        std::uint8_t *const at = static_cast<std::uint8_t *>(wire_.memory(upload_memory_, arguments_at)) +
+                                 std::uint64_t{command_bytes_} * index;
+        if (root_views_) {
+            const ViewDispatch command = {upload_address + bases_at + 256u * k, written_address + 256u * k, groups, 0u};
+            std::memcpy(at, &command, sizeof(command));
+        } else {
+            const ConstantDispatch command = {base_of(k), groups};
+            std::memcpy(at, &command, sizeof(command));
+        }
+    }
+
+    void dispatch(std::uint32_t max_commands)
+    {
+        CHECK(av_d3d12_ResetCommandAllocator12(wire_, allocator));
+        CHECK(av_d3d12_ResetCommandList12(wire_, list, allocator, 0u));
+        CHECK(av_d3d12_SetRootSignature12(wire_, list, 1u, root));
+        CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
+        if (!root_views_) CHECK(av_d3d12_SetRootView12(wire_, list, 1u, 1u, view_unordered_access, written_address));
+        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, 0u, 0u));
+        const Barrier to_copy = {0u, 0u, written, 0xffffffffu, state_unordered_access, state_copy_source, 0u, 0u};
+        CHECK(av_d3d12_ResourceBarrier12(wire_, list, 1u, &to_copy));
+        CHECK(av_d3d12_CopyBufferRegion12(wire_, list, readback, 0u, written, 0u, written_bytes));
+        const Barrier back = {0u, 0u, written, 0xffffffffu, state_copy_source, state_unordered_access, 0u, 0u};
+        CHECK(av_d3d12_ResourceBarrier12(wire_, list, 1u, &back));
+        std::memset(wire_.memory(readback_memory_, 0u), 0xcd, written_bytes);
+        submit();
+    }
+
+    // What fill_cs wrote at the first and last thread of region k.
+    void judge_written(std::uint32_t k, std::uint32_t base) const
+    {
+        for (const std::uint32_t at : {0u, fill_threads - 1u}) {
+            std::uint32_t value = 0u;
+            std::memcpy(&value, wire_.memory(readback_memory_, 256u * k + 4u * at), sizeof(value));
+            CHECK_EQ(value, base + 3u * at);
+            if (value != base + 3u * at)
+                std::fprintf(stderr, "region %u holds 0x%08x at %u, expected 0x%08x\n", k, value, at, base + 3u * at);
+        }
     }
 
 private:
@@ -414,6 +525,7 @@ private:
     std::uint64_t    upload_memory_ = 0u;
     std::uint32_t    command_bytes_ = 0u;
     std::uint64_t    after_view_ = no_root_view;
+    bool             root_views_ = false;
 };
 
 template <typename Judge>
@@ -681,6 +793,40 @@ TEST(d3d12_indirect_state_device, a_draw_after_indexed_draws_that_set_their_own_
         rig.draw_after(white_tint);
         rig.execute(regions - 1u, false, white_tint);
         judge_colours(rig, {tints[0].colour, tints[1].colour, tints[regions].colour});
+    });
+}
+
+
+// vkd3d-proton emulates only graphics command signatures that set state.
+bool dispatches_emulated(const Rig &rig)
+{
+    if (rig.path() != IndirectPath::emulated) return false;
+    std::fprintf(stderr, "%s: a compute command signature that sets state draws nothing: nothing judged\n",
+                 name_of(rig.path()));
+    return true;
+}
+
+TEST(d3d12_indirect_state_device, dispatches_set_their_own_root_constant_buffer_and_unordered_access_views)
+{
+    on_each_gpu([](Rig &rig) {
+        if (dispatches_emulated(rig)) return;
+        rig.make_dispatches(true);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.dispatch_command(k, k, one_group);
+        rig.dispatch(regions);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.judge_written(k, base_of(k));
+    });
+}
+
+TEST(d3d12_indirect_state_device, a_dispatch_of_more_than_65535_groups_in_any_dimension_dispatches_nothing)
+{
+    on_each_gpu([](Rig &rig) {
+        if (dispatches_emulated(rig)) return;
+        rig.make_dispatches(false);
+        rig.dispatch_command(0u, 0u, one_group);
+        rig.dispatch_command(1u, 1u, Groups{1u, most_groups + 1u, 1u});
+        rig.dispatch_command(2u, 2u, Groups{1u, 1u, most_groups + 1u});
+        rig.dispatch(regions);
+        rig.judge_written(0u, base_of(0u));
     });
 }
 
