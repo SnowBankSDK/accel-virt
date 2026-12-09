@@ -8,6 +8,7 @@
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d12_host_device.hpp"
+#include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/source_memory.hpp"
 #include "executor/owned_fd.hpp"
@@ -76,11 +77,16 @@ bool is_wanted(av::LoaderHostApis &apis, std::uint32_t index)
     return std::strcmp(text, wanted_gpu) == 0;
 }
 
+void use_default_d3d_runtime()
+{
+    if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
+}
+
 class Withheld {
 public:
     Withheld()
     {
-        if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
+        use_default_d3d_runtime();
         setenv("AV_TEST_HOST_WITHOUT", "smoothLines", 1);
     }
     ~Withheld() { unsetenv("AV_TEST_HOST_WITHOUT"); }
@@ -568,4 +574,49 @@ TEST(d3d_line_coverage_device, direct3d12_aliased_lines_keep_whole_pixels_after_
         d3d12::draw(wire, rig, d3d12::aliased_pipeline, frame);
         judge_aliased(frame);
     });
+}
+
+namespace {
+
+constexpr std::uint32_t most_gpus = 8u;
+
+using UsesDescriptorHeap = BOOL (*)(ID3D12Device *);
+
+// Whether the vkd3d-proton device of each wanted GPU binds descriptors through VK_EXT_descriptor_heap.
+std::uint32_t binding_models(bool (&heap)[most_gpus])
+{
+    use_default_d3d_runtime();
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    apis.open();
+    char path[512] = {};
+    std::snprintf(path, sizeof path, "%s/libvkd3d-proton-d3d12core.so", std::getenv("AV_D3D_PATH"));
+    void *const library = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+    const UsesDescriptorHeap uses =
+        library == nullptr ? nullptr : reinterpret_cast<UsesDescriptorHeap>(dlsym(library, "vkd3d_proton_uses_descriptor_heap"));
+    CHECK(uses != nullptr);
+    std::uint32_t gpus = 0u;
+    for (std::uint32_t index = 0u; uses != nullptr && index < apis.gpu_count() && gpus < most_gpus; index++) {
+        av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
+        if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
+        heap[gpus++] = uses(device12->device()) != FALSE;
+    }
+    if (library != nullptr) dlclose(library);
+    return gpus;
+}
+
+}
+
+TEST(d3d_line_coverage_device, a_direct3d12_device_without_smooth_lines_keeps_the_binding_model_it_has_with_them)
+{
+    bool with[most_gpus] = {}, without[most_gpus] = {};
+    const std::uint32_t gpus = binding_models(with);
+    std::uint32_t withheld_gpus = 0u;
+    {
+        Withheld withheld;
+        withheld_gpus = binding_models(without);
+    }
+    CHECK_EQ(withheld_gpus, gpus);
+    for (std::uint32_t index = 0u; index < gpus && index < withheld_gpus; index++) CHECK_EQ(without[index], with[index]);
+    if (gpus == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
 }
