@@ -54,12 +54,14 @@ public:
     bool     map_state(ClientTransport &wire, uint32_t buffer, uint32_t pname, int64_t &value);
     void     keep_flags(uint32_t buffer, uint32_t flags);
     void     await_flags(uint32_t buffer, uint32_t flags);
+    void     keep_mutable(uint32_t buffer);
     void     refresh_persistent(ClientTransport &wire);
     void     wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes);
     void     host_writes(ClientTransport &wire, uint32_t buffer);
     void     host_writes_any(ClientTransport &wire);
     bool     holds(uint32_t buffer);
     void     replace(uint32_t buffer, int64_t size, bool with_data);
+    void     refill(uint32_t buffer, int64_t size, bool with_data);
     bool     refuses_subdata(ClientTransport &wire, uint32_t buffer);
     void     flush_persistent(ClientTransport &wire);
     void     order_persistent(ClientTransport &wire);
@@ -74,21 +76,29 @@ public:
     bool invariants_hold() const;
 
 private:
+    enum : uint8_t { shown_held = 1u, shown_known = 2u };
+
     BufferMapping       *find(uint32_t buffer);
     const BufferMapping *find(uint32_t buffer) const;
     void                 drop(BufferMapping &mapping);
     void                 settle();
     void                 end(uint32_t buffer);
+    void                 end_store(uint32_t buffer);
+    void                 lose_flags(uint32_t buffer);
+    uint8_t              standing(uint32_t buffer) const;
     [[nodiscard]] Status show(uint32_t buffer);
     void                 unshow(uint32_t buffer);
     void                 log_once();
     void                 hear_verdict(ClientTransport &wire, uint32_t buffer);
+    bool                 storage_flags(ClientTransport &wire, uint32_t buffer, uint32_t &flags);
+    void                 learn(uint32_t buffer, uint32_t state, uint32_t flags);
 
     BufferShadows                     &shadows_;
     SlicedBuffers                     &slices_;
     ThreadLock                        &group_lock_;
     KeyedSlots<uint32_t, uint32_t>     kept_flags_;
     KeyedSlots<uint32_t, uint8_t>      awaited_;
+    KeyedSlots<uint32_t, uint8_t>      mutable_;
     KeyedSlots<uint32_t, uint8_t>      shown_;
     QueuedForgets                      ended_;
     DriverLog                         &log_;

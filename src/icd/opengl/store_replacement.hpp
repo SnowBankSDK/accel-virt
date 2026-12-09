@@ -23,6 +23,7 @@ public:
 
     bool cut(BufferPieces &pieces, const void *data);
     void keeps();
+    void refills();
     void open();
     bool taken();
     void took();
@@ -40,6 +41,7 @@ private:
     bool            elsewhere_;
     bool            doubted_;
     bool            judged_;
+    bool            refills_;
 };
 
 }

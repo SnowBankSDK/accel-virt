@@ -698,7 +698,8 @@ void ManualCalls::delete_transform_feedbacks(int32_t count, const uint32_t *ids)
 }
 
 // The bind makes a name glGenBuffers gave into a buffer, as binding the pinned target does (AMD_pinned_memory); the
-// store names the buffer, so a bind the GL refuses cannot put the pages under the buffer bound before.
+// store names the buffer, so a bind the GL refuses cannot put the pages under the buffer bound before. The buffer is
+// then one glBufferData made (AMD_pinned_memory), whatever flags the host's memory object store has.
 void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void *data)
 {
     AV_SCOPE("ManualCalls::pin_storage");
@@ -718,10 +719,9 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     glproto::av_glBindBuffer(wire, copy_write_buffer, buffer);
     glproto::av_glNamedBufferStorageMemEXT(wire, buffer, size, static_cast<uint32_t>(lent->handle()), offset);
     glproto::av_glBindBuffer(wire, copy_write_buffer, previous);
-    if (store.taken())
-        context.pinned().keep(buffer, *lent);
-    else
-        context.pinned().give_back(*lent);
+    if (!store.taken()) return context.pinned().give_back(*lent);
+    context.pinned().keep(buffer, *lent);
+    context.mappings().keep_mutable(buffer);
 }
 
 void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, uint32_t usage)
@@ -735,6 +735,7 @@ void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, 
     StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, data != nullptr);
     BufferPieces     pieces(*context->wire());
     const bool       cut = store.cut(pieces, data);
+    store.refills();
     store.open();
     glproto::av_glBufferData(*context->wire(), target, size, cut ? nullptr : data, usage);
     if (store.taken() && cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
@@ -772,6 +773,7 @@ void ManualCalls::named_buffer_data(uint32_t buffer, intptr_t size, const void *
     StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
     BufferPieces     pieces(*context->wire());
     const bool       cut = store.cut(pieces, data);
+    store.refills();
     store.open();
     glproto::av_glNamedBufferData(*context->wire(), buffer, size, cut ? nullptr : data, usage);
     if (store.taken() && cut)
@@ -808,6 +810,7 @@ void ManualCalls::named_buffer_data_ext(uint32_t buffer, intptr_t size, const vo
     StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
     BufferPieces     pieces(*context->wire());
     const bool       cut = store.cut(pieces, data);
+    store.refills();
     store.open();
     glproto::av_glNamedBufferDataEXT(*context->wire(), buffer, size, cut ? nullptr : data, usage);
     if (store.taken() && cut)

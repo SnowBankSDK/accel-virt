@@ -14,7 +14,7 @@ namespace av::glicd {
 StoreReplacement::StoreReplacement(GlContextTable &contexts, GuestGlContext &context, uint32_t buffer, intptr_t size,
                                    bool with_data)
     : contexts_(contexts), context_(context), wire_(*context.wire()), buffer_(buffer), size_(size), with_data_(with_data),
-      elsewhere_(contexts.held_elsewhere(context, buffer)), doubted_(false), judged_(false)
+      elsewhere_(contexts.held_elsewhere(context, buffer)), doubted_(false), judged_(false), refills_(false)
 {
     AV_SCOPE("StoreReplacement::StoreReplacement");
 }
@@ -34,6 +34,14 @@ void StoreReplacement::keeps()
 {
     AV_SCOPE("StoreReplacement::keeps");
     doubted_ = true;
+}
+
+// glBufferData: the storage it leaves is mutable whether the GL takes the call or not (GL 4.6 6.2), so what the ICD
+// knows of the storage outlives it, here and in the share group.
+void StoreReplacement::refills()
+{
+    AV_SCOPE("StoreReplacement::refills");
+    refills_ = true;
 }
 
 // Before the call is sent. The host is asked only when a refusal it alone can see (a name that is no buffer, immutable
@@ -64,12 +72,16 @@ void StoreReplacement::keep_flags(uint32_t buffer, uint32_t flags)
 }
 
 // The host took the store: the mappings and storage flags of the old one end here and in every context of the share
-// group that holds them (GL 4.6 6.2, 5.1.3).
+// group that holds them (GL 4.6 6.2, 5.1.3). A store that makes immutable storage also ends what every context knows
+// of the storage.
 void StoreReplacement::took()
 {
     AV_SCOPE("StoreReplacement::took");
-    context_.mappings().replace(buffer_, size_, with_data_);
-    if (elsewhere_) contexts_.end_elsewhere(context_, 1, &buffer_);
+    if (refills_)
+        context_.mappings().refill(buffer_, size_, with_data_);
+    else
+        context_.mappings().replace(buffer_, size_, with_data_);
+    if (elsewhere_ || !refills_) contexts_.end_elsewhere(context_, 1, &buffer_);
 }
 
 // An unanswered verdict leaves everything as it was: a call not known to be taken has changed nothing the ICD holds.

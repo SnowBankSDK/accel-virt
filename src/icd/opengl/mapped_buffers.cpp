@@ -18,6 +18,12 @@ namespace {
 
 constexpr uint32_t known_access = 0x00FFu;
 constexpr uint32_t coherent_bit = 0x0080u;
+constexpr uint32_t dynamic_storage = 0x0100u;
+constexpr uint32_t storage_access =
+    BufferMapping::map_read | BufferMapping::map_write | BufferMapping::map_persistent | coherent_bit;
+// GL 4.6 Table 6.2: glBufferData gives the storage these flags, and so does pinned memory (AMD_pinned_memory: the buffer
+// is no different from one glBufferData made).
+constexpr uint32_t mutable_flags = BufferMapping::map_read | BufferMapping::map_write | dynamic_storage;
 
 uint32_t access_error(uint32_t access)
 {
@@ -41,8 +47,8 @@ uint32_t access_error(uint32_t access)
 MappedBuffers::MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
                              DriverLog &log)
     : shadows_(shadows), slices_(slices), group_lock_(group_lock), kept_flags_(memory, Pool::paged),
-      awaited_(memory, Pool::paged), shown_(memory, Pool::paged), ended_(memory), log_(log), transfer_(memory, shadows),
-      mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
+      awaited_(memory, Pool::paged), mutable_(memory, Pool::paged), shown_(memory, Pool::paged), ended_(memory),
+      log_(log), transfer_(memory, shadows), mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
 {
     AV_SCOPE("MappedBuffers::MappedBuffers");
 }
@@ -65,6 +71,8 @@ uint32_t MappedBuffers::map(ClientTransport &wire, uint32_t buffer, int64_t offs
     if (offset < 0 || (length < 0 && length != whole_buffer)) return gl_invalid_value;
     if (length == 0) return gl_invalid_operation;
     if (buffer == 0u || find(buffer) != nullptr) return gl_invalid_operation;
+    uint32_t flags = 0u;
+    if (!storage_flags(wire, buffer, flags) || (access & storage_access & ~flags) != 0u) return gl_invalid_operation;
     uint64_t known = 0u;
     int64_t  size = -1;
     if (shadows_.size_of(buffer, known)) {
@@ -143,13 +151,39 @@ void MappedBuffers::keep_flags(uint32_t buffer, uint32_t flags)
     settle();
     if (buffer == 0u) return;
     static_cast<void>(awaited_.erase(buffer));
-    if (uint32_t *const kept = kept_flags_.find(buffer)) {
+    uint32_t  slot = 0u;
+    uint32_t *kept = kept_flags_.find(buffer);
+    if (kept == nullptr && kept_flags_.insert(buffer, flags, slot) == Status::ok) kept = kept_flags_.find(buffer);
+    if (kept != nullptr) {
         *kept = flags;
-        return;
+        static_cast<void>(mutable_.erase(buffer));
+        if (show(buffer) == Status::ok) return;
     }
-    uint32_t slot = 0u;
-    if (kept_flags_.insert(buffer, flags, slot) == Status::ok && show(buffer) == Status::ok) return;
+    lose_flags(buffer);
+}
+
+// Immutable storage whose flags cannot be held leaves what refill counts on untrue, so the shadows stop being trusted.
+void MappedBuffers::lose_flags(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::lose_flags");
     end(buffer);
+    shadows_.distrust();
+}
+
+// Storage the host holds as mutable (or that pinned memory gives) keeps its flags whatever store a later glBufferData
+// makes; only a call that makes immutable storage or deletes the buffer, here or in the share group, ends what is known.
+void MappedBuffers::keep_mutable(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::keep_mutable");
+    settle();
+    if (buffer == 0u) return;
+    static_cast<void>(awaited_.erase(buffer));
+    if (kept_flags_.erase(buffer)) unshow(buffer);
+    uint32_t slot = 0u;
+    if (mutable_.find(buffer) == nullptr && mutable_.insert(buffer, 1u, slot) != Status::ok) return;
+    if (show(buffer) == Status::ok) return;
+    static_cast<void>(mutable_.erase(buffer));
+    unshow(buffer);
 }
 
 // The flags of a storage call the ICD did not wait on: a load that makes many buffers does not wait on the host once for
@@ -160,7 +194,7 @@ void MappedBuffers::await_flags(uint32_t buffer, uint32_t flags)
     keep_flags(buffer, flags);
     uint32_t slot = 0u;
     if (buffer != 0u && kept_flags_.find(buffer) != nullptr && awaited_.insert(buffer, 1u, slot) != Status::ok)
-        end(buffer);
+        lose_flags(buffer);
 }
 
 // The ICD makes immutable storage with the flags the application gave and dynamic storage besides (it writes a map back
@@ -170,7 +204,6 @@ void MappedBuffers::await_flags(uint32_t buffer, uint32_t flags)
 void MappedBuffers::hear_verdict(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::hear_verdict");
-    constexpr uint32_t dynamic_storage = 0x0100u;
     uint8_t            awaited = 0u;
     if (!awaited_.take(buffer, awaited)) return;
     uint32_t state = no_buffer;
@@ -181,13 +214,41 @@ void MappedBuffers::hear_verdict(ClientTransport &wire, uint32_t buffer)
         return;
     end(buffer);
     shadows_.forget(buffer);
+    learn(buffer, state, flags);
+}
+
+// GL 4.6 6.3: a map asks for no access the storage was not made with. Storage the ICD did not see made is asked about
+// once and kept as the host holds it; a buffer the host has no storage for is no buffer to map.
+bool MappedBuffers::storage_flags(ClientTransport &wire, uint32_t buffer, uint32_t &flags)
+{
+    AV_SCOPE("MappedBuffers::storage_flags");
+    hear_verdict(wire, buffer);
+    if (const uint32_t *const kept = kept_flags_.find(buffer)) {
+        flags = *kept;
+        return true;
+    }
+    if (mutable_.find(buffer) != nullptr) {
+        flags = mutable_flags;
+        return true;
+    }
+    uint32_t state = no_buffer;
+    if (!glmemproto::av_glmem_BufferStorageState(wire, buffer, &state, &flags)) return false;
+    learn(buffer, state, flags);
+    if (state == mutable_storage) flags = mutable_flags;
+    return state == mutable_storage || state == immutable_storage;
+}
+
+void MappedBuffers::learn(uint32_t buffer, uint32_t state, uint32_t flags)
+{
+    AV_SCOPE("MappedBuffers::learn");
+    if (state == immutable_storage) keep_flags(buffer, flags);
+    if (state == mutable_storage) keep_mutable(buffer);
 }
 
 bool MappedBuffers::refuses_subdata(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::refuses_subdata");
     settle();
-    constexpr uint32_t dynamic_storage = 0x0100u;
     const uint32_t    *kept = kept_flags_.find(buffer);
     if (kept != nullptr && (*kept & dynamic_storage) == 0u) hear_verdict(wire, buffer);
     kept = kept_flags_.find(buffer);
@@ -214,7 +275,9 @@ bool MappedBuffers::map_state(ClientTransport &wire, uint32_t buffer, uint32_t p
             value = static_cast<int64_t>(*kept);
             return true;
         }
-        return false;
+        if (mutable_.find(buffer) == nullptr) return false;
+        value = mutable_flags;
+        return true;
     case gl_buffer_mapped:
         value = mapping != nullptr || access != 0u ? 1 : 0;
         return true;
@@ -324,6 +387,19 @@ void MappedBuffers::replace(uint32_t buffer, int64_t size, bool with_data)
     shadows_.respecify(buffer, size, with_data);
 }
 
+// glBufferData leaves storage mutable whether the GL takes it or not (GL 4.6 6.2): knowing it is mutable outlives the
+// call, while the mapping and the shadow of the old store end as replace says. A context that never shared its objects
+// holds the flags of every immutable storage it made (the slices hold the rest, and answer for those buffers first),
+// and a call on one of those waits on the host's verdict, so a call it did not wait on made mutable storage.
+void MappedBuffers::refill(uint32_t buffer, int64_t size, bool with_data)
+{
+    AV_SCOPE("MappedBuffers::refill");
+    settle();
+    end_store(buffer);
+    shadows_.respecify(buffer, size, with_data);
+    if (shadows_.trusted()) keep_mutable(buffer);
+}
+
 void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("MappedBuffers::forget");
@@ -332,15 +408,16 @@ void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
     for (int32_t at = 0; at < count; at++) end(buffers[at]);
 }
 
-// Another context of the share group reads which buffers this one maps or keeps storage flags for, under the group
-// lock, from its own thread: a store it replaces or a buffer it deletes ends that state here too (GL 4.6 6.2, 5.1.3),
-// but only this context's thread may touch its mappings, so the name waits in ended_ until this context next uses
-// them.
+// Another context of the share group reads which buffers this one maps or keeps storage flags for (a store there waits
+// on the host's verdict for those) and which it knows the storage of, under the group lock, from its own thread: a
+// store it replaces or a buffer it deletes ends that state here too (GL 4.6 6.2, 5.1.3), but only this context's thread
+// may touch its mappings, so the name waits in ended_ until this context next uses them.
 bool MappedBuffers::holds_for_sharer(uint32_t buffer) const
 {
     AV_SCOPE("MappedBuffers::holds_for_sharer");
     const ThreadLockHold hold(group_lock_);
-    return buffer != 0u && shown_.find(buffer) != nullptr;
+    const uint8_t *const shown = shown_.find(buffer);
+    return buffer != 0u && shown != nullptr && (*shown & shown_held) != 0u;
 }
 
 Status MappedBuffers::end_for_sharer(uint32_t buffer)
@@ -361,6 +438,7 @@ void MappedBuffers::release()
     }
     kept_flags_.clear();
     awaited_.clear();
+    mutable_.clear();
     mappings_.for_each([this](BufferMapping &mapping) { transfer_.close(mapping); });
     mappings_.close_all();
     persistent_writers_ = 0u;
@@ -400,8 +478,11 @@ bool MappedBuffers::invariants_hold() const
     kept_flags_.for_each([this, &shown](uint32_t buffer, const uint32_t &) {
         shown = shown && shown_.find(buffer) != nullptr;
     });
-    shown_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
-        shown = shown && (find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr);
+    mutable_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
+        shown = shown && kept_flags_.find(buffer) == nullptr && shown_.find(buffer) != nullptr;
+    });
+    shown_.for_each([this, &shown](uint32_t buffer, const uint8_t &seen) {
+        shown = shown && seen != 0u && seen == standing(buffer);
     });
     awaited_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
         shown = shown && kept_flags_.find(buffer) != nullptr;
@@ -450,27 +531,50 @@ void MappedBuffers::settle()
 void MappedBuffers::end(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::end");
+    end_store(buffer);
+    if (mutable_.erase(buffer)) unshow(buffer);
+}
+
+// What a call that replaces the store ends: its mapping and the flags of its immutable storage.
+void MappedBuffers::end_store(uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::end_store");
     BufferMapping *const mapping = find(buffer);
     if (mapping != nullptr) drop(*mapping);
     static_cast<void>(awaited_.erase(buffer));
     if (kept_flags_.erase(buffer)) unshow(buffer);
 }
 
+// What a sharer reads of a buffer: held state (a mapping, kept flags) makes a store there wait on the host's verdict,
+// and any known state is ended by a store or a delete there.
+uint8_t MappedBuffers::standing(uint32_t buffer) const
+{
+    AV_SCOPE("MappedBuffers::standing");
+    const bool held = find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr;
+    return static_cast<uint8_t>((held ? shown_held : 0u) | (mutable_.find(buffer) != nullptr ? shown_known : 0u));
+}
+
 Status MappedBuffers::show(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::show");
+    const uint8_t        known = standing(buffer);
     const ThreadLockHold hold(group_lock_);
-    if (shown_.find(buffer) != nullptr) return Status::ok;
+    if (uint8_t *const shown = shown_.find(buffer)) {
+        *shown = known;
+        return Status::ok;
+    }
     uint32_t slot = 0u;
-    return shown_.insert(buffer, 1u, slot);
+    return shown_.insert(buffer, known, slot);
 }
 
 void MappedBuffers::unshow(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::unshow");
-    if (find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr) return;
+    const uint8_t        known = standing(buffer);
     const ThreadLockHold hold(group_lock_);
-    static_cast<void>(shown_.erase(buffer));
+    uint8_t *const       shown = shown_.find(buffer);
+    if (shown != nullptr && known != 0u) *shown = known;
+    if (shown != nullptr && known == 0u) static_cast<void>(shown_.erase(buffer));
 }
 
 void MappedBuffers::log_once()

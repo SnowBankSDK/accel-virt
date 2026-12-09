@@ -343,6 +343,7 @@ namespace {
 
 constexpr std::uint32_t map_write = 0x0002u, invalidate_range = 0x0004u, static_draw = 0x88E4u;
 constexpr std::uint32_t invalid_enum = 0x0500u, invalid_operation = 0x0502u, out_of_memory = 0x0505u;
+constexpr std::uint32_t mutable_storage = 1u, immutable_storage = 2u;
 
 void answer_int64(GlIcdRig &rig, std::int64_t value)
 {
@@ -372,6 +373,7 @@ struct SharedPair {
     std::uint8_t *map_in_sharer(std::uint32_t buffer)
     {
         CHECK(rig.root().current() == sharer);
+        rig.host().gl_storage_state(mutable_storage, 0x0103u);
         answer_int64(rig, 8);
         auto *const bytes = static_cast<std::uint8_t *>(rig.root().manual().map_named_buffer_range(buffer, 0, 8,
                                                                                                         map_write | invalidate_range));
@@ -457,4 +459,35 @@ TEST(gl_share_lists, a_new_store_the_host_refuses_in_one_context_leaves_the_map_
   CHECK_EQ(pair.sharer->take_error(), 0u);
   CHECK_EQ(pair.commands() - mark, 1u);
   CHECK_EQ(pair.sharer->mappings().held(), 0u);
+  CHECK(pair.rig.root().invariants_hold()); }
+
+TEST(gl_share_lists, the_storage_a_context_knows_ends_when_another_context_makes_immutable_storage_and_not_for_new_data)
+{ SharedPair pair;
+  CHECK(pair.lender != nullptr && pair.sharer != nullptr);
+  if (pair.lender == nullptr || pair.sharer == nullptr) return;
+  if (pair.map_in_sharer(5u) == nullptr) return;
+  CHECK(pair.rig.root().manual().unmap_named_buffer(5u));
+  CHECK(!pair.sharer->mappings().holds_for_sharer(5u));
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  std::uint32_t mark = pair.commands();
+  pair.rig.root().manual().named_buffer_data(5u, 16, nullptr, static_draw);
+  CHECK_EQ(pair.commands() - mark, 1u);
+  CHECK(pair.switch_to(pair.second) == pair.sharer);
+  mark = pair.commands();
+  answer_int64(pair.rig, 16);
+  CHECK(pair.rig.root().manual().map_named_buffer_range(5u, 0, 8, map_write | invalidate_range) != nullptr);
+  CHECK_EQ(pair.commands() - mark, 1u);
+  CHECK_EQ(pair.rig.kmt().command_id(mark), static_cast<std::uint32_t>(av::glproto::kCmd_glGetNamedBufferParameteri64v));
+  CHECK(pair.rig.root().manual().unmap_named_buffer(5u));
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  mark = pair.commands();
+  pair.rig.root().manual().named_buffer_storage(5u, 8, nullptr, map_write);
+  CHECK_EQ(pair.commands() - mark, 1u);
+  CHECK(pair.switch_to(pair.second) == pair.sharer);
+  mark = pair.commands();
+  pair.rig.host().gl_storage_state(immutable_storage, map_write | 0x0100u);
+  CHECK(pair.rig.root().manual().map_named_buffer_range(5u, 0, 8, 0x0001u) == nullptr);
+  CHECK_EQ(pair.sharer->take_error(), invalid_operation);
+  CHECK_EQ(pair.commands() - mark, 1u);
+  CHECK_EQ(pair.rig.kmt().command_id(mark), static_cast<std::uint32_t>(av::glmemproto::kCmd_BufferStorageState));
   CHECK(pair.rig.root().invariants_hold()); }

@@ -1045,3 +1045,80 @@ TEST(fullstack_opengl_icd, conditional_render_draws_what_the_query_result_and_th
     CHECK(gl.delete_context(context)); }
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
+
+TEST(fullstack_opengl_icd, a_map_asking_for_access_the_storage_lacks_is_refused_where_the_buffer_was_made_and_where_it_is_shared)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const first = gl.create_context(process.dc());
+    void *const second = gl.create_context(process.dc());
+    CHECK(first != nullptr && second != nullptr);
+    CHECK(gl.share_lists(first, second));
+    CHECK(gl.make_current(process.dc(), first));
+    using GenBuffers = void (APIENTRY *)(GLsizei, GLuint *);
+    using DeleteBuffers = void (APIENTRY *)(GLsizei, const GLuint *);
+    using BindBuffer = void (APIENTRY *)(GLenum, GLuint);
+    using BufferData = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLenum);
+    using BufferStorage = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLbitfield);
+    using MapBufferRange = void *(APIENTRY *)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+    using UnmapBuffer = GLboolean (APIENTRY *)(GLenum);
+    using GetBufferParameteriv = void (APIENTRY *)(GLenum, GLenum, GLint *);
+    const auto gen = reinterpret_cast<GenBuffers>(gl.get_proc_address("glGenBuffers"));
+    const auto drop = reinterpret_cast<DeleteBuffers>(gl.get_proc_address("glDeleteBuffers"));
+    const auto bind = reinterpret_cast<BindBuffer>(gl.get_proc_address("glBindBuffer"));
+    const auto data = reinterpret_cast<BufferData>(gl.get_proc_address("glBufferData"));
+    const auto storage = reinterpret_cast<BufferStorage>(gl.get_proc_address("glBufferStorage"));
+    const auto map = reinterpret_cast<MapBufferRange>(gl.get_proc_address("glMapBufferRange"));
+    const auto unmap = reinterpret_cast<UnmapBuffer>(gl.get_proc_address("glUnmapBuffer"));
+    const auto parameter = reinterpret_cast<GetBufferParameteriv>(gl.get_proc_address("glGetBufferParameteriv"));
+    const auto error = gl.gl<GLenum (APIENTRY *)()>(slot_get_error);
+    constexpr GLenum     array_buffer = 0x8892u, static_draw = 0x88E4u, storage_flags = 0x8220u,
+                         invalid_operation = 0x0502u;
+    constexpr GLbitfield map_read = 0x0001u, map_write = 0x0002u, persistent = 0x0040u;
+    std::uint8_t bytes[64];
+    for (std::uint32_t at = 0u; at < sizeof bytes; at++) bytes[at] = static_cast<std::uint8_t>(at * 3u + 1u);
+    GLuint buffers[2] = {};
+    gen(2, buffers);
+    bind(array_buffer, buffers[0]);
+    data(array_buffer, sizeof bytes, bytes, static_draw);
+    bind(array_buffer, buffers[1]);
+    storage(array_buffer, sizeof bytes, bytes, map_write);
+    gl.gl<void (APIENTRY *)()>(slot_finish)();
+    CHECK_EQ(error(), 0u);
+    void *const contexts[] = {first, second};
+    for (void *const context : contexts) {
+      CHECK(gl.make_current(process.dc(), context));
+      bind(array_buffer, buffers[0]);
+      CHECK(map(array_buffer, 0, sizeof bytes, map_write | persistent) == nullptr);
+      CHECK_EQ(error(), invalid_operation);
+      const auto *const read = static_cast<const std::uint8_t *>(map(array_buffer, 0, sizeof bytes, map_read));
+      CHECK(read != nullptr && std::memcmp(read, bytes, sizeof bytes) == 0);
+      CHECK(unmap(array_buffer) == 1u);
+      bind(array_buffer, buffers[1]);
+      CHECK(map(array_buffer, 0, sizeof bytes, map_read) == nullptr);
+      CHECK_EQ(error(), invalid_operation);
+      CHECK(map(array_buffer, 0, sizeof bytes, map_write) != nullptr);
+      CHECK(unmap(array_buffer) == 1u);
+      GLint flags = 0;
+      parameter(array_buffer, storage_flags, &flags);
+      CHECK_EQ(static_cast<GLbitfield>(flags) & (map_read | map_write | persistent), map_write);
+      CHECK_EQ(error(), 0u);
+    }
+    drop(2, buffers);
+    gl.gl<void (APIENTRY *)()>(slot_finish)();
+    CHECK_EQ(error(), 0u);
+    CHECK(process.root().invariants_hold());
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(second));
+    CHECK(gl.delete_context(first)); }
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }

@@ -213,3 +213,23 @@ TEST(store_replacement, flags_of_a_store_not_judged_wait_for_the_host_and_those_
   CHECK(group.keeps(*group.owner, 6u));
   CHECK_EQ(group.commands(), mark);
   CHECK(group.owner->mappings().invariants_hold()); }
+
+TEST(store_replacement, a_data_store_leaves_mutable_storage_known_and_one_that_makes_immutable_storage_ends_it_everywhere)
+{ Group group;
+  group.owner->mappings().keep_mutable(5u);
+  group.sharer->mappings().keep_mutable(5u);
+  const std::uint32_t mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.refills();
+    store.open();
+    CHECK(store.taken()); }
+  CHECK_EQ(group.commands(), mark);
+  CHECK(group.keeps(*group.owner, 5u));
+  CHECK(group.keeps(*group.sharer, 5u));
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    CHECK(store.taken()); }
+  CHECK_EQ(group.commands(), mark);
+  CHECK(!group.keeps(*group.owner, 5u));
+  CHECK(!group.keeps(*group.sharer, 5u));
+  CHECK(group.table.invariants_hold()); }
