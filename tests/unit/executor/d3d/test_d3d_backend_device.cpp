@@ -2823,6 +2823,247 @@ TEST(d3d_backend_device, a_predicated_staging_copy_of_a_depth_texture_runs_when_
 
 namespace {
 
+constexpr UINT predicated_side = 16u;
+
+// Nothing is drawn between its begin and end, so the predicate is false and, set with the value FALSE, skips what
+// Direct3D 11 predicates
+ID3D11Predicate *false_predicate(av::D3d11HostDevice &device)
+{
+    const D3D11_QUERY_DESC desc = {D3D11_QUERY_OCCLUSION_PREDICATE, 0u};
+    ID3D11Predicate *predicate = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreatePredicate(&desc, &predicate)));
+    if (predicate == nullptr) return nullptr;
+    device.context()->Begin(predicate);
+    device.context()->End(predicate);
+    return predicate;
+}
+
+// The first texel of a subresource, read through a staging copy made while nothing is predicated
+std::uint32_t first_texel_of(av::D3d11HostDevice &device, ID3D11Texture2D *texture, UINT subresource)
+{
+    D3D11_TEXTURE2D_DESC desc = {};
+    texture->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0u;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0u;
+    ID3D11Texture2D *staging = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateTexture2D(&desc, nullptr, &staging)));
+    if (staging == nullptr) return 0u;
+    ID3D11DeviceContext4 *const context = device.context();
+    context->CopySubresourceRegion(staging, subresource, 0u, 0u, 0u, texture, subresource, nullptr);
+    std::uint32_t texel = 0u;
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(context->Map(staging, subresource, D3D11_MAP_READ, 0u, &mapped)));
+    if (mapped.pData != nullptr) {
+        std::memcpy(&texel, mapped.pData, sizeof(texel));
+        context->Unmap(staging, subresource);
+    }
+    staging->Release();
+    return texel;
+}
+
+// A row-major texture of the default usage keeps a copy of its subresource in a buffer, which a map reads back into
+// and an unmap uploads from: copies Direct3D 11 does not predicate
+ID3D11Texture2D *mappable_default_texture(av::D3d11HostDevice &device, std::uint32_t made, std::uint32_t holds)
+{
+    std::uint32_t texels[predicated_side * predicated_side];
+    for (std::uint32_t &texel : texels) texel = made;
+    const D3D11_SUBRESOURCE_DATA initial = {texels, predicated_side * 4u, 0u};
+    const D3D11_TEXTURE2D_DESC1 desc = {predicated_side, predicated_side, 1u, 1u, DXGI_FORMAT_R8G8B8A8_UNORM, {1u, 0u},
+                                        D3D11_USAGE_DEFAULT, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 0u,
+                                        D3D11_TEXTURE_LAYOUT_ROW_MAJOR};
+    ID3D11Texture2D1 *texture = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateTexture2D1(&desc, &initial, &texture)));
+    if (texture == nullptr) return nullptr;
+    for (std::uint32_t &texel : texels) texel = holds;
+    device.context()->UpdateSubresource(texture, 0u, nullptr, texels, predicated_side * 4u, 0u);
+    return texture;
+}
+
+}
+
+TEST(d3d_backend_device, a_map_under_a_predicate_that_skips_reads_back_what_the_texture_holds)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    ID3D11Texture2D *const texture = mappable_default_texture(*device, texel_red, texel_blue);
+    ID3D11Predicate *const predicate = false_predicate(*device);
+    ID3D11DeviceContext4 *const context = device->context();
+
+    context->SetPredication(predicate, FALSE);
+    std::uint32_t texel = 0u;
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(context->Map(texture, 0u, D3D11_MAP_READ, 0u, &mapped)));
+    if (mapped.pData != nullptr) {
+        std::memcpy(&texel, mapped.pData, sizeof(texel));
+        context->Unmap(texture, 0u);
+    }
+    context->SetPredication(nullptr, FALSE);
+    CHECK_EQ(texel, texel_blue);
+
+    predicate->Release();
+    texture->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+TEST(d3d_backend_device, an_unmap_under_a_predicate_that_skips_uploads_what_the_map_wrote)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    ID3D11Texture2D *const texture = mappable_default_texture(*device, texel_red, texel_blue);
+    ID3D11Predicate *const predicate = false_predicate(*device);
+    ID3D11DeviceContext4 *const context = device->context();
+
+    context->SetPredication(predicate, FALSE);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(context->Map(texture, 0u, D3D11_MAP_WRITE, 0u, &mapped)));
+    if (mapped.pData != nullptr) {
+        for (UINT row = 0u; row < predicated_side; row++)
+            for (UINT column = 0u; column < predicated_side; column++)
+                std::memcpy(static_cast<std::uint8_t *>(mapped.pData) + row * mapped.RowPitch + column * 4u, &texel_green,
+                            sizeof(texel_green));
+        context->Unmap(texture, 0u);
+    }
+    context->SetPredication(nullptr, FALSE);
+    CHECK_EQ(first_texel_of(*device, texture, 0u), texel_green);
+
+    predicate->Release();
+    texture->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+TEST(d3d_backend_device, a_command_list_run_under_a_predicate_that_skips_runs_what_it_recorded_and_the_predicate_holds_after)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    const D3D11_TEXTURE2D_DESC desc = {predicated_side, predicated_side, 1u, 1u, DXGI_FORMAT_R8G8B8A8_UNORM, {1u, 0u},
+                                       D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0u, 0u};
+    ID3D11Texture2D *target = nullptr;
+    ID3D11RenderTargetView *view = nullptr;
+    ID3D11DeviceContext *deferred = nullptr;
+    ID3D11CommandList *list = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &target)));
+    CHECK(SUCCEEDED(device->device()->CreateRenderTargetView(target, nullptr, &view)));
+    CHECK(SUCCEEDED(device->device()->CreateDeferredContext(0u, &deferred)));
+    constexpr float red[4] = {1.0f, 0.0f, 0.0f, 1.0f}, green[4] = {0.0f, 1.0f, 0.0f, 1.0f},
+                    blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    deferred->ClearRenderTargetView(view, red);
+    CHECK(SUCCEEDED(deferred->FinishCommandList(FALSE, &list)));
+    ID3D11Predicate *const predicate = false_predicate(*device);
+    ID3D11DeviceContext4 *const context = device->context();
+
+    context->ClearRenderTargetView(view, blue);
+    context->SetPredication(predicate, FALSE);
+    context->ExecuteCommandList(list, TRUE);
+    context->ClearRenderTargetView(view, green);
+    context->SetPredication(nullptr, FALSE);
+    CHECK_EQ(first_texel_of(*device, target, 0u), texel_red);
+
+    predicate->Release();
+    list->Release();
+    deferred->Release();
+    view->Release();
+    target->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+TEST(d3d_backend_device, a_video_blit_under_a_predicate_that_skips_writes_its_output_and_the_predicate_holds_after)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    ID3D11VideoDevice *video = nullptr;
+    ID3D11VideoContext *video_context = nullptr;
+    CHECK(SUCCEEDED(device->device()->QueryInterface(__uuidof(ID3D11VideoDevice), reinterpret_cast<void **>(&video))));
+    CHECK(SUCCEEDED(
+        device->context()->QueryInterface(__uuidof(ID3D11VideoContext), reinterpret_cast<void **>(&video_context))));
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {};
+    content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    content.InputWidth = predicated_side;
+    content.InputHeight = predicated_side;
+    content.OutputWidth = predicated_side;
+    content.OutputHeight = predicated_side;
+    content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+    ID3D11VideoProcessorEnumerator *enumerator = nullptr;
+    ID3D11VideoProcessor *processor = nullptr;
+    CHECK(SUCCEEDED(video->CreateVideoProcessorEnumerator(&content, &enumerator)));
+    CHECK(SUCCEEDED(video->CreateVideoProcessor(enumerator, 0u, &processor)));
+    const D3D11_TEXTURE2D_DESC desc = {predicated_side, predicated_side, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                       D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0u, 0u};
+    ID3D11Texture2D *source = nullptr, *target = nullptr, *reference = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &source)));
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &target)));
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&desc, nullptr, &reference)));
+    ID3D11RenderTargetView *source_view = nullptr, *target_view = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateRenderTargetView(source, nullptr, &source_view)));
+    CHECK(SUCCEEDED(device->device()->CreateRenderTargetView(target, nullptr, &target_view)));
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC input = {};
+    input.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC output = {};
+    output.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    ID3D11VideoProcessorInputView *input_view = nullptr;
+    ID3D11VideoProcessorOutputView *output_view = nullptr, *reference_view = nullptr;
+    CHECK(SUCCEEDED(video->CreateVideoProcessorInputView(source, enumerator, &input, &input_view)));
+    CHECK(SUCCEEDED(video->CreateVideoProcessorOutputView(target, enumerator, &output, &output_view)));
+    CHECK(SUCCEEDED(video->CreateVideoProcessorOutputView(reference, enumerator, &output, &reference_view)));
+    D3D11_VIDEO_PROCESSOR_STREAM stream = {};
+    stream.Enable = TRUE;
+    stream.pInputSurface = input_view;
+    constexpr float red[4] = {1.0f, 0.0f, 0.0f, 1.0f}, green[4] = {0.0f, 1.0f, 0.0f, 1.0f},
+                    blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    constexpr std::uint32_t bgra_blue = 0xff0000ffu;
+    ID3D11DeviceContext4 *const context = device->context();
+    context->ClearRenderTargetView(source_view, red);
+    context->ClearRenderTargetView(target_view, blue);
+    CHECK(SUCCEEDED(video_context->VideoProcessorBlt(processor, reference_view, 0u, 1u, &stream)));
+    ID3D11Predicate *const predicate = false_predicate(*device);
+
+    context->SetPredication(predicate, FALSE);
+    CHECK(SUCCEEDED(video_context->VideoProcessorBlt(processor, output_view, 0u, 1u, &stream)));
+    context->ClearRenderTargetView(target_view, green);
+    context->SetPredication(nullptr, FALSE);
+    const std::uint32_t blitted = first_texel_of(*device, target, 0u);
+    CHECK_EQ(blitted, first_texel_of(*device, reference, 0u));
+    CHECK(blitted != bgra_blue);
+
+    predicate->Release();
+    reference_view->Release();
+    output_view->Release();
+    input_view->Release();
+    target_view->Release();
+    source_view->Release();
+    reference->Release();
+    target->Release();
+    source->Release();
+    processor->Release();
+    enumerator->Release();
+    video_context->Release();
+    video->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+namespace {
+
 constexpr std::uint32_t query_occlusion = 1u;
 constexpr std::uint32_t query_pairs_past_one_predicate_buffer = 2100u;
 
