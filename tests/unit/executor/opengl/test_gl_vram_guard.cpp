@@ -1,5 +1,6 @@
 #include "executor/opengl/gl_buffer_bindings.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
+#include "executor/opengl/gl_store_book.hpp"
 #include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
@@ -116,7 +117,7 @@ void fake_active_texture(GLenum unit)
 class Rig {
 public:
     Rig() : blocks_(), gl_(), bindings_(gl_), word_(), queue_(gl_, word_), targets_(gl_, queue_), ledger_(),
-            guard_(blocks_, gl_, bindings_, queue_, targets_)
+            store_blocks_(), stores_(store_blocks_), guard_(blocks_, gl_, bindings_, queue_, targets_, stores_)
     { bindings = Bindings{};
       for (std::uint32_t &target : texture_target_of) target = 0u;
       for (std::int32_t &texture : unit_texture) texture = 0;
@@ -155,6 +156,8 @@ public:
     av::GlErrorWord   &word() { return word_; }
     av::VramLedger    &ledger() { return ledger_; }
     GlVramGuard       &guard() { return guard_; }
+    av::FailingBlocks &store_blocks() { return store_blocks_; }
+    av::GlStoreBook   &stores() { return stores_; }
 
 private:
     av::FailingBlocks blocks_;
@@ -164,6 +167,8 @@ private:
     av::GlErrorQueue  queue_;
     av::GlTextureTargets targets_;
     av::VramLedger    ledger_;
+    av::FailingBlocks store_blocks_;
+    av::GlStoreBook   stores_;
     GlVramGuard       guard_;
 };
 
@@ -324,8 +329,8 @@ TEST(gl_vram_guard, an_error_an_earlier_command_left_is_the_guests_and_not_the_d
   CHECK_EQ(pending_error, 0u);
   pending_error = 0x0501u;
   CHECK(rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0u, 0x88E4u}));
-  CHECK_EQ(pending_error, 0x0501u);
-  CHECK_EQ(rig.word().count(1u), 1u); }
+  CHECK_EQ(pending_error, 0u);
+  CHECK_EQ(rig.word().count(1u), 2u); }
 
 TEST(gl_vram_guard, a_storage_the_driver_refuses_leaves_the_texture_s_storage_and_sparseness_as_they_were)
 { Rig rig;
@@ -874,3 +879,103 @@ TEST(gl_vram_guard_host_ram, a_readback_buffer_the_host_cannot_spare_is_out_of_m
   CHECK(fixture.rig.run(kVram_glBufferData, {array_buffer, 50 * mib, 0, stream_draw}));
   CHECK_EQ(fixture.host.used(), 0u);
   CHECK(fixture.rig.guard().invariants_hold()); }
+
+namespace {
+
+constexpr std::uint32_t invalid_operation = 0x0502u, invalid_operation_kind = 2u;
+
+struct Recorded {
+    bool                       found = false;
+    bool                       refused = false;
+    av::GlBufferStores::Store  store{av::GlBufferStores::Kind::data, 9u, 9u};
+};
+
+Recorded recorded(Rig &rig, std::uint32_t buffer)
+{ Recorded told;
+  told.found = rig.stores().answer(buffer, told.store, told.refused);
+  return told; }
+
+}
+
+TEST(gl_vram_guard, a_buffer_store_the_driver_takes_is_recorded_as_the_application_made_it)
+{ Rig rig;
+  CHECK(rig.run(kVram_glNamedBufferStorage, {10, 4096, 0, 0x42}));
+  Recorded told = recorded(rig, 10u);
+  CHECK(told.found);
+  CHECK(told.store.kind_ == av::GlBufferStores::Kind::storage);
+  CHECK_EQ(told.store.flags_, 0x42u);
+  CHECK_EQ(told.store.size_, 4096u);
+  CHECK(!told.refused);
+  bind(array_buffer_binding, 11);
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 512, 0, stream_draw}));
+  told = recorded(rig, 11u);
+  CHECK(told.store.kind_ == av::GlBufferStores::Kind::data);
+  CHECK_EQ(told.store.flags_, 0x0103u);
+  CHECK_EQ(told.store.size_, 512u);
+  CHECK(rig.run(kVram_glBufferStorage, {array_buffer, 256, 0, 0x2}));
+  told = recorded(rig, 11u);
+  CHECK(told.store.kind_ == av::GlBufferStores::Kind::storage);
+  CHECK_EQ(told.store.flags_, 0x2u);
+  CHECK(rig.run(kVram_glNamedBufferDataEXT, {12, 64, 0, stream_draw}));
+  CHECK(recorded(rig, 12u).store.kind_ == av::GlBufferStores::Kind::data);
+  CHECK(rig.run(kVram_glNamedBufferStorageEXT, {13, 64, 0, 0x1}));
+  CHECK_EQ(recorded(rig, 13u).store.flags_, 0x1u);
+  CHECK(rig.stores().invariants_hold());
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_store_the_driver_refuses_keeps_the_store_before_it_and_is_recorded_refused)
+{ Rig rig;
+  CHECK(rig.run(kVram_glNamedBufferData, {10, 4096, 0, stream_draw}));
+  CHECK(rig.judged(kVram_glNamedBufferStorage, {10, 1024, 0, 0x42}, invalid_operation));
+  CHECK_EQ(rig.word().count(invalid_operation_kind), 1u);
+  Recorded told = recorded(rig, 10u);
+  CHECK(told.refused);
+  CHECK(told.store.kind_ == av::GlBufferStores::Kind::data);
+  CHECK_EQ(told.store.size_, 4096u);
+  CHECK(rig.run(kVram_glNamedBufferData, {10, 64, 0, stream_draw}));
+  told = recorded(rig, 10u);
+  CHECK(!told.refused);
+  CHECK_EQ(told.store.size_, 64u);
+  CHECK(rig.judged(kVram_glNamedBufferData, {14, ~0ull, 0, stream_draw}, 0x0501u));
+  told = recorded(rig, 14u);
+  CHECK(!told.found);
+  CHECK(told.refused);
+  CHECK(rig.stores().invariants_hold()); }
+
+TEST(gl_vram_guard, stores_are_recorded_in_a_context_with_no_ledger)
+{ Rig rig;
+  rig.guard().bind(nullptr, nullptr);
+  CHECK(rig.run(kVram_glNamedBufferStorage, {10, 4096, 0, 0x42}));
+  CHECK_EQ(recorded(rig, 10u).store.flags_, 0x42u);
+  CHECK(rig.judged(kVram_glNamedBufferStorage, {10, 4096, 0, 0x40}, invalid_operation));
+  CHECK(recorded(rig, 10u).refused);
+  CHECK_EQ(rig.word().count(invalid_operation_kind), 1u);
+  CHECK(rig.guard().admit(kVramCommands, nullptr));
+  CHECK(!rig.stores().pending());
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_store_there_is_no_room_to_record_is_refused_as_out_of_memory_before_the_driver)
+{ Rig rig;
+  rig.store_blocks().fail_from(rig.store_blocks().requests() + 1u);
+  CHECK(!rig.run(kVram_glNamedBufferStorage, {10, 4096, 0, 0x42}));
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  CHECK_EQ(rig.ledger().used(), 0u);
+  CHECK(!rig.stores().pending());
+  rig.store_blocks().heal();
+  CHECK(rig.run(kVram_glNamedBufferStorage, {10, 4096, 0, 0x42}));
+  CHECK(recorded(rig, 10u).found);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_store_the_books_refuse_records_nothing)
+{ Rig rig;
+  CHECK(!rig.run(kVram_glNamedBufferStorage, {10, 4096 * mib, 0, 0x42}));
+  CHECK_EQ(rig.word().count(out_of_memory_kind), 1u);
+  const Recorded told = recorded(rig, 10u);
+  CHECK(!told.found);
+  CHECK(!told.refused);
+  CHECK(!rig.stores().pending());
+  CHECK(rig.run(kVram_glBufferData, {array_buffer, 64, 0, stream_draw}));
+  CHECK(!recorded(rig, 0u).found);
+  CHECK(!rig.run(kVram_glBufferData, {0x1234u, 64, 0, stream_draw}));
+  CHECK_EQ(rig.word().count(invalid_enum_kind), 1u);
+  CHECK(!rig.stores().pending()); }

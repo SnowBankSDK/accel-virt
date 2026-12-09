@@ -16,6 +16,7 @@ const char* command_name(uint32_t id) {
         case kCmd_MarkGlErrors: return "MarkGlErrors";
         case kCmd_ErrorsSinceMark: return "ErrorsSinceMark";
         case kCmd_BufferStorageState: return "BufferStorageState";
+        case kCmd_PinBuffer: return "PinBuffer";
         default: return nullptr;
     }
 }

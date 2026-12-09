@@ -1,0 +1,107 @@
+#include "executor/opengl/gl_store_book.hpp"
+
+#include "core/trace/function_scope.hpp"
+
+namespace av {
+
+GlStoreBook::GlStoreBook(BlockSource &blocks)
+    : own_(blocks), stores_(&own_), refused_(blocks, Pool::paged), store_{}, buffer_(0u), open_(false)
+{
+    AV_SCOPE("GlStoreBook::GlStoreBook");
+    own_.enter();
+}
+
+void GlStoreBook::join(GlBufferStores &group)
+{
+    AV_SCOPE("GlStoreBook::join");
+    if (stores_ == &group) return;
+    leave();
+    stores_ = &group;
+    group.enter();
+}
+
+void GlStoreBook::part()
+{
+    AV_SCOPE("GlStoreBook::part");
+    leave();
+    stores_ = &own_;
+    own_.enter();
+}
+
+// The refusals name buffers of the group being left, whose names another group may give out again.
+void GlStoreBook::leave()
+{
+    AV_SCOPE("GlStoreBook::leave");
+    drop();
+    stores_->leave();
+    refused_.clear();
+}
+
+// Before the driver runs the call: whichever verdict it reaches has room to be recorded, and a call without that room
+// is refused before it runs.
+Status GlStoreBook::open(uint32_t buffer, const GlBufferStores::Store &store)
+{
+    AV_SCOPE("GlStoreBook::open");
+    drop();
+    const Status room = refused_.reserve(refused_.count() + 1u);
+    if (room != Status::ok) return room;
+    const Status promised = stores_->promise();
+    if (promised != Status::ok) return promised;
+    buffer_ = buffer;
+    store_ = store;
+    open_ = true;
+    return Status::ok;
+}
+
+void GlStoreBook::settle(uint32_t verdict)
+{
+    AV_SCOPE("GlStoreBook::settle");
+    if (!open_) return;
+    open_ = false;
+    uint32_t slot = 0u;
+    if (verdict != 0u) {
+        stores_->withdraw();
+        if (refused_.find(buffer_) == nullptr) static_cast<void>(refused_.insert(buffer_, 1u, slot));
+        return;
+    }
+    stores_->keep(buffer_, store_);
+    static_cast<void>(refused_.erase(buffer_));
+}
+
+// A call opened and never judged did not reach the driver, so it made nothing and refused nothing.
+void GlStoreBook::drop()
+{
+    AV_SCOPE("GlStoreBook::drop");
+    if (!open_) return;
+    open_ = false;
+    stores_->withdraw();
+}
+
+bool GlStoreBook::pending() const
+{
+    AV_SCOPE("GlStoreBook::pending");
+    return open_;
+}
+
+bool GlStoreBook::answer(uint32_t buffer, GlBufferStores::Store &store, bool &refused)
+{
+    AV_SCOPE("GlStoreBook::answer");
+    refused = refused_.find(buffer) != nullptr;
+    return stores_->find(buffer, store);
+}
+
+void GlStoreBook::forget(int32_t count, const uint32_t *buffers)
+{
+    AV_SCOPE("GlStoreBook::forget");
+    if (buffers == nullptr) return;
+    stores_->forget(count, buffers);
+    for (int32_t at = 0; at < count; at++) static_cast<void>(refused_.erase(buffers[at]));
+}
+
+bool GlStoreBook::invariants_hold()
+{
+    AV_SCOPE("GlStoreBook::invariants_hold");
+    return (stores_ == &own_ || own_.count() == 0u) && refused_.invariants_hold() && stores_->invariants_hold();
+}
+
+}

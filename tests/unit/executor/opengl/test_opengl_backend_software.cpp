@@ -16,6 +16,7 @@
 #include "executor/shim/gl_host_import.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
+#include "proto/generated/glmem/glmem_protocol_ids.h"
 #include "proto/generated/opengl/gl_protocol_ids.h"
 #include "proto/submission/gl_error_word.hpp"
 #include "proto/wire/wire_arena.hpp"
@@ -958,6 +959,69 @@ unsigned make_texture_of(OpenGlBackend &backend, unsigned target)
 }
 
 }
+
+namespace {
+
+unsigned make_buffer_of(OpenGlBackend &backend)
+{
+    std::uint8_t reply[32];
+    std::size_t  replied = 0u;
+    if (!Command(av::glproto::kCmd_glCreateBuffers).varint(1u).pod8(1u).varint(sizeof(unsigned)).run(backend, reply, sizeof reply, replied))
+        return 0u;
+    av::WireReader answer(reply, replied);
+    std::uint64_t  bytes = 0u;
+    unsigned       buffer = 0u;
+    return answer.read_varint(bytes) && bytes == sizeof buffer && answer.read(&buffer, sizeof buffer) ? buffer : 0u;
+}
+
+struct StoreState {
+    std::uint32_t state = 9u;
+    std::uint32_t flags = 9u;
+    std::uint64_t size = 9u;
+    std::uint32_t refused = 9u;
+};
+
+StoreState store_state_in(OpenGlBackend &backend, unsigned buffer)
+{
+    std::uint8_t reply[64];
+    std::size_t  replied = 0u;
+    StoreState   told;
+    CHECK(Command(av::glmemproto::kCmd_BufferStorageState).pod32(buffer).run(backend, reply, sizeof reply, replied));
+    av::WireReader answer(reply, replied);
+    CHECK(answer.read_pod(told.state) && answer.read_pod(told.flags) && answer.read_pod(told.size) &&
+          answer.read_pod(told.refused));
+    return told;
+}
+
+}
+
+TEST(opengl_backend_software, a_store_one_context_makes_is_answered_in_its_share_group_as_the_application_made_it_until_the_last_member_leaves)
+{ if (skipped()) return;
+  constexpr unsigned map_write = 0x0002u;
+  av::GlMemoryGroup group;
+  OpenGlBackend     maker(executor_log.opengl());
+  OpenGlBackend     sharer(executor_log.opengl());
+  CHECK(maker.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(sharer.initialize(software().display(), nullptr, &maker, &group));
+  const unsigned buffer = make_buffer_of(maker);
+  CHECK(buffer != 0u);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferStorage).varint(buffer).varint(64u).pod8(0u).varint(map_write).run(maker));
+  StoreState told = store_state_in(sharer, buffer);
+  CHECK_EQ(told.state, 2u);
+  CHECK_EQ(told.flags, map_write);
+  CHECK_EQ(told.size, 64u);
+  CHECK_EQ(told.refused, 0u);
+  CHECK_EQ(group.buffer_stores().count(), 1u);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferStorage).varint(buffer).varint(32u).pod8(0u).varint(map_write).run(sharer));
+  told = store_state_in(sharer, buffer);
+  CHECK_EQ(told.size, 64u);
+  CHECK_EQ(told.refused, 1u);
+  CHECK_EQ(store_state_in(maker, buffer).refused, 0u);
+  maker.shut_down();
+  CHECK_EQ(group.buffer_stores().count(), 1u);
+  sharer.shut_down();
+  CHECK_EQ(group.buffer_stores().count(), 0u);
+  CHECK(group.buffer_stores().invariants_hold()); }
 
 TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)
 { if (skipped()) return;

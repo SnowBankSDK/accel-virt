@@ -373,8 +373,7 @@ struct SharedPair {
     std::uint8_t *map_in_sharer(std::uint32_t buffer)
     {
         CHECK(rig.root().current() == sharer);
-        rig.host().gl_storage_state(mutable_storage, 0x0103u);
-        answer_int64(rig, 8);
+        rig.host().gl_storage_state(mutable_storage, 0x0103u, 8u);
         auto *const bytes = static_cast<std::uint8_t *>(rig.root().manual().map_named_buffer_range(buffer, 0, 8,
                                                                                                         map_write | invalidate_range));
         CHECK(bytes != nullptr);
@@ -485,7 +484,7 @@ TEST(gl_share_lists, the_storage_a_context_knows_ends_when_another_context_makes
   CHECK_EQ(pair.commands() - mark, 1u);
   CHECK(pair.switch_to(pair.second) == pair.sharer);
   mark = pair.commands();
-  pair.rig.host().gl_storage_state(immutable_storage, map_write | 0x0100u);
+  pair.rig.host().gl_storage_state(immutable_storage, map_write);
   CHECK(pair.rig.root().manual().map_named_buffer_range(5u, 0, 8, 0x0001u) == nullptr);
   CHECK_EQ(pair.sharer->take_error(), invalid_operation);
   CHECK_EQ(pair.commands() - mark, 1u);

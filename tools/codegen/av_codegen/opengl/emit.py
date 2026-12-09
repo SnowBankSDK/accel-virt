@@ -660,6 +660,11 @@ TEXTURE_HOOKED = (
 
 HOST_HOOKED = BUFFER_HOOKED + TEXTURE_HOOKED
 
+# The guest writes what a map changed, and a store's bytes sent in pieces, back through sub-data, so the host's storage
+# always takes sub-data. The flags the application gave are what the executor records for the share group (the vram
+# hook, which runs first, sees them) and what the ICD judges sub-data, maps and flag queries by.
+HOST_DYNAMIC_STORAGE = ("glBufferStorage", "glNamedBufferStorage", "glNamedBufferStorageEXT")
+
 # A command is charged against the share group's host memory when its arguments say it allocates: an image or a
 # storage of an internal format and a width (not over imported memory, which its importer charged), a buffer store of a
 # size with its usage or flags, a page commitment over a region, or a delete of named objects that gives back what they
@@ -1941,6 +1946,10 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         if cmd.name in HOST_HOOKED:
             hook = f"av_gl.av_hook_{cmd.name}"
             c.append(f"    if ({hook} != nullptr && !{hook}(av_gl.{_hook_user(cmd.name)}, {call_args})) return true;")
+        if cmd.name in HOST_DYNAMIC_STORAGE:
+            if "flags" not in {p.name for p in cmd.params}:
+                raise GenerationError(f"{cmd.name}: no storage flags to make dynamic")
+            c.append("    flags |= 0x0100u;")
         if cmd.name in SYNC_TAKEN:
             for p in cmd.params:
                 if p.role is Role.SYNC:

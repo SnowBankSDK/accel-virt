@@ -1560,6 +1560,7 @@ static bool decode_glBufferStorage(const RealGl& av_gl, ::av::WireReader& av_r, 
         const uint64_t av_vram_args[] = {static_cast<uint64_t>(target), static_cast<uint64_t>(size), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data)), static_cast<uint64_t>(flags)};
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glBufferStorage, av_vram_args)) return true;
     }
+    flags |= 0x0100u;
     av_gl.glBufferStorage(target, size, data, flags);
     if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
@@ -14874,6 +14875,7 @@ static bool decode_glNamedBufferStorage(const RealGl& av_gl, ::av::WireReader& a
         const uint64_t av_vram_args[] = {static_cast<uint64_t>(buffer), static_cast<uint64_t>(size), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data)), static_cast<uint64_t>(flags)};
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedBufferStorage, av_vram_args)) return true;
     }
+    flags |= 0x0100u;
     av_gl.glNamedBufferStorage(buffer, size, data, flags);
     if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;
@@ -51041,6 +51043,7 @@ static bool decode_glNamedBufferStorageEXT(const RealGl& av_gl, ::av::WireReader
         const uint64_t av_vram_args[] = {static_cast<uint64_t>(buffer), static_cast<uint64_t>(size), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data)), static_cast<uint64_t>(flags)};
         if (!av_gl.av_vram_hook(av_gl.av_vram_user, kVram_glNamedBufferStorageEXT, av_vram_args)) return true;
     }
+    flags |= 0x0100u;
     av_gl.glNamedBufferStorageEXT(buffer, size, data, flags);
     if (av_gl.av_vram_settle != nullptr) av_gl.av_vram_settle(av_gl.av_vram_user);
     return true;

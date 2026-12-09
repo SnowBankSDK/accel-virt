@@ -98,7 +98,7 @@ public:
     void gl_policy(std::int32_t listed);
     void gl_slices(std::uint32_t supported = 0u);
     void gl_errors_since_mark(std::uint32_t error);
-    void gl_storage_state(std::uint32_t state, std::uint32_t flags);
+    void gl_storage_state(std::uint32_t state, std::uint32_t flags, std::uint64_t size = 0u, std::uint32_t refused = 0u);
     void gl_made(const char *renderer, const char *version);
     void gl_window(std::uint32_t framebuffers, std::uint32_t renderbuffers, std::uint32_t first = 100u);
     static constexpr std::uint32_t gl_make_waits = 13u;

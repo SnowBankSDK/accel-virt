@@ -1,0 +1,150 @@
+#include "executor/opengl/gl_buffer_stores.hpp"
+#include "executor/opengl/gl_store_book.hpp"
+#include "harness/framework/test_registry.hpp"
+#include "harness/platform/failing_blocks.hpp"
+
+#include <cstdint>
+
+using av::GlBufferStores;
+using av::GlStoreBook;
+using Kind = av::GlBufferStores::Kind;
+
+namespace {
+
+constexpr std::uint32_t invalid_operation = 0x0502u;
+const GlBufferStores::Store first{Kind::storage, 0x0042u, 16u};
+const GlBufferStores::Store second{Kind::storage, 0x0002u, 32u};
+
+struct Answer {
+    bool                  recorded = false;
+    bool                  refused = false;
+    GlBufferStores::Store store{Kind::data, 9u, 9u};
+};
+
+Answer answer(GlStoreBook &book, std::uint32_t buffer)
+{
+    Answer told;
+    told.recorded = book.answer(buffer, told.store, told.refused);
+    return told;
+}
+
+void made(GlStoreBook &book, std::uint32_t buffer, const GlBufferStores::Store &store, std::uint32_t verdict)
+{
+    CHECK_EQ(book.open(buffer, store), av::Status::ok);
+    CHECK(book.pending());
+    book.settle(verdict);
+    CHECK(!book.pending());
+}
+
+struct SharedRig {
+    SharedRig() : blocks(), group(blocks), one(blocks), other(blocks)
+    { one.join(group);
+      other.join(group); }
+
+    av::FailingBlocks blocks;
+    GlBufferStores    group;
+    GlStoreBook       one;
+    GlStoreBook       other;
+};
+
+}
+
+TEST(gl_store_book, a_store_the_gl_takes_is_the_groups_and_a_refusal_is_only_the_refusing_contexts)
+{ SharedRig rig;
+  made(rig.one, 3u, first, 0u);
+  Answer told = answer(rig.other, 3u);
+  CHECK(told.recorded);
+  CHECK(!told.refused);
+  CHECK_EQ(told.store.flags_, 0x0042u);
+  made(rig.other, 3u, second, invalid_operation);
+  told = answer(rig.other, 3u);
+  CHECK(told.recorded);
+  CHECK(told.refused);
+  CHECK_EQ(told.store.flags_, 0x0042u);
+  CHECK_EQ(told.store.size_, 16u);
+  told = answer(rig.one, 3u);
+  CHECK(!told.refused);
+  made(rig.other, 3u, second, 0u);
+  told = answer(rig.other, 3u);
+  CHECK(!told.refused);
+  CHECK_EQ(told.store.flags_, 0x0002u);
+  CHECK_EQ(answer(rig.one, 3u).store.size_, 32u);
+  CHECK(rig.one.invariants_hold());
+  CHECK(rig.other.invariants_hold()); }
+
+TEST(gl_store_book, a_call_that_never_reached_the_driver_records_nothing)
+{ SharedRig rig;
+  CHECK_EQ(rig.one.open(3u, first), av::Status::ok);
+  rig.one.drop();
+  CHECK(!rig.one.pending());
+  rig.one.settle(0u);
+  rig.one.settle(invalid_operation);
+  Answer told = answer(rig.one, 3u);
+  CHECK(!told.recorded);
+  CHECK(!told.refused);
+  CHECK_EQ(rig.one.open(3u, first), av::Status::ok);
+  CHECK_EQ(rig.one.open(4u, second), av::Status::ok);
+  rig.one.settle(0u);
+  CHECK(!answer(rig.one, 3u).recorded);
+  CHECK(answer(rig.one, 4u).recorded);
+  rig.one.drop();
+  CHECK_EQ(rig.group.count(), 1u);
+  CHECK(rig.group.invariants_hold()); }
+
+TEST(gl_store_book, a_call_there_is_no_room_to_record_is_refused_before_it_runs)
+{ av::FailingBlocks blocks;
+  GlStoreBook       book(blocks);
+  blocks.fail_from(blocks.requests() + 1u);
+  CHECK_EQ(book.open(3u, first), av::Status::no_memory);
+  CHECK(!book.pending());
+  blocks.heal();
+  CHECK_EQ(book.open(3u, first), av::Status::ok);
+  book.drop();
+  av::FailingBlocks group_blocks;
+  GlBufferStores    group(group_blocks);
+  book.join(group);
+  group_blocks.fail_from(group_blocks.requests() + 1u);
+  CHECK_EQ(book.open(3u, first), av::Status::no_memory);
+  CHECK(!book.pending());
+  book.settle(invalid_operation);
+  CHECK(!answer(book, 3u).refused);
+  CHECK(book.invariants_hold()); }
+
+TEST(gl_store_book, joining_a_group_leaves_what_the_context_recorded_alone_and_parting_starts_it_afresh)
+{ av::FailingBlocks blocks;
+  GlBufferStores    group(blocks);
+  GlStoreBook       book(blocks);
+  made(book, 3u, first, 0u);
+  made(book, 4u, first, invalid_operation);
+  CHECK(answer(book, 3u).recorded);
+  CHECK(answer(book, 4u).refused);
+  CHECK_EQ(book.open(5u, first), av::Status::ok);
+  book.join(group);
+  CHECK(!book.pending());
+  CHECK(!answer(book, 3u).recorded);
+  CHECK(!answer(book, 4u).refused);
+  made(book, 6u, second, 0u);
+  book.join(group);
+  CHECK(answer(book, 6u).recorded);
+  CHECK(book.invariants_hold());
+  book.part();
+  CHECK(!answer(book, 6u).recorded);
+  CHECK_EQ(group.count(), 0u);
+  CHECK(group.invariants_hold());
+  made(book, 7u, first, 0u);
+  CHECK(answer(book, 7u).recorded);
+  CHECK(book.invariants_hold()); }
+
+TEST(gl_store_book, a_deleted_buffer_loses_its_store_and_its_refusal)
+{ SharedRig rig;
+  made(rig.one, 3u, first, 0u);
+  made(rig.one, 3u, second, invalid_operation);
+  made(rig.one, 4u, first, 0u);
+  const std::uint32_t gone[] = {3u};
+  rig.one.forget(1, gone);
+  rig.one.forget(1, nullptr);
+  const Answer told = answer(rig.one, 3u);
+  CHECK(!told.recorded);
+  CHECK(!told.refused);
+  CHECK(answer(rig.other, 4u).recorded);
+  CHECK(rig.one.invariants_hold()); }

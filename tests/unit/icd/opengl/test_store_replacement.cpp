@@ -199,7 +199,7 @@ TEST(store_replacement, flags_of_a_store_not_judged_wait_for_the_host_and_those_
     group.rig.host().gl_errors_since_mark(invalid_operation);
     CHECK(!store.taken()); }
   CHECK_EQ(group.commands() - mark, 2u);
-  group.rig.host().gl_storage_state(MappedBuffers::immutable_storage, write | 0x0100u);
+  group.rig.host().gl_storage_state(MappedBuffers::immutable_storage, write);
   CHECK(group.keeps(*group.owner, 5u));
   CHECK_EQ(group.commands() - mark, 3u);
   CHECK_EQ(group.id(mark + 2u), av::glmemproto::kCmd_BufferStorageState);

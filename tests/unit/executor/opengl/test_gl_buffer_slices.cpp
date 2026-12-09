@@ -7,6 +7,7 @@
 #include "executor/opengl/gl_upload_ring.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/opengl/gl_private_buffers.hpp"
+#include "executor/opengl/gl_store_book.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/shim/gl_native_fences.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -99,7 +100,8 @@ struct Rig {
     GlMemoryObjects        memories{platform, progress};
     av::GlBufferBindings   bindings{gl};
     av::GlPrivateBuffers   privates{gl};
-    GlBufferSlices         slices{memories, gl, bindings, import, progress, errors, privates, guest, lines};
+    av::GlStoreBook        book{platform};
+    GlBufferSlices         slices{memories, gl, bindings, import, progress, errors, privates, book, guest, lines};
 
     Rig()
     {
@@ -157,7 +159,7 @@ TEST(gl_buffer_slices, a_host_that_cannot_import_buffers_is_not_offered_to_place
   CHECK(!rig.import.places_buffers());
   CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
   std::uint32_t placed = 7u;
-  CHECK(rig.slices.on_PlaceBufferSlice(3u, 7u, 0u, 0x1000u, placed));
+  CHECK(rig.slices.on_PlaceBufferSlice(3u, 7u, 0u, 0x1000u, 0u, placed));
   CHECK_EQ(placed, 0u);
   CHECK_EQ(rig.memories.placed(), 0u);
   CHECK_EQ(stored, 0u); }
@@ -576,12 +578,12 @@ TEST(gl_buffer_slices, a_slice_placement_naming_a_buffer_the_executor_made_place
   GLuint scratch = 0u;
   CHECK(rig.privates.make(scratch));
   std::uint32_t placed = 7u;
-  CHECK(rig.slices.on_PlaceBufferSlice(scratch, 7u, 0u, 4u, placed));
+  CHECK(rig.slices.on_PlaceBufferSlice(scratch, 7u, 0u, 4u, 0u, placed));
   CHECK_EQ(placed, 0u);
   CHECK_EQ(stored, 0u);
   CHECK_EQ(rig.memories.placed(), 0u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
-  CHECK(rig.slices.on_PlaceBufferSlice(3u, 7u, 0u, 0x1000u, placed));
+  CHECK(rig.slices.on_PlaceBufferSlice(3u, 7u, 0u, 0x1000u, 0u, placed));
   CHECK_EQ(placed, 1u);
   CHECK_EQ(stored_buffer, 3u);
   CHECK_EQ(rig.memories.placed(), 1u);
@@ -622,46 +624,73 @@ namespace {
 
 GLint storage_immutable = 0;
 GLint storage_flags = 0;
+GLint storage_size = 0;
 GLuint known_buffer = 0u;
 
 GLboolean known_as_buffer(GLuint buffer) { return buffer == known_buffer ? 1u : 0u; }
 
 void buffer_parameter(GLuint, GLenum pname, GLint *value)
 {
-    *value = pname == 0x821Fu ? storage_immutable : storage_flags;
+    *value = pname == 0x821Fu ? storage_immutable : pname == 0x8764u ? storage_size : storage_flags;
+}
+
+struct Answer {
+    std::uint32_t state = 9u;
+    std::uint32_t flags = 9u;
+    std::uint64_t size = 9u;
+    std::uint32_t refused = 9u;
+};
+
+Answer storage_of(GlBufferSlices &slices, std::uint32_t buffer)
+{
+    Answer answer;
+    CHECK(slices.on_BufferStorageState(buffer, answer.state, answer.flags, answer.size, answer.refused));
+    return answer;
+}
+
+// A GL that holds every store as immutable storage with the dynamic storage the executor adds, as a memory object
+// store and a store of the ICD's are held.
+void held_as_dynamic(GLuint, GLenum pname, GLint *value)
+{
+    *value = pname == 0x821Fu ? 1 : pname == 0x8764u ? 0x1000 : 0x0100;
 }
 
 }
 
-TEST(gl_buffer_slices, the_storage_of_a_buffer_is_answered_as_the_gl_holds_it_and_the_queries_raise_nothing_published)
+TEST(gl_buffer_slices, a_buffer_no_store_call_made_is_answered_as_the_gl_holds_it_and_the_queries_raise_nothing_published)
 { Rig rig;
-  std::uint32_t state = 9u, flags = 9u;
-  CHECK(rig.slices.on_BufferStorageState(5u, state, flags));
-  CHECK_EQ(state, 0u);
-  CHECK_EQ(flags, 0u);
+  Answer answer = storage_of(rig.slices, 5u);
+  CHECK_EQ(answer.state, 0u);
+  CHECK_EQ(answer.flags, 0u);
+  CHECK_EQ(answer.size, 0u);
+  CHECK_EQ(answer.refused, 0u);
   rig.gl.glIsBuffer = known_as_buffer;
   rig.gl.glGetNamedBufferParameterivEXT = buffer_parameter;
   known_buffer = 5u;
   storage_immutable = 1;
   storage_flags = 0x0142;
+  storage_size = 0x300;
   driver_error = invalid_operation;
-  CHECK(rig.slices.on_BufferStorageState(5u, state, flags));
-  CHECK_EQ(state, 2u);
-  CHECK_EQ(flags, 0x0142u);
+  answer = storage_of(rig.slices, 5u);
+  CHECK_EQ(answer.state, 2u);
+  CHECK_EQ(answer.flags, 0x0142u);
+  CHECK_EQ(answer.size, 0x300u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
   rig.gl.glGetNamedBufferParameteriv = buffer_parameter;
   storage_immutable = 0;
   storage_flags = 0x0103;
-  CHECK(rig.slices.on_BufferStorageState(5u, state, flags));
-  CHECK_EQ(state, 1u);
-  CHECK_EQ(flags, 0x0103u);
-  CHECK(rig.slices.on_BufferStorageState(6u, state, flags));
-  CHECK_EQ(state, 0u);
-  CHECK_EQ(flags, 0u);
+  storage_size = -1;
+  answer = storage_of(rig.slices, 5u);
+  CHECK_EQ(answer.state, 1u);
+  CHECK_EQ(answer.flags, 0x0103u);
+  CHECK_EQ(answer.size, 0u);
+  answer = storage_of(rig.slices, 6u);
+  CHECK_EQ(answer.state, 0u);
+  CHECK_EQ(answer.flags, 0u);
   known_buffer = 6u;
   rig.gl.glGetNamedBufferParameteriv = [](GLuint, GLenum, GLint *) { driver_error = invalid_operation; };
-  CHECK(rig.slices.on_BufferStorageState(6u, state, flags));
-  CHECK_EQ(state, 0u);
+  answer = storage_of(rig.slices, 6u);
+  CHECK_EQ(answer.state, 0u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
   rig.gl.glCreateBuffers = make_private;
   rig.gl.glDeleteBuffers = delete_private;
@@ -669,6 +698,155 @@ TEST(gl_buffer_slices, the_storage_of_a_buffer_is_answered_as_the_gl_holds_it_an
   CHECK(rig.privates.make(scratch));
   known_buffer = scratch;
   rig.gl.glGetNamedBufferParameteriv = buffer_parameter;
-  CHECK(rig.slices.on_BufferStorageState(scratch, state, flags));
-  CHECK_EQ(state, 0u);
+  CHECK_EQ(storage_of(rig.slices, scratch).state, 0u);
   CHECK(rig.privates.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_memory_object_store_is_answered_as_one_with_no_flags_whatever_the_gl_holds)
+{ Rig rig;
+  rig.gl.glIsBuffer = is_buffer;
+  rig.gl.glGetNamedBufferParameteriv = held_as_dynamic;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x800, 7u, 0u));
+  const Answer answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.state, 3u);
+  CHECK_EQ(answer.flags, 0u);
+  CHECK_EQ(answer.size, 0x800u);
+  CHECK_EQ(answer.refused, 0u);
+  CHECK(rig.book.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_refused_store_leaves_the_store_before_it_and_is_reported_refused_until_one_is_taken)
+{ Rig rig;
+  rig.gl.glIsBuffer = is_buffer;
+  rig.gl.glGetNamedBufferParameteriv = held_as_dynamic;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x800, 7u, 0u));
+  error_on_store = invalid_operation;
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x400, 7u, 0u));
+  Answer answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.state, 3u);
+  CHECK_EQ(answer.size, 0x800u);
+  CHECK_EQ(answer.refused, 1u);
+  CHECK(!rig.slices.on_named_buffer_storage_mem(4u, 0, 7u, 0u));
+  answer = storage_of(rig.slices, 4u);
+  CHECK_EQ(answer.state, 2u);
+  CHECK_EQ(answer.flags, 0x0100u);
+  CHECK_EQ(answer.refused, 1u);
+  error_on_store = 0u;
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x400, 7u, 0u));
+  answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.size, 0x400u);
+  CHECK_EQ(answer.refused, 0u);
+  CHECK(rig.book.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_placed_slice_is_answered_with_the_flags_the_application_gave_and_a_refused_one_is_no_store)
+{ Rig rig;
+  av::GlHostImportProbe::place_buffers(rig.import);
+  rig.gl.glIsBuffer = is_buffer;
+  rig.gl.glBindBuffer = bind_any;
+  rig.gl.glGetNamedBufferParameteriv = mutable_storage;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  std::uint32_t placed = 0u;
+  CHECK(rig.slices.on_PlaceBufferSlice(3u, 7u, 0u, 0x1000u, 0x0042u, placed));
+  CHECK_EQ(placed, 1u);
+  rig.gl.glGetNamedBufferParameteriv = held_as_dynamic;
+  Answer answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.state, 2u);
+  CHECK_EQ(answer.flags, 0x0042u);
+  CHECK_EQ(answer.size, 0x1000u);
+  CHECK_EQ(answer.refused, 0u);
+  rig.gl.glGetNamedBufferParameteriv = mutable_storage;
+  error_on_store = invalid_operation;
+  CHECK(rig.slices.on_PlaceBufferSlice(4u, 7u, 0u, 0x1000u, 0x0042u, placed));
+  CHECK_EQ(placed, 0u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  rig.gl.glGetNamedBufferParameteriv = buffer_parameter;
+  storage_immutable = 0;
+  storage_flags = 0x0103;
+  storage_size = 0;
+  answer = storage_of(rig.slices, 4u);
+  CHECK_EQ(answer.state, 1u);
+  CHECK_EQ(answer.refused, 0u);
+  CHECK(rig.book.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_deleted_buffer_has_no_store_recorded_and_its_refusals_are_forgotten)
+{ Rig rig;
+  rig.gl.glIsBuffer = is_buffer;
+  rig.gl.glGetNamedBufferParameteriv = held_as_dynamic;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x800, 7u, 0u));
+  error_on_store = invalid_operation;
+  CHECK(!rig.slices.on_named_buffer_storage_mem(3u, 0x400, 7u, 0u));
+  const GLuint gone[] = {3u};
+  CHECK(!rig.slices.on_delete_buffers(1, gone));
+  rig.gl.glIsBuffer = known_as_buffer;
+  known_buffer = 0u;
+  const Answer answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.state, 0u);
+  CHECK_EQ(answer.refused, 0u);
+  CHECK(rig.book.invariants_hold()); }
+
+namespace {
+
+std::uint32_t storage_queries = 0u;
+
+void counted_dynamic(GLuint buffer, GLenum pname, GLint *value)
+{
+    storage_queries++;
+    held_as_dynamic(buffer, pname, value);
+}
+
+}
+
+TEST(gl_buffer_slices, a_pin_makes_the_buffer_and_is_answered_as_storage_glBufferData_makes)
+{ Rig rig;
+  rig.gl.glIsBuffer = known_as_buffer;
+  rig.gl.glBindBuffer = [](GLenum, GLuint buffer) { if (buffer != 0u) known_buffer = buffer; };
+  rig.gl.glGetNamedBufferParameteriv = counted_dynamic;
+  known_buffer = 0u;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x100u, 0x800u));
+  CHECK_EQ(known_buffer, 3u);
+  CHECK_EQ(stored_buffer, 3u);
+  CHECK_EQ(stored_size, 0x800);
+  CHECK_EQ(stored_offset, 0x100u);
+  storage_queries = 0u;
+  const Answer answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.state, 4u);
+  CHECK_EQ(answer.flags, 0x0103u);
+  CHECK_EQ(answer.size, 0x800u);
+  CHECK_EQ(answer.refused, 0u);
+  CHECK_EQ(storage_queries, 0u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  CHECK(rig.book.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_pin_the_gl_cannot_make_is_an_invalid_operation_and_leaves_the_buffer_as_it_was)
+{ Rig rig;
+  rig.gl.glIsBuffer = is_buffer;
+  rig.gl.glBindBuffer = bind_any;
+  rig.gl.glGetNamedBufferParameteriv = held_as_dynamic;
+  rig.gl.glCreateBuffers = make_private;
+  rig.gl.glDeleteBuffers = delete_private;
+  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
+  CHECK(rig.slices.on_PinBuffer(3u, 0x1'0000'0007ull, 0u, 0x800u));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0u));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x8000'0000'0000'0000ull));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x3800u, 0x1000u));
+  GLuint scratch = 0u;
+  CHECK(rig.privates.make(scratch));
+  CHECK(rig.slices.on_PinBuffer(scratch, 7u, 0u, 0x800u));
+  CHECK_EQ(stored, 0u);
+  error_on_store = 0x0505u;
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u));
+  CHECK_EQ(stored, 1u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 6u);
+  CHECK_EQ(rig.word.count(invalid_value_kind), 0u);
+  CHECK_EQ(rig.word.count(5u), 0u);
+  CHECK_EQ(rig.memories.placed(), 0u);
+  const Answer answer = storage_of(rig.slices, 3u);
+  CHECK_EQ(answer.state, 2u);
+  CHECK_EQ(answer.refused, 1u);
+  rig.gl.glIsBuffer = [](GLuint) -> GLboolean { return 0u; };
+  CHECK(rig.slices.on_PinBuffer(4u, 7u, 0u, 0x800u));
+  CHECK_EQ(stored, 1u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 7u);
+  CHECK(rig.book.invariants_hold()); }

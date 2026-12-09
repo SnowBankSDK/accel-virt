@@ -92,9 +92,11 @@ static bool decode_PlaceBufferSlice(ServerDispatch& s, ::av::WireReader& r, ::av
     if (!r.read_pod(offset)) return false;
     uint64_t bytes{};
     if (!r.read_pod(bytes)) return false;
+    uint32_t flags{};
+    if (!r.read_pod(flags)) return false;
     uint32_t placed{};
     if (r.remaining() != 0u) return false;
-    if (!s.on_PlaceBufferSlice(buffer, memory, offset, bytes, placed)) return false;
+    if (!s.on_PlaceBufferSlice(buffer, memory, offset, bytes, flags, placed)) return false;
     reply.write_pod(placed);
     return true;
 }
@@ -159,10 +161,32 @@ static bool decode_BufferStorageState(ServerDispatch& s, ::av::WireReader& r, ::
     if (!r.read_pod(buffer)) return false;
     uint32_t state{};
     uint32_t flags{};
+    uint64_t size{};
+    uint32_t refused{};
     if (r.remaining() != 0u) return false;
-    if (!s.on_BufferStorageState(buffer, state, flags)) return false;
+    if (!s.on_BufferStorageState(buffer, state, flags, size, refused)) return false;
     reply.write_pod(state);
     reply.write_pod(flags);
+    reply.write_pod(size);
+    reply.write_pod(refused);
+    return true;
+}
+
+static bool decode_PinBuffer(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
+    AV_SCOPE("server:glmem:PinBuffer");
+    (void)s;
+    (void)reply;
+    (void)arena;
+    uint32_t buffer{};
+    if (!r.read_pod(buffer)) return false;
+    uint64_t memory{};
+    if (!r.read_pod(memory)) return false;
+    uint64_t offset{};
+    if (!r.read_pod(offset)) return false;
+    uint64_t bytes{};
+    if (!r.read_pod(bytes)) return false;
+    if (r.remaining() != 0u) return false;
+    if (!s.on_PinBuffer(buffer, memory, offset, bytes)) return false;
     return true;
 }
 
@@ -175,6 +199,7 @@ bool knows_command(uint32_t cmd_id) {
         case kCmd_MarkGlErrors:
         case kCmd_ErrorsSinceMark:
         case kCmd_BufferStorageState:
+        case kCmd_PinBuffer:
             return true;
         default: return false;
     }
@@ -190,6 +215,7 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r,
         case kCmd_MarkGlErrors: return decode_MarkGlErrors(s, r, reply, arena);
         case kCmd_ErrorsSinceMark: return decode_ErrorsSinceMark(s, r, reply, arena);
         case kCmd_BufferStorageState: return decode_BufferStorageState(s, r, reply, arena);
+        case kCmd_PinBuffer: return decode_PinBuffer(s, r, reply, arena);
         default: return false;
     }
 }

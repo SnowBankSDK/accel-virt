@@ -19,6 +19,7 @@
 #include "executor/opengl/gl_fence_loans.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/opengl/gl_private_buffers.hpp"
+#include "executor/opengl/gl_store_book.hpp"
 #include "executor/opengl/gl_texture_slices.hpp"
 #include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/opengl/gl_transfer_pacer.hpp"
@@ -127,6 +128,7 @@ private:
     GlFenceLoans    loans_;
     GlBatchProgress progress_;
     GlErrorQueue    pending_;
+    GlStoreBook     store_book_;
     GlTextureTargets texture_targets_;
     GlVramGuard     vram_guard_;
     GlMemoryObjects memories_;

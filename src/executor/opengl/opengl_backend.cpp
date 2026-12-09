@@ -176,7 +176,7 @@ OpenGlBackend::OpenGlBackend(DriverLog &lines) : OpenGlBackend(heap_, lines)
 }
 
 OpenGlBackend::OpenGlBackend(BlockSource &blocks, DriverLog &lines)
-    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), pending_(gl_, errors_), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, guest_, lines),
+    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), pending_(gl_, errors_), store_book_(blocks), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_, store_book_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, store_book_, guest_, lines),
       textures_(gl_, memories_, images_, pending_, texture_targets_), framebuffers_(blocks, gl_, pending_), guest_(), region_(guest_, lines), published_(guest_), errors_(),
       resolved_(0u), ran_(0u), submitted_(0u), fenced_at_(0u), drained_at_(0u), drain_fence_(nullptr),
       current_(false), fence_owed_(false), poll_failure_logged_(false), lines_(lines)
@@ -210,6 +210,7 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
     }
     if (group != nullptr) privates_.join(group->reserved_buffers());
     if (group != nullptr) vram_guard_.join(group->vram_books());
+    if (group != nullptr) store_book_.join(group->buffer_stores());
     shared_fences_ = group != nullptr ? &group->fences() : nullptr;
     loans_.join(shared_fences_);
     resolved_ = static_cast<uint32_t>(load_real_gl(gl_, resolve_through, &context_));
@@ -301,6 +302,7 @@ void OpenGlBackend::shut_down()
 {
     AV_SCOPE("OpenGlBackend::shut_down");
     vram_guard_.part();
+    store_book_.part();
     deferral_.clear();
     fence_owed_ = false;
     if (context_.make_current()) {
@@ -359,6 +361,7 @@ void OpenGlBackend::leave_group()
     pack_.forget_all();
     slices_.forget();
     privates_.part();
+    store_book_.part();
     memories_.part();
     void *fence = nullptr;
     while (fences_.take_any(fence)) static_cast<void>(lets_go_of(fence));

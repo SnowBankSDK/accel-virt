@@ -25,6 +25,14 @@ constexpr uint32_t storage_access =
 // is no different from one glBufferData made).
 constexpr uint32_t mutable_flags = BufferMapping::map_read | BufferMapping::map_write | dynamic_storage;
 
+// GL 4.6 6.3 maps a store the GL made; EXT_external_objects maps none that is a memory object's, and a name with no
+// store is no buffer to map.
+bool mappable(uint32_t state)
+{
+    AV_SCOPE("mappable");
+    return state == MappedBuffers::mutable_storage || state == MappedBuffers::immutable_storage;
+}
+
 uint32_t access_error(uint32_t access)
 {
     AV_SCOPE("access_error");
@@ -47,7 +55,7 @@ uint32_t access_error(uint32_t access)
 MappedBuffers::MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
                              DriverLog &log)
     : shadows_(shadows), slices_(slices), group_lock_(group_lock), kept_flags_(memory, Pool::paged),
-      awaited_(memory, Pool::paged), mutable_(memory, Pool::paged), shown_(memory, Pool::paged), ended_(memory),
+      awaited_(memory, Pool::paged), known_(memory, Pool::paged), shown_(memory, Pool::paged), ended_(memory),
       log_(log), transfer_(memory, shadows), mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
 {
     AV_SCOPE("MappedBuffers::MappedBuffers");
@@ -71,17 +79,13 @@ uint32_t MappedBuffers::map(ClientTransport &wire, uint32_t buffer, int64_t offs
     if (offset < 0 || (length < 0 && length != whole_buffer)) return gl_invalid_value;
     if (length == 0) return gl_invalid_operation;
     if (buffer == 0u || find(buffer) != nullptr) return gl_invalid_operation;
+    uint32_t state = no_buffer;
     uint32_t flags = 0u;
-    if (!storage_flags(wire, buffer, flags) || (access & storage_access & ~flags) != 0u) return gl_invalid_operation;
-    uint64_t known = 0u;
     int64_t  size = -1;
-    if (shadows_.size_of(buffer, known)) {
-        size = static_cast<int64_t>(known);
-    } else {
-        glproto::av_glGetNamedBufferParameteri64v(wire, buffer, gl_buffer_size, &size);
-        if (size < 0) return gl_invalid_operation;
-        shadows_.sized(buffer, static_cast<uint64_t>(size));
-    }
+    if (!storage_of(wire, buffer, state, flags, size) || !mappable(state) || (access & storage_access & ~flags) != 0u)
+        return gl_invalid_operation;
+    if (size >= 0) shadows_.sized(buffer, static_cast<uint64_t>(size));
+    else if (!size_of(wire, buffer, size)) return gl_invalid_operation;
     const int64_t mapped = length == whole_buffer ? size : length;
     if (offset > size || mapped > size - offset) return gl_invalid_value;
     if (mapped == 0) return gl_invalid_value;
@@ -156,7 +160,7 @@ void MappedBuffers::keep_flags(uint32_t buffer, uint32_t flags)
     if (kept == nullptr && kept_flags_.insert(buffer, flags, slot) == Status::ok) kept = kept_flags_.find(buffer);
     if (kept != nullptr) {
         *kept = flags;
-        static_cast<void>(mutable_.erase(buffer));
+        static_cast<void>(known_.erase(buffer));
         if (show(buffer) == Status::ok) return;
     }
     lose_flags(buffer);
@@ -170,19 +174,28 @@ void MappedBuffers::lose_flags(uint32_t buffer)
     shadows_.distrust();
 }
 
-// Storage the host holds as mutable (or that pinned memory gives) keeps its flags whatever store a later glBufferData
-// makes; only a call that makes immutable storage or deletes the buffer, here or in the share group, ends what is known.
+// Storage glBufferData made (or that pinned memory gives) keeps its flags whatever store a later glBufferData makes;
+// only a call that makes immutable storage or deletes the buffer, here or in the share group, ends what is known.
 void MappedBuffers::keep_mutable(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::keep_mutable");
+    keep_known(buffer, mutable_storage);
+}
+
+// Mutable storage, or a memory object's store, whose flags the application never gave.
+void MappedBuffers::keep_known(uint32_t buffer, uint8_t state)
+{
+    AV_SCOPE("MappedBuffers::keep_known");
     settle();
     if (buffer == 0u) return;
     static_cast<void>(awaited_.erase(buffer));
     if (kept_flags_.erase(buffer)) unshow(buffer);
-    uint32_t slot = 0u;
-    if (mutable_.find(buffer) == nullptr && mutable_.insert(buffer, 1u, slot) != Status::ok) return;
+    uint32_t       slot = 0u;
+    uint8_t *const known = known_.find(buffer);
+    if (known != nullptr) *known = state;
+    else if (known_.insert(buffer, state, slot) != Status::ok) return;
     if (show(buffer) == Status::ok) return;
-    static_cast<void>(mutable_.erase(buffer));
+    static_cast<void>(known_.erase(buffer));
     unshow(buffer);
 }
 
@@ -197,52 +210,92 @@ void MappedBuffers::await_flags(uint32_t buffer, uint32_t flags)
         lose_flags(buffer);
 }
 
-// The ICD makes immutable storage with the flags the application gave and dynamic storage besides (it writes a map back
-// through sub-data). Storage the host holds with other flags, mutable storage or no buffer at all means the GL refused
-// the call (GL 4.6 2.3.1), and nothing is kept: neither the flags nor the size and blank start the shadows took from the
-// call, since the store they describe was never made.
+// The host records the store a call made as the application gave it, and whether the GL refused the last store call
+// this context sent on the buffer. A refusal, or storage another call has made since, means the flags the call kept do
+// not hold (GL 4.6 2.3.1), and nothing of the call is kept: neither the flags nor the size and blank start the shadows
+// took from it, since the store they describe is not the buffer's. What the host recorded is known instead.
 void MappedBuffers::hear_verdict(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::hear_verdict");
-    uint8_t            awaited = 0u;
+    uint8_t awaited = 0u;
     if (!awaited_.take(buffer, awaited)) return;
-    uint32_t state = no_buffer;
-    uint32_t flags = 0u;
+    uint32_t              state = no_buffer;
+    uint32_t              flags = 0u;
+    uint64_t              size = 0u;
+    uint32_t              refused = 0u;
     const uint32_t *const kept = kept_flags_.find(buffer);
-    if (glmemproto::av_glmem_BufferStorageState(wire, buffer, &state, &flags) && state == immutable_storage &&
-        kept != nullptr && flags == (*kept | dynamic_storage))
+    if (glmemproto::av_glmem_BufferStorageState(wire, buffer, &state, &flags, &size, &refused) && refused == 0u &&
+        state == immutable_storage && kept != nullptr && flags == *kept)
         return;
     end(buffer);
     shadows_.forget(buffer);
     learn(buffer, state, flags);
 }
 
-// GL 4.6 6.3: a map asks for no access the storage was not made with. Storage the ICD did not see made is asked about
-// once and kept as the host holds it; a buffer the host has no storage for is no buffer to map.
-bool MappedBuffers::storage_flags(ClientTransport &wire, uint32_t buffer, uint32_t &flags)
+// What is known of a buffer's storage, asked of the host once when nothing is and kept as the host recorded it: its
+// state, the flags it was made with (pinned pages are storage as glBufferData makes it, AMD_pinned_memory) and, when
+// the host was asked, its size.
+bool MappedBuffers::storage_of(ClientTransport &wire, uint32_t buffer, uint32_t &state, uint32_t &flags, int64_t &size)
 {
-    AV_SCOPE("MappedBuffers::storage_flags");
+    AV_SCOPE("MappedBuffers::storage_of");
     hear_verdict(wire, buffer);
+    size = -1;
     if (const uint32_t *const kept = kept_flags_.find(buffer)) {
+        state = immutable_storage;
         flags = *kept;
         return true;
     }
-    if (mutable_.find(buffer) != nullptr) {
-        flags = mutable_flags;
+    if (const uint8_t *const known = known_.find(buffer)) {
+        state = *known;
+        flags = state == mutable_storage ? mutable_flags : 0u;
         return true;
     }
-    uint32_t state = no_buffer;
-    if (!glmemproto::av_glmem_BufferStorageState(wire, buffer, &state, &flags)) return false;
+    uint64_t bytes = 0u;
+    uint32_t refused = 0u;
+    if (!glmemproto::av_glmem_BufferStorageState(wire, buffer, &state, &flags, &bytes, &refused)) return false;
     learn(buffer, state, flags);
+    if (state == pinned_storage) state = mutable_storage;
     if (state == mutable_storage) flags = mutable_flags;
-    return state == mutable_storage || state == immutable_storage;
+    if (bytes <= static_cast<uint64_t>(INT64_MAX)) size = static_cast<int64_t>(bytes);
+    return true;
+}
+
+bool MappedBuffers::size_of(ClientTransport &wire, uint32_t buffer, int64_t &size)
+{
+    AV_SCOPE("MappedBuffers::size_of");
+    uint64_t known = 0u;
+    if (shadows_.size_of(buffer, known)) {
+        size = static_cast<int64_t>(known);
+        return true;
+    }
+    size = -1;
+    glproto::av_glGetNamedBufferParameteri64v(wire, buffer, gl_buffer_size, &size);
+    if (size < 0) return false;
+    shadows_.sized(buffer, static_cast<uint64_t>(size));
+    return true;
+}
+
+// BUFFER_STORAGE_FLAGS as the application made the storage, which the host's GL does not hold (it adds the dynamic
+// storage the ICD's own writes need); only a memory object's store, whose flags the application never gave, and a name
+// with no buffer are left to the host's GL.
+bool MappedBuffers::flags_state(ClientTransport &wire, uint32_t buffer, int64_t &value)
+{
+    AV_SCOPE("MappedBuffers::flags_state");
+    if (buffer == 0u || slices_.storage_flags(buffer, value)) return true;
+    uint32_t state = no_buffer;
+    uint32_t flags = 0u;
+    int64_t  size = -1;
+    if (!storage_of(wire, buffer, state, flags, size) || !mappable(state)) return false;
+    value = static_cast<int64_t>(flags);
+    return true;
 }
 
 void MappedBuffers::learn(uint32_t buffer, uint32_t state, uint32_t flags)
 {
     AV_SCOPE("MappedBuffers::learn");
     if (state == immutable_storage) keep_flags(buffer, flags);
-    if (state == mutable_storage) keep_mutable(buffer);
+    if (state == memory_storage) keep_known(buffer, memory_storage);
+    if (state == mutable_storage || state == pinned_storage) keep_mutable(buffer);
 }
 
 bool MappedBuffers::refuses_subdata(ClientTransport &wire, uint32_t buffer)
@@ -261,7 +314,7 @@ bool MappedBuffers::map_state(ClientTransport &wire, uint32_t buffer, uint32_t p
 {
     AV_SCOPE("MappedBuffers::map_state");
     settle();
-    if (pname == gl_buffer_storage_flags) hear_verdict(wire, buffer);
+    if (pname == gl_buffer_storage_flags) return flags_state(wire, buffer, value);
     const BufferMapping *mapping = find(buffer);
     uint32_t             access = mapping != nullptr ? mapping->access() : 0u;
     uint64_t             offset = mapping != nullptr ? mapping->offset() : 0u;
@@ -269,15 +322,6 @@ bool MappedBuffers::map_state(ClientTransport &wire, uint32_t buffer, uint32_t p
     static_cast<void>(slices_.mapping(buffer, access, offset, bytes));
     const uint32_t       both = BufferMapping::map_read | BufferMapping::map_write;
     switch (pname) {
-    case gl_buffer_storage_flags:
-        if (buffer == 0u || slices_.storage_flags(buffer, value)) return true;
-        if (const uint32_t *const kept = kept_flags_.find(buffer)) {
-            value = static_cast<int64_t>(*kept);
-            return true;
-        }
-        if (mutable_.find(buffer) == nullptr) return false;
-        value = mutable_flags;
-        return true;
     case gl_buffer_mapped:
         value = mapping != nullptr || access != 0u ? 1 : 0;
         return true;
@@ -438,7 +482,7 @@ void MappedBuffers::release()
     }
     kept_flags_.clear();
     awaited_.clear();
-    mutable_.clear();
+    known_.clear();
     mappings_.for_each([this](BufferMapping &mapping) { transfer_.close(mapping); });
     mappings_.close_all();
     persistent_writers_ = 0u;
@@ -478,8 +522,9 @@ bool MappedBuffers::invariants_hold() const
     kept_flags_.for_each([this, &shown](uint32_t buffer, const uint32_t &) {
         shown = shown && shown_.find(buffer) != nullptr;
     });
-    mutable_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
-        shown = shown && kept_flags_.find(buffer) == nullptr && shown_.find(buffer) != nullptr;
+    known_.for_each([this, &shown](uint32_t buffer, const uint8_t &state) {
+        shown = shown && (state == mutable_storage || state == memory_storage) && kept_flags_.find(buffer) == nullptr &&
+                shown_.find(buffer) != nullptr;
     });
     shown_.for_each([this, &shown](uint32_t buffer, const uint8_t &seen) {
         shown = shown && seen != 0u && seen == standing(buffer);
@@ -532,7 +577,7 @@ void MappedBuffers::end(uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::end");
     end_store(buffer);
-    if (mutable_.erase(buffer)) unshow(buffer);
+    if (known_.erase(buffer)) unshow(buffer);
 }
 
 // What a call that replaces the store ends: its mapping and the flags of its immutable storage.
@@ -551,7 +596,7 @@ uint8_t MappedBuffers::standing(uint32_t buffer) const
 {
     AV_SCOPE("MappedBuffers::standing");
     const bool held = find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr;
-    return static_cast<uint8_t>((held ? shown_held : 0u) | (mutable_.find(buffer) != nullptr ? shown_known : 0u));
+    return static_cast<uint8_t>((held ? shown_held : 0u) | (known_.find(buffer) != nullptr ? shown_known : 0u));
 }
 
 Status MappedBuffers::show(uint32_t buffer)

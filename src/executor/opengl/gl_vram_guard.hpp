@@ -12,6 +12,7 @@ namespace av {
 class BlockSource;
 class GlBufferBindings;
 class GlErrorQueue;
+class GlStoreBook;
 class GlTextureTargets;
 class ByteLedger;
 class SessionLease;
@@ -19,7 +20,7 @@ class SessionLease;
 class GlVramGuard {
 public:
     GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
-                GlTextureTargets &targets);
+                GlTextureTargets &targets, GlStoreBook &stores);
     GlVramGuard(const GlVramGuard &) = delete;
     GlVramGuard &operator=(const GlVramGuard &) = delete;
 
@@ -57,7 +58,9 @@ private:
         const uint64_t            *args_;
     };
 
-    [[nodiscard]] bool book(const Call &call);
+    [[nodiscard]] bool book(const Call &call, uint32_t buffer_name);
+    [[nodiscard]] bool store_name(const Call &call, uint32_t &name);
+    [[nodiscard]] bool note_store(const Call &call, uint32_t name);
     [[nodiscard]] bool buffer_bytes(uint32_t name, uint64_t size, bool resident);
     [[nodiscard]] bool refuse();
     uint32_t           bound(uint32_t binding);
@@ -67,7 +70,7 @@ private:
     bool               level_state(const Call &call, uint32_t name, uint32_t target, uint32_t level, uint32_t pname,
                                    GLint &value);
     bool               sparse(const Call &call, uint32_t name, uint32_t target);
-    bool               buffer(const Call &call, bool resident);
+    bool               buffer(const Call &call, uint32_t name, bool resident);
     bool               level_image(const Call &call, uint32_t binding, uint32_t &name, uint32_t &slot);
     bool               image(const Call &call);
     bool               storage(const Call &call);
@@ -82,6 +85,7 @@ private:
     const GlBufferBindings &bindings_;
     GlErrorQueue    &errors_;
     GlTextureTargets &targets_;
+    GlStoreBook      &stores_;
     GlVramBooks      own_;
     GlVramBooks     *books_;
     GlPendingCharges pending_;

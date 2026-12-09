@@ -38,7 +38,9 @@ public:
         gl_buffer_access = 0x88BBu, gl_buffer_mapped = 0x88BCu, gl_buffer_access_flags = 0x911Fu,
         gl_buffer_map_length = 0x9120u, gl_buffer_map_offset = 0x9121u, gl_buffer_storage_flags = 0x8220u,
     };
-    enum : uint32_t { no_buffer = 0u, mutable_storage = 1u, immutable_storage = 2u };
+    enum : uint32_t {
+        no_buffer = 0u, mutable_storage = 1u, immutable_storage = 2u, memory_storage = 3u, pinned_storage = 4u
+    };
 
     MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
                   DriverLog &log);
@@ -90,15 +92,18 @@ private:
     void                 unshow(uint32_t buffer);
     void                 log_once();
     void                 hear_verdict(ClientTransport &wire, uint32_t buffer);
-    bool                 storage_flags(ClientTransport &wire, uint32_t buffer, uint32_t &flags);
-    void                 learn(uint32_t buffer, uint32_t state, uint32_t flags);
+    bool storage_of(ClientTransport &wire, uint32_t buffer, uint32_t &state, uint32_t &flags, int64_t &size);
+    bool size_of(ClientTransport &wire, uint32_t buffer, int64_t &size);
+    bool flags_state(ClientTransport &wire, uint32_t buffer, int64_t &value);
+    void learn(uint32_t buffer, uint32_t state, uint32_t flags);
+    void keep_known(uint32_t buffer, uint8_t state);
 
     BufferShadows                     &shadows_;
     SlicedBuffers                     &slices_;
     ThreadLock                        &group_lock_;
     KeyedSlots<uint32_t, uint32_t>     kept_flags_;
     KeyedSlots<uint32_t, uint8_t>      awaited_;
-    KeyedSlots<uint32_t, uint8_t>      mutable_;
+    KeyedSlots<uint32_t, uint8_t>      known_;
     KeyedSlots<uint32_t, uint8_t>      shown_;
     QueuedForgets                      ended_;
     DriverLog                         &log_;

@@ -124,7 +124,7 @@ Status SlicedBuffers::place(ClientTransport &wire, uint32_t buffer, uint64_t siz
     }
     uint32_t   placed = 0u;
     const bool answered = glmemproto::av_glmem_PlaceBufferSlice(wire, buffer, stream->memory(slice),
-                                                                 stream->offset_in_block(slice), size, &placed);
+                                                                 stream->offset_in_block(slice), size, flags, &placed);
     if (answered && placed == 1u) return Status::ok;
     Row undone = {};
     {

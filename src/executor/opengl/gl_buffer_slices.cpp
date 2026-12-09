@@ -7,6 +7,7 @@
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
 #include "executor/opengl/gl_private_buffers.hpp"
+#include "executor/opengl/gl_store_book.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "proto/generated/glmem/glmem_command_names.h"
 
@@ -21,6 +22,7 @@ constexpr uint32_t gl_out_of_memory = 0x0505u;
 constexpr GLenum   gl_copy_write_buffer = 0x8F37u;
 constexpr GLenum   gl_buffer_immutable_storage = 0x821Fu;
 constexpr GLenum   gl_buffer_storage_flags = 0x8220u;
+constexpr GLenum   gl_buffer_size = 0x8764u;
 constexpr uint32_t mutable_storage = 1u, immutable_storage = 2u;
 
 bool hook_buffer_storage_mem(void *user, GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset)
@@ -51,9 +53,9 @@ bool hook_delete_buffers(void *user, GLsizei count, const GLuint *buffers)
 
 GlBufferSlices::GlBufferSlices(GlMemoryObjects &memories, glproto::RealGl &gl, const GlBufferBindings &bindings,
                                GlHostImport &import, const GlBatchProgress &progress, GlErrorQueue &errors,
-                               GlPrivateBuffers &buffers, const GuestBytes &guest, DriverLog &lines)
+                               GlPrivateBuffers &buffers, GlStoreBook &book, const GuestBytes &guest, DriverLog &lines)
     : glmemproto::ServerDispatch(guest), gl_(gl), bindings_(bindings), import_(import), progress_(progress), errors_(errors),
-      lines_(lines), memories_(memories), buffers_(buffers), ring_(gl, buffers, progress, errors)
+      lines_(lines), memories_(memories), buffers_(buffers), book_(book), ring_(gl, buffers, progress, errors)
 {
     AV_SCOPE("GlBufferSlices::GlBufferSlices");
 }
@@ -102,7 +104,7 @@ bool GlBufferSlices::on_QueryBufferSlicesGL(uint32_t &supported)
 }
 
 bool GlBufferSlices::on_PlaceBufferSlice(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes,
-                                         uint32_t &placed)
+                                         uint32_t flags, uint32_t &placed)
 {
     AV_SCOPE("GlBufferSlices::on_PlaceBufferSlice");
     placed = 0u;
@@ -116,11 +118,15 @@ bool GlBufferSlices::on_PlaceBufferSlice(uint32_t buffer, uint64_t memory, uint6
         return true;
     }
     if (!object_ready(buffer) || has_storage(buffer)) return true;
+    // A placement the GL refuses is no store call of the application's, which then makes its store the ordinary way.
+    if (book_.open(buffer, GlBufferStores::Store{GlBufferStores::Kind::storage, flags, bytes}) != Status::ok) return true;
     const uint32_t error = store(buffer, bytes, static_cast<uint32_t>(memory), offset);
     if (error != 0u) {
+        book_.drop();
         LogLine(lines_).text("the host GL refused a buffer slice, error ").number(error).write();
         return true;
     }
+    book_.settle(0u);
     placed = 1u;
     return true;
 }
@@ -171,32 +177,71 @@ bool GlBufferSlices::on_ErrorsSinceMark(uint32_t &error)
     return true;
 }
 
-// The errors the guest's calls raised are taken into the published counts first; the queries' own, on a name the GL
-// does not know as a buffer, are not the guest's and are dropped. A name the executor made is no buffer of the guest's.
-bool GlBufferSlices::on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags)
+// A buffer's store as the application made it, which the share group recorded from the store call its GL took. A name
+// the executor made is no buffer of the guest's.
+bool GlBufferSlices::on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size,
+                                           uint32_t &refused)
 {
     AV_SCOPE("GlBufferSlices::on_BufferStorageState");
     state = 0u;
     flags = 0u;
+    size = 0u;
+    refused = 0u;
+    if (buffers_.holds(buffer)) return true;
+    GlBufferStores::Store kept = {};
+    bool                  was_refused = false;
+    const bool            recorded = book_.answer(buffer, kept, was_refused);
+    refused = was_refused ? 1u : 0u;
+    if (!recorded) {
+        held_by_gl(buffer, state, flags, size);
+        return true;
+    }
+    state = static_cast<uint32_t>(kept.kind_);
+    flags = kept.flags_;
+    size = kept.size_;
+    return true;
+}
+
+// A buffer no store call made storage for, as its GL holds it. The errors the guest's calls raised are taken into the
+// published counts first; the queries' own, on a name the GL does not know as a buffer, are not the guest's and are
+// dropped.
+void GlBufferSlices::held_by_gl(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size)
+{
+    AV_SCOPE("GlBufferSlices::held_by_gl");
     auto *const query = gl_.glGetNamedBufferParameteriv != nullptr ? gl_.glGetNamedBufferParameteriv
                                                                    : gl_.glGetNamedBufferParameterivEXT;
-    if (query == nullptr || gl_.glIsBuffer == nullptr || buffers_.holds(buffer) || gl_.glIsBuffer(buffer) == 0u)
-        return true;
+    if (query == nullptr || gl_.glIsBuffer == nullptr || gl_.glIsBuffer(buffer) == 0u) return;
     errors_.collect();
     GLint immutable = 0;
     GLint stored = 0;
+    GLint bytes = 0;
     query(buffer, gl_buffer_immutable_storage, &immutable);
     query(buffer, gl_buffer_storage_flags, &stored);
-    if (errors_.drain() != 0u) return true;
+    query(buffer, gl_buffer_size, &bytes);
+    if (errors_.drain() != 0u) return;
     state = immutable != 0 ? immutable_storage : mutable_storage;
     flags = static_cast<uint32_t>(stored);
+    size = bytes > 0 ? static_cast<uint64_t>(bytes) : 0u;
+}
+
+// AMD_pinned_memory: a pin the GL cannot make raises INVALID_OPERATION, whatever kept it from taking the pages, and
+// leaves the buffer as it was.
+bool GlBufferSlices::on_PinBuffer(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes)
+{
+    AV_SCOPE("GlBufferSlices::on_PinBuffer");
+    const bool pinnable = memory <= UINT32_MAX && bytes != 0u && bytes <= static_cast<uint64_t>(INT64_MAX) &&
+                          !buffers_.holds(buffer) && object_ready(buffer);
+    const GlBufferStores::Store pinned{GlBufferStores::Kind::pinned, GlBufferStores::data_flags, bytes};
+    if (!pinnable || made(buffer, pinned, static_cast<uint32_t>(memory), offset) != 0u)
+        errors_.record(gl_invalid_operation);
     return true;
 }
 
 bool GlBufferSlices::on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset)
 {
     AV_SCOPE("GlBufferSlices::on_named_buffer_storage_mem");
-    const uint32_t error = size > 0 ? store(buffer, static_cast<uint64_t>(size), memory, offset) : gl_invalid_value;
+    const GlBufferStores::Store imported{GlBufferStores::Kind::memory, 0u, size > 0 ? static_cast<uint64_t>(size) : 0u};
+    const uint32_t              error = made(buffer, imported, memory, offset);
     if (error != 0u) errors_.record(error);
     return false;
 }
@@ -223,6 +268,7 @@ bool GlBufferSlices::on_delete_buffers(GLsizei count, const GLuint *buffers)
 {
     AV_SCOPE("GlBufferSlices::on_delete_buffers");
     for (GLsizei at = 0; buffers != nullptr && at < count; at++) memories_.leave(buffers[at]);
+    book_.forget(count, buffers);
     buffers_.spare(count, buffers);
     return false;
 }
@@ -254,6 +300,16 @@ bool GlBufferSlices::has_storage(uint32_t buffer)
     const uint32_t error = errors_.take();
     errors_.collect();
     return error != 0u || immutable != 0;
+}
+
+// A store the executor makes for a call of the guest's is recorded by the call's verdict, as the GL's own stores are.
+uint32_t GlBufferSlices::made(uint32_t buffer, const GlBufferStores::Store &kept, uint32_t memory, uint64_t offset)
+{
+    AV_SCOPE("GlBufferSlices::made");
+    if (book_.open(buffer, kept) != Status::ok) return gl_out_of_memory;
+    const uint32_t error = store(buffer, kept.size_, memory, offset);
+    book_.settle(error);
+    return error;
 }
 
 uint32_t GlBufferSlices::store(uint32_t buffer, uint64_t bytes, uint32_t memory, uint64_t offset)

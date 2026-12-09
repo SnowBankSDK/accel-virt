@@ -26,6 +26,7 @@
 #include "icd/opengl/store_replacement.hpp"
 
 #include "gl_dispatch_client.h"
+#include "proto/generated/glmem/glmem_dispatch_client.h"
 
 namespace av::glicd {
 
@@ -697,28 +698,23 @@ void ManualCalls::delete_transform_feedbacks(int32_t count, const uint32_t *ids)
     glproto::av_glDeleteTransformFeedbacks(*context->wire(), count, ids);
 }
 
-// The bind makes a name glGenBuffers gave into a buffer, as binding the pinned target does (AMD_pinned_memory); the
-// store names the buffer, so a bind the GL refuses cannot put the pages under the buffer bound before. The buffer is
-// then one glBufferData made (AMD_pinned_memory), whatever flags the host's memory object store has.
+// The pin names the buffer bound to the pinned target, which the host makes into a buffer object as binding the target
+// does (AMD_pinned_memory). The buffer is then one glBufferData made, whatever flags the host's memory object store has,
+// and the host records it so.
 void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void *data)
 {
     AV_SCOPE("ManualCalls::pin_storage");
-    static constexpr uint32_t copy_write_buffer = 0x8F37u;
     if (size <= 0 || data == nullptr) return context.record(gl_invalid_value);
     HostAllocation *lent = nullptr;
     uint64_t        offset = 0u;
     const uint32_t  buffer = context.pinned().bound();
     if (context.pinned().lend(data, static_cast<uint64_t>(size), lent, offset) != Status::ok)
         return context.record(gl_invalid_operation);
-    ClientTransport &wire = *context.wire();
     StoreReplacement store(contexts_, context, buffer, size, true);
-    uint32_t         previous = 0u;
-    static_cast<void>(bound_to(context, copy_write_buffer, previous));
     store.keeps();
     store.open();
-    glproto::av_glBindBuffer(wire, copy_write_buffer, buffer);
-    glproto::av_glNamedBufferStorageMemEXT(wire, buffer, size, static_cast<uint32_t>(lent->handle()), offset);
-    glproto::av_glBindBuffer(wire, copy_write_buffer, previous);
+    static_cast<void>(glmemproto::av_glmem_PinBuffer(*context.wire(), buffer, lent->handle(), offset,
+                                                     static_cast<uint64_t>(size)));
     if (!store.taken()) return context.pinned().give_back(*lent);
     context.pinned().keep(buffer, *lent);
     context.mappings().keep_mutable(buffer);
@@ -757,7 +753,7 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
     BufferPieces pieces(wire);
     const bool   cut = store.cut(pieces, data);
     store.open();
-    glproto::av_glBufferStorage(wire, target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
+    glproto::av_glBufferStorage(wire, target, size, cut ? nullptr : data, flags);
     if (!store.taken()) return;
     if (bound_to(*context, target, buffer)) store.keep_flags(buffer, flags);
     if (cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
@@ -793,8 +789,7 @@ void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const voi
     BufferPieces pieces(*context->wire());
     const bool   cut = store.cut(pieces, data);
     store.open();
-    glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data,
-                                     flags | gl_dynamic_storage_bit);
+    glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data, flags);
     if (!store.taken()) return;
     store.keep_flags(buffer, flags);
     if (cut) pieces.write_named(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
@@ -830,8 +825,7 @@ void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const
     BufferPieces pieces(*context->wire());
     const bool   cut = store.cut(pieces, data);
     store.open();
-    glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data,
-                                        flags | gl_dynamic_storage_bit);
+    glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data, flags);
     if (!store.taken()) return;
     store.keep_flags(buffer, flags);
     if (cut) pieces.write_named_ext(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));

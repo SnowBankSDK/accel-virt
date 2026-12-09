@@ -317,6 +317,36 @@ class ServerFramebufferNames(unittest.TestCase):
         self.assertNotIn("av_framebuffer", self.decoder("glCullFace"))
 
 
+class ServerBufferStorage(unittest.TestCase):
+    def server_of(self, commands):
+        reg = Registry()
+        for cmd in commands:
+            reg.commands[cmd.name] = cmd
+        with tempfile.TemporaryDirectory() as directory:
+            emit.emit_server(reg, pathlib.Path(directory))
+            return (pathlib.Path(directory) / "gl_dispatch_server.cpp").read_text()
+
+    def test_storage_the_application_makes_takes_sub_data_on_the_host_and_its_hook_sees_the_flags_given(self):
+        storage = [scalar("buffer", "GLuint"), scalar("size", "GLsizeiptr"), scalar("flags", "GLbitfield")]
+        server = self.server_of([command("glNamedBufferStorage", storage, ident=1),
+                                 command("glNamedBufferStorageEXT", storage, ident=2),
+                                 command("glBufferStorage", [scalar("target", "GLenum")] + storage[1:], ident=3),
+                                 command("glCullFace", [scalar("cap", "GLenum")], ident=4)])
+        for name in ("glNamedBufferStorage", "glNamedBufferStorageEXT", "glBufferStorage"):
+            match = re.search(r"static bool decode_" + name + r"\(.*?\n\}\n", server, re.S)
+            self.assertIsNotNone(match, name)
+            body = match.group(0)
+            self.assertIn("    flags |= 0x0100u;\n", body, name)
+            self.assertLess(body.index("av_vram_hook("), body.index("flags |= 0x0100u;"), name)
+            self.assertLess(body.index("flags |= 0x0100u;"), body.index(f"av_gl.{name}("), name)
+        self.assertEqual(server.count("flags |= 0x0100u;"), 3)
+
+    def test_a_storage_command_with_no_flags_to_make_dynamic_is_refused(self):
+        with self.assertRaisesRegex(emit.GenerationError, "glNamedBufferStorage"):
+            self.server_of([command("glNamedBufferStorage", [scalar("buffer", "GLuint"), scalar("size", "GLsizeiptr")],
+                                    ident=1)])
+
+
 class ProcTableOrder(unittest.TestCase):
     def test_a_table_row_the_registry_does_not_carry_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:

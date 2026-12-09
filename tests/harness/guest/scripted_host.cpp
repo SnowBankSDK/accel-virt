@@ -305,11 +305,13 @@ void ScriptedHost::gl_errors_since_mark(std::uint32_t error)
     queue(writer);
 }
 
-void ScriptedHost::gl_storage_state(std::uint32_t state, std::uint32_t flags)
+void ScriptedHost::gl_storage_state(std::uint32_t state, std::uint32_t flags, std::uint64_t size, std::uint32_t refused)
 {
     WireWriter writer(answer_, sizeof answer_);
     writer.write_pod(state);
     writer.write_pod(flags);
+    writer.write_pod(size);
+    writer.write_pod(refused);
     queue(writer);
 }
 

@@ -89,13 +89,14 @@ bool av_glmem_QueryBufferSlicesGL(::av::ClientTransport& t, uint32_t* supported)
     return r.remaining() == 0u;
 }
 
-bool av_glmem_PlaceBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t* placed) {
+bool av_glmem_PlaceBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t flags, uint32_t* placed) {
     AV_SCOPE("av_glmem_PlaceBufferSlice");
     ::av::WireWriter b = t.request_writer();
     b.write_pod<uint32_t>(buffer);
     b.write_pod<uint64_t>(memory);
     b.write_pod<uint64_t>(offset);
     b.write_pod<uint64_t>(bytes);
+    b.write_pod<uint32_t>(flags);
     const ::av::SyncCallScope call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(kCmd_PlaceBufferSlice, b, r) != ::av::TransportResult::ok) return false;
@@ -140,7 +141,7 @@ bool av_glmem_ErrorsSinceMark(::av::ClientTransport& t, uint32_t* error) {
     return r.remaining() == 0u;
 }
 
-bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags) {
+bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags, uint64_t* size, uint32_t* refused) {
     AV_SCOPE("av_glmem_BufferStorageState");
     ::av::WireWriter b = t.request_writer();
     b.write_pod<uint32_t>(buffer);
@@ -153,7 +154,23 @@ bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint
     { uint32_t value{};
       if (!r.read_pod(value)) return false;
       if (flags != nullptr) *flags = value; }
+    { uint64_t value{};
+      if (!r.read_pod(value)) return false;
+      if (size != nullptr) *size = value; }
+    { uint32_t value{};
+      if (!r.read_pod(value)) return false;
+      if (refused != nullptr) *refused = value; }
     return r.remaining() == 0u;
+}
+
+bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes) {
+    AV_SCOPE("av_glmem_PinBuffer");
+    ::av::WireWriter b = t.request_writer();
+    b.write_pod<uint32_t>(buffer);
+    b.write_pod<uint64_t>(memory);
+    b.write_pod<uint64_t>(offset);
+    b.write_pod<uint64_t>(bytes);
+    return t.send_async(kCmd_PinBuffer, b) == ::av::TransportResult::ok;
 }
 
 }  // namespace av::glmemproto

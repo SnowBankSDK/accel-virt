@@ -20,12 +20,13 @@ namespace av::glmemproto {
 [[nodiscard]] bool av_glmem_QueryBufferSlicesGL(::av::ClientTransport& t, uint32_t* supported);
 // The buffer `buffer` of the context, which has no storage yet, from now on is `bytes` at `offset` of the memory object
 // `memory` - a block of the context's slice memory, named by the handle IMPORT_BLOB answered (docs/host-memory.md) - which the
-// guest writes and the host GPU reads or writes in place. Answers 1 when the host placed it, and 0 when it did not: a `memory`
-// the context did not import, an `offset` and `bytes` that are not inside it, a buffer that already has immutable storage, or a
-// host GL that refused the storage. A refusal records no GL error and counts nothing; the guest then specifies the buffer's
-// storage the ordinary way. The host keeps an imported block until its GPU work has run and every buffer placed in it was
-// forgotten or deleted.
-[[nodiscard]] bool av_glmem_PlaceBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t* placed);
+// guest writes and the host GPU reads or writes in place. `flags` are the storage flags the application gave its
+// glBufferStorage, which the host records as the buffer's (BufferStorageState). Answers 1 when the host placed it, and 0 when
+// it did not: a `memory` the context did not import, an `offset` and `bytes` that are not inside it, a buffer that already
+// has immutable storage, or a host GL that refused the storage. A refusal records no GL error and counts nothing; the guest
+// then specifies the buffer's storage the ordinary way. The host keeps an imported block until its GPU work has run and every
+// buffer placed in it was forgotten or deleted.
+[[nodiscard]] bool av_glmem_PlaceBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t flags, uint32_t* placed);
 // The buffer was placed in a slice (PlaceBufferSlice) and is deleted by the commands before this one: the host stops
 // counting it among the buffers that keep the block it was placed in.
 [[nodiscard]] bool av_glmem_ForgetBufferSlice(::av::ClientTransport& t, uint32_t buffer);
@@ -41,10 +42,22 @@ namespace av::glmemproto {
 // is given a new store), since a refused call has no effect (GL 4.6 2.3.1). The errors stay in the counts the guest's
 // glGetError reads; without a mark the counts since the context began are compared.
 [[nodiscard]] bool av_glmem_ErrorsSinceMark(::av::ClientTransport& t, uint32_t* error);
-// The storage of the buffer `buffer` as the host GL holds it: `state` is 0 when the name is no buffer object, 1 when its
-// storage is mutable (glBufferData) and 2 when it is immutable, and `flags` its BUFFER_STORAGE_FLAGS. The guest asks when it
-// first reads the flags it kept of a storage call it did not wait on (a map, a sub-data, a flags query): a load that makes many
-// buffers then waits on the host for none of them. The host's own queries raise no error the guest's glGetError reads.
-[[nodiscard]] bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags);
+// The store of the buffer `buffer` as the application made it, which the host records for the share group from each store
+// call its GL took: `state` is 1 for glBufferData's store, 2 for glBufferStorage's (or a placed slice's), 3 for a memory
+// object's (glBufferStorageMemEXT) and 4 for pinned pages (PinBuffer), with `flags` the storage flags the application gave
+// (glBufferData's and a pin's are GL 4.6 Table 6.3's, MAP_READ_BIT | MAP_WRITE_BIT | DYNAMIC_STORAGE_BIT, a memory object's
+// none) and `size` its size in bytes. A buffer no store call made storage for is answered as its GL holds it: `state` 0 when
+// the name is no buffer object, else 1 or 2 with its BUFFER_STORAGE_FLAGS and BUFFER_SIZE. `refused` is 1 when the GL
+// refused the last store call this context sent on the buffer, which then has no effect (GL 4.6 2.3.1). The guest asks when it
+// first reads what it kept of a store call it did not wait on, or of a buffer whose store it did not see made (a map, a
+// sub-data, a flags query): a load that makes many buffers then waits on the host for none of them. The host's own queries
+// raise no error the guest's glGetError reads.
+[[nodiscard]] bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags, uint64_t* size, uint32_t* refused);
+// The buffer `buffer` of the context, a name glGenBuffers gave (the call makes it a buffer object, as binding it does), from
+// now on is `bytes` at `offset` of the memory object `memory`, the application's own pages the guest lent (IMPORT_BLOB): the
+// glBufferData of GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD (AMD_pinned_memory). A pin the host cannot make, for any reason,
+// records GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with
+// the flags glBufferData gives (BufferStorageState).
+[[nodiscard]] bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes);
 
 }  // namespace av::glmemproto

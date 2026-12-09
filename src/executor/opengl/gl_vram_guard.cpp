@@ -2,7 +2,9 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/opengl/gl_buffer_bindings.hpp"
+#include "executor/opengl/gl_buffer_stores.hpp"
 #include "executor/opengl/gl_error_queue.hpp"
+#include "executor/opengl/gl_store_book.hpp"
 #include "executor/opengl/gl_texture_shape.hpp"
 #include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/byte_ledger.hpp"
@@ -128,8 +130,9 @@ int64_t GlVramGuard::Call::signed_at(glproto::VramSlot slot, int64_t absent) con
 }
 
 GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, const GlBufferBindings &bindings, GlErrorQueue &errors,
-                         GlTextureTargets &targets)
-    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), own_(blocks), books_(&own_), pending_(),
+                         GlTextureTargets &targets, GlStoreBook &stores)
+    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), stores_(stores), own_(blocks), books_(&own_),
+      pending_(),
       vram_(nullptr), host_(nullptr)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
@@ -282,14 +285,9 @@ bool GlVramGuard::buffer_bytes(uint32_t name, uint64_t size, bool resident)
            pending_.raise(Kind::buffer, name, 0u, size);
 }
 
-bool GlVramGuard::buffer(const Call &call, bool resident)
+bool GlVramGuard::buffer(const Call &call, uint32_t name, bool resident)
 {
     AV_SCOPE("GlVramGuard::buffer");
-    uint32_t name = call.word(glproto::kVramObject);
-    if (!call.has(glproto::kVramObject) && !bindings_.bound(call.word(glproto::kVramTarget), name)) {
-        errors_.record(gl_invalid_enum);
-        return false;
-    }
     const int64_t size = call.signed_at(glproto::kVramBytes, 0);
     if (name == 0u || size < 0) return true;
     return buffer_bytes(name, static_cast<uint64_t>(size), resident) || refuse();
@@ -462,27 +460,61 @@ void GlVramGuard::forget(const Call &call, Kind kind)
                    reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(call.at(glproto::kVramNames, 0u))));
 }
 
-// What a command is charged waits for the driver's verdict (settle), which must be its own: the errors the guest's
-// earlier commands left are moved to the guest's queue before the driver runs it.
+// What a command is charged, and the store a buffer command makes, wait for the driver's verdict (settle), which must
+// be its own: the errors the guest's earlier commands left are moved to the guest's queue before the driver runs it.
+// A store is recorded whether or not the books charge anything.
 bool GlVramGuard::admit(uint32_t command, const uint64_t *args)
 {
     AV_SCOPE("GlVramGuard::admit");
     pending_.begin(*books_);
-    if (vram_ == nullptr) return true;
-    if (command >= glproto::kVramCommands) return refuse();
-    if (!book(Call(glproto::kVramLayouts[command], args))) {
+    stores_.drop();
+    if (command >= glproto::kVramCommands) return vram_ == nullptr || refuse();
+    const Call call(glproto::kVramLayouts[command], args);
+    uint32_t   name = 0u;
+    if (!store_name(call, name) || !note_store(call, name)) return false;
+    if (vram_ != nullptr && !book(call, name)) {
         pending_.undo();
+        stores_.drop();
         return false;
     }
-    if (pending_.pending()) errors_.collect();
+    if (pending_.pending() || stores_.pending()) errors_.collect();
     return true;
+}
+
+// The buffer a store names, or the one bound at its target.
+bool GlVramGuard::store_name(const Call &call, uint32_t &name)
+{
+    AV_SCOPE("GlVramGuard::store_name");
+    name = call.word(glproto::kVramObject);
+    const VramAct act = call.act();
+    if (act != VramAct::buffer_data && act != VramAct::buffer_storage) return true;
+    if (call.has(glproto::kVramObject) || bindings_.bound(call.word(glproto::kVramTarget), name)) return true;
+    errors_.record(gl_invalid_enum);
+    return false;
+}
+
+// glBufferData makes storage with Table 6.3's flags, glBufferStorage with the application's own (GL 4.6 6.2); a store
+// there is no room to record is refused as out of memory, as one the books cannot charge is.
+bool GlVramGuard::note_store(const Call &call, uint32_t name)
+{
+    AV_SCOPE("GlVramGuard::note_store");
+    const VramAct  act = call.act();
+    const int64_t  size = call.signed_at(glproto::kVramBytes, 0);
+    const uint64_t bytes = size > 0 ? static_cast<uint64_t>(size) : 0u;
+    if ((act != VramAct::buffer_data && act != VramAct::buffer_storage) || name == 0u) return true;
+    const GlBufferStores::Store store =
+        act == VramAct::buffer_data
+            ? GlBufferStores::Store{GlBufferStores::Kind::data, GlBufferStores::data_flags, bytes}
+            : GlBufferStores::Store{GlBufferStores::Kind::storage, call.word(glproto::kVramUsage), bytes};
+    return stores_.open(name, store) == Status::ok || refuse();
 }
 
 void GlVramGuard::settle()
 {
     AV_SCOPE("GlVramGuard::settle");
-    if (!pending_.pending()) return;
+    if (!pending_.pending() && !stores_.pending()) return;
     const uint32_t verdict = errors_.take();
+    stores_.settle(verdict);
     if (verdict == 0u) {
         pending_.keep();
         return;
@@ -491,14 +523,16 @@ void GlVramGuard::settle()
     pending_.undo();
 }
 
-bool GlVramGuard::book(const Call &call)
+bool GlVramGuard::book(const Call &call, uint32_t buffer_name)
 {
     AV_SCOPE("GlVramGuard::book");
     switch (call.act()) {
     case VramAct::buffer_data:
-        return buffer(call, resident_usage(call.word(glproto::kVramTarget), call.at(glproto::kVramUsage, 0u)));
+        return buffer(call, buffer_name,
+                      resident_usage(call.word(glproto::kVramTarget), call.at(glproto::kVramUsage, 0u)));
     case VramAct::buffer_storage:
-        return buffer(call, resident_storage(call.word(glproto::kVramTarget), call.at(glproto::kVramUsage, 0u)));
+        return buffer(call, buffer_name,
+                      resident_storage(call.word(glproto::kVramTarget), call.at(glproto::kVramUsage, 0u)));
     case VramAct::image: return image(call);
     case VramAct::storage: return storage(call);
     case VramAct::compressed: return compressed(call);

@@ -3,6 +3,7 @@
 
 #include "device/shim/posix_lock.hpp"
 #include "executor/budgeted_heap.hpp"
+#include "executor/opengl/gl_buffer_stores.hpp"
 #include "executor/opengl/gl_reserved_buffers.hpp"
 #include "executor/opengl/gl_shared_fences.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
@@ -30,6 +31,7 @@ public:
     GlSharedFences    &fences();
     GlReservedBuffers &reserved_buffers();
     GlVramBooks       &vram_books();
+    GlBufferStores    &buffer_stores();
     uint32_t         members() const;
     GlMemoryObjects *at(uint32_t index) const;
 
@@ -41,6 +43,7 @@ private:
     GlReservedBuffers reserved_;
     BudgetedHeap      heap_;
     GlVramBooks       vram_;
+    GlBufferStores    stores_;
 };
 
 }
