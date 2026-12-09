@@ -1,3 +1,5 @@
+import collections
+import datetime
 import json
 import os
 import pathlib
@@ -5,6 +7,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 PROTOCOL = "2025-06-18"
@@ -12,9 +15,12 @@ LOG_LINES = 80
 MAX_LOG_LINES = 2000
 MAX_WAIT_SECONDS = 55
 # NVIDIA reports a failed allocation or invariant inside its resource manager as an NVRM assertion or check, with
-# no Xid, and a run that exhausts the host's memory ends in an OOM kill: both stop a run like a GPU fault.
+# no Xid, and a run that exhausts the host's memory ends in an OOM kill: both stop a run like a GPU fault. A DRM
+# driver logs what it failed to do as *ERROR* (i915's GuC answering a request it had given up on, a ring timeout, a
+# failed reset), which on the desktop's GPU is the first sign a run disturbed it.
 GPU_EVENTS = re.compile(
     r"amdgpu.*(fault|timeout|reset|hang)|i915.*(hang|reset|fault)|xe .*(hang|reset|timedout)"
+    r"|\[drm[\]:].*\*ERROR\*"
     r"|NVRM: Xid|gpu hang|fence expiration|GPU reset"
     r"|NVRM:.*(Assertion failed|Check failed)|fallen off the bus|GPU has fallen|RmInitAdapter failed"
     r"|Out of memory: Killed process|invoked oom-killer", re.I)
@@ -161,25 +167,155 @@ class Jobs:
         return [self.status(entry.name) for entry in folders[:limit]]
 
 
+def kernel_entry(text):
+    try:
+        record = json.loads(text)
+    except ValueError:
+        return None
+    message = record.get("MESSAGE", "")
+    if isinstance(message, list):
+        message = bytes(message).decode("utf-8", "replace")
+    microseconds = int(record.get("__REALTIME_TIMESTAMP", 0))
+    return microseconds, f"{local_stamp(microseconds)} {record.get('_HOSTNAME', '')} kernel: {message}"
+
+
+def local_stamp(microseconds):
+    return datetime.datetime.fromtimestamp(microseconds / 1_000_000).astimezone().isoformat(timespec="seconds")
+
+
+class JournalTime:
+    """The epoch second a journalctl --since expression names, so the events the server kept itself are judged
+    against the window the journal is asked for."""
+
+    UNITS = {"us": 1e-6, "usec": 1e-6, "ms": 1e-3, "msec": 1e-3, "s": 1, "sec": 1, "second": 1, "seconds": 1,
+             "m": 60, "min": 60, "minute": 60, "minutes": 60, "h": 3600, "hr": 3600, "hour": 3600, "hours": 3600,
+             "d": 86400, "day": 86400, "days": 86400, "w": 604800, "week": 604800, "weeks": 604800,
+             "M": 2629800, "month": 2629800, "months": 2629800, "y": 31557600, "year": 31557600, "years": 31557600}
+    SPAN = re.compile(r"\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+)")
+    CLOCK = re.compile(r"\d{1,2}:\d{2}(:\d{2})?")
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+
+    def seconds(self, since):
+        text = since.strip()
+        now = self.clock()
+        if text.lower() == "now":
+            return now
+        if text.lower() in ("today", "yesterday"):
+            return self.midnight(now, 1 if text.lower() == "yesterday" else 0)
+        if text.startswith("@"):
+            return self.number(text[1:], since)
+        if text.startswith("-") or text.endswith(" ago"):
+            return now - self.span(text.lstrip("-").removesuffix(" ago"), since)
+        if self.CLOCK.fullmatch(text):
+            hour, minute, *second = (int(part) for part in text.split(":"))
+            return self.midnight(now, 0) + hour * 3600 + minute * 60 + sum(second)
+        try:
+            return datetime.datetime.fromisoformat(text).timestamp()
+        except ValueError:
+            raise self.unread(since) from None
+
+    def midnight(self, now, days_back):
+        day = time.localtime(now)
+        return time.mktime((day.tm_year, day.tm_mon, day.tm_mday - days_back, 0, 0, 0, 0, 0, -1))
+
+    def span(self, text, since):
+        parts = self.SPAN.findall(text)
+        if not parts or "".join(f"{count}{unit}" for count, unit in parts) != re.sub(r"\s+", "", text):
+            raise self.unread(since)
+        units = [self.UNITS.get(unit, self.UNITS.get(unit.lower())) for _, unit in parts]
+        if None in units:
+            raise self.unread(since)
+        return sum(float(count) * unit for (count, _), unit in zip(parts, units))
+
+    def number(self, text, since):
+        try:
+            return float(text)
+        except ValueError:
+            raise self.unread(since) from None
+
+    def unread(self, since):
+        return ToolError(f"since {since!r}: give 'N unit ago', '-N unit', 'today', 'yesterday', 'now', 'HH:MM', "
+                         "'@epoch' or an ISO date and time")
+
+
+class KernelWatch:
+    """Follows this host's kernel log for the server's lifetime and keeps the GPU events it reads, so an event stays
+    reported after journald drops its file: journald vacuums whole files to keep 15% of the disk free, which on a
+    nearly full disk leaves about an hour of kernel log, less than a run."""
+
+    KEPT = 2000
+
+    def __init__(self, spawn=subprocess.Popen, clock=time.time):
+        self.events = collections.deque(maxlen=self.KEPT)
+        self.lock = threading.Lock()
+        self.started = None
+        self.thread = None
+        try:
+            self.process = spawn(["journalctl", "-k", "-f", "-n", "0", "-o", "json", "--no-pager"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return
+        self.started = int(clock() * 1_000_000)
+        self.thread = threading.Thread(target=self.follow, daemon=True)
+        self.thread.start()
+
+    def follow(self):
+        for text in self.process.stdout:
+            entry = kernel_entry(text)
+            if entry and GPU_EVENTS.search(entry[1]):
+                with self.lock:
+                    self.events.append(entry)
+        with self.lock:
+            self.started = None
+
+    def covering_since(self):
+        with self.lock:
+            return self.started
+
+    def seen_since(self, microseconds):
+        with self.lock:
+            return [entry for entry in self.events if entry[0] >= microseconds]
+
+
 class KernelLog:
-    def __init__(self, run=subprocess.run):
+    def __init__(self, run=subprocess.run, watch=None, clock=time.time):
         self.run = run
+        self.watch = watch
+        self.time = JournalTime(clock)
 
     def gpu_events(self, since="1 hour ago", host=None):
-        command = ["journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", since]
+        start = int(self.time.seconds(since) * 1_000_000)
+        found = dict.fromkeys(entry for entry in self.journal(["--since", since], host) if GPU_EVENTS.search(entry[1]))
+        covered = [entry[0] for entry in self.journal(["--lines=+1"], host)]
+        if self.watch and not host:
+            found.update(dict.fromkeys(self.watch.seen_since(start)))
+            if self.watch.covering_since() is not None:
+                covered.append(self.watch.covering_since())
+        events = [line for _, line in sorted(found, key=lambda entry: entry[0])]
+        report = {"since": since, "host": host or "local", "events": events[-200:], "count": len(events)}
+        if not covered or min(covered) > start:
+            report["uncovered_before"] = local_stamp(min(covered)) if covered else "now"
+            report["note"] = ("the kernel log this host still holds starts at uncovered_before (this boot, or "
+                              "journald dropped older files to keep 15% of the disk free): events before it "
+                              "cannot be judged")
+        return report
+
+    def journal(self, arguments, host):
+        command = ["journalctl", "-k", "--no-pager", "-o", "json", *arguments]
         if host:
             command = ["ssh", "-o", "BatchMode=yes", host, " ".join(f"'{part}'" for part in command)]
         result = self.run(command, capture_output=True, text=True, timeout=60)
         if result.returncode != 0 and not result.stdout:
             raise ToolError(f"journalctl failed: {result.stderr.strip()}")
-        events = [line for line in result.stdout.splitlines() if GPU_EVENTS.search(line)]
-        return {"since": since, "host": host or "local", "events": events[-200:], "count": len(events)}
+        return [entry for entry in map(kernel_entry, result.stdout.splitlines()) if entry]
 
 
 class JobTools:
     def __init__(self, jobs, kernel=None):
         self.jobs = jobs
-        self.kernel = kernel or KernelLog()
+        self.kernel = kernel or KernelLog(watch=KernelWatch())
 
     def job_tools(self):
         identity = {"job": {"type": "string", "description": "the job id a start call returned"}}
@@ -193,9 +329,11 @@ class JobTools:
             tool("wait_job", "Waits up to 55 seconds for a job to end and returns its status and log tail. Call it "
                  "again while the job is still running.", {**identity, "seconds": {"type": "integer"}}, ["job"]),
             tool("cancel_job", "Stops a running job and everything it started.", identity, ["job"]),
-            tool("gpu_kernel_events", "Host GPU faults, ring resets, hangs, Xid errors, NVIDIA resource manager "
-                 "assertion and check failures, a GPU lost from the bus and host OOM kills, from the kernel log. Run "
-                 "it after any GPU work: one event means stop and treat it as a driver bug.",
+            tool("gpu_kernel_events", "Host GPU faults, ring resets, hangs, Xid errors, DRM driver errors (*ERROR*), "
+                 "NVIDIA resource manager assertion and check failures, a GPU lost from the bus and host OOM kills, "
+                 "from the kernel log and from what this server has read of it since it started. Run it after any GPU "
+                 "work: one event means stop and treat it as a driver bug. uncovered_before means the log no longer "
+                 "reaches back to since: the window before it cannot be judged.",
                  {"since": {"type": "string", "description": "journalctl --since, default '1 hour ago'"},
                   "host": {"type": "string", "description": "ssh target of a remote test host"}}),
         ]
