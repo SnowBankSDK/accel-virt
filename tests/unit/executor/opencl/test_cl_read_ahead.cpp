@@ -12,15 +12,6 @@
 
 // The OpenCL loader keeps the platform list it builds for the process, and the ICDs it loads for it allocate
 // at load and are unloaded before the leak check.
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libnvidia\n";
-}
-
 using av::ClReadAhead;
 
 namespace {

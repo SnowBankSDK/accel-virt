@@ -22,9 +22,10 @@ extern "C" const char *__asan_default_options(void)
 extern "C" int dlclose(void *) noexcept { return 0; }
 
 // The host's drivers, their loaders and runtimes, and the Direct3D runtime: what they keep is not the tests' to judge.
-// Weak: a test that keeps a list of its own replaces this one.
-extern "C" __attribute__((weak)) const char *__lsan_default_suppressions(void);
-extern "C" __attribute__((weak)) const char *__lsan_default_suppressions(void)
+// One list for every test process, so a test cannot drop an entry another host needs; a second definition fails the
+// link.
+extern "C" const char *__lsan_default_suppressions(void);
+extern "C" const char *__lsan_default_suppressions(void)
 {
     return "leak:libvulkan\n"
            "leak:libnvidia\n"

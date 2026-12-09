@@ -16,26 +16,6 @@
 #include <cstdlib>
 #include <cstring>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:libRusticlOpenCL\n"
-           "leak:libvulkan\n"
-           "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:iris_dri\n"
-           "leak:libglapi\n"
-           "leak:libz\n"
-           "leak:nvidia_icd\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libnvidia\n"
-           "leak:libgallium\n"
-           "leak:libLLVM\n"
-           "leak:libdbus-1\n";
-}
-
 extern "C" const char *av_test_asan_options(void);
 extern "C" const char *av_test_asan_options(void)
 {

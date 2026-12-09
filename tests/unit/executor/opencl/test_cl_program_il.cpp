@@ -7,20 +7,6 @@
 #include <cstdint>
 #include <cstring>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:libRusticlOpenCL\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libnvidia\n"
-           "leak:libgallium\n"
-           "leak:libLLVM\n"
-           "leak:libdbus-1\n"
-           "leak:libz\n";
-}
-
 using av::ClProgramIl;
 
 namespace {

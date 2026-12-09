@@ -6,20 +6,6 @@
 #include <cstdint>
 #include <cstring>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:libRusticlOpenCL\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libnvidia\n"
-           "leak:libgallium\n"
-           "leak:libLLVM\n"
-           "leak:libdbus-1\n"
-           "leak:libz\n";
-}
-
 namespace av {
 struct ClBinaryEnvelopeProbe {
     static void another_device(ClBinaryEnvelope &envelope) { envelope.device_uuid_[0] ^= 0x01u; }
