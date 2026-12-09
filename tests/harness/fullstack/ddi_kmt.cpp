@@ -28,6 +28,7 @@
 #include "guest/kmt/pci_identity.hpp"
 #include "proto/escape/tail_publish_record.hpp"
 #include "proto/escape/umd_adapter_info.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 #include "proto/pages/clock_page_header.hpp"
 #include "proto/pages/vblank_record.hpp"
 #include "proto/resources/allocation_descriptor.hpp"
@@ -111,7 +112,7 @@ DdiKmt::DdiKmt(MockPlatform &platform, const DdiTable &table, FakeDxgkrnlFdo &fd
       next_handle_(first_handle), next_aperture_page_(0u), next_gpu_address_(first_gpu_address), paging_fence_(0u),
       next_chunk_address_(chunk_ram_address), last_code_(0u), started_ns_(now_ns()), guest_origin_(0u),
       blank_waits_(0u), repeated_blank_wait_(0u), skipped_blank_wait_(0u), late_wait_(0u), late_ns_(0u),
-      vsync_kept_on_(false), vsync_on_(false)
+      vsync_kept_on_(false), vsync_on_(false), held_counts_(0u)
 {
     host_.add_guest_ram(chunk_ram_address, chunk_ram_bytes);
     platform_.back_pages_with(&lend_chunk_ram, this);
@@ -828,6 +829,24 @@ void DdiKmt::be_late_at(std::uint32_t wait, std::uint64_t ns)
 
 void DdiKmt::keep_vsync_on() { vsync_kept_on_ = true; }
 
+void DdiKmt::hold_clock_page(std::uint32_t counts) { held_counts_ = counts; }
+
+Status DdiKmt::escape_held(DxgkargEscapeRecord &request)
+{
+    // A host thread preempted in the middle of publishing a blank leaves the record's generation odd for as long as
+    // it is away; the display thread is asleep here, so the page stays as this leaves it until it is put back.
+    held_counts_--;
+    std::uint8_t *const record = clock_record();
+    if (record == nullptr) return Status::invalid_state;
+    std::uint32_t *const generation = reinterpret_cast<std::uint32_t *>(record + VblankRecord::generation_at);
+    const std::uint32_t  published = __atomic_load_n(generation, __ATOMIC_ACQUIRE);
+    __atomic_store_n(generation, published | 1u, __ATOMIC_RELEASE);
+    const Status escaped = answer(routine<std::int32_t (*)(void *, const DxgkargEscapeRecord *)>(
+        DdiSlot::DxgkDdiEscape)(fdo_.context(), &request));
+    __atomic_store_n(generation, published, __ATOMIC_RELEASE);
+    return escaped;
+}
+
 Status DdiKmt::escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
                       std::uint32_t size)
 {
@@ -850,8 +869,10 @@ Status DdiKmt::escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t
     request.pPrivateDriverData = kernel_copy_;
     request.PrivateDriverDataSize = size;
     request.hContext = adapter_wide ? nullptr : found->driver;
-    const Status escaped = answer(routine<std::int32_t (*)(void *, const DxgkargEscapeRecord *)>(
-        DdiSlot::DxgkDdiEscape)(fdo_.context(), &request));
+    const bool   held = adapter_wide && held_counts_ != 0u && VblankCountRecord().decode(data, size) == Status::ok;
+    const Status escaped = held ? escape_held(request)
+                                : answer(routine<std::int32_t (*)(void *, const DxgkargEscapeRecord *)>(
+                                      DdiSlot::DxgkDdiEscape)(fdo_.context(), &request));
     std::memcpy(data, kernel_copy_, size);
     pump_.deliver();
     return escaped;

@@ -20,6 +20,7 @@ class InterruptPump;
 class MockHost;
 class MockPlatform;
 class VirtioGpuAv;
+struct DxgkargEscapeRecord;
 
 class DdiKmt final : public Kmt {
 public:
@@ -119,6 +120,7 @@ public:
     void     skip_blank_at(std::uint32_t wait);
     void     be_late_at(std::uint32_t wait, std::uint64_t ns);
     void     keep_vsync_on();
+    void     hold_clock_page(std::uint32_t counts);
     Status   scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosition &position) override;
     Status   refresh_millihz(std::uint32_t adapter, std::uint32_t source, std::uint32_t &millihz) override;
     Status   escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
@@ -194,6 +196,7 @@ private:
     bool          next_host_deadline(std::uint64_t &deadline);
     void          catch_up();
     std::uint8_t *clock_record() const;
+    Status        escape_held(DxgkargEscapeRecord &request);
     std::uint32_t clock_refresh() const;
     Status  refuse(Status status);
 
@@ -262,6 +265,7 @@ private:
     std::uint64_t                late_ns_;
     bool                         vsync_kept_on_;
     bool                         vsync_on_;
+    std::uint32_t                held_counts_;
 };
 
 }

@@ -14,6 +14,7 @@ class VblankCountRecord;
 class GuestSession {
 public:
     static constexpr uint32_t max_allocations = 2u;
+    static constexpr uint32_t most_count_reads = 100u;
 
     GuestSession(Kmt &kmt, uint32_t adapter);
     ~GuestSession();

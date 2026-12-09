@@ -2,6 +2,7 @@
 #include "guest/kmt/adapter_search.hpp"
 #include "guest/suite/guest_report.hpp"
 #include "guest/suite/guest_suite.hpp"
+#include "guest/suite/guest_session.hpp"
 #include "guest/suite/vsync_scenario.hpp"
 #include "harness/platform/mock_platform.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -17,6 +18,7 @@ using av::FullStackRig;
 using av::GuestReport;
 using av::GuestSuite;
 using av::Status;
+using av::GuestSession;
 using av::VsyncScenario;
 
 namespace {
@@ -155,6 +157,27 @@ TEST(fullstack_suite, a_display_skip_in_the_blanks_a_late_guest_missed_still_fai
       CHECK_EQ(vsync.doubled(), 0u);
       CHECK_EQ(run.report().failed(), 1u);
   } }
+
+TEST(fullstack_suite, a_clock_page_caught_mid_write_is_counted_again_and_passes)
+{ FullStackRig rig;
+  CHECK_EQ(rig.started(), 0);
+  rig.kmt().hold_clock_page(GuestSession::most_count_reads - 1u);
+  VsyncRun run(rig);
+  const VsyncScenario &vsync = run.run();
+  CHECK_EQ(vsync.skipped(), 0u);
+  CHECK_EQ(vsync.doubled(), 0u);
+  CHECK(vsync.paced());
+  CHECK_EQ(run.report().failed(), 0u); }
+
+TEST(fullstack_suite, a_clock_page_held_mid_write_past_the_bound_fails_the_count_as_a_conflict)
+{ FullStackRig rig;
+  CHECK_EQ(rig.started(), 0);
+  rig.kmt().hold_clock_page(GuestSession::most_count_reads);
+  VsyncRun run(rig);
+  const VsyncScenario &vsync = run.run();
+  CHECK(std::strstr(run.report().text(), "\nFAIL vsync.blanks status=4") != nullptr);
+  CHECK_EQ(vsync.rate_centihertz(), 0u);
+  CHECK_EQ(run.report().failed(), 1u); }
 
 TEST(fullstack_suite, a_display_at_another_rate_than_the_guest_expects_fails_the_vsync_rate)
 { FullStackRig rig;

@@ -129,9 +129,16 @@ Status GuestSession::await_vertical_blank(uint32_t source)
 Status GuestSession::count_blanks(VblankCountRecord &count)
 {
     AV_SCOPE("GuestSession::count_blanks");
+    // The driver reads the clock page as a seqlock and cannot spin long at DISPATCH_LEVEL, so a host thread preempted
+    // in the middle of a write answers conflict and the read is the caller's to repeat. A writer is back within a
+    // scheduler slice; a page held past the bound is a stuck writer, and that is said as the conflict it is.
     uint8_t bytes[VblankCountRecord::encoded_size] = {};
-    static_cast<void>(VblankCountRecord().encode(bytes, sizeof bytes));
-    const Status escaped = kmt_.escape(adapter_, 0u, 0u, bytes, sizeof bytes);
+    Status  escaped = Status::conflict;
+    for (uint32_t read = 0u; escaped == Status::conflict && read < most_count_reads; read++) {
+        if (read != 0u) kmt_.sleep_briefly();
+        static_cast<void>(VblankCountRecord().encode(bytes, sizeof bytes));
+        escaped = kmt_.escape(adapter_, 0u, 0u, bytes, sizeof bytes);
+    }
     if (escaped != Status::ok) return escaped;
     return count.read_answer(bytes, sizeof bytes);
 }

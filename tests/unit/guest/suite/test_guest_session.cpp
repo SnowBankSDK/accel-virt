@@ -45,6 +45,8 @@ struct GuestSessionProbe {
 
 namespace {
 
+constexpr std::uint32_t conflict_code = 0xC0000035u;
+
 class Fixture {
 public:
     Fixture() : adapter_(0u)
@@ -324,12 +326,41 @@ TEST(guest_session_count_blanks, asks_the_adapter_alone_and_reads_back_what_the_
   CHECK_EQ(fixture.kmt().misuses(), 0u);
   CHECK_STATUS(session.tear_down(), Status::ok); }
 
+TEST(guest_session_count_blanks, a_page_caught_mid_write_is_read_again_after_a_pause)
+{ Fixture fixture;
+  GuestSession session(fixture.kmt(), fixture.adapter());
+  av::VblankCountRecord count;
+  CHECK_STATUS(session.open_device(), Status::ok);
+  const std::uint64_t period = MockKmt::ticks_per_second / 60u;
+  const std::uint64_t blank = fixture.kmt().clock() / period + 1u;
+  CHECK_STATUS(session.await_vertical_blank(0u), Status::ok);
+  const std::uint32_t escapes = fixture.kmt().calls(MockKmt::Call::escape);
+  fixture.kmt().fail_first(MockKmt::Call::escape, 3u, conflict_code);
+  CHECK_STATUS(session.count_blanks(count), Status::ok);
+  CHECK_EQ(fixture.kmt().calls(MockKmt::Call::escape), escapes + 4u);
+  CHECK_EQ(fixture.kmt().sleeps(), 3u);
+  CHECK_EQ(count.reported(), blank);
+  CHECK_STATUS(session.tear_down(), Status::ok); }
+
+TEST(guest_session_count_blanks, a_page_held_mid_write_past_the_bound_is_said_as_a_conflict)
+{ Fixture fixture;
+  GuestSession session(fixture.kmt(), fixture.adapter());
+  av::VblankCountRecord count;
+  fixture.kmt().fail_first(MockKmt::Call::escape, GuestSession::most_count_reads, conflict_code);
+  CHECK_STATUS(session.count_blanks(count), Status::conflict);
+  CHECK_EQ(fixture.kmt().calls(MockKmt::Call::escape), GuestSession::most_count_reads);
+  CHECK_EQ(fixture.kmt().sleeps(), GuestSession::most_count_reads - 1u);
+  CHECK_EQ(count.newest(), 0u);
+  CHECK_STATUS(session.count_blanks(count), Status::ok); }
+
 TEST(guest_session_count_blanks, a_refusal_or_an_answer_that_is_no_count_is_said)
 { Fixture fixture;
   GuestSession session(fixture.kmt(), fixture.adapter());
   av::VblankCountRecord count;
   fixture.kmt().fail_at(MockKmt::Call::escape, 1u, 0xC0000001u);
   CHECK(session.count_blanks(count) != Status::ok);
+  CHECK_EQ(fixture.kmt().calls(MockKmt::Call::escape), 1u);
+  CHECK_EQ(fixture.kmt().sleeps(), 0u);
   Scribbler scribbler;
   fixture.kmt().answer_adapter_escapes(&scribbler);
   CHECK_STATUS(session.count_blanks(count), Status::malformed);
