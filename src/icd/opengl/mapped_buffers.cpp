@@ -204,6 +204,26 @@ void MappedBuffers::refresh_persistent(ClientTransport &wire)
     });
 }
 
+// A write the ICD sends itself lands in the buffer's shadow and in any mapping of its range. Only a persistent
+// mapping can be live under a sub-data write, and it shows the client what the server wrote; the write-back sends
+// every byte a mapping holds that the shadow does not, so a write kept in the shadow alone was undone by the
+// mapping's stale bytes at the next write-back.
+void MappedBuffers::wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes)
+{
+    AV_SCOPE("MappedBuffers::wrote");
+    shadows_.wrote(buffer, offset, length, bytes);
+    BufferMapping *const mapping = find(buffer);
+    if (mapping == nullptr || bytes == nullptr) return;
+    const uint64_t start = mapping->offset();
+    const uint64_t end = start + mapping->bytes();
+    const uint64_t before = offset < start ? start - offset : 0u;
+    if (offset >= end || length <= before) return;
+    const uint64_t from = offset + before;
+    const uint64_t copied = length - before < end - from ? length - before : end - from;
+    __builtin_memcpy(mapping->at() + (from - start), static_cast<const uint8_t *>(bytes) + before,
+                     static_cast<size_t>(copied));
+}
+
 void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("MappedBuffers::forget");

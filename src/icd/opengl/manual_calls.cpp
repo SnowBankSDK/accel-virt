@@ -172,7 +172,7 @@ void ManualCalls::named_buffer_sub_data(uint32_t buffer, intptr_t offset, intptr
     if (context->mappings().refuses_subdata(buffer)) return context->record(gl_invalid_operation);
     if (context->slices().holds(buffer)) return context->write_sliced(buffer, offset, size, data);
     if (offset >= 0 && size >= 0)
-        context->shadows().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
+        context->mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
     BufferPieces pieces(*context->wire());
     if (pieces.cuts_write(size, data))
         return pieces.write_named(buffer, offset, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
@@ -187,7 +187,7 @@ void ManualCalls::named_buffer_sub_data_ext(uint32_t buffer, intptr_t offset, in
     if (context->mappings().refuses_subdata(buffer)) return context->record(gl_invalid_operation);
     if (context->slices().holds(buffer)) return context->write_sliced(buffer, offset, size, data);
     if (offset >= 0 && size >= 0)
-        context->shadows().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
+        context->mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
     BufferPieces pieces(*context->wire());
     if (pieces.cuts_write(size, data))
         return pieces.write_named_ext(buffer, offset, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
@@ -1713,7 +1713,7 @@ void ManualCalls::wrote_bound(GuestGlContext &context, uint32_t target, intptr_t
     if (buffer == ClientArrayState::unknown)
         context.shadows().forget_all();
     else if (offset >= 0 && size >= 0)
-        context.shadows().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
+        context.mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
 }
 
 }

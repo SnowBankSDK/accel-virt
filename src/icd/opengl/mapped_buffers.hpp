@@ -50,6 +50,7 @@ public:
     bool     map_state(uint32_t buffer, uint32_t pname, int64_t &value) const;
     void     keep_flags(uint32_t buffer, uint32_t flags);
     void     refresh_persistent(ClientTransport &wire);
+    void     wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes);
     bool     refuses_subdata(uint32_t buffer) const;
     void     flush_persistent(ClientTransport &wire);
     void     order_persistent(ClientTransport &wire);

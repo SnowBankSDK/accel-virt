@@ -329,6 +329,39 @@ TEST(mapped_buffers, a_non_coherent_persistent_write_is_sent_at_a_barrier_or_fen
   CHECK_EQ(rig.commands() - before, 4u);
   CHECK(rig.mappings.invariants_hold()); }
 
+TEST(mapped_buffers, a_write_the_icd_sends_reaches_the_persistent_mapping_of_its_range_and_no_write_back_undoes_it)
+{ Rig rig;
+  auto *const mapped = static_cast<std::uint8_t *>(rig.map(1u, 16, 4, 8, write | persistent | coherent, no_error));
+  CHECK(mapped != nullptr);
+  if (mapped == nullptr) return;
+  std::memset(mapped, 0x11, 8u);
+  rig.mappings.flush_persistent(rig.wire());
+  const std::uint32_t before = rig.commands();
+  const std::uint8_t sent[8] = {0xA0u, 0xA1u, 0xA2u, 0xA3u, 0xA4u, 0xA5u, 0xA6u, 0xA7u};
+  rig.mappings.wrote(1u, 0u, 6u, sent);
+  CHECK_EQ(mapped[0], 0xA4u);
+  CHECK_EQ(mapped[1], 0xA5u);
+  CHECK_EQ(mapped[2], 0x11u);
+  rig.mappings.wrote(1u, 6u, 2u, sent);
+  CHECK_EQ(mapped[2], 0xA0u);
+  CHECK_EQ(mapped[3], 0xA1u);
+  CHECK_EQ(mapped[4], 0x11u);
+  rig.mappings.wrote(1u, 10u, 8u, sent + 2);
+  CHECK_EQ(mapped[5], 0x11u);
+  CHECK_EQ(mapped[6], 0xA2u);
+  CHECK_EQ(mapped[7], 0xA3u);
+  rig.mappings.wrote(1u, 12u, 4u, sent);
+  rig.mappings.wrote(1u, 0u, 4u, sent);
+  rig.mappings.wrote(2u, 4u, 4u, sent);
+  const std::uint8_t expected[8] = {0xA4u, 0xA5u, 0xA0u, 0xA1u, 0x11u, 0x11u, 0xA2u, 0xA3u};
+  CHECK(std::memcmp(mapped, expected, sizeof expected) == 0);
+  rig.mappings.flush_persistent(rig.wire());
+  rig.mappings.order_persistent(rig.wire());
+  CHECK_EQ(rig.commands(), before);
+  rig.mappings.wrote(1u, 4u, 2u, nullptr);
+  CHECK(std::memcmp(mapped, expected, sizeof expected) == 0);
+  CHECK(rig.mappings.invariants_hold()); }
+
 TEST(mapped_buffers_invariants, fail_for_a_miscount_or_a_broken_mapping)
 { Rig counted;
   CHECK(counted.map(1u, 4, 0, 4, write, no_error) != nullptr);
