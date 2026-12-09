@@ -11,6 +11,7 @@
 #include "icd/opengl/guest_gl_context.hpp"
 #include "proto/client/client_blob_arena.hpp"
 #include "proto/client/transfer_room.hpp"
+#include "proto/generated/glmem/glmem_protocol_ids.h"
 #include "proto/submission/blob_import_answer.hpp"
 #include "proto/submission/command_header.hpp"
 #include "proto/wire/wire_reader.hpp"
@@ -42,7 +43,7 @@ constexpr std::uint32_t persistent = BufferMapping::map_persistent, coherent = B
 constexpr std::uint32_t coherent_write = persistent | coherent | write_only;
 constexpr std::uint32_t kept_read_write = persistent | read_write | BufferMapping::map_flush_explicit;
 constexpr std::uint32_t buffer = 7u;
-constexpr std::uint8_t  inline_mode = 1u, blob_mode = 3u;
+constexpr std::uint8_t  inline_mode = 0u, blob_mode = 1u;
 
 struct Write {
     std::uint64_t buffer = 0u;
@@ -133,17 +134,16 @@ struct Rig {
     }
     Write write_at(std::uint32_t index)
     {
-        CHECK_EQ(id(index), ids::kCmd_glNamedBufferSubData);
+        CHECK_EQ(id(index), av::glmemproto::kCmd_WriteBuffer);
         av::WireReader reader_ = reader(index);
         Write          sent;
-        std::uint64_t  want = 0u;
-        CHECK(reader_.read_varint(sent.buffer));
-        CHECK(reader_.read_varint(sent.offset));
-        CHECK(reader_.read_varint(sent.size));
+        std::uint32_t  name = 0u;
+        CHECK(reader_.read_pod(name));
+        sent.buffer = name;
+        CHECK(reader_.read_pod(sent.offset));
+        CHECK(reader_.read_pod(sent.size));
         CHECK(reader_.read_pod(sent.mode));
-        CHECK(reader_.read_varint(want));
-        CHECK_EQ(want, sent.size);
-        if (sent.mode == blob_mode) CHECK(reader_.read_varint(sent.lease));
+        if (sent.mode == blob_mode) CHECK(reader_.read_pod(sent.lease));
         if (sent.mode == inline_mode) CHECK(reader_.read(&sent.first, 1u));
         return sent;
     }
@@ -537,7 +537,7 @@ TEST(buffer_mapping, without_room_in_the_arena_or_without_an_arena_the_bytes_go_
   std::uint32_t writes[2] = {};
   std::uint32_t found = 0u;
   for (std::uint32_t index = before; index < after; index++) {
-      if (rig.kmt().command_id(index) == ids::kCmd_glNamedBufferSubData && found < 2u) writes[found++] = index;
+      if (rig.kmt().command_id(index) == av::glmemproto::kCmd_WriteBuffer && found < 2u) writes[found++] = index;
       else CHECK_EQ(rig.kmt().command_id(index), av::CommandHeader::import_blob_id);
   }
   CHECK_EQ(found, 2u);

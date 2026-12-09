@@ -11,14 +11,15 @@ namespace av {
 
 class BlockSource;
 
-// The store each buffer of one share group holds, as the application made it. The host's GL holds a store the ICD
-// shaped (glBufferStorage with the dynamic storage the guest's own writes need, the pages of a pin or a slice under a
-// memory object), so what a context reads of a buffer is answered from the store call the GL took: its kind, the flags
-// the application gave and its size (GL 4.6 6.2, EXT_external_objects, AMD_pinned_memory). Each call is promised room
-// for its row before it runs, so a store the GL takes is always recorded.
+// The store each buffer of one share group holds, as the application made it. The host's GL holds a store the host
+// shaped (glBufferStorage with the dynamic storage the ICD's own writes need, the pages of a pin or a slice under a
+// memory object), so what a context reads of a buffer, and whether the buffer takes its sub-data, is answered from the
+// store call the GL took: its kind, the flags the application gave and its size (GL 4.6 6.2, EXT_external_objects,
+// AMD_pinned_memory). Each call is promised room for its row before it runs, so a store the GL takes is always recorded.
 class GlBufferStores {
 public:
-    enum class Kind : uint32_t { data = 1u, storage = 2u, memory = 3u, pinned = 4u };
+    // A slice is a glBufferStorage the ICD placed over a memory object's pages, which keeps the application's flags.
+    enum class Kind : uint32_t { data = 1u, storage = 2u, memory = 3u, pinned = 4u, slice = 5u };
     // GL 4.6 Table 6.3: the flags glBufferData's storage has, which a pin's has too (AMD_pinned_memory).
     enum : uint32_t { data_flags = 0x0103u };
 

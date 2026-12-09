@@ -132,7 +132,7 @@ TEST(sliced_buffers, a_dynamic_storage_persistent_buffer_is_sliced_and_buffer_su
   CHECK_EQ(rig.slices().write(*rig.context.wire(), 6u, 32, sizeof written, written), no_error);
   rig.context.flush();
   CHECK_EQ(rig.context_rig.kmt().commands(), before + 1u);
-  CHECK_EQ(rig.context_rig.kmt().command_id(before), av::glmemproto::kCmd_WriteBufferSlice);
+  CHECK_EQ(rig.context_rig.kmt().command_id(before), av::glmemproto::kCmd_WriteBuffer);
   av::WireReader sent(rig.context_rig.kmt().command_bytes(before) + av::CommandHeader::encoded_size,
                       MockKmt::journal_bytes - av::CommandHeader::encoded_size);
   std::uint32_t  buffer = 0u;
@@ -376,7 +376,7 @@ TEST(guest_gl_context_slices, a_sliced_write_is_sent_and_records_the_error_of_on
   rig.context.flush();
   std::uint32_t sent = 0u;
   for (std::uint32_t at = 0u; at < rig.context_rig.kmt().commands(); at++)
-    sent += rig.context_rig.kmt().command_id(at) == av::glmemproto::kCmd_WriteBufferSlice ? 1u : 0u;
+    sent += rig.context_rig.kmt().command_id(at) == av::glmemproto::kCmd_WriteBuffer ? 1u : 0u;
   CHECK_EQ(sent, 1u); }
 
 TEST(slice_pin, a_pin_holds_its_owner_until_released_replaced_or_destroyed)

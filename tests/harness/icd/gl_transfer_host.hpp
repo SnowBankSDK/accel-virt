@@ -68,6 +68,8 @@ public:
     std::uint8_t *lent(std::uint64_t at, std::uint64_t bytes);
 
 private:
+    bool write_buffer(WireReader &payload);
+
     static constexpr std::size_t request_bytes = 256u * 1024u;
     static constexpr std::size_t reply_bytes = 64u * 1024u;
     static constexpr std::size_t arena_bytes = std::size_t{1} << 20u;

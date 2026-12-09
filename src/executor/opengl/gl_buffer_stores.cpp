@@ -96,7 +96,7 @@ bool GlBufferStores::invariants_hold()
     lock_.acquire();
     bool rows = true;
     stores_.for_each([&rows](uint32_t, const Store &store) {
-        const bool known = store.kind_ >= Kind::data && store.kind_ <= Kind::pinned;
+        const bool known = store.kind_ >= Kind::data && store.kind_ <= Kind::slice;
         const bool as_data = store.kind_ == Kind::data || store.kind_ == Kind::pinned;
         rows = rows && known && (!as_data || store.flags_ == data_flags) &&
                (store.kind_ != Kind::memory || store.flags_ == 0u);

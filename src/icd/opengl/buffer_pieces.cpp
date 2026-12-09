@@ -70,12 +70,13 @@ void BufferPieces::write_named_ext(uint32_t buffer, intptr_t offset, size_t byte
     }
 }
 
-void BufferPieces::write_slice(uint32_t buffer, uint64_t offset, size_t bytes, const uint8_t *from)
+// The ICD's own bytes, which the host writes whatever flags the application gave the storage.
+void BufferPieces::write_buffer(uint32_t buffer, uint64_t offset, size_t bytes, const uint8_t *from)
 {
-    AV_SCOPE("BufferPieces::write_slice");
+    AV_SCOPE("BufferPieces::write_buffer");
     icd::Pieces pieces(bytes, wire_.room().inline_write(), wire_);
     while (pieces.next()) {
-        static_cast<void>(glmemproto::av_glmem_WriteBufferSlice(wire_, buffer, offset + pieces.offset(),
+        static_cast<void>(glmemproto::av_glmem_WriteBuffer(wire_, buffer, offset + pieces.offset(),
                                                                  from + pieces.offset(), pieces.count()));
         commands_++;
     }

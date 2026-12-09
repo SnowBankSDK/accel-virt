@@ -115,9 +115,9 @@ TEST(buffer_pieces, a_slice_write_is_cut_into_pieces_one_request_holds)
   const std::size_t awkward = awkward_for(host);
   Pattern        data(awkward);
   BufferPieces   pieces(host);
-  pieces.write_slice(3u, 5u, awkward, data.bytes());
+  pieces.write_buffer(3u, 5u, awkward, data.bytes());
   CHECK_EQ(pieces.commands(), 4u);
-  CHECK_EQ(host.count_of(av::glmemproto::kCmd_WriteBufferSlice), 4u);
+  CHECK_EQ(host.count_of(av::glmemproto::kCmd_WriteBuffer), 4u);
   CHECK(host.largest_request() <= 256u * 1024u); }
 
 TEST(buffer_pieces, a_read_of_any_size_comes_back_whole_from_its_offset)

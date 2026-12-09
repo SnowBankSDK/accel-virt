@@ -1088,6 +1088,72 @@ TEST(opengl_backend_software, a_store_one_context_makes_is_answered_in_its_share
   CHECK_EQ(group.buffer_stores().count(), 0u);
   CHECK(group.buffer_stores().invariants_hold()); }
 
+namespace {
+
+bool stored_bytes_of(OpenGlBackend &backend, unsigned buffer, const std::uint8_t (&expected)[16])
+{
+    std::uint8_t held[16] = {};
+    OpenGlBackendProbe::gl(backend).glGetNamedBufferSubData(buffer, 0, sizeof held, held);
+    return std::memcmp(held, expected, sizeof held) == 0;
+}
+
+Command &carrying(Command &command, const std::uint8_t (&bytes)[16])
+{
+    command.pod8(1u).varint(sizeof bytes);
+    for (const std::uint8_t byte : bytes) command.pod8(byte);
+    return command;
+}
+
+bool sub_data(OpenGlBackend &backend, unsigned buffer, const std::uint8_t (&bytes)[16])
+{
+    Command command(av::glproto::kCmd_glNamedBufferSubData);
+    return carrying(command.varint(buffer).varint(0u).varint(sizeof bytes), bytes).run(backend);
+}
+
+bool storage(OpenGlBackend &backend, unsigned buffer, const std::uint8_t (&bytes)[16], unsigned flags)
+{
+    Command command(av::glproto::kCmd_glNamedBufferStorage);
+    return carrying(command.varint(buffer).varint(sizeof bytes), bytes).varint(flags).run(backend);
+}
+
+}
+
+TEST(opengl_backend_software, a_sub_data_into_storage_made_without_dynamic_storage_is_refused_in_every_context_of_the_share_group)
+{ if (skipped()) return;
+  constexpr unsigned      map_write = 0x0002u, dynamic_storage = 0x0100u;
+  constexpr std::uint32_t invalid_operation_kind = 2u;
+  constexpr std::uint8_t  first[16] = {9u, 9u, 9u, 9u, 8u, 8u, 8u, 8u, 7u, 7u, 7u, 7u, 6u, 6u, 6u, 6u};
+  constexpr std::uint8_t  written[16] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u};
+  av::GlMemoryGroup group;
+  OpenGlBackend     maker(executor_log.opengl());
+  OpenGlBackend     sharer(executor_log.opengl());
+  CHECK(maker.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(sharer.initialize(software().display(), nullptr, &maker, &group));
+  const unsigned fixed = make_buffer_of(maker);
+  const unsigned dynamic = make_buffer_of(maker);
+  CHECK(fixed != 0u && dynamic != 0u);
+  CHECK(storage(maker, fixed, first, map_write));
+  CHECK(storage(maker, dynamic, first, map_write | dynamic_storage));
+  CHECK(stored_bytes_of(maker, fixed, first));
+  OpenGlBackend *const backends[] = {&maker, &sharer};
+  for (OpenGlBackend *const backend : backends) {
+      const std::uint32_t refused_before = OpenGlBackendProbe::errors(*backend, invalid_operation_kind);
+      CHECK(sub_data(*backend, fixed, written));
+      CHECK_EQ(OpenGlBackendProbe::errors(*backend, invalid_operation_kind), refused_before + 1u);
+      CHECK(stored_bytes_of(*backend, fixed, first));
+  }
+  CHECK(sub_data(sharer, dynamic, written));
+  CHECK_EQ(OpenGlBackendProbe::errors(sharer, invalid_operation_kind), 1u);
+  CHECK(stored_bytes_of(sharer, dynamic, written));
+  Command own(av::glmemproto::kCmd_WriteBuffer);
+  own.pod32(fixed).pod64(0u).pod64(sizeof written).pod8(0u);
+  for (const std::uint8_t byte : written) own.pod8(byte);
+  CHECK(own.run(sharer));
+  CHECK_EQ(OpenGlBackendProbe::errors(sharer, invalid_operation_kind), 1u);
+  CHECK(stored_bytes_of(sharer, fixed, written));
+  sharer.shut_down();
+  maker.shut_down(); }
+
 TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)
 { if (skipped()) return;
   constexpr std::uint64_t mib = 1ull << 20;

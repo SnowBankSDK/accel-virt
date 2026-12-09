@@ -479,9 +479,9 @@ uint32_t SlicedBuffers::write(ClientTransport &wire, uint32_t buffer, int64_t of
     if (bytes == 0u || data == nullptr) return gl_no_error;
     BufferPieces pieces(wire);
     if (pieces.cuts_write(static_cast<intptr_t>(size), data))
-        pieces.write_slice(buffer, at, static_cast<size_t>(bytes), static_cast<const uint8_t *>(data));
+        pieces.write_buffer(buffer, at, static_cast<size_t>(bytes), static_cast<const uint8_t *>(data));
     else
-        static_cast<void>(glmemproto::av_glmem_WriteBufferSlice(wire, buffer, at, data, bytes));
+        static_cast<void>(glmemproto::av_glmem_WriteBuffer(wire, buffer, at, data, bytes));
     return gl_no_error;
 }
 

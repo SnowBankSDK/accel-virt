@@ -1,5 +1,6 @@
 #include "harness/icd/gl_transfer_host.hpp"
 
+#include "proto/generated/glmem/glmem_protocol_ids.h"
 #include "proto/generated/opengl/gl_dispatch_server.h"
 #include "proto/wire/wire_reader.hpp"
 #include "proto/wire/wire_writer.hpp"
@@ -368,6 +369,30 @@ void GlTransferHost::tex_sub_image(GLint x, GLint y, GLsizei columns, GLsizei ro
                         base + layout_offset(unpack_, columns, column, row), pixel_bytes);
 }
 
+// glmem WriteBuffer: u32 buffer, u64 offset, u64 size, a tag (0 inline, 1 lent) and the bytes or their lent offset.
+bool GlTransferHost::write_buffer(WireReader &payload)
+{
+    std::uint32_t name = 0u;
+    std::uint64_t offset = 0u;
+    std::uint64_t size = 0u;
+    std::uint8_t  tag = 0u;
+    if (!payload.read_pod(name) || !payload.read_pod(offset) || !payload.read_pod(size) || !payload.read_pod(tag))
+        return false;
+    const void *data = nullptr;
+    if (tag == 1u) {
+        std::uint64_t at = 0u;
+        if (!payload.read_pod(at)) return false;
+        data = lent(at, size);
+    } else {
+        std::uint8_t *const copy = host_arena_.allocate<std::uint8_t>(static_cast<std::size_t>(size) + 1u);
+        if (copy == nullptr || !payload.read(copy, static_cast<std::size_t>(size))) return false;
+        data = copy;
+    }
+    if (data == nullptr) return false;
+    named_buffer_sub_data(name, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(size), data);
+    return true;
+}
+
 WireWriter GlTransferHost::request_writer() { return WireWriter(request_, request_bytes); }
 
 bool GlTransferHost::dispatch(std::uint32_t command_id, WireWriter &writer, WireWriter &answer)
@@ -384,8 +409,10 @@ bool GlTransferHost::dispatch(std::uint32_t command_id, WireWriter &writer, Wire
     largest_ = writer.offset() > largest_ ? writer.offset() : largest_;
     host_arena_.reset();
     WireReader payload(request_, writer.offset());
-    if (!glproto::dispatch_command(table_, command_id, payload, answer, host_arena_) ||
-        answer.status() != Status::ok) {
+    const bool ran = command_id == glmemproto::kCmd_WriteBuffer
+                         ? write_buffer(payload)
+                         : glproto::dispatch_command(table_, command_id, payload, answer, host_arena_);
+    if (!ran || answer.status() != Status::ok) {
         refusals_++;
         return false;
     }

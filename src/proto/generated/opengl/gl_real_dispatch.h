@@ -1673,6 +1673,9 @@ struct RealGl {
     bool (*av_hook_glNamedBufferStorageMemEXT)(void*, GLuint, GLsizeiptr, GLuint, GLuint64) = nullptr;
     bool (*av_hook_glDeleteMemoryObjectsEXT)(void*, GLsizei, const GLuint*) = nullptr;
     bool (*av_hook_glDeleteBuffers)(void*, GLsizei, const GLuint*) = nullptr;
+    bool (*av_hook_glBufferSubData)(void*, GLenum, GLintptr, GLsizeiptr, const void*) = nullptr;
+    bool (*av_hook_glNamedBufferSubData)(void*, GLuint, GLintptr, GLsizeiptr, const void*) = nullptr;
+    bool (*av_hook_glNamedBufferSubDataEXT)(void*, GLuint, GLintptr, GLsizeiptr, const void*) = nullptr;
     bool (*av_hook_glTexStorageMem1DEXT)(void*, GLenum, GLsizei, GLenum, GLsizei, GLuint, GLuint64) = nullptr;
     bool (*av_hook_glTexStorageMem2DEXT)(void*, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLuint, GLuint64) = nullptr;
     bool (*av_hook_glTexStorageMem2DMultisampleEXT)(void*, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLboolean, GLuint, GLuint64) = nullptr;

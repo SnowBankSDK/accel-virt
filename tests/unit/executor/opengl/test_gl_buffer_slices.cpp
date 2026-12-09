@@ -145,6 +145,9 @@ TEST(gl_buffer_slices, installing_hooks_the_four_calls_it_judges_ahead_of_the_dr
   CHECK(rig.gl.av_hook_glNamedBufferStorageMemEXT != nullptr);
   CHECK(rig.gl.av_hook_glDeleteMemoryObjectsEXT != nullptr);
   CHECK(rig.gl.av_hook_glDeleteBuffers != nullptr);
+  CHECK(rig.gl.av_hook_glBufferSubData != nullptr);
+  CHECK(rig.gl.av_hook_glNamedBufferSubData != nullptr);
+  CHECK(rig.gl.av_hook_glNamedBufferSubDataEXT == rig.gl.av_hook_glNamedBufferSubData);
   CHECK(rig.slices.knows(av::glmemproto::kCmd_PlaceBufferSlice));
   CHECK(rig.slices.knows(av::glmemproto::kCmd_ForgetBufferSlice));
   CHECK(!rig.slices.knows(0x10001u));
@@ -367,16 +370,16 @@ TEST(gl_buffer_slices, a_slice_write_goes_through_a_staging_copy_the_gpu_runs_in
 { Rig rig;
   write_calls = 0u;
   made_buffer = 77u;
-  CHECK(rig.slices.knows(av::glmemproto::kCmd_WriteBufferSlice));
+  CHECK(rig.slices.knows(av::glmemproto::kCmd_WriteBuffer));
   const std::uint8_t data[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 16u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 16u, data, sizeof data));
   CHECK_EQ(write_calls, 0u);
   CHECK_EQ(rig.word.count(invalid_operation - GlErrorWord::first_error), 1u);
   rig.gl.glCreateBuffers = create_buffers;
   rig.gl.glNamedBufferStorage = buffer_storage;
   rig.gl.glCopyNamedBufferSubData = copy_buffer;
   rig.gl.glDeleteBuffers = delete_buffers;
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 16u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 16u, data, sizeof data));
   CHECK_EQ(write_calls, 4u);
   CHECK_EQ(filled_buffer, 77u);
   CHECK_EQ(filled_size, static_cast<GLsizeiptr>(sizeof data));
@@ -387,13 +390,13 @@ TEST(gl_buffer_slices, a_slice_write_goes_through_a_staging_copy_the_gpu_runs_in
   CHECK_EQ(copied_at, 16);
   CHECK_EQ(copied_size, static_cast<GLsizeiptr>(sizeof data));
   CHECK_EQ(given_back, 77u);
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, 0u));
+  CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, 0u));
   CHECK_EQ(write_calls, 4u);
-  CHECK(rig.slices.on_WriteBufferSlice(5u, ~std::uint64_t{0}, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, ~std::uint64_t{0}, data, sizeof data));
   CHECK_EQ(write_calls, 4u);
   CHECK_EQ(rig.word.count(0x0501u - GlErrorWord::first_error), 1u);
   made_buffer = 0u;
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, sizeof data));
   CHECK_EQ(write_calls, 5u);
   CHECK_EQ(rig.word.count(0x0505u - GlErrorWord::first_error), 1u); }
 
@@ -461,7 +464,7 @@ TEST(gl_buffer_slices, slice_writes_share_one_staging_ring_and_a_region_comes_ba
   rig.gl.glCopyNamedBufferSubData = ring_copy;
   rig.gl.glDeleteBuffers = ring_delete;
   static std::uint8_t data[av::GlUploadRing::largest] = {};
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 16u, data, 8u));
+  CHECK(rig.slices.on_WriteBuffer(5u, 16u, data, 8u));
   CHECK_EQ(ring_calls.made, 1u);
   const GLuint ring = ring_calls.next_name;
   CHECK_EQ(ring_calls.ring_size, static_cast<GLsizeiptr>(av::GlUploadRing::ring_bytes));
@@ -471,24 +474,24 @@ TEST(gl_buffer_slices, slice_writes_share_one_staging_ring_and_a_region_comes_ba
   CHECK_EQ(ring_calls.copy_read, 0);
   CHECK_EQ(ring_calls.copy_into, 5u);
   CHECK_EQ(ring_calls.copy_at, 16);
-  CHECK(rig.slices.on_WriteBufferSlice(6u, 0u, data, 300u));
+  CHECK(rig.slices.on_WriteBuffer(6u, 0u, data, 300u));
   CHECK_EQ(ring_calls.made, 1u);
   CHECK_EQ(ring_calls.filled_at, static_cast<GLintptr>(av::GlUploadRing::alignment));
   for (std::uint32_t piece = 0u; piece < 3u; piece++)
-      CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+      CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, sizeof data));
   CHECK_EQ(ring_calls.made, 1u);
   CHECK_EQ(ring_calls.copies, 5u);
   CHECK_EQ(ring_calls.deleted, 0u);
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, sizeof data));
   CHECK_EQ(ring_calls.made, 2u);
   CHECK_EQ(ring_calls.deleted, 1u);
   CHECK(ring_calls.deleted_name != ring);
   rig.progress.fence();
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, sizeof data));
   CHECK_EQ(ring_calls.made, 3u);
   signalled_through = 1u;
   CHECK(!rig.progress.settle());
-  CHECK(rig.slices.on_WriteBufferSlice(7u, 32u, data, 8u));
+  CHECK(rig.slices.on_WriteBuffer(7u, 32u, data, 8u));
   CHECK_EQ(ring_calls.made, 3u);
   CHECK_EQ(ring_calls.copy_from, ring);
   CHECK_EQ(ring_calls.filled_at, 0);
@@ -506,7 +509,7 @@ TEST(gl_buffer_slices, a_guest_delete_naming_the_staging_ring_frees_the_guest_s_
   rig.gl.glCopyNamedBufferSubData = ring_copy;
   rig.gl.glDeleteBuffers = ring_delete;
   static std::uint8_t data[8] = {};
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, sizeof data));
   const GLuint ring = ring_calls.next_name;
   CHECK(rig.privates.holds(ring));
   const GLuint sweep[] = {ring + 1u, ring, 0u};
@@ -514,7 +517,7 @@ TEST(gl_buffer_slices, a_guest_delete_naming_the_staging_ring_frees_the_guest_s_
   CHECK_EQ(ring_calls.deleted, 1u);
   CHECK_EQ(ring_calls.deleted_name, ring + 1u);
   CHECK(rig.privates.holds(ring));
-  CHECK(rig.slices.on_WriteBufferSlice(6u, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(6u, 0u, data, sizeof data));
   CHECK_EQ(ring_calls.made, 1u);
   CHECK_EQ(ring_calls.copy_from, ring);
   rig.slices.forget();
@@ -532,14 +535,149 @@ TEST(gl_buffer_slices, a_slice_write_naming_a_buffer_the_executor_made_is_an_inv
   rig.gl.glCopyNamedBufferSubData = ring_copy;
   rig.gl.glDeleteBuffers = ring_delete;
   static std::uint8_t data[8] = {};
-  CHECK(rig.slices.on_WriteBufferSlice(5u, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(5u, 0u, data, sizeof data));
   const GLuint ring = ring_calls.next_name;
   CHECK(rig.privates.holds(ring));
   const RingCalls before = ring_calls;
-  CHECK(rig.slices.on_WriteBufferSlice(ring, 0u, data, sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(ring, 0u, data, sizeof data));
   CHECK_EQ(ring_calls.copies, before.copies);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
   rig.slices.forget();
+  rig.slices.release(); }
+
+
+namespace {
+
+using Kind = av::GlBufferStores::Kind;
+
+struct InPlace {
+    std::uint32_t calls = 0u;
+    GLuint        buffer = 0u;
+    GLintptr      at = -1;
+    GLsizeiptr    size = -1;
+};
+
+InPlace in_place;
+
+// The ring's names start above the guest's in these rows, so a fill of the ring is no write in place.
+void sub_data_into(GLuint buffer, GLintptr at, GLsizeiptr size, const void *)
+{
+    if (buffer > ring_calls.next_name - 8u) return;
+    in_place.calls++;
+    in_place.buffer = buffer;
+    in_place.at = at;
+    in_place.size = size;
+}
+
+void with_ring(Rig &rig)
+{
+    ring_calls = RingCalls{};
+    in_place = InPlace{};
+    rig.gl.glCreateBuffers = ring_create;
+    rig.gl.glNamedBufferStorage = ring_storage;
+    rig.gl.glNamedBufferSubData = sub_data_into;
+    rig.gl.glCopyNamedBufferSubData = ring_copy;
+    rig.gl.glDeleteBuffers = ring_delete;
+}
+
+void recorded(Rig &rig, GLuint buffer, Kind kind, std::uint32_t flags)
+{
+    CHECK_EQ(rig.book.open(buffer, av::GlBufferStores::Store{kind, flags, 64u}), av::Status::ok);
+    rig.book.settle(0u);
+}
+
+}
+
+TEST(gl_buffer_slices, the_application_s_sub_data_into_storage_made_without_dynamic_storage_is_refused_before_the_driver)
+{ Rig rig;
+  with_ring(rig);
+  recorded(rig, 3u, Kind::storage, 0x0002u);
+  recorded(rig, 4u, Kind::storage, 0x0102u);
+  recorded(rig, 5u, Kind::data, 0x0103u);
+  recorded(rig, 6u, Kind::memory, 0u);
+  const std::uint8_t data[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 0, sizeof data, data));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK(rig.slices.on_named_buffer_sub_data(4u, 0, sizeof data, data));
+  CHECK(rig.slices.on_named_buffer_sub_data(5u, 0, sizeof data, data));
+  CHECK(rig.slices.on_named_buffer_sub_data(6u, 0, sizeof data, data));
+  CHECK(rig.slices.on_named_buffer_sub_data(9u, 0, sizeof data, data));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK_EQ(in_place.calls, 0u);
+  CHECK_EQ(ring_calls.copies, 0u);
+  bound_buffer = 3;
+  CHECK(!rig.slices.on_buffer_sub_data(array_buffer, 0, sizeof data, data));
+  CHECK_EQ(asked_binding, array_buffer_binding);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);
+  bound_buffer = 4;
+  CHECK(rig.slices.on_buffer_sub_data(array_buffer, 0, sizeof data, data));
+  bound_buffer = 0;
+  CHECK(rig.slices.on_buffer_sub_data(array_buffer, 0, sizeof data, data));
+  CHECK(rig.slices.on_buffer_sub_data(0x1234u, 0, sizeof data, data));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);
+  CHECK_EQ(rig.word.count(invalid_value_kind), 0u); }
+
+TEST(gl_buffer_slices, the_application_s_sub_data_into_a_slice_or_pinned_pages_is_copied_in_as_its_flags_allow)
+{ Rig rig;
+  with_ring(rig);
+  recorded(rig, 3u, Kind::slice, 0x0102u);
+  recorded(rig, 4u, Kind::slice, 0x0002u);
+  recorded(rig, 5u, Kind::pinned, 0x0103u);
+  const std::uint8_t data[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 16, sizeof data, data));
+  CHECK_EQ(ring_calls.copies, 1u);
+  CHECK_EQ(ring_calls.copy_into, 3u);
+  CHECK_EQ(ring_calls.copy_at, 16);
+  CHECK(!rig.slices.on_named_buffer_sub_data(4u, 0, sizeof data, data));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK_EQ(ring_calls.copies, 1u);
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 56, sizeof data, data));
+  CHECK_EQ(ring_calls.copies, 2u);
+  CHECK_EQ(ring_calls.copy_into, 5u);
+  CHECK_EQ(ring_calls.copy_at, 56);
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 57, sizeof data, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, -1, sizeof data, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 0, -1, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 65, 0, data));
+  CHECK_EQ(rig.word.count(invalid_value_kind), 4u);
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 64, 0, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 0, sizeof data, nullptr));
+  CHECK_EQ(ring_calls.copies, 2u);
+  CHECK_EQ(rig.word.count(invalid_value_kind), 4u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK_EQ(in_place.calls, 0u);
+  rig.slices.release(); }
+
+TEST(gl_buffer_slices, the_icd_s_own_bytes_are_written_whatever_flags_the_application_gave_the_storage)
+{ Rig rig;
+  with_ring(rig);
+  recorded(rig, 3u, Kind::storage, 0x0002u);
+  recorded(rig, 4u, Kind::data, 0x0103u);
+  recorded(rig, 5u, Kind::slice, 0x0002u);
+  recorded(rig, 6u, Kind::pinned, 0x0103u);
+  recorded(rig, 7u, Kind::memory, 0u);
+  const std::uint8_t data[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+  CHECK(rig.slices.on_WriteBuffer(3u, 8u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 1u);
+  CHECK_EQ(in_place.buffer, 3u);
+  CHECK_EQ(in_place.at, 8);
+  CHECK_EQ(in_place.size, static_cast<GLsizeiptr>(sizeof data));
+  CHECK(rig.slices.on_WriteBuffer(4u, 0u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 2u);
+  CHECK_EQ(in_place.buffer, 4u);
+  CHECK_EQ(ring_calls.copies, 0u);
+  const GLuint copied[] = {5u, 6u, 7u, 8u};
+  for (std::uint32_t at = 0u; at < 4u; at++) {
+      CHECK(rig.slices.on_WriteBuffer(copied[at], 0u, data, sizeof data));
+      CHECK_EQ(ring_calls.copies, at + 1u);
+      CHECK_EQ(ring_calls.copy_into, copied[at]);
+  }
+  CHECK_EQ(in_place.calls, 2u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  rig.gl.glNamedBufferSubData = nullptr;
+  CHECK(rig.slices.on_WriteBuffer(3u, 0u, data, sizeof data));
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK_EQ(in_place.calls, 2u);
   rig.slices.release(); }
 
 namespace av {

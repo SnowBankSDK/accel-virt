@@ -38,7 +38,7 @@ public:
     bool on_PlaceBufferSlice(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t flags,
                              uint32_t &placed) override;
     bool on_ForgetBufferSlice(uint32_t buffer) override;
-    bool on_WriteBufferSlice(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size) override;
+    bool on_WriteBuffer(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size) override;
     bool on_MarkGlErrors() override;
     bool on_ErrorsSinceMark(uint32_t &error) override;
     bool on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size,
@@ -49,6 +49,8 @@ public:
     bool on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset);
     bool on_delete_memory_objects(GLsizei count, const GLuint *memories);
     bool on_delete_buffers(GLsizei count, const GLuint *buffers);
+    bool on_buffer_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, const void *data);
+    bool on_named_buffer_sub_data(GLuint buffer, GLintptr offset, GLsizeiptr size, const void *data);
 
 private:
     bool     object_ready(uint32_t buffer);
@@ -56,6 +58,9 @@ private:
     void     held_by_gl(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size);
     uint32_t store(uint32_t buffer, uint64_t bytes, uint32_t memory, uint64_t offset);
     uint32_t made(uint32_t buffer, const GlBufferStores::Store &kept, uint32_t memory, uint64_t offset);
+    bool     store_of(uint32_t buffer, GlBufferStores::Store &kept);
+    void     write_in_place(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
+    void     copy_into(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
 
     glproto::RealGl &gl_;
     const GlBufferBindings &bindings_;

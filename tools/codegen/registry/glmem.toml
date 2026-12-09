@@ -36,11 +36,13 @@ counting it among the buffers that keep the block it was placed in."""
 params = ["u32 buffer"]
 
 [[command]]
-name = "WriteBufferSlice"
+name = "WriteBuffer"
 id = 0x8003
-doc = """`data` into the buffer `buffer`, placed in a slice (PlaceBufferSlice), at `offset`: the glBufferSubData of a buffer
-the guest maps in place, written by the host GPU after the commands before this one and before the commands after it.
-An `offset` and size the buffer does not hold record GL_INVALID_VALUE."""
+doc = """`data` into the buffer `buffer` at `offset`: bytes the ICD writes of its own accord, never an application's
+glBufferSubData - the data of a store call it sends after the call, what the application wrote through a map, or a sub-data
+into a buffer it placed in a slice (PlaceBufferSlice) and judged itself - written by the host GPU after the commands before
+this one and before the commands after it, whatever storage flags the application gave the buffer and whatever pages hold
+its store (a memory object's take them by a copy). An `offset` and size the buffer does not hold record GL_INVALID_VALUE."""
 params = ["u32 buffer", "u64 offset", "bytes data"]
 
 [[command]]

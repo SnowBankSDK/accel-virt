@@ -30,10 +30,12 @@ namespace av::glmemproto {
 // The buffer was placed in a slice (PlaceBufferSlice) and is deleted by the commands before this one: the host stops
 // counting it among the buffers that keep the block it was placed in.
 [[nodiscard]] bool av_glmem_ForgetBufferSlice(::av::ClientTransport& t, uint32_t buffer);
-// `data` into the buffer `buffer`, placed in a slice (PlaceBufferSlice), at `offset`: the glBufferSubData of a buffer
-// the guest maps in place, written by the host GPU after the commands before this one and before the commands after it.
-// An `offset` and size the buffer does not hold record GL_INVALID_VALUE.
-[[nodiscard]] bool av_glmem_WriteBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64_t offset, const void* data, uint64_t data_size);
+// `data` into the buffer `buffer` at `offset`: bytes the ICD writes of its own accord, never an application's
+// glBufferSubData - the data of a store call it sends after the call, what the application wrote through a map, or a sub-data
+// into a buffer it placed in a slice (PlaceBufferSlice) and judged itself - written by the host GPU after the commands before
+// this one and before the commands after it, whatever storage flags the application gave the buffer and whatever pages hold
+// its store (a memory object's take them by a copy). An `offset` and size the buffer does not hold record GL_INVALID_VALUE.
+[[nodiscard]] bool av_glmem_WriteBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t offset, const void* data, uint64_t data_size);
 // Marks the context's GL errors as they stand before the command after this one: the host first takes every error the
 // GL holds into the counts it publishes (ErrorsSinceMark compares with them). Nothing the guest's glGetError reads changes.
 [[nodiscard]] bool av_glmem_MarkGlErrors(::av::ClientTransport& t);

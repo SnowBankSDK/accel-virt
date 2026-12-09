@@ -649,6 +649,7 @@ BOUNDED_WAITS = {"glClientWaitSync": "timeout"}
 
 BUFFER_HOOKED = (
     "glBufferStorageMemEXT", "glNamedBufferStorageMemEXT", "glDeleteMemoryObjectsEXT", "glDeleteBuffers",
+    "glBufferSubData", "glNamedBufferSubData", "glNamedBufferSubDataEXT",
 )
 
 TEXTURE_HOOKED = (
@@ -660,9 +661,10 @@ TEXTURE_HOOKED = (
 
 HOST_HOOKED = BUFFER_HOOKED + TEXTURE_HOOKED
 
-# The guest writes what a map changed, and a store's bytes sent in pieces, back through sub-data, so the host's storage
-# always takes sub-data. The flags the application gave are what the executor records for the share group (the vram
-# hook, which runs first, sees them) and what the ICD judges sub-data, maps and flag queries by.
+# The host's storage always takes sub-data, the cheapest way the ICD's own bytes (a store's data sent in pieces, what a map
+# changed: glmem WriteBuffer) reach it. The flags the application gave are what the executor records for the share group
+# (the vram hook, which runs first, sees them) and judges the application's own sub-data by, and what the ICD judges
+# maps and flag queries by.
 HOST_DYNAMIC_STORAGE = ("glBufferStorage", "glNamedBufferStorage", "glNamedBufferStorageEXT")
 
 # A command is charged against the share group's host memory when its arguments say it allocates: an image or a

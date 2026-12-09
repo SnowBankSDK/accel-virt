@@ -24,6 +24,22 @@ constexpr GLenum   gl_buffer_immutable_storage = 0x821Fu;
 constexpr GLenum   gl_buffer_storage_flags = 0x8220u;
 constexpr GLenum   gl_buffer_size = 0x8764u;
 constexpr uint32_t mutable_storage = 1u, immutable_storage = 2u;
+constexpr uint32_t dynamic_storage = 0x0100u;
+
+// The GL's own store, which takes sub-data: glBufferData's, or a glBufferStorage the host made dynamic. A memory object's
+// pages, a slice's or a pin's, take bytes only by a copy.
+bool takes_sub_data(GlBufferStores::Kind kind)
+{
+    AV_SCOPE("takes_sub_data");
+    return kind == GlBufferStores::Kind::data || kind == GlBufferStores::Kind::storage;
+}
+
+// A slice is glBufferStorage's store to the application.
+uint32_t answered_state(GlBufferStores::Kind kind)
+{
+    AV_SCOPE("answered_state");
+    return kind == GlBufferStores::Kind::slice ? immutable_storage : static_cast<uint32_t>(kind);
+}
 
 bool hook_buffer_storage_mem(void *user, GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset)
 {
@@ -47,6 +63,18 @@ bool hook_delete_buffers(void *user, GLsizei count, const GLuint *buffers)
 {
     AV_SCOPE("hook_delete_buffers");
     return static_cast<GlBufferSlices *>(user)->on_delete_buffers(count, buffers);
+}
+
+bool hook_buffer_sub_data(void *user, GLenum target, GLintptr offset, GLsizeiptr size, const void *data)
+{
+    AV_SCOPE("hook_buffer_sub_data");
+    return static_cast<GlBufferSlices *>(user)->on_buffer_sub_data(target, offset, size, data);
+}
+
+bool hook_named_buffer_sub_data(void *user, GLuint buffer, GLintptr offset, GLsizeiptr size, const void *data)
+{
+    AV_SCOPE("hook_named_buffer_sub_data");
+    return static_cast<GlBufferSlices *>(user)->on_named_buffer_sub_data(buffer, offset, size, data);
 }
 
 }
@@ -80,6 +108,9 @@ void GlBufferSlices::install()
     gl_.av_hook_glNamedBufferStorageMemEXT = hook_named_buffer_storage_mem;
     gl_.av_hook_glDeleteMemoryObjectsEXT = hook_delete_memory_objects;
     gl_.av_hook_glDeleteBuffers = hook_delete_buffers;
+    gl_.av_hook_glBufferSubData = hook_buffer_sub_data;
+    gl_.av_hook_glNamedBufferSubData = hook_named_buffer_sub_data;
+    gl_.av_hook_glNamedBufferSubDataEXT = hook_named_buffer_sub_data;
 }
 
 bool GlBufferSlices::knows(uint32_t command_id) const
@@ -119,7 +150,7 @@ bool GlBufferSlices::on_PlaceBufferSlice(uint32_t buffer, uint64_t memory, uint6
     }
     if (!object_ready(buffer) || has_storage(buffer)) return true;
     // A placement the GL refuses is no store call of the application's, which then makes its store the ordinary way.
-    if (book_.open(buffer, GlBufferStores::Store{GlBufferStores::Kind::storage, flags, bytes}) != Status::ok) return true;
+    if (book_.open(buffer, GlBufferStores::Store{GlBufferStores::Kind::slice, flags, bytes}) != Status::ok) return true;
     const uint32_t error = store(buffer, bytes, static_cast<uint32_t>(memory), offset);
     if (error != 0u) {
         book_.drop();
@@ -138,29 +169,84 @@ bool GlBufferSlices::on_ForgetBufferSlice(uint32_t buffer)
     return true;
 }
 
-bool GlBufferSlices::on_WriteBufferSlice(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size)
+// The ICD's own bytes are written whatever flags the application gave: into the GL's own store as sub-data, and into
+// any other (a memory object's pages, or a store no call recorded) by a copy, which no storage flag refuses.
+bool GlBufferSlices::on_WriteBuffer(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size)
 {
-    AV_SCOPE("GlBufferSlices::on_WriteBufferSlice");
+    AV_SCOPE("GlBufferSlices::on_WriteBuffer");
     if (data_size == 0u) return true;
     if (offset > static_cast<uint64_t>(INT64_MAX) || data_size > static_cast<uint64_t>(INT64_MAX) - offset) {
         errors_.record(gl_invalid_value);
         return true;
     }
-    if (gl_.glCreateBuffers == nullptr || gl_.glNamedBufferStorage == nullptr ||
-        gl_.glCopyNamedBufferSubData == nullptr || gl_.glDeleteBuffers == nullptr || buffers_.holds(buffer)) {
+    if (buffers_.holds(buffer)) {
         errors_.record(gl_invalid_operation);
         return true;
     }
-    if (ring_.write(buffer, offset, data, data_size)) return true;
-    GLuint staging = 0u;
-    if (!buffers_.make(staging)) {
-        errors_.record(gl_out_of_memory);
-        return true;
-    }
-    gl_.glNamedBufferStorage(staging, static_cast<GLsizeiptr>(data_size), data, 0u);
-    gl_.glCopyNamedBufferSubData(staging, buffer, 0, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(data_size));
-    buffers_.destroy(staging);
+    GlBufferStores::Store kept = {};
+    if (store_of(buffer, kept) && takes_sub_data(kept.kind_)) write_in_place(buffer, offset, data, data_size);
+    else copy_into(buffer, offset, data, data_size);
     return true;
+}
+
+// GL 4.6 6.2: BufferSubData into immutable storage made without DYNAMIC_STORAGE_BIT is an INVALID_OPERATION (glBufferData's
+// and a pin's store have it, Table 6.3 and AMD_pinned_memory). The host's GL cannot judge it, since the host made the
+// storage dynamic, nor write the pages of a slice or a pin, so the call is judged by the store the share group recorded
+// and written as the GL can take it. A memory object's store, and a buffer no store call made, are the GL's to judge.
+bool GlBufferSlices::on_named_buffer_sub_data(GLuint buffer, GLintptr offset, GLsizeiptr size, const void *data)
+{
+    AV_SCOPE("GlBufferSlices::on_named_buffer_sub_data");
+    GlBufferStores::Store kept = {};
+    if (!store_of(buffer, kept) || kept.kind_ == GlBufferStores::Kind::memory) return true;
+    if ((kept.flags_ & dynamic_storage) == 0u) {
+        errors_.record(gl_invalid_operation);
+        return false;
+    }
+    if (takes_sub_data(kept.kind_)) return true;
+    const uint64_t at = static_cast<uint64_t>(offset);
+    const uint64_t bytes = static_cast<uint64_t>(size);
+    if (offset < 0 || size < 0 || at > kept.size_ || bytes > kept.size_ - at) {
+        errors_.record(gl_invalid_value);
+        return false;
+    }
+    if (bytes != 0u && data != nullptr) copy_into(buffer, at, static_cast<const uint8_t *>(data), bytes);
+    return false;
+}
+
+bool GlBufferSlices::on_buffer_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, const void *data)
+{
+    AV_SCOPE("GlBufferSlices::on_buffer_sub_data");
+    uint32_t buffer = 0u;
+    if (!bindings_.bound(target, buffer) || buffer == 0u) return true;
+    return on_named_buffer_sub_data(buffer, offset, size, data);
+}
+
+bool GlBufferSlices::store_of(uint32_t buffer, GlBufferStores::Store &kept)
+{
+    AV_SCOPE("GlBufferSlices::store_of");
+    bool refused = false;
+    return book_.answer(buffer, kept, refused);
+}
+
+void GlBufferSlices::write_in_place(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes)
+{
+    AV_SCOPE("GlBufferSlices::write_in_place");
+    if (gl_.glNamedBufferSubData == nullptr) return errors_.record(gl_invalid_operation);
+    gl_.glNamedBufferSubData(buffer, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(bytes), data);
+}
+
+void GlBufferSlices::copy_into(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes)
+{
+    AV_SCOPE("GlBufferSlices::copy_into");
+    if (gl_.glCreateBuffers == nullptr || gl_.glNamedBufferStorage == nullptr ||
+        gl_.glCopyNamedBufferSubData == nullptr || gl_.glDeleteBuffers == nullptr)
+        return errors_.record(gl_invalid_operation);
+    if (ring_.write(buffer, offset, data, bytes)) return;
+    GLuint staging = 0u;
+    if (!buffers_.make(staging)) return errors_.record(gl_out_of_memory);
+    gl_.glNamedBufferStorage(staging, static_cast<GLsizeiptr>(bytes), data, 0u);
+    gl_.glCopyNamedBufferSubData(staging, buffer, 0, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(bytes));
+    buffers_.destroy(staging);
 }
 
 bool GlBufferSlices::on_MarkGlErrors()
@@ -196,7 +282,7 @@ bool GlBufferSlices::on_BufferStorageState(uint32_t buffer, uint32_t &state, uin
         held_by_gl(buffer, state, flags, size);
         return true;
     }
-    state = static_cast<uint32_t>(kept.kind_);
+    state = answered_state(kept.kind_);
     flags = kept.flags_;
     size = kept.size_;
     return true;

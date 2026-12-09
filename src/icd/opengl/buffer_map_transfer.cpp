@@ -7,6 +7,7 @@
 #include "icd/opengl/buffer_shadows.hpp"
 #include "proto/client/client_transport.hpp"
 #include "proto/client/transfer_room.hpp"
+#include "proto/generated/glmem/glmem_dispatch_client.h"
 
 #include "gl_dispatch_client.h"
 
@@ -160,8 +161,8 @@ void BufferMapTransfer::send(ClientTransport &wire, const BufferMapping &mapping
     while (at < end) {
         split.piece();
         const size_t chunk = wire.room().write_piece(wire, end - at);
-        glproto::av_glNamedBufferSubData(wire, mapping.buffer(), static_cast<GLintptr>(mapping.offset() + at),
-                                          static_cast<GLsizeiptr>(chunk), mapping.at() + at);
+        static_cast<void>(glmemproto::av_glmem_WriteBuffer(wire, mapping.buffer(), mapping.offset() + at,
+                                                           mapping.at() + at, chunk));
         at += chunk;
     }
 }

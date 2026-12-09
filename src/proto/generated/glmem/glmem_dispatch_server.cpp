@@ -113,8 +113,8 @@ static bool decode_ForgetBufferSlice(ServerDispatch& s, ::av::WireReader& r, ::a
     return true;
 }
 
-static bool decode_WriteBufferSlice(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
-    AV_SCOPE("server:glmem:WriteBufferSlice");
+static bool decode_WriteBuffer(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
+    AV_SCOPE("server:glmem:WriteBuffer");
     (void)s;
     (void)reply;
     (void)arena;
@@ -126,7 +126,7 @@ static bool decode_WriteBufferSlice(ServerDispatch& s, ::av::WireReader& r, ::av
     uint64_t data_size = 0u;
     if (!read_bytes(s, r, arena, data, data_size)) return false;
     if (r.remaining() != 0u) return false;
-    if (!s.on_WriteBufferSlice(buffer, offset, data, data_size)) return false;
+    if (!s.on_WriteBuffer(buffer, offset, data, data_size)) return false;
     return true;
 }
 
@@ -195,7 +195,7 @@ bool knows_command(uint32_t cmd_id) {
         case kCmd_QueryBufferSlicesGL:
         case kCmd_PlaceBufferSlice:
         case kCmd_ForgetBufferSlice:
-        case kCmd_WriteBufferSlice:
+        case kCmd_WriteBuffer:
         case kCmd_MarkGlErrors:
         case kCmd_ErrorsSinceMark:
         case kCmd_BufferStorageState:
@@ -211,7 +211,7 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r,
         case kCmd_QueryBufferSlicesGL: return decode_QueryBufferSlicesGL(s, r, reply, arena);
         case kCmd_PlaceBufferSlice: return decode_PlaceBufferSlice(s, r, reply, arena);
         case kCmd_ForgetBufferSlice: return decode_ForgetBufferSlice(s, r, reply, arena);
-        case kCmd_WriteBufferSlice: return decode_WriteBufferSlice(s, r, reply, arena);
+        case kCmd_WriteBuffer: return decode_WriteBuffer(s, r, reply, arena);
         case kCmd_MarkGlErrors: return decode_MarkGlErrors(s, r, reply, arena);
         case kCmd_ErrorsSinceMark: return decode_ErrorsSinceMark(s, r, reply, arena);
         case kCmd_BufferStorageState: return decode_BufferStorageState(s, r, reply, arena);

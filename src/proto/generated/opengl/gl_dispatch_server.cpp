@@ -1617,6 +1617,7 @@ static bool decode_glBufferSubData(const RealGl& av_gl, ::av::WireReader& av_r, 
     if (__builtin_mul_overflow(data_elements, static_cast<uint64_t>(sizeof(uint8_t)), &data_needed)) return false;
     if (data == nullptr ? (data_needed != 0 && !(false)) : data_room < data_needed) return false;
     if (av_gl.glBufferSubData == nullptr) return false;
+    if (av_gl.av_hook_glBufferSubData != nullptr && !av_gl.av_hook_glBufferSubData(av_gl.av_hook_user, target, offset, size, data)) return true;
     av_gl.glBufferSubData(target, offset, size, data);
     return true;
 }
@@ -14932,6 +14933,7 @@ static bool decode_glNamedBufferSubData(const RealGl& av_gl, ::av::WireReader& a
     if (data == nullptr ? (data_needed != 0 && !(false)) : data_room < data_needed) return false;
     if (av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, buffer)) return av_refuse(0x0502);
     if (av_gl.glNamedBufferSubData == nullptr) return false;
+    if (av_gl.av_hook_glNamedBufferSubData != nullptr && !av_gl.av_hook_glNamedBufferSubData(av_gl.av_hook_user, buffer, offset, size, data)) return true;
     av_gl.glNamedBufferSubData(buffer, offset, size, data);
     return true;
 }
@@ -46915,6 +46917,7 @@ static bool decode_glNamedBufferSubDataEXT(const RealGl& av_gl, ::av::WireReader
     if (data == nullptr ? (data_needed != 0 && !(false)) : data_room < data_needed) return false;
     if (av_gl.av_buffer_reserved != nullptr && av_gl.av_buffer_reserved(av_gl.av_buffer_user, buffer)) return av_refuse(0x0502);
     if (av_gl.glNamedBufferSubDataEXT == nullptr) return false;
+    if (av_gl.av_hook_glNamedBufferSubDataEXT != nullptr && !av_gl.av_hook_glNamedBufferSubDataEXT(av_gl.av_hook_user, buffer, offset, size, data)) return true;
     av_gl.glNamedBufferSubDataEXT(buffer, offset, size, data);
     return true;
 }

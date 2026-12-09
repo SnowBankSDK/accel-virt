@@ -127,7 +127,7 @@ TEST(gl_buffer_stores, the_invariants_refuse_a_row_no_store_call_makes)
       {Kind::pinned, 0x0003u, 8u},
       {Kind::memory, 0x0100u, 8u},
       {static_cast<Kind>(0u), 0u, 8u},
-      {static_cast<Kind>(5u), 0u, 8u},
+      {static_cast<Kind>(6u), 0u, 8u},
   };
   for (const GlBufferStores::Store &store : wrong) {
       Rig rig;

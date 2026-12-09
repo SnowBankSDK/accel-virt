@@ -223,7 +223,7 @@ TEST(mapped_buffers, an_unmap_writes_back_what_was_mapped_and_gives_it_up)
   CHECK_EQ(rig.commands(), before);
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 6u), no_error);
   CHECK_EQ(rig.commands() - before, 1u);
-  CHECK_EQ(rig.id(before), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(rig.id(before), av::glmemproto::kCmd_WriteBuffer);
   CHECK(rig.mappings.pointer_of(6u) == nullptr);
   CHECK_EQ(rig.mappings.held(), 0u);
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 6u), invalid_operation);
@@ -251,7 +251,7 @@ TEST(mapped_buffers, an_explicit_flush_is_judged_and_sends_the_range_at_once)
   for (const auto &row : cases)
     CHECK_EQ(rig.mappings.flush_range(rig.wire(), row.buffer, row.offset, row.length), row.error);
   CHECK_EQ(rig.commands() - before, 1u);
-  CHECK_EQ(rig.id(before), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(rig.id(before), av::glmemproto::kCmd_WriteBuffer);
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 2u), no_error);
   CHECK_EQ(rig.commands() - before, 1u);
   CHECK(rig.mappings.invariants_hold()); }
@@ -272,7 +272,7 @@ TEST(mapped_buffers, only_persistent_writers_are_flushed)
   three[0] = 0x31u;
   rig.mappings.flush_persistent(rig.wire());
   CHECK_EQ(rig.commands() - flushed, 1u);
-  CHECK_EQ(rig.id(flushed), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(rig.id(flushed), av::glmemproto::kCmd_WriteBuffer);
   CHECK_EQ(rig.mappings.flush_range(rig.wire(), 4u, 0, 1), no_error);
   CHECK_EQ(rig.commands() - flushed, 2u);
   rig.mappings.flush_persistent(rig.wire());
@@ -623,7 +623,7 @@ TEST(mapped_buffers, a_map_that_writes_one_block_keeps_the_blocks_earlier_maps_w
     before = rig.commands();
     CHECK_EQ(rig.mappings.unmap(rig.wire(), 5u), no_error);
     CHECK_EQ(rig.commands() - before, 1u);
-    CHECK_EQ(rig.id(before), ids::kCmd_glNamedBufferSubData);
+    CHECK_EQ(rig.id(before), av::glmemproto::kCmd_WriteBuffer);
   }
   CHECK(rig.mappings.invariants_hold());
   CHECK(rig.shadows.invariants_hold()); }
@@ -794,7 +794,7 @@ TEST(mapped_buffers, a_command_the_host_runs_into_a_buffer_no_binding_names_touc
   const std::uint32_t before = rig.commands();
   rig.mappings.host_writes_any(rig.wire());
   CHECK_EQ(rig.commands() - before, 1u);
-  CHECK_EQ(rig.id(before), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(rig.id(before), av::glmemproto::kCmd_WriteBuffer);
   CHECK_EQ(rig.shadows.held(), 0u);
   CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 1u).stale());
   CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 2u).stale());

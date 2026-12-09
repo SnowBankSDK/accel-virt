@@ -341,6 +341,19 @@ class ServerBufferStorage(unittest.TestCase):
             self.assertLess(body.index("flags |= 0x0100u;"), body.index(f"av_gl.{name}("), name)
         self.assertEqual(server.count("flags |= 0x0100u;"), 3)
 
+    def test_the_applications_sub_data_is_judged_by_the_executors_hook_before_the_driver_writes_it(self):
+        sub_data = [scalar("offset", "GLintptr"), scalar("size", "GLsizeiptr")]
+        server = self.server_of([command("glNamedBufferSubData", [scalar("buffer", "GLuint")] + sub_data, ident=1),
+                                 command("glNamedBufferSubDataEXT", [scalar("buffer", "GLuint")] + sub_data, ident=2),
+                                 command("glBufferSubData", [scalar("target", "GLenum")] + sub_data, ident=3)])
+        for name in ("glNamedBufferSubData", "glNamedBufferSubDataEXT", "glBufferSubData"):
+            match = re.search(r"static bool decode_" + name + r"\(.*?\n\}\n", server, re.S)
+            self.assertIsNotNone(match, name)
+            body = match.group(0)
+            hook = f"!av_gl.av_hook_{name}(av_gl.av_hook_user, "
+            self.assertIn(hook, body, name)
+            self.assertLess(body.index(hook), body.index(f"    av_gl.{name}("), name)
+
     def test_a_storage_command_with_no_flags_to_make_dynamic_is_refused(self):
         with self.assertRaisesRegex(emit.GenerationError, "glNamedBufferStorage"):
             self.server_of([command("glNamedBufferStorage", [scalar("buffer", "GLuint"), scalar("size", "GLsizeiptr")],

@@ -112,6 +112,18 @@ public:
         for (std::uint32_t at = 0u; at <= nth; at++) CHECK(reader.read_varint(value));
         return value;
     }
+    // glmem WriteBuffer: u32 buffer, u64 offset, u64 size.
+    std::uint64_t write_argument_since(std::uint32_t index, std::uint32_t nth)
+    {
+        CHECK_EQ(sent_since(index), av::glmemproto::kCmd_WriteBuffer);
+        av::WireReader reader(rig_.kmt().command_bytes(absolute(index)) + av::CommandHeader::encoded_size,
+                              av::MockKmt::journal_bytes - av::CommandHeader::encoded_size);
+        std::uint32_t  buffer = 0u;
+        std::uint64_t  offset = 0u;
+        std::uint64_t  size = 0u;
+        CHECK(reader.read_pod(buffer) && reader.read_pod(offset) && reader.read_pod(size));
+        return nth == 0u ? buffer : nth == 1u ? offset : size;
+    }
     std::uint32_t sent()
     {
         context().flush();
@@ -581,10 +593,9 @@ TEST(manual_calls, a_target_map_is_the_hosts_bound_buffer_filled_and_written_bac
   mapped[0] = 0xAAu;
   CHECK(gen::Wrap_glUnmapBuffer(array_buffer) == 1u);
   CHECK_EQ(current.sent(), 4u);
-  CHECK_EQ(current.sent_since(3u), ids::kCmd_glNamedBufferSubData);
-  CHECK_EQ(current.argument_since(3u, 0u), 7u);
-  CHECK_EQ(current.argument_since(3u, 1u), 0u);
-  CHECK_EQ(current.argument_since(3u, 2u), 1u);
+  CHECK_EQ(current.write_argument_since(3u, 0u), 7u);
+  CHECK_EQ(current.write_argument_since(3u, 1u), 0u);
+  CHECK_EQ(current.write_argument_since(3u, 2u), 1u);
   CHECK_EQ(current.context().mappings().held(), 0u);
   CHECK_EQ(current.error(), 0u); }
 
@@ -608,12 +619,10 @@ TEST(manual_calls, an_explicit_range_writes_back_each_flushed_range_and_no_byte_
   CHECK(gen::Wrap_glUnmapNamedBuffer(7u) == 1u);
   CHECK_EQ(current.sent(), 4u);
   if (current.sent() != 4u) return;
-  CHECK_EQ(current.sent_since(2u), ids::kCmd_glNamedBufferSubData);
-  CHECK_EQ(current.argument_since(2u, 1u), 5u);
-  CHECK_EQ(current.argument_since(2u, 2u), 2u);
-  CHECK_EQ(current.sent_since(3u), ids::kCmd_glNamedBufferSubData);
-  CHECK_EQ(current.argument_since(3u, 1u), 10u);
-  CHECK_EQ(current.argument_since(3u, 2u), 1u);
+  CHECK_EQ(current.write_argument_since(2u, 1u), 5u);
+  CHECK_EQ(current.write_argument_since(2u, 2u), 2u);
+  CHECK_EQ(current.write_argument_since(3u, 1u), 10u);
+  CHECK_EQ(current.write_argument_since(3u, 2u), 1u);
   CHECK_EQ(current.error(), 0u); }
 
 TEST(manual_calls, a_coherent_persistent_write_map_is_sent_before_every_draw)
@@ -633,9 +642,9 @@ TEST(manual_calls, a_coherent_persistent_write_map_is_sent_before_every_draw)
   gen::Wrap_glDrawRangeElements(gl_triangles, 0u, 2u, 3, gl_unsigned_short, nullptr);
   gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
   const std::uint32_t expected[] = {ids::kCmd_glGetNamedBufferParameteri64v, ids::kCmd_glGetNamedBufferSubData,
-                                    ids::kCmd_glNamedBufferSubData,          ids::kCmd_glDrawArrays,
-                                    ids::kCmd_glNamedBufferSubData,          ids::kCmd_glDrawElements,
-                                    ids::kCmd_glNamedBufferSubData,          ids::kCmd_glDrawRangeElements,
+                                    glmem::kCmd_WriteBuffer,                 ids::kCmd_glDrawArrays,
+                                    glmem::kCmd_WriteBuffer,                 ids::kCmd_glDrawElements,
+                                    glmem::kCmd_WriteBuffer,                 ids::kCmd_glDrawRangeElements,
                                     ids::kCmd_glDrawArrays};
   CHECK_EQ(current.sent(), 9u);
   for (std::uint32_t index = 0u; index < 9u; index++) CHECK_EQ(current.sent_since(index), expected[index]);
@@ -663,7 +672,7 @@ TEST(manual_calls, a_non_coherent_persistent_write_map_is_sent_at_a_memory_barri
   mapped[1] = 2u;
   gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
   const std::uint32_t expected[] = {ids::kCmd_glGetNamedBufferParameteri64v, ids::kCmd_glGetNamedBufferSubData,
-                                    ids::kCmd_glDrawArrays,                  ids::kCmd_glNamedBufferSubData,
+                                    ids::kCmd_glDrawArrays,                  glmem::kCmd_WriteBuffer,
                                     ids::kCmd_glMemoryBarrier,               ids::kCmd_glDrawArrays,
                                     ids::kCmd_glDrawArrays};
   CHECK_EQ(current.sent(), 7u);
@@ -689,9 +698,9 @@ TEST(manual_calls, a_coherent_persistent_write_reaches_the_host_before_a_followi
   gen::Wrap_glMemoryBarrier(0x00004000u);
   gen::Wrap_glDrawBuffers(0, nullptr);
   const std::uint32_t expected[] = {ids::kCmd_glGetNamedBufferParameteri64v, ids::kCmd_glGetNamedBufferSubData,
-                                    ids::kCmd_glNamedBufferSubData,          ids::kCmd_glCopyBufferSubData,
-                                    ids::kCmd_glNamedBufferSubData,          ids::kCmd_glCopyNamedBufferSubData,
-                                    ids::kCmd_glNamedBufferSubData,          ids::kCmd_glMemoryBarrier,
+                                    glmem::kCmd_WriteBuffer,                 ids::kCmd_glCopyBufferSubData,
+                                    glmem::kCmd_WriteBuffer,                 ids::kCmd_glCopyNamedBufferSubData,
+                                    glmem::kCmd_WriteBuffer,                 ids::kCmd_glMemoryBarrier,
                                     ids::kCmd_glDrawBuffers};
   CHECK_EQ(current.sent(), 9u);
   for (std::uint32_t index = 0u; index < 9u; index++) CHECK_EQ(current.sent_since(index), expected[index]);
@@ -699,11 +708,11 @@ TEST(manual_calls, a_coherent_persistent_write_reaches_the_host_before_a_followi
   std::uint8_t read[8] = {};
   host.gl_bytes(nullptr, 0u);
   gen::Wrap_glGetNamedBufferSubData(4u, 0, 8, read);
-  CHECK_EQ(current.sent_since(9u), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(current.sent_since(9u), glmem::kCmd_WriteBuffer);
   CHECK_EQ(current.sent_since(10u), ids::kCmd_glGetNamedBufferSubData);
   mapped[4] = 5u;
   current.rig().root().manual().flush();
-  CHECK_EQ(current.sent_since(11u), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(current.sent_since(11u), glmem::kCmd_WriteBuffer);
   CHECK_EQ(current.sent_since(12u), ids::kCmd_glFlush); }
 
 namespace {
@@ -781,10 +790,9 @@ void check_written(Current &current, std::uint32_t index, std::uint64_t offset, 
 {
     CHECK(index < current.sent());
     if (index >= current.sent()) return;
-    CHECK_EQ(current.sent_since(index), ids::kCmd_glNamedBufferSubData);
-    CHECK_EQ(current.argument_since(index, 0u), written_buffer);
-    CHECK_EQ(current.argument_since(index, 1u), offset);
-    CHECK_EQ(current.argument_since(index, 2u), size);
+    CHECK_EQ(current.write_argument_since(index, 0u), written_buffer);
+    CHECK_EQ(current.write_argument_since(index, 1u), offset);
+    CHECK_EQ(current.write_argument_since(index, 2u), size);
 }
 
 }
@@ -2152,7 +2160,7 @@ TEST(manual_calls, the_generated_entries_hooks_follow_the_current_context)
   mapped[0] = 1u;
   gen::Wrap_glMemoryBarrier(0x00004000u);
   CHECK_EQ(current.sent(), 5u);
-  CHECK_EQ(current.sent_since(3u), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(current.sent_since(3u), glmem::kCmd_WriteBuffer);
   CHECK_EQ(current.sent_since(4u), ids::kCmd_glMemoryBarrier);
   current.rig().kmt().withhold_answer_at(1u);
   GLint value = 0;
@@ -2821,11 +2829,11 @@ TEST(manual_calls, without_an_arena_a_buffers_bytes_cross_in_pieces_each_way)
   constexpr std::uint32_t mark = glmem::kCmd_MarkGlErrors, since = glmem::kCmd_ErrorsSinceMark;
   const std::uint32_t storage[] = {
       mark, ids::kCmd_glBufferData,            since, ids::kCmd_glBufferSubData,         ids::kCmd_glBufferSubData,
-      mark, ids::kCmd_glBufferStorage,         since, ids::kCmd_glBufferSubData,         ids::kCmd_glBufferSubData,
+      mark, ids::kCmd_glBufferStorage,         since, glmem::kCmd_WriteBuffer,           glmem::kCmd_WriteBuffer,
       mark, ids::kCmd_glNamedBufferData,       since, ids::kCmd_glNamedBufferSubData,    ids::kCmd_glNamedBufferSubData,
-      mark, ids::kCmd_glNamedBufferStorage,    since, ids::kCmd_glNamedBufferSubData,    ids::kCmd_glNamedBufferSubData,
+      mark, ids::kCmd_glNamedBufferStorage,    since, glmem::kCmd_WriteBuffer,           glmem::kCmd_WriteBuffer,
       mark, ids::kCmd_glNamedBufferDataEXT,    since, ids::kCmd_glNamedBufferSubDataEXT, ids::kCmd_glNamedBufferSubDataEXT,
-      mark, ids::kCmd_glNamedBufferStorageEXT, since, ids::kCmd_glNamedBufferSubDataEXT, ids::kCmd_glNamedBufferSubDataEXT};
+      mark, ids::kCmd_glNamedBufferStorageEXT, since, glmem::kCmd_WriteBuffer,           glmem::kCmd_WriteBuffer};
   CHECK(sent_as(current, 6u, storage, 30u));
   const intptr_t read = 2 * static_cast<intptr_t>(read_room) + 1;
   for (std::uint32_t answer = 0u; answer < 9u; answer++) current.rig().host().gl_bytes(nullptr, 0u);
