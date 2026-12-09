@@ -2608,6 +2608,221 @@ TEST(d3d_backend_device, predicated_clears_copies_and_resolves_run_when_the_pred
 
 namespace {
 
+constexpr std::uint32_t tiled_side = 128u;
+constexpr std::uint32_t tiled_pool_bit = 0x20000u;
+constexpr std::uint32_t tiled_bit = 0x40000u;
+constexpr std::uint32_t format_r8g8b8a8_unorm = 28u;
+constexpr std::uint32_t texel_red = 0xff0000ffu, texel_green = 0xff00ff00u, texel_blue = 0xffff0000u,
+                        texel_yellow = 0xff00ffffu;
+
+ResourceDesc tiled_texture_desc(std::uint32_t bind_flags, std::uint32_t misc_flags, std::uint32_t samples = 1u)
+{
+    ResourceDesc desc = {};
+    desc.dimension = 3u;
+    desc.width = tiled_side;
+    desc.height = tiled_side;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 1u;
+    desc.format = format_r8g8b8a8_unorm;
+    desc.sample_count = samples;
+    desc.bind_flags = bind_flags;
+    desc.misc_flags = misc_flags;
+    return desc;
+}
+
+// A tiled texture is read through a buffer its one tile is copied to, and the
+// texel at its center through a buffer that holds only that texel
+std::uint32_t tiled_texel(av::D3dLoopback &wire, std::uint32_t resource, std::uint32_t linear, std::uint32_t texel)
+{
+    constexpr std::uint32_t tiled_to_linear = 0x4u;
+    const TileCoordinate start = {0u, 0u, 0u, 0u};
+    const TileSize one = {1u, 0u, 0u, 0u, 0u};
+    CHECK(av_d3d_CopyTiles11(wire, resource, start, one, linear, 0u, tiled_to_linear));
+    const std::uint32_t center = ((tiled_side / 2u) * tiled_side + tiled_side / 2u) * 4u;
+    const Box at_center = {center, 0u, 0u, center + 4u, 1u, 1u};
+    CHECK(av_d3d_CopySubresourceRegion(wire, texel, 0u, 0u, 0u, 0u, linear, 0u, 1u, at_center, 0u));
+    std::uint32_t value = 0u, hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t read = 0u;
+    CHECK(av_d3d_ReadSubresource(wire, texel, 0u, &hresult, &row_pitch, &depth_pitch, &value, sizeof(value), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(read, static_cast<std::uint64_t>(sizeof(value)));
+    return value;
+}
+
+// Textures made of tiles cannot be moved to memory that can be drawn to, so a resolve,
+// copy or update into one is a transfer, which conditional rendering does not skip
+void check_predicated_transfers(bool drawn, std::uint32_t predicate_value)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    Caps11 caps = {};
+    static FormatCaps formats[256];
+    std::uint64_t answered = 0u;
+    CHECK(av_d3d_QueryCaps11(wire, &caps, formats, sizeof(formats), &answered));
+    if (caps.tiled_resources_tier == 0u) {
+        std::fprintf(stderr, "this GPU has no sparse binding under DXVK: nothing judged\n");
+        backend.shut_down();
+        return;
+    }
+    make_triangle(wire);
+    bind_triangle(wire);
+
+    constexpr std::uint32_t tile_bytes = av::D3d11Tiles::tile_bytes;
+    constexpr std::uint32_t pool = 40u, resolve_dst = 41u, copy_dst = 42u, update_dst = 43u, multisampled = 44u,
+                            copy_src = 46u, linear = 51u, texel = 52u;
+    ResourceDesc pool_desc = {};
+    pool_desc.dimension = 1u;
+    pool_desc.width = 3u * tile_bytes;
+    pool_desc.misc_flags = tiled_pool_bit;
+    CHECK(av_d3d_CreateResource(wire, pool, pool_desc, 0u, 0u, 0u));
+    static std::uint8_t red_tile[tile_bytes];
+    for (std::uint32_t at = 0u; at < tile_bytes; at += 4u) std::memcpy(red_tile + at, &texel_red, 4u);
+    const TileRegion whole = {{0u, 0u, 0u, 0u}, {1u, 0u, 0u, 0u, 0u}};
+    const std::uint32_t tiled[] = {resolve_dst, copy_dst, update_dst};
+    for (std::uint32_t index = 0u; index < 3u; index++) {
+        CHECK(av_d3d_CreateResource(wire, tiled[index], tiled_texture_desc(0u, tiled_bit), 0u, 0u, 0u));
+        const TileRange range = {0u, index, 1u};
+        CHECK(av_d3d_UpdateTileMappings11(wire, tiled[index], 1u, &whole, pool, 1u, &range, 0u));
+        CHECK(av_d3d_UpdateTiles11(wire, tiled[index], whole.start, whole.size, 0u, red_tile, sizeof(red_tile)));
+    }
+    CHECK(av_d3d_CreateResource(wire, multisampled, tiled_texture_desc(bind_render_target, 0u, 4u), 0u, 0u, 0u));
+    CHECK(av_d3d_CreateRenderTargetView(wire, 45u, view_desc(multisampled, format_r8g8b8a8_unorm, 6u)));
+    CHECK(av_d3d_CreateResource(wire, copy_src, tiled_texture_desc(bind_render_target, 0u), 0u, 0u, 0u));
+    CHECK(av_d3d_CreateRenderTargetView(wire, 47u, view_desc(copy_src, format_r8g8b8a8_unorm, rtv_texture2d)));
+    ResourceDesc linear_desc = {};
+    linear_desc.dimension = 1u;
+    linear_desc.width = tile_bytes;
+    CHECK(av_d3d_CreateResource(wire, linear, linear_desc, 0u, 0u, 0u));
+    linear_desc.width = sizeof(std::uint32_t);
+    CHECK(av_d3d_CreateResource(wire, texel, linear_desc, 0u, 0u, 0u));
+    CHECK_EQ(wire.refused(), 0u);
+
+    const Float4 green = {{0.0f, 1.0f, 0.0f, 1.0f}}, blue = {{0.0f, 0.0f, 1.0f, 1.0f}};
+    CHECK(av_d3d_ClearRenderTargetView(wire, 45u, green));
+    CHECK(av_d3d_ClearRenderTargetView(wire, 47u, blue));
+    static std::uint8_t yellow_tile[tile_bytes];
+    for (std::uint32_t at = 0u; at < tile_bytes; at += 4u) std::memcpy(yellow_tile + at, &texel_yellow, 4u);
+
+    CHECK(av_d3d_CreateQuery(wire, predicate_query, query_occlusion_predicate, 0u));
+    const Viewport away = {float(size) * 4.0f, 0.0f, float(size), float(size), 0.0f, 1.0f};
+    const Viewport onto = {0.0f, 0.0f, float(size), float(size), 0.0f, 1.0f};
+    CHECK(av_d3d_SetViewports(wire, 1u, drawn ? &onto : &away));
+    CHECK(av_d3d_BeginQuery(wire, predicate_query));
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    CHECK(av_d3d_EndQuery(wire, predicate_query));
+
+    const bool performed = drawn != (predicate_value != 0u);
+    CHECK(av_d3d_SetPredication(wire, predicate_query, predicate_value));
+    CHECK(av_d3d_ResolveSubresource(wire, resolve_dst, 0u, multisampled, 0u, format_r8g8b8a8_unorm));
+    CHECK(av_d3d_CopySubresourceRegion(wire, copy_dst, 0u, 0u, 0u, 0u, copy_src, 0u, 0u, Box{}, 0u));
+    CHECK(av_d3d_UpdateSubresource(wire, update_dst, 0u, 0u, Box{}, tiled_side * 4u, tile_bytes, 0u, yellow_tile,
+                                   sizeof(yellow_tile)));
+    CHECK(av_d3d_SetPredication(wire, 0u, 0u));
+
+    CHECK_EQ(tiled_texel(wire, resolve_dst, linear, texel), performed ? texel_green : texel_red);
+    CHECK_EQ(tiled_texel(wire, copy_dst, linear, texel), performed ? texel_blue : texel_red);
+    CHECK_EQ(tiled_texel(wire, update_dst, linear, texel), performed ? texel_yellow : texel_red);
+    CHECK_EQ(wire.refused(), 0u);
+
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    backend.shut_down();
+}
+
+}
+
+TEST(d3d_backend_device, predicated_transfers_into_what_cannot_be_drawn_to_are_skipped_when_the_predicate_equals_the_value)
+{
+    check_predicated_transfers(false, 0u);
+    check_predicated_transfers(true, 1u);
+}
+
+TEST(d3d_backend_device, predicated_transfers_into_what_cannot_be_drawn_to_run_when_the_predicate_differs_from_the_value)
+{
+    check_predicated_transfers(false, 1u);
+    check_predicated_transfers(true, 0u);
+}
+
+namespace {
+
+// A depth texture has no copy shader into a buffer that conditional rendering skips, so its copy into a staging
+// texture, which keeps its subresources in a buffer, is a transfer
+void check_predicated_staging_copy_of_a_depth_texture(BOOL predicate_value)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    constexpr UINT side = 64u;
+    const D3D11_TEXTURE2D_DESC depth_desc = {side, side, 1u, 1u, DXGI_FORMAT_D32_FLOAT, {1u, 0u},
+                                             D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL, 0u, 0u};
+    D3D11_TEXTURE2D_DESC staging_desc = depth_desc;
+    staging_desc.Usage = D3D11_USAGE_STAGING;
+    staging_desc.BindFlags = 0u;
+    staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D *depth = nullptr, *staging = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&depth_desc, nullptr, &depth)));
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&staging_desc, nullptr, &staging)));
+    ID3D11DepthStencilView *view = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateDepthStencilView(depth, nullptr, &view)));
+    const D3D11_QUERY_DESC predicate_desc = {D3D11_QUERY_OCCLUSION_PREDICATE, 0u};
+    ID3D11Predicate *predicate = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreatePredicate(&predicate_desc, &predicate)));
+
+    ID3D11DeviceContext4 *const context = device->context();
+    context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 0.25f, 0u);
+    context->CopyResource(staging, depth);
+    context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 0.75f, 0u);
+    // Nothing is drawn between its begin and end, so the predicate is false
+    context->Begin(predicate);
+    context->End(predicate);
+    context->SetPredication(predicate, predicate_value);
+    context->CopyResource(staging, depth);
+    context->SetPredication(nullptr, FALSE);
+
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(context->Map(staging, 0u, D3D11_MAP_READ, 0u, &mapped)));
+    std::uint32_t texel = 0u;
+    if (mapped.pData != nullptr)
+        std::memcpy(&texel, static_cast<const std::uint8_t *>(mapped.pData) + (side / 2u) * mapped.RowPitch + (side / 2u) * 4u,
+                    sizeof(texel));
+    context->Unmap(staging, 0u);
+    CHECK_EQ(texel, std::bit_cast<std::uint32_t>(predicate_value ? 0.75f : 0.25f));
+
+    predicate->Release();
+    view->Release();
+    staging->Release();
+    depth->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+}
+
+TEST(d3d_backend_device, a_predicated_staging_copy_of_a_depth_texture_is_skipped_when_the_predicate_equals_the_value)
+{
+    check_predicated_staging_copy_of_a_depth_texture(FALSE);
+}
+
+TEST(d3d_backend_device, a_predicated_staging_copy_of_a_depth_texture_runs_when_the_predicate_differs_from_the_value)
+{
+    check_predicated_staging_copy_of_a_depth_texture(TRUE);
+}
+
+namespace {
+
 constexpr std::uint32_t query_occlusion = 1u;
 constexpr std::uint32_t query_pairs_past_one_predicate_buffer = 2100u;
 
