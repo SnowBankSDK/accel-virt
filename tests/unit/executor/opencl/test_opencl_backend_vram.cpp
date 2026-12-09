@@ -18,12 +18,6 @@
 using av::OpenClBackend;
 using av::VramLedger;
 
-extern "C" const char *av_test_asan_options(void);
-extern "C" const char *av_test_asan_options(void)
-{
-    return "protect_shadow_gap=0:detect_leaks=0";
-}
-
 namespace {
 
 constexpr std::uint64_t gib = 1ull << 30;
@@ -33,6 +27,7 @@ constexpr std::uint32_t fake_objects = 64u;
 
 struct FakeObject {
     cl_uint references = 0u;
+    cl_mem  memory = nullptr;
     void(CL_CALLBACK *destructor)(cl_mem, void *) = nullptr;
     void *user_data = nullptr;
 };
@@ -70,6 +65,20 @@ cl_mem fake_made(cl_int *errcode_ret)
     return made;
 }
 
+void destroyed(FakeObject &object)
+{
+    object.destructor(object.memory, object.user_data);
+    object.destructor = nullptr;
+}
+
+// What a test made straight through the backend never reached the handle table its shut_down releases; the driver
+// frees it as the test ends, running the destructor callback the backend set on it, as it would for any object.
+void the_driver_frees_what_is_left()
+{
+    for (FakeObject &object : fake.objects)
+        if (object.destructor != nullptr) destroyed(object);
+}
+
 struct Lines {
     Lines() : sink(), executor(sink), log(executor.opencl()) {}
 
@@ -84,7 +93,11 @@ public:
     { fake = FakeCl{};
       ledger_.learn(16 * gib);
       backend_.use_vram(&ledger_, nullptr); }
-    ~Rig() { backend_.shut_down(); }
+    ~Rig()
+    { backend_.shut_down();
+      the_driver_frees_what_is_left(); }
+    Rig(const Rig &) = delete;
+    Rig &operator=(const Rig &) = delete;
 
     OpenClBackend &backend() { return backend_; }
     VramLedger    &ledger() { return ledger_; }
@@ -161,8 +174,7 @@ CL_API_ENTRY cl_int CL_API_CALL clReleaseMemObject(cl_mem memobj)
 { fake.releases++;
   FakeObject &object = fake_object(memobj);
   if (object.references == 0u || --object.references != 0u || object.destructor == nullptr) return CL_SUCCESS;
-  object.destructor(memobj, object.user_data);
-  object.destructor = nullptr;
+  destroyed(object);
   return CL_SUCCESS; }
 
 CL_API_ENTRY cl_int CL_API_CALL clSetMemObjectDestructorCallback(cl_mem memobj,
@@ -170,6 +182,7 @@ CL_API_ENTRY cl_int CL_API_CALL clSetMemObjectDestructorCallback(cl_mem memobj,
                                                                   void *user_data)
 { FakeObject &object = fake_object(memobj);
   if (object.destructor != nullptr) return CL_OUT_OF_RESOURCES;
+  object.memory = memobj;
   object.destructor = pfn_notify;
   object.user_data = user_data;
   return CL_SUCCESS; }

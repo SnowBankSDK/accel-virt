@@ -35,12 +35,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-extern "C" const char *av_test_asan_options(void);
-extern "C" const char *av_test_asan_options(void)
-{
-    return "protect_shadow_gap=0:detect_leaks=0";
-}
-
 using av::OpenClBackend;
 using av::WireArena;
 using av::WireReader;

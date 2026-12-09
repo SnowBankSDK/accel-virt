@@ -20,12 +20,6 @@
 #include <cstdio>
 #include <cstring>
 
-extern "C" const char *av_test_asan_options(void);
-extern "C" const char *av_test_asan_options(void)
-{
-    return "protect_shadow_gap=0:detect_leaks=0";
-}
-
 using av::CopiedGlSharing;
 using av::HostGlRig;
 

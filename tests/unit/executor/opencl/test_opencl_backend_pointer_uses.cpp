@@ -13,12 +13,6 @@
 using av::OpenClBackend;
 using av::clproto::HandleKind;
 
-extern "C" const char *av_test_asan_options(void);
-extern "C" const char *av_test_asan_options(void)
-{
-    return "protect_shadow_gap=0:detect_leaks=0";
-}
-
 namespace {
 
 constexpr std::uint32_t fake_objects = 64u;
@@ -66,13 +60,27 @@ std::uint32_t woken = 0u;
 
 void wake(void *) { woken++; }
 
+void reached(Callback &callback)
+{
+    callback.notify(callback.event, CL_COMPLETE, callback.user_data);
+    callback.notify = nullptr;
+}
+
 // Runs the callback the executor set on `event`, as the driver does once the command has run.
 void complete(FakeEvent &event)
 {
     event.status = CL_COMPLETE;
     for (std::uint32_t at = 0u; at < fake.watched && at < most_callbacks; at++)
-        if (fake.callbacks[at].event == reinterpret_cast<cl_event>(&event))
-            fake.callbacks[at].notify(fake.callbacks[at].event, CL_COMPLETE, fake.callbacks[at].user_data);
+        if (fake.callbacks[at].event == reinterpret_cast<cl_event>(&event) && fake.callbacks[at].notify != nullptr)
+            reached(fake.callbacks[at]);
+}
+
+// The commands a test left queued run as it ends, and the driver runs the callbacks the backend set on them, so no
+// registration is still the driver's when the backend ends.
+void complete_what_is_left()
+{
+    for (std::uint32_t at = 0u; at < fake.watched && at < most_callbacks; at++)
+        if (fake.callbacks[at].notify != nullptr) reached(fake.callbacks[at]);
 }
 
 std::uint32_t watches_of(FakeEvent &event)
@@ -133,7 +141,11 @@ public:
       queue_ = static_cast<cl_command_queue>(made());
       backend_.made(HandleKind::kernel, kernel_);
       backend_.bind_signal(&wake, nullptr); }
-    ~Rig() { backend_.shut_down(); }
+    ~Rig()
+    { backend_.shut_down();
+      complete_what_is_left(); }
+    Rig(const Rig &) = delete;
+    Rig &operator=(const Rig &) = delete;
 
     OpenClBackend   &backend() { return backend_; }
     cl_kernel        kernel() const { return kernel_; }

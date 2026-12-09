@@ -11,12 +11,6 @@
 using av::OpenClBackend;
 using av::clproto::HandleKind;
 
-extern "C" const char *av_test_asan_options(void);
-extern "C" const char *av_test_asan_options(void)
-{
-    return "protect_shadow_gap=0:detect_leaks=0";
-}
-
 namespace {
 
 constexpr std::uint32_t fake_objects = 64u;

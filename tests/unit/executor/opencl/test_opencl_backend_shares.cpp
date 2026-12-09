@@ -13,12 +13,6 @@
 
 using av::OpenClBackend;
 
-extern "C" const char *av_test_asan_options(void);
-extern "C" const char *av_test_asan_options(void)
-{
-    return "protect_shadow_gap=0:detect_leaks=0";
-}
-
 namespace {
 
 constexpr std::uint64_t gl_objects = 0x0000000500000007u;
