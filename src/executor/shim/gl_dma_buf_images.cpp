@@ -23,6 +23,8 @@ constexpr uint32_t gl_rgba8 = 0x8058u;
 constexpr uint32_t gl_srgb8_alpha8 = 0x8C43u;
 constexpr uint32_t drm_format_mod_linear_low = 0u;
 constexpr uint32_t drm_format_mod_linear_high = 0u;
+constexpr uint64_t drm_format_mod_linear = 0u;
+constexpr int      most_modifiers = 128;
 constexpr uint32_t texel_bytes = 4u;
 
 uint32_t fourcc_of(uint32_t dxgi)
@@ -36,8 +38,8 @@ uint32_t fourcc_of(uint32_t dxgi)
 }
 
 GlDmaBufImages::GlDmaBufImages(BlockSource &blocks)
-    : create_image_(nullptr), destroy_image_(nullptr), target_storage_(nullptr), egl_(), gl_(),
-      lock_(), images_(blocks, Pool::paged), display_(nullptr)
+    : create_image_(nullptr), destroy_image_(nullptr), target_storage_(nullptr), query_modifiers_(nullptr), egl_(),
+      gl_(), lock_(), images_(blocks, Pool::paged), display_(nullptr), abgr_rows_(false), argb_rows_(false)
 {
     AV_SCOPE("GlDmaBufImages::GlDmaBufImages");
 }
@@ -61,11 +63,45 @@ void GlDmaBufImages::configure(GlContext &context)
     destroy_image_ = reinterpret_cast<unsigned (*)(void *, void *)>(eglGetProcAddress("eglDestroyImageKHR"));
     target_storage_ = reinterpret_cast<void (*)(unsigned, void *, const int *)>(
         context.resolve("glEGLImageTargetTextureStorageEXT"));
-    if (create_image_ != nullptr && destroy_image_ != nullptr && target_storage_ != nullptr) {
+    query_modifiers_ = reinterpret_cast<unsigned (*)(void *, int, int, uint64_t *, unsigned *, int *)>(
+        eglGetProcAddress("eglQueryDmaBufModifiersEXT"));
+    if (create_image_ != nullptr && destroy_image_ != nullptr && target_storage_ != nullptr &&
+        query_modifiers_ != nullptr) {
         display_ = display;
-        return;
+        if (learn_rows()) return;
     }
     give_back();
+}
+
+bool GlDmaBufImages::learn_rows()
+{
+    AV_SCOPE("GlDmaBufImages::learn_rows");
+    abgr_rows_ = takes_rows(drm_format_abgr8888);
+    argb_rows_ = takes_rows(drm_format_argb8888);
+    return abgr_rows_ || argb_rows_;
+}
+
+// A driver may take a format's linear rows only as an external texture: that is the external_only answer of
+// EGL_EXT_image_dma_buf_import_modifiers, which NVIDIA 620 gives for LINEAR in every RGBA format. Its GL still binds
+// such an image as a 2D texture's storage without an error and lays what it writes out in its own tiling over the
+// rows, so a Direct3D texture read the GL's writes scrambled; only rows the driver lists for every target are taken.
+bool GlDmaBufImages::takes_rows(uint32_t fourcc) const
+{
+    AV_SCOPE("GlDmaBufImages::takes_rows");
+    uint64_t modifiers[most_modifiers] = {};
+    unsigned external[most_modifiers] = {};
+    int      listed = 0;
+    if (query_modifiers_(display_, static_cast<int>(fourcc), most_modifiers, modifiers, external, &listed) == 0u)
+        return false;
+    for (int at = 0; at < listed && at < most_modifiers; at++)
+        if (modifiers[at] == drm_format_mod_linear) return external[at] == 0u;
+    return false;
+}
+
+bool GlDmaBufImages::imports_rows(uint32_t fourcc) const
+{
+    AV_SCOPE("GlDmaBufImages::imports_rows");
+    return (fourcc == drm_format_abgr8888 && abgr_rows_) || (fourcc == drm_format_argb8888 && argb_rows_);
 }
 
 void GlDmaBufImages::give_back()
@@ -84,6 +120,9 @@ void GlDmaBufImages::give_back()
     create_image_ = nullptr;
     destroy_image_ = nullptr;
     target_storage_ = nullptr;
+    query_modifiers_ = nullptr;
+    abgr_rows_ = false;
+    argb_rows_ = false;
 }
 
 bool GlDmaBufImages::imports_images() const
@@ -98,7 +137,7 @@ bool GlDmaBufImages::import(uint32_t memory, int fd, const SharedImageShape &sha
     const EglEntry entered;
     const ThreadLockHold locked(lock_);
     const uint32_t fourcc = fourcc_of(shape.format());
-    if (display_ == nullptr || fd < 0 || memory == 0u || !shape.described() || fourcc == 0u ||
+    if (display_ == nullptr || fd < 0 || memory == 0u || !shape.described() || !imports_rows(fourcc) ||
         shape.pitch() < shape.width() * texel_bytes || images_.find(memory) != nullptr)
         return false;
     const int attributes[] = {

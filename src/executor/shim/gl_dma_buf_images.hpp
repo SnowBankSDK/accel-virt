@@ -36,6 +36,10 @@ public:
 private:
     friend struct GlDmaBufImagesProbe;
 
+    bool learn_rows();
+    bool takes_rows(uint32_t fourcc) const;
+    bool imports_rows(uint32_t fourcc) const;
+
     struct Image {
         void    *image_;
         uint32_t width_;
@@ -46,11 +50,14 @@ private:
     void *(*create_image_)(void *, void *, unsigned, void *, const int *);
     unsigned (*destroy_image_)(void *, void *);
     void (*target_storage_)(unsigned, void *, const int *);
+    unsigned (*query_modifiers_)(void *, int, int, uint64_t *, unsigned *, int *);
     EglExtensions                egl_;
     GlExtensions                 gl_;
     mutable PosixLock            lock_;
     KeyedSlots<uint32_t, Image>  images_;
     void                        *display_;
+    bool                         abgr_rows_;
+    bool                         argb_rows_;
 };
 
 }

@@ -1,4 +1,5 @@
 #include "proto/d3d/resource_misc.hpp"
+#include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
 #include "executor/d3d/d3d_backend.hpp"
 #include "executor/owned_fd.hpp"
@@ -6,14 +7,20 @@
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
+#include "harness/executor/host_gl_answers.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
+#include "proto/generated/opengl/gl_protocol_ids.h"
+#include "proto/wire/wire_arena.hpp"
+#include "proto/wire/wire_reader.hpp"
+#include "proto/wire/wire_writer.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sys/types.h>
 #include <unistd.h>
 
 namespace av {
@@ -28,23 +35,39 @@ struct OpenGlBackendProbe {
 }
 
 namespace {
-std::uint64_t detail = 0u;
 
 using namespace av::d3dproto;
 
 constexpr std::uint32_t size = 64u;
 constexpr std::uint32_t format_r8g8b8a8 = 28u;
+constexpr std::uint32_t drm_format_abgr8888 = 0x34324241u;
 constexpr std::uint32_t bind_shader_resource = 0x8u;
 constexpr std::uint32_t bind_render_target = 0x20u;
 constexpr std::uint32_t misc_shared = av::ResourceMisc::shared_bit | av::ResourceMisc::rows_bit;
 constexpr std::uint64_t key = 0x5100000000000031ull;
-constexpr std::uint64_t bytes = size * size * 4u;
+constexpr std::uint32_t domain = 1u;
 constexpr unsigned gl_texture_2d = 0x0DE1;
 constexpr unsigned gl_rgba8 = 0x8058;
 constexpr unsigned gl_rgba = 0x1908;
 constexpr unsigned gl_unsigned_byte = 0x1401;
 constexpr unsigned gl_texture_tiling = 0x9580;
 constexpr unsigned gl_linear_tiling = 0x9585;
+
+// As the guest's glTextureStorageMem2DEXT reaches the backend: through the decoder and its hook, which puts the
+// texture over the share's image where the host GL took one and over its memory object otherwise.
+bool storage_over(av::OpenGlBackend &opengl, unsigned texture, std::uint64_t memory)
+{
+    std::uint8_t   frame[64];
+    av::WireWriter call(frame, sizeof frame);
+    const std::uint64_t arguments[] = {texture, 1u, gl_rgba8, size, size, memory, 0u};
+    for (const std::uint64_t value : arguments) call.write_varint(value);
+    std::uint8_t   block[4096];
+    av::WireArena  arena(block, sizeof block);
+    std::uint8_t   reply[16] = {};
+    av::WireReader payload(frame, call.offset());
+    av::WireWriter answer(reply, sizeof reply);
+    return opengl.run(av::glproto::kCmd_glTextureStorageMem2DEXT, payload, answer, arena);
+}
 
 }
 
@@ -61,9 +84,11 @@ TEST(d3d_gl_interop_device, a_shared_texture_written_through_opengl_reads_back_t
         std::fprintf(stderr, "no GPU here runs both DXVK and OpenGL: nothing judged\n");
         return;
     }
+    av::HostShares *const shares = apis.shares(gpu);
     av::D3dBackend direct3d(rig.log);
-    av::SessionShares unshared;
-    CHECK(direct3d.initialize(unshared, rig.imports, apis.d3d11_device(gpu)));
+    av::SessionShares d3d_session;
+    d3d_session.bind(*shares, domain, direct3d);
+    CHECK(direct3d.initialize(d3d_session, rig.imports, apis.d3d11_device(gpu)));
     av::D3dLoopback wire(direct3d, rig.imports);
     std::uint32_t hresult = 1u, level = 0u;
     CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
@@ -83,19 +108,36 @@ TEST(d3d_gl_interop_device, a_shared_texture_written_through_opengl_reads_back_t
     CHECK(direct3d.export_object(AV_SHARED_MEMORY, 1u, handle_kind, descriptor));
     CHECK_EQ(handle_kind, std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
     CHECK(descriptor.held());
+    const off_t bytes = descriptor.held() ? lseek(descriptor.fd(), 0, SEEK_END) : 0;
+    CHECK(bytes > 0);
+    CHECK(d3d_session.publish(key, AV_SHARED_MEMORY, static_cast<std::uint64_t>(bytes), 1u) == av::Status::ok);
 
     av::OpenGlBackend opengl(rig.log.opengl());
     CHECK(opengl.initialize(apis.gl_display(gpu), nullptr, nullptr));
-    std::uint64_t memory = 0u;
-    CHECK(opengl.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, descriptor.fd(), bytes, av::SharedImageShape(),
-                              0u, memory, detail));
+    static_cast<void>(av::OpenGlBackendProbe::gl(opengl));
+    const av::HostGlAnswers answers;
+    const bool takes = answers.takes_memory_object(descriptor.fd(), static_cast<std::uint64_t>(bytes)) ||
+                       answers.takes_rows(drm_format_abgr8888);
     descriptor.close();
+    av::SessionShares gl_session;
+    gl_session.bind(*shares, domain, opengl);
+    std::uint64_t memory = 0u;
+    const bool opened =
+        gl_session.open(key, AV_SHARED_MEMORY, static_cast<std::uint64_t>(bytes), 0u, memory) == av::Status::ok;
+    CHECK_EQ(opened, takes);
+    if (!opened) {
+        std::fprintf(stderr, "the host GL takes this texture's memory neither as a memory object nor as rows: refused\n");
+        opengl.shut_down();
+        direct3d.shut_down();
+        return;
+    }
     {
         const av::glproto::RealGl &gl = av::OpenGlBackendProbe::gl(opengl);
         unsigned texture = 0u;
         gl.glCreateTextures(gl_texture_2d, 1, &texture);
         gl.glTextureParameteri(texture, gl_texture_tiling, static_cast<int>(gl_linear_tiling));
-        gl.glTextureStorageMem2DEXT(texture, 1, gl_rgba8, size, size, static_cast<unsigned>(memory), 0u);
+        CHECK(storage_over(opengl, texture, memory));
+        CHECK_EQ(gl.glGetError(), 0u);
         static std::uint8_t pattern[size * size * 4u];
         for (std::uint32_t at = 0u; at < size * size; at++) {
             pattern[at * 4u] = static_cast<std::uint8_t>(at % size);
@@ -121,7 +163,7 @@ TEST(d3d_gl_interop_device, a_shared_texture_written_through_opengl_reads_back_t
         CHECK_EQ(pixels[at * 4u + 1u], static_cast<std::uint8_t>(at / size));
         CHECK_EQ(pixels[at * 4u + 2u], static_cast<std::uint8_t>(at * 7u));
     }
-    opengl.release_object(AV_SHARED_MEMORY, memory, detail);
+    gl_session.close(key, memory);
     opengl.shut_down();
     direct3d.shut_down();
 }
