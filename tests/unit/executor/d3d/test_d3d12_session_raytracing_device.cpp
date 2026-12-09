@@ -463,9 +463,10 @@ TEST(d3d12_session_raytracing_device, a_build_whose_buffers_are_smaller_than_the
     std::uint64_t result = 0u, scratch = 0u;
     const RaytracingGeometry geometries[1] = {rig.geometry()};
     rig.prebuild(structure_bottom, 0u, 1u, geometries, result, scratch);
-    rig.structure_buffer(blas, blas_address, 256u, state_structure);
+    CHECK(av_d3d12_CreateCommittedResource12(*rig.wire, blas, heap_of(heap_default), 0u,
+                                              buffer_of(result - 1u, flag_unordered), state_structure, ClearValue{},
+                                              blas_address));
     rig.structure_buffer(blas_scratch, blas_scratch_address, scratch, state_unordered);
-    CHECK(result > 256u);
     CHECK(av_d3d12_BuildAccelerationStructure12(*rig.wire, list, structure_bottom, 0u, 1u, 0u, blas_address, 0u,
                                                  blas_scratch_address, 0u, 1u, geometries, 0u, nullptr));
     CHECK(rig.lost_after_refusal());
