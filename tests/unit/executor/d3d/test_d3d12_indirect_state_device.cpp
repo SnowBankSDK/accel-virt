@@ -25,6 +25,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -1237,15 +1238,17 @@ ID3D12RootSignature *root_of(av::D3d12HostDevice &host, D3D12_ROOT_PARAMETER_TYP
     return host.root_signature(&desc);
 }
 
-ID3D12PipelineState *graphics_pipeline_of(ID3D12Device *device, ID3D12RootSignature *root)
+ID3D12PipelineState *graphics_pipeline_of(ID3D12Device *device, ID3D12RootSignature *root,
+                                          D3D12_SHADER_BYTECODE vs = {triangle_vs::container, triangle_vs::container_bytes},
+                                          D3D12_SHADER_BYTECODE ps = {triangle_ps::container, triangle_ps::container_bytes})
 {
     const D3D12_INPUT_ELEMENT_DESC elements[2] = {
         {"POSITION", 0u, DXGI_FORMAT_R32G32_FLOAT, 0u, 0u, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0u},
         {"COLOR", 0u, DXGI_FORMAT_R32G32B32A32_FLOAT, 0u, 8u, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0u}};
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
     desc.pRootSignature = root;
-    desc.VS = {triangle_vs::container, triangle_vs::container_bytes};
-    desc.PS = {triangle_ps::container, triangle_ps::container_bytes};
+    desc.VS = vs;
+    desc.PS = ps;
     desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     desc.SampleMask = ~0u;
     desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1414,6 +1417,87 @@ TEST(d3d12_indirect_state_device, only_indirect_calls_that_set_root_constant_buf
             av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
             if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
             judge_indirect_root_cbv_pipelines(*device12, exports);
+            judged++;
+        }
+        if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
+    }
+}
+
+namespace {
+
+using PipelineBytecode = UINT (*)(ID3D12PipelineState *, const void **, UINT);
+
+constexpr UINT most_stages = 5u;
+
+// A shader's bytecode as the application holds it: its own copy, which Direct3D 12 lets it free once the pipeline
+// state made from it exists.
+class ApplicationBytecode {
+public:
+    ApplicationBytecode(const void *bytes, std::size_t count)
+        : bytes_(static_cast<const unsigned char *>(bytes), static_cast<const unsigned char *>(bytes) + count)
+    {
+    }
+
+    D3D12_SHADER_BYTECODE shader() const { return {bytes_.data(), bytes_.size()}; }
+
+    bool holds(const void *pointer) const
+    {
+        const auto *const at = static_cast<const unsigned char *>(pointer);
+        return at >= bytes_.data() && at < bytes_.data() + bytes_.size();
+    }
+
+private:
+    std::vector<unsigned char> bytes_;
+};
+
+// A pipeline state reading a root CBV, which builds a pipeline reading it through memory for an indirect call on the
+// descriptor heap path and variants for the emulated path elsewhere, both after its creation.
+void judge_held_bytecode(av::D3d12HostDevice &host, PipelineBytecode bytecode_of)
+{
+    const ApplicationBytecode vs(triangle_vs::container, triangle_vs::container_bytes);
+    const ApplicationBytecode ps(triangle_ps::container, triangle_ps::container_bytes);
+    ID3D12RootSignature *const root = root_of(host, D3D12_ROOT_PARAMETER_TYPE_CBV, D3D12_SHADER_VISIBILITY_PIXEL);
+    CHECK(root != nullptr);
+    if (root == nullptr) return;
+    ID3D12PipelineState *const state = graphics_pipeline_of(host.device(), root, vs.shader(), ps.shader());
+    CHECK(state != nullptr);
+    if (state != nullptr) {
+        const void *held[most_stages] = {};
+        const UINT count = bytecode_of(state, held, most_stages);
+        CHECK(count <= 2u);
+        for (UINT i = 0u; i < count && i < most_stages; i++) {
+            CHECK(held[i] != nullptr);
+            CHECK(!vs.holds(held[i]));
+            CHECK(!ps.holds(held[i]));
+        }
+        state->Release();
+    }
+    root->Release();
+}
+
+}
+
+// Direct3D 12 lets the application free a shader's bytecode once the pipeline state made from it exists, and
+// vkd3d-proton kept the application's pointer in the state wherever it held SPIR-V or a module at creation: a state
+// building indirect variants on a device with device generated commands, whose module identifier the driver missed,
+// was left with neither once created and compiled its first pipeline reading root CBVs through memory from that
+// pointer (a heap use after free in 2 of 12 runs of this file under load on NVIDIA). The state keeps a copy of the
+// bytecode it may compile from and nothing of the application's.
+TEST(d3d12_indirect_state_device, a_pipeline_state_holds_no_pointer_into_the_bytecode_the_application_made_it_from)
+{
+    for (const IndirectPath path : {IndirectPath::generated, IndirectPath::emulated}) {
+        Withheld held(path, NullRange::sparse);
+        av::ExecutorLogRig rig;
+        av::LoaderHostApis apis(rig.log);
+        apis.open();
+        const Vkd3dCore core;
+        const auto bytecode_of = reinterpret_cast<PipelineBytecode>(core.symbol("vkd3d_proton_get_pipeline_bytecode"));
+        CHECK(bytecode_of != nullptr);
+        std::uint32_t judged = 0u;
+        for (std::uint32_t index = 0u; bytecode_of != nullptr && index < apis.gpu_count(); index++) {
+            av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
+            if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
+            judge_held_bytecode(*device12, bytecode_of);
             judged++;
         }
         if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
