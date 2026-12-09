@@ -746,7 +746,7 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
     std::uint64_t paused_ns = now_ns();
     for (std::uint64_t waited = 0u; fences_.vertical_blanks() == before && waited < blank_patience;) {
         std::uint64_t deadline = 0u;
-        if (!host_.next_deadline(deadline)) break;
+        if (!next_host_deadline(deadline)) break;
         const std::uint64_t resumed_ns = now_ns();
         started_ns_ += resumed_ns - paused_ns;
         paused_ns = resumed_ns;
@@ -800,6 +800,14 @@ std::uint64_t DdiKmt::performance_counter(std::uint64_t &frequency) const
     const std::uint64_t base = platform_.performance_counter(frequency);
     const std::uint64_t elapsed_ns = now_ns() - started_ns_;
     return base + elapsed_ns / (1000000000u / frequency);
+}
+
+bool DdiKmt::next_host_deadline(std::uint64_t &deadline)
+{
+    // A host thread sleeps toward a deadline only between its wakes: the display clock's thread, woken by the vsync
+    // enable or a retime, may not be back asleep toward the blank this wait is for yet.
+    if (host_.next_deadline(deadline)) return true;
+    return host_.wait_for_deadline_after(host_.peek_clock(), clock_patience_ms) && host_.next_deadline(deadline);
 }
 
 void DdiKmt::catch_up()

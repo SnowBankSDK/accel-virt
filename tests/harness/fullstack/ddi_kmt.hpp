@@ -186,6 +186,7 @@ private:
     Routine routine(DdiSlot slot) const;
     Status  answer(std::int32_t code);
     std::uint64_t guest_ns() const;
+    bool          next_host_deadline(std::uint64_t &deadline);
     void          catch_up();
     Status  refuse(Status status);
 
