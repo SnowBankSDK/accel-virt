@@ -259,6 +259,27 @@ private:
     int            fd_;
 };
 
+// The executor opens a descriptor as a cl_mem through a GL buffer of its own EGL context, which takes an OpenCL
+// context made against that GL context; it imports no other way. NVIDIA's OpenCL makes none against an EGL context
+// (620 answers CL_INVALID_OPERATION) and takes no dma-buf itself, so a host's own answer here is what to expect.
+bool opencl_shares_with_egl(const av::OpenClDevice &device, const av::GlDisplay &display)
+{
+    av::GlContext                 gl;
+    const av::GlContextAttributes plain(nullptr);
+    if (!display.open() || !gl.open(display, plain, nullptr)) return false;
+    const cl_context_properties named[] = {
+        CL_CONTEXT_PLATFORM, reinterpret_cast<cl_context_properties>(device.platform()),
+        CL_GL_CONTEXT_KHR,   reinterpret_cast<cl_context_properties>(gl.handle()),
+        CL_EGL_DISPLAY_KHR,  reinterpret_cast<cl_context_properties>(display.handle()),
+        0};
+    cl_device_id const one = static_cast<cl_device_id>(device.device());
+    cl_int             made = CL_SUCCESS;
+    cl_context const   shared = ::clCreateContext(named, 1u, &one, nullptr, nullptr, &made);
+    if (shared != nullptr) static_cast<void>(::clReleaseContext(shared));
+    gl.close();
+    return shared != nullptr;
+}
+
 cl_context guest_context(OpenClBackend &backend, const av::OpenClDevice &device)
 {
     cl_device_id          named = static_cast<cl_device_id>(device.device());
@@ -336,7 +357,7 @@ TEST(opencl_backend_device, a_descriptor_another_api_wrote_is_read_back_through_
       written.fill(0xABCD0000u);
   } }
 
-TEST(opencl_backend_device, a_context_that_can_share_leaves_gl_sharing_in_the_device_s_extensions)
+TEST(opencl_backend_device, the_device_s_extensions_are_the_host_s_with_external_memory_exactly_where_a_descriptor_imports)
 { Hosts hosts;
   if (hosts.count() == 0u) return;
   Lines lines;
@@ -355,10 +376,20 @@ TEST(opencl_backend_device, a_context_that_can_share_leaves_gl_sharing_in_the_de
   CHECK(answered[0] != ' ' && answered[std::strlen(answered) - 1u] != ' ' && std::strstr(answered, "  ") == nullptr);
   CHECK(each_word_is_in(answered, host_list, "cl_khr_external_memory"));
   CHECK(each_word_is_in(host_list, answered, "cl_khr_external_memory"));
-  CHECK(lists_word(answered, "cl_khr_external_memory"));
+  const bool shares = opencl_shares_with_egl(*hosts.device(0u), *hosts.display(0u));
+  CHECK_EQ(lists_word(answered, "cl_khr_external_memory"), shares);
   CHECK_EQ(lists_word(answered, "cl_khr_gl_sharing"), lists_word(host_list, "cl_khr_gl_sharing"));
   if (std::strstr(host_list, "cl_khr_gl_sharing") == nullptr)
       std::fprintf(stderr, "this host's OpenCL lists no cl_khr_gl_sharing\n");
+  if (!shares) std::fprintf(stderr, "this host's OpenCL makes no context against an EGL context: it imports nothing\n");
+  Exported written;
+  if (guest_context(backend, *hosts.device(0u)) != nullptr && written.make(hosts.uuid(0u))) {
+      std::uint64_t shared = 0u;
+      const bool    imported = backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page,
+                                                     av::SharedImageShape(), 0u, shared, detail);
+      CHECK_EQ(imported, shares);
+      if (imported) backend.release_object(AV_SHARED_MEMORY, shared, detail);
+  }
   backend.shut_down(); }
 
 TEST(opencl_backend_device, an_import_with_no_guest_context_is_refused_and_costs_the_descriptor_nothing)

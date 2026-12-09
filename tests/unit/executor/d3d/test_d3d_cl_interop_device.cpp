@@ -59,6 +59,21 @@ bool images_over_buffers(cl_device_id device)
     return std::strstr(names, "cl_khr_image2d_from_buffer") != nullptr;
 }
 
+// The guest reads whether a shared object opens as a cl_mem off cl_khr_external_memory in the executor's answer; a host
+// whose OpenCL imports nothing (NVIDIA's makes no context against the executor's EGL context and takes no dma-buf) has
+// the name struck and the open refused.
+bool names_external_memory(av::OpenClBackend &backend, cl_device_id device)
+{
+    static char names[16384];
+    if (backend.on_clGetDeviceInfo(device, CL_DEVICE_EXTENSIONS, sizeof names, names, nullptr) != CL_SUCCESS) return false;
+    constexpr char wanted[] = "cl_khr_external_memory";
+    for (const char *at = std::strstr(names, wanted); at != nullptr; at = std::strstr(at + 1, wanted)) {
+        const char after = at[sizeof wanted - 1u];
+        if ((at == names || at[-1] == ' ') && (after == '\0' || after == ' ')) return true;
+    }
+    return false;
+}
+
 std::uint32_t texture_pitch(av::HostShares &shares, av::D3d11HostDevice &device)
 {
     IUnknown *const held = av::D3dShares(shares).resource(domain, key);
@@ -153,39 +168,47 @@ void opened_by_opencl(std::uint32_t dxgi)
     CHECK(context != nullptr);
     av::SessionShares cl_session;
     cl_session.bind(*shares, domain, opencl);
-    std::uint64_t handle = 0u;
-    CHECK(cl_session.open(key, AV_SHARED_MEMORY, static_cast<std::uint64_t>(bytes), 0u, handle) == av::Status::ok);
-    cl_mem const image = reinterpret_cast<cl_mem>(handle);
     cl_device_id const device = static_cast<cl_device_id>(apis.opencl_device(gpu)->device());
-    const bool         as_image = images_over_buffers(device) && av::DxgiFormat(dxgi).cl_image_on_host();
-    cl_mem_object_type type = 0u;
-    CHECK_EQ(::clGetMemObjectInfo(image, CL_MEM_TYPE, sizeof type, &type, nullptr), CL_SUCCESS);
-    CHECK_EQ(type, static_cast<cl_mem_object_type>(as_image ? CL_MEM_OBJECT_IMAGE2D : CL_MEM_OBJECT_BUFFER));
-
-    cl_int                 made = CL_SUCCESS;
-    cl_command_queue const queue = ::clCreateCommandQueueWithProperties(context, device, nullptr, &made);
-    CHECK_EQ(made, CL_SUCCESS);
-    static std::uint8_t read[size * size * 4u];
-    const std::size_t   origin[3] = {0u, 0u, 0u};
-    if (as_image) {
-        cl_image_format format = {};
-        CHECK_EQ(::clGetImageInfo(image, CL_IMAGE_FORMAT, sizeof format, &format, nullptr), CL_SUCCESS);
-        CHECK_EQ(format.image_channel_order, static_cast<cl_channel_order>(av::DxgiFormat(shared.format).cl_order()));
-        const std::size_t region[3] = {size, size, 1u};
-        CHECK_EQ(::clEnqueueReadImage(queue, image, CL_TRUE, origin, region, size * 4u, 0u, read, 0u, nullptr,
-                                      nullptr),
-                 CL_SUCCESS);
+    const bool         imports = names_external_memory(opencl, device);
+    std::uint64_t      handle = 0u;
+    const av::Status   opened = cl_session.open(key, AV_SHARED_MEMORY, static_cast<std::uint64_t>(bytes), 0u, handle);
+    if (!imports) {
+        CHECK_STATUS(opened, av::Status::not_supported);
+        CHECK_EQ(handle, 0u);
+        std::fprintf(stderr, "this host's OpenCL imports no shared object: the open is refused\n");
     } else {
-        const std::uint32_t pitch = texture_pitch(*shares, *apis.d3d11_device(gpu));
-        CHECK(pitch >= size * 4u);
-        const std::size_t region[3] = {size * 4u, size, 1u};
-        CHECK_EQ(::clEnqueueReadBufferRect(queue, image, CL_TRUE, origin, origin, region, pitch, 0u, size * 4u, 0u,
-                                           read, 0u, nullptr, nullptr),
-                 CL_SUCCESS);
+        CHECK_STATUS(opened, av::Status::ok);
+        cl_mem const       image = reinterpret_cast<cl_mem>(handle);
+        const bool         as_image = images_over_buffers(device) && av::DxgiFormat(dxgi).cl_image_on_host();
+        cl_mem_object_type type = 0u;
+        CHECK_EQ(::clGetMemObjectInfo(image, CL_MEM_TYPE, sizeof type, &type, nullptr), CL_SUCCESS);
+        CHECK_EQ(type, static_cast<cl_mem_object_type>(as_image ? CL_MEM_OBJECT_IMAGE2D : CL_MEM_OBJECT_BUFFER));
+
+        cl_int                 made = CL_SUCCESS;
+        cl_command_queue const queue = ::clCreateCommandQueueWithProperties(context, device, nullptr, &made);
+        CHECK_EQ(made, CL_SUCCESS);
+        static std::uint8_t read[size * size * 4u];
+        const std::size_t   origin[3] = {0u, 0u, 0u};
+        if (as_image) {
+            cl_image_format format = {};
+            CHECK_EQ(::clGetImageInfo(image, CL_IMAGE_FORMAT, sizeof format, &format, nullptr), CL_SUCCESS);
+            CHECK_EQ(format.image_channel_order, static_cast<cl_channel_order>(av::DxgiFormat(shared.format).cl_order()));
+            const std::size_t region[3] = {size, size, 1u};
+            CHECK_EQ(::clEnqueueReadImage(queue, image, CL_TRUE, origin, region, size * 4u, 0u, read, 0u, nullptr,
+                                          nullptr),
+                     CL_SUCCESS);
+        } else {
+            const std::uint32_t pitch = texture_pitch(*shares, *apis.d3d11_device(gpu));
+            CHECK(pitch >= size * 4u);
+            const std::size_t region[3] = {size * 4u, size, 1u};
+            CHECK_EQ(::clEnqueueReadBufferRect(queue, image, CL_TRUE, origin, origin, region, pitch, 0u, size * 4u, 0u,
+                                               read, 0u, nullptr, nullptr),
+                     CL_SUCCESS);
+        }
+        CHECK(std::memcmp(read, pattern, sizeof read) == 0);
+        ::clReleaseCommandQueue(queue);
+        cl_session.close(key, handle);
     }
-    CHECK(std::memcmp(read, pattern, sizeof read) == 0);
-    ::clReleaseCommandQueue(queue);
-    cl_session.close(key, handle);
     cl_session.end();
     opencl.shut_down();
     d3d_session.end();
