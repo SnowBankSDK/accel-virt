@@ -2,17 +2,13 @@
 #include "core/trace/function_scope.hpp"
 #include "core/log/keyed_log.hpp"
 #include "icd/d3d/map_intent.hpp"
+#include "icd/d3d/map_read_answer.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 #include "um/d3d/d3d11_device.hpp"
 #include "um/d3d/device_call.hpp"
 #include "um/d3d/d3d_session.hpp"
 
 namespace av::d3d11 {
-
-namespace {
-constexpr uint32_t map_do_not_wait = 0x00100000u;
-
-}
 
 void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP type, UINT map_flags,
                       D3D10DDI_MAPPED_SUBRESOURCE *mapped)
@@ -24,8 +20,9 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
         set_error(E_INVALIDARG);
         return;
     }
-    const d3d::MapIntent intent(type);
-    if ((map_flags & map_do_not_wait) != 0u && intent.reads_back() && staging_pending(resource)) {
+    const d3d::MapIntent     intent(type);
+    const d3d::MapReadAnswer answer(map_flags);
+    if (!answer.waits() && intent.reads_back() && staging_pending(resource)) {
         still_drawing();
         return;
     }
@@ -57,28 +54,47 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
     const size_t   offset = subresource_offset(resource, subresource);
     uint8_t *const at = resource.shadow + offset;
     const size_t   bytes = subresource_bytes(resource, subresource);
+    // The read comes before the mapping opens, so a map whose read fails leaves no mapping open that no unmap closes.
+    if (intent.reads_back() && !read_for_map(resource, subresource, at, bytes, answer)) return;
     if (intent.writes() && !open_map(resource, subresource, offset, bytes, flags)) {
         lines_.once("a map the device had no memory to hold open for writing");
         set_error(E_OUTOFMEMORY);
         return;
     }
-    if (intent.reads_back() && !read_back(resource, subresource, at, bytes)) {
-        LogLine(lines_)
-            .text("a map could not read back ")
-            .number(bytes)
-            .text(" bytes of format ")
-            .number(resource.format)
-            .write();
-        lost(__func__);
-        return;
-    }
-    if (intent.reads_back() && resource.shadow_watched != 0u)
-        shadows_.forget_writes(at, bytes);
     uint32_t width = 0u, height = 0u, depth = 0u;
     extent(resource, subresource, width, height, depth);
     mapped->pData = at;
     mapped->RowPitch = row_bytes(resource, width);
     mapped->DepthPitch = mapped->RowPitch * rows(resource, height);
+}
+
+bool D3d11Device::read_for_map(const ResourceRecord &resource, uint32_t subresource, uint8_t *at, size_t bytes,
+                               const d3d::MapReadAnswer &answer)
+{
+    AV_SCOPE("D3d11Device::read_for_map");
+    const HRESULT host = read_back(resource, subresource, at, bytes);
+    if (resource.shadow_watched != 0u) shadows_.forget_writes(at, bytes);
+    const HRESULT read = answer.of(host);
+    if (read == S_OK) return true;
+    if (read == DXGI_ERROR_WAS_STILL_DRAWING) {
+        still_drawing();
+        return false;
+    }
+    if (read == E_OUTOFMEMORY) {
+        lines_.once("a map whose read the host had no memory for fails and leaves the device");
+        set_error(E_OUTOFMEMORY);
+        return false;
+    }
+    LogLine(lines_)
+        .text("a map could not read back ")
+        .number(bytes)
+        .text(" bytes of format ")
+        .number(resource.format)
+        .text(", the host answering ")
+        .hex(static_cast<uint32_t>(host), 8u)
+        .write();
+    lost(__func__);
+    return false;
 }
 
 void D3d11Device::unmap(D3D10DDI_HRESOURCE handle, UINT subresource)

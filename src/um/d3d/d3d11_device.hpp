@@ -40,6 +40,7 @@ class KeyedLog;
 
 namespace av::d3d {
 class D3dSession;
+class MapReadAnswer;
 class SharedRowsRequest;
 }
 
@@ -141,8 +142,10 @@ private:
     [[nodiscard]] bool upload_piece_of(uint32_t resource, uint32_t subresource, const d3dproto::Box &box,
                                        const void *data, size_t bytes, uint32_t row_pitch, uint32_t depth_pitch,
                                        uint32_t copy_flags);
-    bool   read_back(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity);
-    bool   read_piece_of(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity);
+    HRESULT read_back(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity);
+    HRESULT read_piece_of(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity);
+    [[nodiscard]] bool read_for_map(const ResourceRecord &resource, uint32_t subresource, uint8_t *at, size_t bytes,
+                                    const d3d::MapReadAnswer &answer);
     void   map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP type, UINT flags,
                D3D10DDI_MAPPED_SUBRESOURCE *mapped);
     void   unmap(D3D10DDI_HRESOURCE handle, UINT subresource);

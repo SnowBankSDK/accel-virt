@@ -63,9 +63,9 @@ HRESULT D3d11Device::publish(ResourceRecord &resource, uint32_t subresource)
     auto *const pixels = static_cast<uint8_t *>(kernel_.lock_to_write(resource.allocation));
     if (pixels == nullptr) return E_FAIL;
     const size_t bytes = static_cast<size_t>(resource.allocation_pitch) * resource.height;
-    const bool read = read_back(resource, subresource, pixels, bytes);
+    const HRESULT read = read_back(resource, subresource, pixels, bytes);
     kernel_.unlock(resource.allocation);
-    return read ? S_OK : E_FAIL;
+    return read == S_OK ? S_OK : E_FAIL;
 }
 
 HRESULT D3d11Device::present_surface(ResourceRecord &source, uint32_t subresource, ResourceRecord *destination,

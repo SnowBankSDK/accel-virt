@@ -28,6 +28,7 @@ typedef _Return_type_success_(return >= 0) LONG NTSTATUS;
 #include "icd/d3d/ddi/dxgi_ddi_base_args_record.hpp"
 #include "icd/d3d/ddi/dxgi_ddi_base_callbacks_record.hpp"
 #include "icd/d3d/hresult.hpp"
+#include "icd/d3d/map_read_answer.hpp"
 
 #define AV_SAME_SIZE(record, structure) static_assert(sizeof(av::d3d::record) == sizeof(structure))
 #define AV_SAME_OFFSET(record, field, structure, member)                                                           \
@@ -211,6 +212,8 @@ static_assert(av::d3d::hr_dxgi_unsupported == DXGI_ERROR_UNSUPPORTED);
 static_assert(av::d3d::hr_dxgi_device_removed == DXGI_ERROR_DEVICE_REMOVED);
 static_assert(av::d3d::hr_dxgi_device_hung == DXGI_ERROR_DEVICE_HUNG);
 static_assert(av::d3d::hr_dxgi_device_reset == DXGI_ERROR_DEVICE_RESET);
+static_assert(av::d3d::hr_dxgi_was_still_drawing == DXGI_ERROR_WAS_STILL_DRAWING);
+static_assert(av::d3d::MapReadAnswer::do_not_wait == static_cast<uint32_t>(D3D10_DDI_MAP_FLAG_DONOTWAIT));
 static_assert(av::d3d::hr_d3d12_driver_version_mismatch == D3D12_ERROR_DRIVER_VERSION_MISMATCH);
 
 static_assert(D3DWDDM3_2_DDI_SUPPORTED == 0x000B002D00010000ull);
