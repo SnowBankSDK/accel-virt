@@ -753,6 +753,14 @@ bool settles(av::D3dBackend &backend, bool polling)
     return false;
 }
 
+// The worker is woken from the fence's thread after the fence completes, or from the retry timer after a poll, so the
+// wake may follow the completion or poll the row saw.
+bool woken_past(std::uint32_t wakes)
+{
+    for (std::uint32_t tries = 0u; tries < 2000u && batch_wakes.load() <= wakes; tries++) pause_milliseconds(1);
+    return batch_wakes.load() > wakes;
+}
+
 }
 
 TEST(d3d_backend_device, a_batch_left_unsignalled_stays_outstanding_until_the_idle_worker_signals_it)
@@ -765,25 +773,34 @@ TEST(d3d_backend_device, a_batch_left_unsignalled_stays_outstanding_until_the_id
     av::D3dBackend &backend = held.backend();
     av::SessionShares unshared;
     CHECK(backend.initialize(unshared, rig.imports, device));
-    batch_wakes = 0u;
-    backend.bind_signal(&count_batch_wake, &batch_wakes);
     av::D3dLoopback wire(backend, rig.imports);
     std::uint32_t hresult = 1u, level = 0u;
     CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
     make_triangle(wire);
     bind_triangle(wire);
+    // Flushed and complete before the wake is bound, the setup leaves the draw's batch no deferral budget to share and
+    // the worker no fence of its own to be woken by, however long the setup took.
+    CHECK(av_d3d_Flush11(wire));
+    CHECK(settles(backend, false));
+    batch_wakes = 0u;
+    backend.bind_signal(&count_batch_wake, &batch_wakes);
     CHECK(av_d3d_Draw(wire, 3u, 0u));
     CHECK_EQ(wire.refused(), 0u);
     std::uint64_t marked = 0u, reached = 0u;
     backend.gpu_progress(marked, reached);
-    CHECK(marked >= 1u);
     CHECK(reached < marked);
-    CHECK(backend.poll());
     pause_milliseconds(20);
     backend.gpu_progress(marked, reached);
     CHECK(reached < marked);
     CHECK(settles(backend, true));
-    CHECK(batch_wakes.load() >= 1u);
+    CHECK(woken_past(0u));
+    const std::uint32_t wakes = batch_wakes.load();
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    // A poll within a millisecond of the batch's end leaves it unsignalled and asks the worker back, a later one signals
+    // it: which one this is, the host's scheduler decides. Either ends in a wake, and only the first needs more polls.
+    const bool asked_back = backend.poll();
+    CHECK(woken_past(wakes));
+    CHECK(settles(backend, asked_back));
     CHECK(backend.invariants_hold());
     backend.shut_down();
 }
@@ -809,7 +826,7 @@ TEST(d3d_backend_device, a_flushed_batch_is_signalled_at_once_and_wakes_the_work
     CHECK(av_d3d_Flush11(wire));
     CHECK_EQ(wire.refused(), 0u);
     CHECK(settles(backend, false));
-    CHECK(batch_wakes.load() >= 1u);
+    CHECK(woken_past(0u));
     CHECK(backend.invariants_hold());
     backend.shut_down();
 }
@@ -829,6 +846,7 @@ TEST(d3d_backend_device, work_left_unsignalled_past_its_budget_is_signalled_by_t
     CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
     make_triangle(wire);
     bind_triangle(wire);
+    CHECK(av_d3d_Flush11(wire));
     CHECK(av_d3d_Draw(wire, 3u, 0u));
     pause_milliseconds(10);
     CHECK(av_d3d_Draw(wire, 3u, 0u));
