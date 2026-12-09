@@ -697,6 +697,8 @@ void ManualCalls::delete_transform_feedbacks(int32_t count, const uint32_t *ids)
     glproto::av_glDeleteTransformFeedbacks(*context->wire(), count, ids);
 }
 
+// The bind makes a name glGenBuffers gave into a buffer, as binding the pinned target does (AMD_pinned_memory); the
+// store names the buffer, so a bind the GL refuses cannot put the pages under the buffer bound before.
 void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void *data)
 {
     AV_SCOPE("ManualCalls::pin_storage");
@@ -713,7 +715,7 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     uint32_t previous = 0u;
     static_cast<void>(bound_to(context, copy_write_buffer, previous));
     glproto::av_glBindBuffer(wire, copy_write_buffer, buffer);
-    glproto::av_glBufferStorageMemEXT(wire, copy_write_buffer, size, static_cast<uint32_t>(lent->handle()), offset);
+    glproto::av_glNamedBufferStorageMemEXT(wire, buffer, size, static_cast<uint32_t>(lent->handle()), offset);
     glproto::av_glBindBuffer(wire, copy_write_buffer, previous);
     store.taken();
 }

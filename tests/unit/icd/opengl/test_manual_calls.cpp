@@ -942,7 +942,7 @@ const StoreRow store_rows[] = {{data_bound, ids::kCmd_glBufferData},
                                {storage_bound, ids::kCmd_glBufferStorage},
                                {storage_named, ids::kCmd_glNamedBufferStorage},
                                {storage_named_ext, ids::kCmd_glNamedBufferStorageEXT},
-                               {pinned_data, ids::kCmd_glBufferStorageMemEXT}};
+                               {pinned_data, ids::kCmd_glNamedBufferStorageMemEXT}};
 
 std::uint8_t *map_and_write(Current &current)
 {
@@ -3236,7 +3236,8 @@ TEST(manual_calls, the_pinned_buffer_target_binds_a_name_here_and_pins_the_memor
   calls.buffer_data(pinned_target, 64, pages + 100, 0x88E4u);
   CHECK_EQ(current.sent_since(pinned_at + 1u), ids::kCmd_glBindBuffer);
   CHECK_EQ(current.argument_since(pinned_at + 1u, 1u), 7u);
-  CHECK_EQ(current.sent_since(pinned_at + 2u), ids::kCmd_glBufferStorageMemEXT);
+  CHECK_EQ(current.sent_since(pinned_at + 2u), ids::kCmd_glNamedBufferStorageMemEXT);
+  CHECK_EQ(current.argument_since(pinned_at + 2u, 0u), 7u);
   CHECK_EQ(current.sent_since(pinned_at + 3u), ids::kCmd_glBindBuffer);
   CHECK_EQ(current.argument_since(pinned_at + 3u, 1u), 0u);
   const std::uint32_t pinned = current.sent();
