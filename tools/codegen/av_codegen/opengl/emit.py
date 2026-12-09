@@ -2205,7 +2205,7 @@ HANDWRITTEN_PREFIXES = ("glMapBuffer", "glMapNamedBuffer", "glUnmapBuffer",
 
 HANDWRITTEN = {
     "glGetString", "glGetStringi",
-    "glClientWaitSync",
+    "glClientWaitSync", "glGetSynciv",
     "glFinish",
     "glBufferStorage",
     "glGetBufferPointerv", "glGetNamedBufferPointerv",

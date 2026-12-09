@@ -171,6 +171,7 @@ public:
     void draw_buffer(uint32_t buffer);
     void read_buffer(uint32_t buffer);
     uint32_t client_wait_sync(void *sync, uint32_t flags, uint64_t timeout);
+    void     get_synciv(void *sync, uint32_t pname, int32_t count, int32_t *length, int32_t *values);
     void     finish();
     void debug_message_callback(void *callback, const void *user);
     void capability(uint32_t cap, bool on);

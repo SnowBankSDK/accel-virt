@@ -60,7 +60,7 @@ constexpr std::uint32_t slot_new_list = 0u, slot_end_list = 1u, slot_call_list =
                         slot_begin = 7u, slot_color_3f = 13u, slot_end = 43u, slot_vertex_2f = 128u,
                         slot_load_identity = 290u, slot_matrix_mode = 293u, slot_get_integerv = 263u;
 constexpr std::uint32_t slot_tex_image_2d = 183u, slot_clear = 203u, slot_clear_color = 206u,
-                        slot_finish = 216u, slot_read_pixels = 256u, slot_get_error = 261u,
+                        slot_finish = 216u, slot_flush = 217u, slot_read_pixels = 256u, slot_get_error = 261u,
                         slot_get_string = 275u, slot_bind_texture = 307u, slot_gen_textures = 328u;
 
 class GlProcess {
@@ -603,6 +603,87 @@ TEST(fullstack_opengl_icd, a_host_copy_into_a_persistent_map_and_client_writes_b
       drop(3, buffers);
       CHECK_EQ(gl.gl<GLenum (APIENTRY *)()>(slot_get_error)(), 0u);
     }
+    CHECK(process.root().invariants_hold());
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(context)); }
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }
+
+TEST(fullstack_opengl_icd, a_fence_the_client_sees_signaled_through_get_synciv_shows_a_host_copy_in_a_coherent_persistent_map)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const context = gl.create_context(process.dc());
+    CHECK(context != nullptr);
+    CHECK(gl.make_current(process.dc(), context));
+    using GenBuffers = void (APIENTRY *)(GLsizei, GLuint *);
+    using DeleteBuffers = void (APIENTRY *)(GLsizei, const GLuint *);
+    using BindBuffer = void (APIENTRY *)(GLenum, GLuint);
+    using BufferStorage = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLbitfield);
+    using MapBufferRange = void *(APIENTRY *)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+    using UnmapBuffer = GLboolean (APIENTRY *)(GLenum);
+    using CopyBufferSubData = void (APIENTRY *)(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr);
+    using FenceSync = GLsync (APIENTRY *)(GLenum, GLbitfield);
+    using Flush = void (APIENTRY *)();
+    using GetSynciv = void (APIENTRY *)(GLsync, GLenum, GLsizei, GLsizei *, GLint *);
+    using DeleteSync = void (APIENTRY *)(GLsync);
+    const auto gen = reinterpret_cast<GenBuffers>(gl.get_proc_address("glGenBuffers"));
+    const auto drop = reinterpret_cast<DeleteBuffers>(gl.get_proc_address("glDeleteBuffers"));
+    const auto bind = reinterpret_cast<BindBuffer>(gl.get_proc_address("glBindBuffer"));
+    const auto storage = reinterpret_cast<BufferStorage>(gl.get_proc_address("glBufferStorage"));
+    const auto map = reinterpret_cast<MapBufferRange>(gl.get_proc_address("glMapBufferRange"));
+    const auto unmap = reinterpret_cast<UnmapBuffer>(gl.get_proc_address("glUnmapBuffer"));
+    const auto copy = reinterpret_cast<CopyBufferSubData>(gl.get_proc_address("glCopyBufferSubData"));
+    const auto fence = reinterpret_cast<FenceSync>(gl.get_proc_address("glFenceSync"));
+    const auto flush = gl.gl<Flush>(slot_flush);
+    const auto status_of = reinterpret_cast<GetSynciv>(gl.get_proc_address("glGetSynciv"));
+    const auto drop_sync = reinterpret_cast<DeleteSync>(gl.get_proc_address("glDeleteSync"));
+    constexpr GLenum copy_read = 0x8F36u, copy_write = 0x8F37u, sync_gpu_commands_complete = 0x9117u,
+                     sync_status = 0x9114u;
+    constexpr GLint  signaled = 0x9119;
+    constexpr GLbitfield map_read = 0x0001u, map_write = 0x0002u, persistent = 0x0040u, coherent = 0x0080u;
+    constexpr GLsizeiptr length = 4096;
+    constexpr GLintptr   host_copied = 1024, copied = 512;
+    constexpr std::uint32_t most_polls = 200'000u;
+    static std::uint8_t before[length], source[length];
+    for (GLsizeiptr at = 0; at < length; at++) {
+      before[at] = static_cast<std::uint8_t>(at * 13 + 5);
+      source[at] = static_cast<std::uint8_t>(at * 7 + 101);
+    }
+    GLuint buffers[2] = {};
+    gen(2, buffers);
+    bind(copy_write, buffers[0]);
+    storage(copy_write, length, before, map_read | map_write | persistent | coherent);
+    bind(copy_read, buffers[1]);
+    storage(copy_read, length, source, 0u);
+    auto *const mapped =
+        static_cast<std::uint8_t *>(map(copy_write, 0, length, map_read | map_write | persistent | coherent));
+    CHECK(mapped != nullptr);
+    if (mapped == nullptr) return;
+    CHECK(std::memcmp(mapped, before, static_cast<std::size_t>(length)) == 0);
+    copy(copy_read, copy_write, host_copied, host_copied, copied);
+    GLsync const done = fence(sync_gpu_commands_complete, 0u);
+    CHECK(done != nullptr);
+    flush();
+    GLint         status = 0;
+    std::uint32_t polls = 0u;
+    while (status != signaled && polls++ < most_polls) status_of(done, sync_status, 1, nullptr, &status);
+    CHECK_EQ(status, signaled);
+    drop_sync(done);
+    CHECK(std::memcmp(mapped + host_copied, source + host_copied, static_cast<std::size_t>(copied)) == 0);
+    CHECK(std::memcmp(mapped, before, static_cast<std::size_t>(host_copied)) == 0);
+    CHECK(unmap(copy_write) == 1u);
+    drop(2, buffers);
+    CHECK_EQ(gl.gl<GLenum (APIENTRY *)()>(slot_get_error)(), 0u);
     CHECK(process.root().invariants_hold());
     CHECK(gl.make_current(nullptr, nullptr));
     CHECK(gl.delete_context(context)); }

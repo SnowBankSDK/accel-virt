@@ -1022,6 +1022,26 @@ uint32_t ManualCalls::client_wait_sync(void *sync, uint32_t flags, uint64_t time
     return result;
 }
 
+// A status of GL_SIGNALED tells the client its fence passed as surely as a wait does (GL 4.6 §4.1.3), and the GPU's
+// writes before the fence are then visible in a coherent persistent map (§6.2, MAP_COHERENT_BIT), so the maps are read
+// again as after glClientWaitSync. The host answers every status with a non-zero value: a zero left in the answer
+// means none came, and the client's values stay as they were.
+void ManualCalls::get_synciv(void *sync, uint32_t pname, int32_t count, int32_t *length, int32_t *values)
+{
+    AV_SCOPE("ManualCalls::get_synciv");
+    static constexpr uint32_t gl_sync_status = 0x9114u;
+    static constexpr uint32_t gl_signaled = 0x9119u;
+    GuestGlContext *const context = sending();
+    if (context == nullptr) return;
+    ClientTransport &wire = *context->wire();
+    const bool       status = pname == gl_sync_status && count > 0 && values != nullptr;
+    int32_t          answer = 0;
+    glproto::av_glGetSynciv(wire, address_of(sync), pname, count, length, status ? &answer : values);
+    if (!status || answer == 0) return;
+    values[0] = answer;
+    if (static_cast<uint32_t>(answer) == gl_signaled) context->mappings().refresh_persistent(wire);
+}
+
 void ManualCalls::finish()
 {
     AV_SCOPE("ManualCalls::finish");

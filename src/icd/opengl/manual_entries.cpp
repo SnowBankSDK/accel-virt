@@ -62,6 +62,12 @@ GLenum APIENTRY Wrap_glClientWaitSync(GLsync sync, GLbitfield flags, GLuint64 ti
     return ::av::glicd::gl_icd_binding.root().manual().client_wait_sync(sync, flags, timeout);
 }
 
+void APIENTRY Wrap_glGetSynciv(GLsync sync, GLenum pname, GLsizei count, GLsizei* length, GLint* values)
+{
+    AV_SCOPE("Wrap_glGetSynciv");
+    ::av::glicd::gl_icd_binding.root().manual().get_synciv(sync, pname, count, length, values);
+}
+
 GLboolean APIENTRY Wrap_glIsFramebuffer(GLuint framebuffer)
 {
     AV_SCOPE("Wrap_glIsFramebuffer");

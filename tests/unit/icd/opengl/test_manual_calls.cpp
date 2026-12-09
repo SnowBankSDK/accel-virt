@@ -819,6 +819,69 @@ TEST(manual_calls, after_any_command_the_host_runs_into_a_persistent_map_only_th
     CHECK(current.context().mappings().invariants_hold());
   } }
 
+TEST(manual_calls, a_sync_status_of_signaled_shows_the_gpus_writes_in_a_coherent_persistent_map_and_no_other_answer_does)
+{ constexpr GLbitfield coherent_write = 0x0002u | 0x0040u | 0x0080u;
+  constexpr GLenum gl_object_type = 0x9112u, gl_sync_status = 0x9114u, gl_sync_fence = 0x9116u;
+  constexpr GLint gl_unsignaled = 0x9118, gl_signaled = 0x9119;
+  constexpr std::uint32_t length = 16u;
+  GLsync const fence = reinterpret_cast<GLsync>(0x9u);
+  std::uint8_t host_bytes[length];
+  for (std::uint32_t at = 0u; at < length; at++) host_bytes[at] = static_cast<std::uint8_t>(0xA0u + at);
+  Current current;
+  av::ScriptedHost &host = current.rig().host();
+  answer_size(host, length);
+  host.gl_bytes(nullptr, 0u);
+  auto *const mapped =
+      static_cast<std::uint8_t *>(gen::Wrap_glMapNamedBufferRange(written_buffer, 0, length, coherent_write));
+  CHECK(mapped != nullptr);
+  if (mapped == nullptr) return;
+  copy_into_named(current);
+  GLint   values[2] = {-1, -1};
+  GLsizei written = -1;
+  std::uint32_t mark = current.sent();
+  host.gl_resource_property(gl_unsignaled);
+  gen::Wrap_glGetSynciv(fence, gl_sync_status, 2, &written, values);
+  CHECK_EQ(values[0], gl_unsignaled);
+  CHECK_EQ(values[1], -1);
+  CHECK_EQ(written, 1);
+  CHECK_EQ(current.sent() - mark, 1u);
+  CHECK_EQ(current.sent_since(mark), ids::kCmd_glGetSynciv);
+  mark = current.sent();
+  host.gl_integer(gl_sync_fence);
+  gen::Wrap_glGetSynciv(fence, gl_object_type, 1, nullptr, values);
+  CHECK_EQ(values[0], static_cast<GLint>(gl_sync_fence));
+  CHECK_EQ(current.sent() - mark, 1u);
+  mark = current.sent();
+  values[0] = 7;
+  host.gl_bytes(nullptr, 0u);
+  gen::Wrap_glGetSynciv(fence, gl_sync_status, 1, nullptr, values);
+  CHECK_EQ(values[0], 7);
+  CHECK_EQ(current.sent() - mark, 1u);
+  mark = current.sent();
+  host.gl_bytes(nullptr, 0u);
+  gen::Wrap_glGetSynciv(fence, gl_sync_status, 0, nullptr, values);
+  CHECK_EQ(values[0], 7);
+  CHECK_EQ(current.sent() - mark, 1u);
+  mark = current.sent();
+  host.gl_resource_property(gl_signaled);
+  host.gl_bytes(host_bytes, length);
+  gen::Wrap_glGetSynciv(fence, gl_sync_status, 1, &written, values);
+  CHECK_EQ(values[0], gl_signaled);
+  CHECK_EQ(current.sent() - mark, 2u);
+  if (current.sent() - mark != 2u) return;
+  CHECK_EQ(current.sent_since(mark), ids::kCmd_glGetSynciv);
+  CHECK_EQ(current.sent_since(mark + 1u), ids::kCmd_glGetNamedBufferSubData);
+  CHECK_EQ(current.argument_since(mark + 1u, 0u), written_buffer);
+  CHECK_EQ(current.argument_since(mark + 1u, 2u), length);
+  CHECK(std::memcmp(mapped, host_bytes, length) == 0);
+  CHECK(current.context().mappings().invariants_hold()); }
+
+TEST(manual_calls, a_sync_query_without_a_current_context_sends_nothing)
+{ Bare bare;
+  GLint values[1] = {5};
+  bare.calls.get_synciv(reinterpret_cast<void *>(0x9u), 0x9114u, 1, nullptr, values);
+  CHECK_EQ(values[0], 5); }
+
 TEST(manual_calls, a_coherent_persistent_write_reaches_the_host_before_a_command_that_writes_its_buffer)
 { Current current;
   av::ScriptedHost &host = current.rig().host();

@@ -1880,13 +1880,6 @@ GLint APIENTRY Wrap_glGetSubroutineUniformLocation(GLuint program, GLenum shader
     return ::av::glproto::av_glGetSubroutineUniformLocation(*av_t, program, shadertype, name);
 }
 
-void APIENTRY Wrap_glGetSynciv(GLsync sync, GLenum pname, GLsizei count, GLsizei* length, GLint* values) {
-    AV_SCOPE("glGetSynciv");
-    auto* av_t = ::av::glicd::wire();
-    if (av_t == nullptr) return;
-    ::av::glproto::av_glGetSynciv(*av_t, reinterpret_cast<uint64_t>(sync), pname, count, length, values);
-}
-
 void APIENTRY Wrap_glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, void* pixels) {
     AV_SCOPE("glGetTexImage");
     auto* av_t = ::av::glicd::wire();
