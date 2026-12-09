@@ -139,12 +139,17 @@ void judge_shared(HostMemorySource &source, std::uint64_t key, const AvHostMemor
   if (window == nullptr || held == nullptr) return;
   std::uint8_t *const own = held->pointer();
   CHECK(own != nullptr);
+  // A guest type over a discrete GPU's BAR is write-combined in both views: a store waits in the core's write-combining
+  // buffer, which no load through another mapping drains, until a fence. A writer of shared memory fences before
+  // another view reads it, as PublishedSlots does, so the judge does too.
   for (std::uint64_t at = 0u; at < bytes; at += 4096u) window[at] = static_cast<std::uint8_t>(at / 4096u + 1u);
   window[bytes - 1u] = 0xC3u;
+  __builtin_ia32_mfence();
   for (std::uint64_t at = 0u; at < bytes; at += 4096u) CHECK_EQ(own[at], static_cast<std::uint8_t>(at / 4096u + 1u));
   CHECK_EQ(own[bytes - 1u], 0xC3u);
   own[123] = 0x5Au;
   own[bytes - 2u] = 0xA5u;
+  __builtin_ia32_mfence();
   CHECK_EQ(window[123], 0x5Au);
   CHECK_EQ(window[bytes - 2u], 0xA5u);
   source.release(*held);
@@ -275,6 +280,7 @@ TEST(compositor_memory_device, an_import_keeps_the_memory_after_the_device_lets_
       CHECK(window != nullptr);
       if (window != nullptr) {
           window[4096u] = 0x42u;
+          __builtin_ia32_mfence();
           CHECK_EQ(imported->pointer()[4096u], 0x42u);
           ::munmap(window, bytes);
       }
