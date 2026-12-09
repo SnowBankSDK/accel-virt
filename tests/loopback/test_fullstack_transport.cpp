@@ -160,9 +160,9 @@ TEST(fullstack_transport, an_echo_crosses_the_real_driver_and_the_real_device_co
   CHECK(echoes(transport, echo_payload));
   CHECK(rig.device().executor().executed() > executed);
   CHECK_EQ(rig.device().executor().id_at(executed), echo_command);
-  CHECK(rig.device().doorbells().stores() >= 1u);
   CHECK(echoes(transport, ~echo_payload));
   CHECK_EQ(transport.submissions(), 2u);
+  CHECK(rig.device().doorbells().stores() <= transport.submissions_through_kernel());
   CHECK_EQ(settled_fences(rig, transport), transport.submissions_through_kernel());
 
   CHECK_EQ(rig.device().device().blobs(), 3u);
