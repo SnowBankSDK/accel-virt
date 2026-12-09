@@ -1,5 +1,6 @@
 #include "core/trace/state_writer.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/client/client_transport.hpp"
 #include "harness/icd/gl_context_rig.hpp"
 #include "icd/opengl/buffer_mapping.hpp"
 #include "icd/opengl/gl_context_table.hpp"
@@ -627,6 +628,10 @@ TEST(gl_context_table, a_store_replaced_or_deleted_reaches_what_the_other_contex
   constexpr std::uint32_t storage_flags = av::glicd::MappedBuffers::gl_buffer_storage_flags;
   GuestGlContext *const contexts[] = {table.resolve(first), table.resolve(second), table.resolve(third),
                                       table.resolve(outside)};
+  fixture.rig.host().gl_make("renderer", "4.6");
+  fixture.rig.host().gl_slices(0u);
+  CHECK_STATUS(contexts[0]->make(), Status::ok);
+  av::ClientTransport &wire = *contexts[0]->wire();
   for (GuestGlContext *const context : contexts) context->mappings().keep_flags(5u, write);
   const std::uint32_t names[] = {5u, 6u};
   fixture.rig.trace().clear();
@@ -656,10 +661,10 @@ TEST(gl_context_table, a_store_replaced_or_deleted_reaches_what_the_other_contex
   CHECK(!fixture.lock.held());
   CHECK(!fixture.slice_lock.held());
   std::int64_t value = 0;
-  CHECK(contexts[0]->mappings().map_state(5u, storage_flags, value));
-  CHECK(!contexts[1]->mappings().map_state(5u, storage_flags, value));
-  CHECK(!contexts[2]->mappings().map_state(5u, storage_flags, value));
-  CHECK(contexts[3]->mappings().map_state(5u, storage_flags, value));
+  CHECK(contexts[0]->mappings().map_state(wire, 5u, storage_flags, value));
+  CHECK(!contexts[1]->mappings().map_state(wire, 5u, storage_flags, value));
+  CHECK(!contexts[2]->mappings().map_state(wire, 5u, storage_flags, value));
+  CHECK(contexts[3]->mappings().map_state(wire, 5u, storage_flags, value));
   CHECK(!table.held_elsewhere(*contexts[0], 5u));
   CHECK(table.held_elsewhere(*contexts[1], 5u));
   CHECK(table.invariants_hold()); }
@@ -671,6 +676,10 @@ TEST(gl_context_table, a_store_that_cannot_be_ended_in_a_sharer_for_want_of_memo
   CHECK_STATUS(table.create(1, GlContextOptions(), first), Status::ok);
   CHECK_STATUS(table.create(1, GlContextOptions(), second), Status::ok);
   CHECK_STATUS(table.join(second, first), Status::ok);
+  fixture.rig.host().gl_make("renderer", "4.6");
+  fixture.rig.host().gl_slices(0u);
+  CHECK_STATUS(table.resolve(first)->make(), Status::ok);
+  av::ClientTransport &wire = *table.resolve(first)->wire();
   table.resolve(second)->mappings().keep_flags(5u, av::glicd::BufferMapping::map_write);
   const std::uint32_t five = 5u;
   fixture.rig.platform().fail_allocation_at(1u);
@@ -680,6 +689,6 @@ TEST(gl_context_table, a_store_that_cannot_be_ended_in_a_sharer_for_want_of_memo
   CHECK(table.held_elsewhere(*table.resolve(first), 5u));
   table.end_elsewhere(*table.resolve(first), 1, &five);
   std::int64_t value = 0;
-  CHECK(!table.resolve(second)->mappings().map_state(5u, av::glicd::MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK(!table.resolve(second)->mappings().map_state(wire, 5u, av::glicd::MappedBuffers::gl_buffer_storage_flags, value));
   CHECK_EQ(fixture.rig.log().holding("stays mapped in a context sharing it"), 1u);
   CHECK(table.invariants_hold()); }

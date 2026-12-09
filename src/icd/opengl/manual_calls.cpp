@@ -193,7 +193,7 @@ void ManualCalls::buffer_sub_data(uint32_t target, intptr_t offset, intptr_t siz
     const uint32_t   sliced = sliced_buffer(*context, target);
     if (sliced != 0u) return context->write_sliced(sliced, offset, size, data);
     uint32_t bound = 0u;
-    if (bound_to(*context, target, bound) && context->mappings().refuses_subdata(bound))
+    if (bound_to(*context, target, bound) && context->mappings().refuses_subdata(wire, bound))
         return context->record(gl_invalid_operation);
     wrote_bound(*context, wire, target, offset, size, data);
     BufferPieces pieces(wire);
@@ -207,7 +207,7 @@ void ManualCalls::named_buffer_sub_data(uint32_t buffer, intptr_t offset, intptr
     AV_SCOPE("ManualCalls::named_buffer_sub_data");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (context->mappings().refuses_subdata(buffer)) return context->record(gl_invalid_operation);
+    if (context->mappings().refuses_subdata(*context->wire(), buffer)) return context->record(gl_invalid_operation);
     if (context->slices().holds(buffer)) return context->write_sliced(buffer, offset, size, data);
     if (offset >= 0 && size >= 0)
         context->mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
@@ -222,7 +222,7 @@ void ManualCalls::named_buffer_sub_data_ext(uint32_t buffer, intptr_t offset, in
     AV_SCOPE("ManualCalls::named_buffer_sub_data_ext");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (context->mappings().refuses_subdata(buffer)) return context->record(gl_invalid_operation);
+    if (context->mappings().refuses_subdata(*context->wire(), buffer)) return context->record(gl_invalid_operation);
     if (context->slices().holds(buffer)) return context->write_sliced(buffer, offset, size, data);
     if (offset >= 0 && size >= 0)
         context->mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
@@ -557,22 +557,22 @@ bool ManualCalls::buffer_map_state(uint32_t target, uint32_t pname, int64_t &val
     AV_SCOPE("ManualCalls::buffer_map_state");
     GuestGlContext *const context = sending();
     int64_t               unmapped = 0;
-    if (context == nullptr || !context->mappings().map_state(0u, pname, unmapped)) return false;
+    if (context == nullptr || !context->mappings().map_state(*context->wire(), 0u, pname, unmapped)) return false;
     uint32_t buffer = 0u;
     if (!bound_to(*context, target, buffer)) return false;
     if (buffer == 0u) {
         context->record(gl_invalid_operation);
         return true;
     }
-    return context->mappings().map_state(buffer, pname, value);
+    return context->mappings().map_state(*context->wire(), buffer, pname, value);
 }
 
 bool ManualCalls::named_buffer_map_state(uint32_t buffer, uint32_t pname, int64_t &value)
 {
     AV_SCOPE("ManualCalls::named_buffer_map_state");
-    GuestGlContext *const context = currents_.current();
+    GuestGlContext *const context = sending();
     if (context == nullptr || buffer == 0u) return false;
-    return context->mappings().map_state(buffer, pname, value);
+    return context->mappings().map_state(*context->wire(), buffer, pname, value);
 }
 
 void ManualCalls::attribute_pointer(uint32_t index, uint32_t pname, void **pointer)
@@ -755,11 +755,10 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
         return store.took();
     BufferPieces pieces(wire);
     const bool   cut = store.cut(pieces, data);
-    store.keeps();
     store.open();
     glproto::av_glBufferStorage(wire, target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
     if (!store.taken()) return;
-    if (bound_to(*context, target, buffer)) context->mappings().keep_flags(buffer, flags);
+    if (bound_to(*context, target, buffer)) store.keep_flags(buffer, flags);
     if (cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
@@ -791,12 +790,11 @@ void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const voi
         return store.took();
     BufferPieces pieces(*context->wire());
     const bool   cut = store.cut(pieces, data);
-    store.keeps();
     store.open();
     glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data,
                                      flags | gl_dynamic_storage_bit);
     if (!store.taken()) return;
-    context->mappings().keep_flags(buffer, flags);
+    store.keep_flags(buffer, flags);
     if (cut) pieces.write_named(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
@@ -828,12 +826,11 @@ void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const
         return store.took();
     BufferPieces pieces(*context->wire());
     const bool   cut = store.cut(pieces, data);
-    store.keeps();
     store.open();
     glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data,
                                         flags | gl_dynamic_storage_bit);
     if (!store.taken()) return;
-    context->mappings().keep_flags(buffer, flags);
+    store.keep_flags(buffer, flags);
     if (cut) pieces.write_named_ext(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 

@@ -1,5 +1,6 @@
 #include "core/trace/state_writer.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/generated/glmem/glmem_protocol_ids.h"
 #include "harness/icd/gl_context_rig.hpp"
 #include "icd/opengl/buffer_mapping.hpp"
 #include "icd/opengl/buffer_shadows.hpp"
@@ -272,19 +273,19 @@ TEST(mapped_buffers, only_persistent_writers_are_flushed)
 TEST(mapped_buffers, sub_data_is_refused_into_immutable_storage_without_dynamic_storage_and_into_a_non_persistent_map)
 { Rig rig;
   constexpr std::uint32_t dynamic_storage = 0x0100u;
-  CHECK(!rig.mappings.refuses_subdata(1u));
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 1u));
   rig.mappings.keep_flags(2u, dynamic_storage | persistent | write);
-  CHECK(!rig.mappings.refuses_subdata(2u));
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 2u));
   rig.mappings.keep_flags(3u, persistent | write);
-  CHECK(rig.mappings.refuses_subdata(3u));
+  CHECK(rig.mappings.refuses_subdata(rig.wire(), 3u));
   rig.mappings.keep_flags(3u, dynamic_storage);
-  CHECK(!rig.mappings.refuses_subdata(3u));
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 3u));
   CHECK(rig.map(4u, 8, 0, 8, write, no_error) != nullptr);
-  CHECK(rig.mappings.refuses_subdata(4u));
+  CHECK(rig.mappings.refuses_subdata(rig.wire(), 4u));
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 4u), no_error);
-  CHECK(!rig.mappings.refuses_subdata(4u));
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 4u));
   CHECK(rig.map(5u, 8, 0, 8, write | persistent | coherent, no_error) != nullptr);
-  CHECK(!rig.mappings.refuses_subdata(5u));
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 5u));
   CHECK(rig.mappings.invariants_hold()); }
 
 TEST(mapped_buffers, forget_and_release_give_up_ranges_without_writing)
@@ -337,7 +338,7 @@ TEST(mapped_buffers, what_a_new_store_depends_on_is_a_map_or_storage_flags_and_o
   CHECK_EQ(rig.commands(), mark);
   rig.mappings.replace(1u, 32, true);
   std::int64_t value = 0;
-  CHECK(!rig.mappings.map_state(1u, MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK(!rig.mappings.map_state(rig.wire(), 1u, MappedBuffers::gl_buffer_storage_flags, value));
   CHECK(!rig.mappings.holds(1u));
   CHECK(rig.shadows.size_of(1u, known));
   CHECK_EQ(known, 32u);
@@ -386,9 +387,9 @@ TEST(mapped_buffers, what_a_context_sharing_the_buffers_ends_is_dropped_unwritte
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 2u), invalid_operation);
   CHECK_EQ(rig.commands() - mark, 1u);
   std::int64_t value = 0;
-  CHECK(!rig.mappings.map_state(3u, MappedBuffers::gl_buffer_storage_flags, value));
-  CHECK(!rig.mappings.refuses_subdata(3u));
-  CHECK(rig.mappings.map_state(5u, MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK(!rig.mappings.map_state(rig.wire(), 3u, MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 3u));
+  CHECK(rig.mappings.map_state(rig.wire(), 5u, MappedBuffers::gl_buffer_storage_flags, value));
   CHECK(rig.mappings.invariants_hold()); }
 
 namespace {
@@ -409,7 +410,7 @@ const SettleRow settle_rows[] = {
     {"map_state",
      [](Rig &rig) {
          std::int64_t value = 1;
-         CHECK(rig.mappings.map_state(1u, MappedBuffers::gl_buffer_mapped, value));
+         CHECK(rig.mappings.map_state(rig.wire(), 1u, MappedBuffers::gl_buffer_mapped, value));
          CHECK_EQ(value, 0);
      },
      0u},
@@ -420,7 +421,7 @@ const SettleRow settle_rows[] = {
     {"host_writes_any", [](Rig &rig) { rig.mappings.host_writes_any(rig.wire()); }, 0u},
     {"holds", [](Rig &rig) { CHECK(!rig.mappings.holds(1u)); }, 0u},
     {"replace", [](Rig &rig) { rig.mappings.replace(9u, 8, true); }, 0u},
-    {"refuses_subdata", [](Rig &rig) { CHECK(!rig.mappings.refuses_subdata(1u)); }, 0u},
+    {"refuses_subdata", [](Rig &rig) { CHECK(!rig.mappings.refuses_subdata(rig.wire(), 1u)); }, 0u},
     {"flush_persistent", [](Rig &rig) { rig.mappings.flush_persistent(rig.wire()); }, 0u},
     {"order_persistent", [](Rig &rig) { rig.mappings.order_persistent(rig.wire()); }, 0u},
     {"forget",
@@ -470,7 +471,7 @@ TEST(mapped_buffers, without_memory_to_show_a_map_or_flags_to_sharers_neither_is
     flags.context_rig.platform().fail_allocation_at(0u);
     std::int64_t value = 0;
     shown = flags.mappings.holds_for_sharer(buffer);
-    CHECK_EQ(flags.mappings.map_state(buffer, MappedBuffers::gl_buffer_storage_flags, value), shown);
+    CHECK_EQ(flags.mappings.map_state(flags.wire(), buffer, MappedBuffers::gl_buffer_storage_flags, value), shown);
     CHECK(flags.mappings.invariants_hold());
     failed += shown ? 0u : 1u;
   }
@@ -607,41 +608,41 @@ TEST(mapped_buffers, map_state_answers_from_the_guests_map)
                           offset = MappedBuffers::gl_buffer_map_offset, length = MappedBuffers::gl_buffer_map_length,
                           access = MappedBuffers::gl_buffer_access;
   std::int64_t value = -1;
-  CHECK(rig.mappings.map_state(6u, mapped_name, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, mapped_name, value));
   CHECK_EQ(value, 0);
-  CHECK(rig.mappings.map_state(6u, flags, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, flags, value));
   CHECK_EQ(value, 0);
-  CHECK(rig.mappings.map_state(6u, length, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, length, value));
   CHECK_EQ(value, 0);
-  CHECK(rig.mappings.map_state(0u, access, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 0u, access, value));
   CHECK_EQ(value, MappedBuffers::gl_read_write);
 
   CHECK(rig.map(6u, 64, 16, 24, write | explicit_flush, no_error) != nullptr);
-  CHECK(rig.mappings.map_state(6u, mapped_name, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, mapped_name, value));
   CHECK_EQ(value, 1);
-  CHECK(rig.mappings.map_state(6u, flags, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, flags, value));
   CHECK_EQ(value, static_cast<std::int64_t>(write | explicit_flush));
-  CHECK(rig.mappings.map_state(6u, offset, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, offset, value));
   CHECK_EQ(value, 16);
-  CHECK(rig.mappings.map_state(6u, length, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, length, value));
   CHECK_EQ(value, 24);
-  CHECK(rig.mappings.map_state(6u, access, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, access, value));
   CHECK_EQ(value, MappedBuffers::gl_write_only);
-  CHECK(rig.mappings.map_state(7u, mapped_name, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 7u, mapped_name, value));
   CHECK_EQ(value, 0);
 
   CHECK(rig.map(7u, 8, 0, 8, read, no_error) != nullptr);
-  CHECK(rig.mappings.map_state(7u, access, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 7u, access, value));
   CHECK_EQ(value, MappedBuffers::gl_read_only);
   CHECK(rig.map(8u, 8, 0, 8, read | write, no_error) != nullptr);
-  CHECK(rig.mappings.map_state(8u, access, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 8u, access, value));
   CHECK_EQ(value, MappedBuffers::gl_read_write);
 
   value = 42;
-  CHECK(!rig.mappings.map_state(6u, MappedBuffers::gl_buffer_size, value));
+  CHECK(!rig.mappings.map_state(rig.wire(), 6u, MappedBuffers::gl_buffer_size, value));
   CHECK_EQ(value, 42);
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 6u), no_error);
-  CHECK(rig.mappings.map_state(6u, mapped_name, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, mapped_name, value));
   CHECK_EQ(value, 0); }
 
 namespace {
@@ -689,23 +690,23 @@ TEST(mapped_buffers, map_state_answers_a_sliced_buffers_storage_flags_and_its_ma
                           mapped_name = MappedBuffers::gl_buffer_mapped, offset = MappedBuffers::gl_buffer_map_offset,
                           length = MappedBuffers::gl_buffer_map_length;
   std::int64_t value = -1;
-  CHECK(rig.mappings.map_state(1u, storage_flags, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 1u, storage_flags, value));
   CHECK_EQ(value, static_cast<std::int64_t>(sliced_storage));
   value = -1;
-  CHECK(rig.mappings.map_state(0u, storage_flags, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 0u, storage_flags, value));
   CHECK_EQ(value, -1);
   value = -1;
-  CHECK(!rig.mappings.map_state(9u, storage_flags, value));
+  CHECK(!rig.mappings.map_state(rig.wire(), 9u, storage_flags, value));
   CHECK_EQ(value, -1);
-  CHECK(rig.mappings.map_state(1u, mapped_name, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 1u, mapped_name, value));
   CHECK_EQ(value, 0);
   void *pointer = nullptr;
   CHECK_EQ(rig.mappings.map(rig.wire(), 1u, 16, 64, write | persistent, pointer), no_error);
-  CHECK(rig.mappings.map_state(1u, mapped_name, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 1u, mapped_name, value));
   CHECK_EQ(value, 1);
-  CHECK(rig.mappings.map_state(1u, offset, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 1u, offset, value));
   CHECK_EQ(value, 16);
-  CHECK(rig.mappings.map_state(1u, length, value));
+  CHECK(rig.mappings.map_state(rig.wire(), 1u, length, value));
   CHECK_EQ(value, 64); }
 
 TEST(mapped_buffers, a_persistent_read_mapping_is_read_again_and_other_mappings_are_left_alone)
@@ -800,3 +801,55 @@ TEST(mapped_buffers, a_map_with_no_memory_for_what_the_client_saw_is_out_of_memo
   CHECK(pointer != nullptr);
   CHECK_EQ(rig.commands(), before);
   CHECK(rig.mappings.invariants_hold()); }
+
+TEST(mapped_buffers, flags_of_storage_not_waited_on_hold_once_the_host_holds_the_storage_they_describe)
+{ Rig rig;
+  constexpr std::uint32_t dynamic_storage = 0x0100u, immutable = MappedBuffers::immutable_storage;
+  rig.mappings.await_flags(2u, write);
+  rig.mappings.await_flags(3u, write | dynamic_storage);
+  rig.mappings.await_flags(4u, write);
+  rig.mappings.await_flags(5u, write);
+  rig.mappings.await_flags(0u, write);
+  CHECK(rig.mappings.holds(2u) && rig.mappings.holds(4u));
+  std::uint32_t mark = rig.commands();
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 3u));
+  CHECK_EQ(rig.commands(), mark);
+  rig.host().gl_storage_state(immutable, write | dynamic_storage);
+  CHECK(rig.mappings.refuses_subdata(rig.wire(), 2u));
+  CHECK_EQ(rig.commands() - mark, 1u);
+  CHECK_EQ(rig.id(mark), av::glmemproto::kCmd_BufferStorageState);
+  CHECK(rig.mappings.refuses_subdata(rig.wire(), 2u));
+  CHECK_EQ(rig.commands() - mark, 1u);
+  rig.host().gl_storage_state(immutable, write);
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 4u));
+  CHECK(!rig.mappings.holds(4u));
+  std::int64_t value = 0;
+  rig.host().gl_storage_state(MappedBuffers::mutable_storage, 0x0103u);
+  CHECK(!rig.mappings.map_state(rig.wire(), 5u, MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK(!rig.mappings.holds(5u));
+  rig.mappings.await_flags(6u, write);
+  rig.mappings.keep_flags(6u, write | dynamic_storage);
+  mark = rig.commands();
+  CHECK(rig.mappings.map_state(rig.wire(), 6u, MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK_EQ(value, static_cast<std::int64_t>(write | dynamic_storage));
+  CHECK_EQ(rig.commands(), mark);
+  rig.mappings.await_flags(7u, write);
+  rig.context_rig.kmt().withhold_answer_at(1u);
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 7u));
+  CHECK(!rig.mappings.holds(7u));
+  CHECK(rig.mappings.invariants_hold()); }
+
+TEST(mapped_buffers, flags_of_storage_not_waited_on_are_not_kept_without_memory_to_note_that)
+{ Rig rig;
+  std::uint32_t failed = 0u;
+  bool          kept = false;
+  for (std::uint32_t nth = 1u; nth < 16u && !kept; nth++) {
+    rig.context_rig.platform().fail_allocation_at(nth);
+    rig.mappings.await_flags(10u + nth, write);
+    rig.context_rig.platform().fail_allocation_at(0u);
+    kept = rig.mappings.holds(10u + nth);
+    failed += kept ? 0u : 1u;
+    CHECK(rig.mappings.invariants_hold());
+  }
+  CHECK(kept);
+  CHECK(failed >= 2u); }

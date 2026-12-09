@@ -10,6 +10,7 @@
 #include "proto/submission/channel_counter.hpp"
 
 #include "gl_dispatch_client.h"
+#include "proto/generated/glmem/glmem_dispatch_client.h"
 
 namespace av::glicd {
 
@@ -40,8 +41,8 @@ uint32_t access_error(uint32_t access)
 MappedBuffers::MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
                              DriverLog &log)
     : shadows_(shadows), slices_(slices), group_lock_(group_lock), kept_flags_(memory, Pool::paged),
-      shown_(memory, Pool::paged), ended_(memory), log_(log), transfer_(memory, shadows), mappings_(memory),
-      persistent_writers_(0u), seen_writers_(0u), logged_()
+      awaited_(memory, Pool::paged), shown_(memory, Pool::paged), ended_(memory), log_(log), transfer_(memory, shadows),
+      mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
 {
     AV_SCOPE("MappedBuffers::MappedBuffers");
 }
@@ -141,31 +142,63 @@ void MappedBuffers::keep_flags(uint32_t buffer, uint32_t flags)
     AV_SCOPE("MappedBuffers::keep_flags");
     settle();
     if (buffer == 0u) return;
+    static_cast<void>(awaited_.erase(buffer));
     if (uint32_t *const kept = kept_flags_.find(buffer)) {
         *kept = flags;
         return;
     }
     uint32_t slot = 0u;
-    if (kept_flags_.insert(buffer, flags, slot) != Status::ok) return;
-    if (show(buffer) == Status::ok) return;
-    static_cast<void>(kept_flags_.erase(buffer));
+    if (kept_flags_.insert(buffer, flags, slot) == Status::ok && show(buffer) == Status::ok) return;
+    end(buffer);
 }
 
-bool MappedBuffers::refuses_subdata(uint32_t buffer)
+// The flags of a storage call the ICD did not wait on: a load that makes many buffers does not wait on the host once for
+// each. They hold once the host's storage of the buffer, first asked when they are read, is the one the call made.
+void MappedBuffers::await_flags(uint32_t buffer, uint32_t flags)
+{
+    AV_SCOPE("MappedBuffers::await_flags");
+    keep_flags(buffer, flags);
+    uint32_t slot = 0u;
+    if (buffer != 0u && kept_flags_.find(buffer) != nullptr && awaited_.insert(buffer, 1u, slot) != Status::ok)
+        end(buffer);
+}
+
+// The ICD makes immutable storage with the flags the application gave and dynamic storage besides (it writes a map back
+// through sub-data). Storage the host holds with other flags, mutable storage or no buffer at all means the GL refused
+// the call (GL 4.6 2.3.1), and nothing is kept: the host judges what follows.
+void MappedBuffers::hear_verdict(ClientTransport &wire, uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::hear_verdict");
+    constexpr uint32_t dynamic_storage = 0x0100u;
+    uint8_t            awaited = 0u;
+    if (!awaited_.take(buffer, awaited)) return;
+    uint32_t state = no_buffer;
+    uint32_t flags = 0u;
+    const uint32_t *const kept = kept_flags_.find(buffer);
+    if (glmemproto::av_glmem_BufferStorageState(wire, buffer, &state, &flags) && state == immutable_storage &&
+        kept != nullptr && flags == (*kept | dynamic_storage))
+        return;
+    end(buffer);
+}
+
+bool MappedBuffers::refuses_subdata(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::refuses_subdata");
     settle();
     constexpr uint32_t dynamic_storage = 0x0100u;
-    const uint32_t *const kept = kept_flags_.find(buffer);
+    const uint32_t    *kept = kept_flags_.find(buffer);
+    if (kept != nullptr && (*kept & dynamic_storage) == 0u) hear_verdict(wire, buffer);
+    kept = kept_flags_.find(buffer);
     if (kept != nullptr && (*kept & dynamic_storage) == 0u) return true;
     const BufferMapping *const mapping = find(buffer);
     return mapping != nullptr && (mapping->access() & BufferMapping::map_persistent) == 0u;
 }
 
-bool MappedBuffers::map_state(uint32_t buffer, uint32_t pname, int64_t &value)
+bool MappedBuffers::map_state(ClientTransport &wire, uint32_t buffer, uint32_t pname, int64_t &value)
 {
     AV_SCOPE("MappedBuffers::map_state");
     settle();
+    if (pname == gl_buffer_storage_flags) hear_verdict(wire, buffer);
     const BufferMapping *mapping = find(buffer);
     uint32_t             access = mapping != nullptr ? mapping->access() : 0u;
     uint64_t             offset = mapping != nullptr ? mapping->offset() : 0u;
@@ -325,6 +358,7 @@ void MappedBuffers::release()
         ended_.clear();
     }
     kept_flags_.clear();
+    awaited_.clear();
     mappings_.for_each([this](BufferMapping &mapping) { transfer_.close(mapping); });
     mappings_.close_all();
     persistent_writers_ = 0u;
@@ -366,6 +400,9 @@ bool MappedBuffers::invariants_hold() const
     });
     shown_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
         shown = shown && (find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr);
+    });
+    awaited_.for_each([this, &shown](uint32_t buffer, const uint8_t &) {
+        shown = shown && kept_flags_.find(buffer) != nullptr;
     });
     return writers == persistent_writers_ && seen == seen_writers_ && shown && mappings_.invariants_hold() &&
            shown_.invariants_hold() && ended_.invariants_hold();
@@ -413,6 +450,7 @@ void MappedBuffers::end(uint32_t buffer)
     AV_SCOPE("MappedBuffers::end");
     BufferMapping *const mapping = find(buffer);
     if (mapping != nullptr) drop(*mapping);
+    static_cast<void>(awaited_.erase(buffer));
     if (kept_flags_.erase(buffer)) unshow(buffer);
 }
 

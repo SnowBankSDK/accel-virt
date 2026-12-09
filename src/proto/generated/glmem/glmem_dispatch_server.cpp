@@ -150,6 +150,22 @@ static bool decode_ErrorsSinceMark(ServerDispatch& s, ::av::WireReader& r, ::av:
     return true;
 }
 
+static bool decode_BufferStorageState(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
+    AV_SCOPE("server:glmem:BufferStorageState");
+    (void)s;
+    (void)reply;
+    (void)arena;
+    uint32_t buffer{};
+    if (!r.read_pod(buffer)) return false;
+    uint32_t state{};
+    uint32_t flags{};
+    if (r.remaining() != 0u) return false;
+    if (!s.on_BufferStorageState(buffer, state, flags)) return false;
+    reply.write_pod(state);
+    reply.write_pod(flags);
+    return true;
+}
+
 bool knows_command(uint32_t cmd_id) {
     switch (cmd_id) {
         case kCmd_QueryBufferSlicesGL:
@@ -158,6 +174,7 @@ bool knows_command(uint32_t cmd_id) {
         case kCmd_WriteBufferSlice:
         case kCmd_MarkGlErrors:
         case kCmd_ErrorsSinceMark:
+        case kCmd_BufferStorageState:
             return true;
         default: return false;
     }
@@ -172,6 +189,7 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r,
         case kCmd_WriteBufferSlice: return decode_WriteBufferSlice(s, r, reply, arena);
         case kCmd_MarkGlErrors: return decode_MarkGlErrors(s, r, reply, arena);
         case kCmd_ErrorsSinceMark: return decode_ErrorsSinceMark(s, r, reply, arena);
+        case kCmd_BufferStorageState: return decode_BufferStorageState(s, r, reply, arena);
         default: return false;
     }
 }

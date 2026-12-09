@@ -15,6 +15,7 @@ const char* command_name(uint32_t id) {
         case kCmd_WriteBufferSlice: return "WriteBufferSlice";
         case kCmd_MarkGlErrors: return "MarkGlErrors";
         case kCmd_ErrorsSinceMark: return "ErrorsSinceMark";
+        case kCmd_BufferStorageState: return "BufferStorageState";
         default: return nullptr;
     }
 }

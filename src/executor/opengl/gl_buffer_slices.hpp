@@ -39,6 +39,7 @@ public:
     bool on_WriteBufferSlice(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size) override;
     bool on_MarkGlErrors() override;
     bool on_ErrorsSinceMark(uint32_t &error) override;
+    bool on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags) override;
 
     bool on_buffer_storage_mem(GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset);
     bool on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset);

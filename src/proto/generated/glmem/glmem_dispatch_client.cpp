@@ -140,4 +140,20 @@ bool av_glmem_ErrorsSinceMark(::av::ClientTransport& t, uint32_t* error) {
     return r.remaining() == 0u;
 }
 
+bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags) {
+    AV_SCOPE("av_glmem_BufferStorageState");
+    ::av::WireWriter b = t.request_writer();
+    b.write_pod<uint32_t>(buffer);
+    const ::av::SyncCallScope call{t};
+    ::av::WireReader r{nullptr, 0u};
+    if (t.send_sync(kCmd_BufferStorageState, b, r) != ::av::TransportResult::ok) return false;
+    { uint32_t value{};
+      if (!r.read_pod(value)) return false;
+      if (state != nullptr) *state = value; }
+    { uint32_t value{};
+      if (!r.read_pod(value)) return false;
+      if (flags != nullptr) *flags = value; }
+    return r.remaining() == 0u;
+}
+
 }  // namespace av::glmemproto

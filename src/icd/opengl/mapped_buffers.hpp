@@ -38,6 +38,7 @@ public:
         gl_buffer_access = 0x88BBu, gl_buffer_mapped = 0x88BCu, gl_buffer_access_flags = 0x911Fu,
         gl_buffer_map_length = 0x9120u, gl_buffer_map_offset = 0x9121u, gl_buffer_storage_flags = 0x8220u,
     };
+    enum : uint32_t { no_buffer = 0u, mutable_storage = 1u, immutable_storage = 2u };
 
     MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
                   DriverLog &log);
@@ -50,15 +51,16 @@ public:
     uint32_t unmap(ClientTransport &wire, uint32_t buffer);
     uint32_t flush_range(ClientTransport &wire, uint32_t buffer, int64_t offset, int64_t length);
     void    *pointer_of(uint32_t buffer);
-    bool     map_state(uint32_t buffer, uint32_t pname, int64_t &value);
+    bool     map_state(ClientTransport &wire, uint32_t buffer, uint32_t pname, int64_t &value);
     void     keep_flags(uint32_t buffer, uint32_t flags);
+    void     await_flags(uint32_t buffer, uint32_t flags);
     void     refresh_persistent(ClientTransport &wire);
     void     wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes);
     void     host_writes(ClientTransport &wire, uint32_t buffer);
     void     host_writes_any(ClientTransport &wire);
     bool     holds(uint32_t buffer);
     void     replace(uint32_t buffer, int64_t size, bool with_data);
-    bool     refuses_subdata(uint32_t buffer);
+    bool     refuses_subdata(ClientTransport &wire, uint32_t buffer);
     void     flush_persistent(ClientTransport &wire);
     void     order_persistent(ClientTransport &wire);
     void     forget(int32_t count, const uint32_t *buffers);
@@ -80,11 +82,13 @@ private:
     [[nodiscard]] Status show(uint32_t buffer);
     void                 unshow(uint32_t buffer);
     void                 log_once();
+    void                 hear_verdict(ClientTransport &wire, uint32_t buffer);
 
     BufferShadows                     &shadows_;
     SlicedBuffers                     &slices_;
     ThreadLock                        &group_lock_;
     KeyedSlots<uint32_t, uint32_t>     kept_flags_;
+    KeyedSlots<uint32_t, uint8_t>      awaited_;
     KeyedSlots<uint32_t, uint8_t>      shown_;
     QueuedForgets                      ended_;
     DriverLog                         &log_;

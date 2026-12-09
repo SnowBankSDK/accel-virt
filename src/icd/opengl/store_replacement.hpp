@@ -26,6 +26,7 @@ public:
     void open();
     bool taken();
     void took();
+    void keep_flags(uint32_t buffer, uint32_t flags);
 
 private:
     bool accepted();

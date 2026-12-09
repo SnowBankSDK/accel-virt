@@ -20,6 +20,8 @@ constexpr uint32_t gl_invalid_operation = 0x0502u;
 constexpr uint32_t gl_out_of_memory = 0x0505u;
 constexpr GLenum   gl_copy_write_buffer = 0x8F37u;
 constexpr GLenum   gl_buffer_immutable_storage = 0x821Fu;
+constexpr GLenum   gl_buffer_storage_flags = 0x8220u;
+constexpr uint32_t mutable_storage = 1u, immutable_storage = 2u;
 
 bool hook_buffer_storage_mem(void *user, GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset)
 {
@@ -166,6 +168,28 @@ bool GlBufferSlices::on_ErrorsSinceMark(uint32_t &error)
 {
     AV_SCOPE("GlBufferSlices::on_ErrorsSinceMark");
     error = errors_.since_mark();
+    return true;
+}
+
+// The errors the guest's calls raised are taken into the published counts first; the queries' own, on a name the GL
+// does not know as a buffer, are not the guest's and are dropped. A name the executor made is no buffer of the guest's.
+bool GlBufferSlices::on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags)
+{
+    AV_SCOPE("GlBufferSlices::on_BufferStorageState");
+    state = 0u;
+    flags = 0u;
+    auto *const query = gl_.glGetNamedBufferParameteriv != nullptr ? gl_.glGetNamedBufferParameteriv
+                                                                   : gl_.glGetNamedBufferParameterivEXT;
+    if (query == nullptr || gl_.glIsBuffer == nullptr || buffers_.holds(buffer) || gl_.glIsBuffer(buffer) == 0u)
+        return true;
+    errors_.collect();
+    GLint immutable = 0;
+    GLint stored = 0;
+    query(buffer, gl_buffer_immutable_storage, &immutable);
+    query(buffer, gl_buffer_storage_flags, &stored);
+    if (errors_.drain() != 0u) return true;
+    state = immutable != 0 ? immutable_storage : mutable_storage;
+    flags = static_cast<uint32_t>(stored);
     return true;
 }
 

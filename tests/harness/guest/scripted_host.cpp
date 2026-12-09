@@ -305,6 +305,14 @@ void ScriptedHost::gl_errors_since_mark(std::uint32_t error)
     queue(writer);
 }
 
+void ScriptedHost::gl_storage_state(std::uint32_t state, std::uint32_t flags)
+{
+    WireWriter writer(answer_, sizeof answer_);
+    writer.write_pod(state);
+    writer.write_pod(flags);
+    queue(writer);
+}
+
 void ScriptedHost::gl_made(const char *renderer, const char *version)
 {
     gl_make(renderer, version);

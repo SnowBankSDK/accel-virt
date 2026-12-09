@@ -38,6 +38,7 @@ struct Group {
     std::uint64_t       sharer_handle = 0u;
     GuestGlContext     *owner = nullptr;
     GuestGlContext     *sharer = nullptr;
+    av::ClientTransport *transport = nullptr;
 
     Group()
     {
@@ -49,6 +50,7 @@ struct Group {
         owner = table.resolve(owner_handle);
         sharer = table.resolve(sharer_handle);
         CHECK_STATUS(owner->make(), Status::ok);
+        transport = owner->wire();
     }
     std::uint32_t commands()
     {
@@ -59,7 +61,7 @@ struct Group {
     bool          keeps(GuestGlContext &context, std::uint32_t buffer)
     {
         std::int64_t value = 0;
-        return context.mappings().map_state(buffer, MappedBuffers::gl_buffer_storage_flags, value);
+        return context.mappings().map_state(*transport, buffer, MappedBuffers::gl_buffer_storage_flags, value);
     }
 };
 
@@ -182,3 +184,32 @@ TEST(store_replacement, a_store_the_host_already_answered_it_took_ends_the_old_o
   CHECK(!group.keeps(*group.owner, 5u));
   CHECK(!group.keeps(*group.sharer, 5u));
   CHECK(group.table.invariants_hold()); }
+
+TEST(store_replacement, flags_of_a_store_not_judged_wait_for_the_host_and_those_of_a_judged_one_hold_at_once)
+{ Group group;
+  std::uint32_t mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    CHECK(store.taken());
+    store.keep_flags(5u, write); }
+  CHECK_EQ(group.commands(), mark);
+  CHECK(group.owner->mappings().holds(5u));
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    group.rig.host().gl_errors_since_mark(invalid_operation);
+    CHECK(!store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  group.rig.host().gl_storage_state(MappedBuffers::immutable_storage, write | 0x0100u);
+  CHECK(group.keeps(*group.owner, 5u));
+  CHECK_EQ(group.commands() - mark, 3u);
+  CHECK_EQ(group.id(mark + 2u), av::glmemproto::kCmd_BufferStorageState);
+  { StoreReplacement store(group.table, *group.owner, 6u, 16, false);
+    store.keeps();
+    store.open();
+    group.rig.host().gl_errors_since_mark(0u);
+    CHECK(store.taken());
+    store.keep_flags(6u, write); }
+  mark = group.commands();
+  CHECK(group.keeps(*group.owner, 6u));
+  CHECK_EQ(group.commands(), mark);
+  CHECK(group.owner->mappings().invariants_hold()); }

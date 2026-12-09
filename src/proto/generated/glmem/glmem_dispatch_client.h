@@ -41,5 +41,10 @@ namespace av::glmemproto {
 // is given a new store), since a refused call has no effect (GL 4.6 2.3.1). The errors stay in the counts the guest's
 // glGetError reads; without a mark the counts since the context began are compared.
 [[nodiscard]] bool av_glmem_ErrorsSinceMark(::av::ClientTransport& t, uint32_t* error);
+// The storage of the buffer `buffer` as the host GL holds it: `state` is 0 when the name is no buffer object, 1 when its
+// storage is mutable (glBufferData) and 2 when it is immutable, and `flags` its BUFFER_STORAGE_FLAGS. The guest asks when it
+// first reads the flags it kept of a storage call it did not wait on (a map, a sub-data, a flags query): a load that makes many
+// buffers then waits on the host for none of them. The host's own queries raise no error the guest's glGetError reads.
+[[nodiscard]] bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags);
 
 }  // namespace av::glmemproto

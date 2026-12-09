@@ -418,7 +418,6 @@ TEST(gl_share_lists, a_buffer_deleted_in_one_context_ends_the_map_and_storage_fl
   if (pair.lender == nullptr || pair.sharer == nullptr) return;
   std::uint8_t *const mapped = pair.map_in_sharer(5u);
   if (mapped == nullptr) return;
-  pair.rig.host().gl_errors_since_mark(0u);
   pair.rig.root().manual().named_buffer_storage(7u, 8, nullptr, map_write);
   CHECK_EQ(pair.sharer->take_error(), 0u);
   CHECK(pair.switch_to(pair.first) == pair.lender);

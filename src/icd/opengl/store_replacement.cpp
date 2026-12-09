@@ -28,9 +28,8 @@ bool StoreReplacement::cut(BufferPieces &pieces, const void *data)
     return cut;
 }
 
-// The call leaves state here that only a taken call may: the flags of the storage it makes, the pages a pin lends.
-// Kept for a call the GL refused (a name that is no buffer, storage already immutable, flag bits the host does not
-// define), that state would answer for a store that is not there, so the host is asked.
+// The call leaves state here that only a taken call may and that is used at once: the pages a pin lends, given back
+// when the GL refuses the store, so the host is asked.
 void StoreReplacement::keeps()
 {
     AV_SCOPE("StoreReplacement::keeps");
@@ -52,6 +51,16 @@ bool StoreReplacement::taken()
     if (judged_ && !accepted()) return false;
     took();
     return true;
+}
+
+// The flags of the storage the call made, judged now when the host was asked, or when they are first read otherwise.
+void StoreReplacement::keep_flags(uint32_t buffer, uint32_t flags)
+{
+    AV_SCOPE("StoreReplacement::keep_flags");
+    if (judged_)
+        context_.mappings().keep_flags(buffer, flags);
+    else
+        context_.mappings().await_flags(buffer, flags);
 }
 
 // The host took the store: the mappings and storage flags of the old one end here and in every context of the share

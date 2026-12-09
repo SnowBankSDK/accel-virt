@@ -617,3 +617,58 @@ TEST(gl_buffer_slices, the_errors_since_a_mark_answer_only_what_the_driver_raise
   CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);
   CHECK_EQ(rig.word.count(invalid_value_kind), 0u);
   CHECK(rig.memories.invariants_hold()); }
+
+namespace {
+
+GLint storage_immutable = 0;
+GLint storage_flags = 0;
+GLuint known_buffer = 0u;
+
+GLboolean known_as_buffer(GLuint buffer) { return buffer == known_buffer ? 1u : 0u; }
+
+void buffer_parameter(GLuint, GLenum pname, GLint *value)
+{
+    *value = pname == 0x821Fu ? storage_immutable : storage_flags;
+}
+
+}
+
+TEST(gl_buffer_slices, the_storage_of_a_buffer_is_answered_as_the_gl_holds_it_and_the_queries_raise_nothing_published)
+{ Rig rig;
+  std::uint32_t state = 9u, flags = 9u;
+  CHECK(rig.slices.on_BufferStorageState(5u, state, flags));
+  CHECK_EQ(state, 0u);
+  CHECK_EQ(flags, 0u);
+  rig.gl.glIsBuffer = known_as_buffer;
+  rig.gl.glGetNamedBufferParameterivEXT = buffer_parameter;
+  known_buffer = 5u;
+  storage_immutable = 1;
+  storage_flags = 0x0142;
+  driver_error = invalid_operation;
+  CHECK(rig.slices.on_BufferStorageState(5u, state, flags));
+  CHECK_EQ(state, 2u);
+  CHECK_EQ(flags, 0x0142u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  rig.gl.glGetNamedBufferParameteriv = buffer_parameter;
+  storage_immutable = 0;
+  storage_flags = 0x0103;
+  CHECK(rig.slices.on_BufferStorageState(5u, state, flags));
+  CHECK_EQ(state, 1u);
+  CHECK_EQ(flags, 0x0103u);
+  CHECK(rig.slices.on_BufferStorageState(6u, state, flags));
+  CHECK_EQ(state, 0u);
+  CHECK_EQ(flags, 0u);
+  known_buffer = 6u;
+  rig.gl.glGetNamedBufferParameteriv = [](GLuint, GLenum, GLint *) { driver_error = invalid_operation; };
+  CHECK(rig.slices.on_BufferStorageState(6u, state, flags));
+  CHECK_EQ(state, 0u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  rig.gl.glCreateBuffers = make_private;
+  rig.gl.glDeleteBuffers = delete_private;
+  GLuint scratch = 0u;
+  CHECK(rig.privates.make(scratch));
+  known_buffer = scratch;
+  rig.gl.glGetNamedBufferParameteriv = buffer_parameter;
+  CHECK(rig.slices.on_BufferStorageState(scratch, state, flags));
+  CHECK_EQ(state, 0u);
+  CHECK(rig.privates.invariants_hold()); }
