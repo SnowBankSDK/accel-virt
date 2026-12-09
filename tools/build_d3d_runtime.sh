@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PREFIX="$ROOT/build-d3d"
-JOBS=${JOBS:-$(nproc)}
+JOBS=${JOBS:-${LSW_BUILD_JOBS:-$(nproc)}}
 
 command -v meson >/dev/null || { echo "meson not found (uv tool install meson)" >&2; exit 1; }
 git -C "$ROOT" submodule update --init --recursive third_party/dxvk third_party/vkd3d-proton
