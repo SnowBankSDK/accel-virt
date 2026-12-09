@@ -54,6 +54,7 @@ constexpr std::uint64_t tints_at = 2048u;
 constexpr std::uint64_t bases_at = 3072u;
 constexpr std::uint64_t arguments_at = 4096u;
 constexpr std::uint64_t counts_at = 8192u;
+constexpr std::uint64_t predicate_at = 8448u;
 
 constexpr std::uint32_t argument_draw_indexed = 1u;
 constexpr std::uint32_t argument_dispatch = 2u;
@@ -66,6 +67,8 @@ constexpr std::uint32_t argument_unordered_access_view = 8u;
 constexpr std::uint32_t parameter_constants = 1u;
 constexpr std::uint32_t parameter_cbv = 2u;
 constexpr std::uint32_t parameter_uav = 4u;
+constexpr std::uint32_t predication_op_equal_zero = 0u;
+constexpr std::uint32_t predication_op_not_equal_zero = 1u;
 constexpr std::uint32_t visibility_all = 0u;
 constexpr std::uint32_t visibility_pixel = 5u;
 
@@ -161,6 +164,13 @@ enum class IndirectPath { generated, emulated };
 // residency.
 enum class NullRange { sparse, dense };
 
+// How vkd3d-proton skips predicated work: conditional rendering where the host device has it, its own compute pass
+// where it is withheld.
+enum class Predication { conditional_rendering, compute };
+
+// What a predicate set on the list makes of the work after it.
+enum class Predicate { unset, passes, fails };
+
 const char *name_of(IndirectPath path)
 {
     return path == IndirectPath::generated ? "device generated commands" : "emulated without device generated commands";
@@ -168,13 +178,14 @@ const char *name_of(IndirectPath path)
 
 class Withheld {
 public:
-    Withheld(IndirectPath path, NullRange null_range)
+    Withheld(IndirectPath path, NullRange null_range, Predication predication = Predication::conditional_rendering)
     {
         if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
-        const bool emulated = path == IndirectPath::emulated, dense = null_range == NullRange::dense;
-        const char *const features = emulated ? (dense ? "deviceGeneratedCommands,sparseResidencyBuffer"
-                                                       : "deviceGeneratedCommands")
-                                              : (dense ? "sparseResidencyBuffer" : "");
+        char features[96] = {};
+        std::snprintf(features, sizeof(features), "%s,%s,%s",
+                      path == IndirectPath::emulated ? "deviceGeneratedCommands" : "",
+                      null_range == NullRange::dense ? "sparseResidencyBuffer" : "",
+                      predication == Predication::compute ? "conditionalRendering" : "");
         setenv("AV_TEST_HOST_WITHOUT", features, 1);
     }
     ~Withheld() { unsetenv("AV_TEST_HOST_WITHOUT"); }
@@ -247,17 +258,7 @@ public:
     // through the view the list sets.
     void make_dispatches(bool root_views)
     {
-        open();
-        ResourceDesc output = buffer_of(written_bytes);
-        output.flags = flag_unordered_access;
-        CHECK(av_d3d12_CreateCommittedResource12(wire_, written, HeapProperties{1u, 0u, 0u, 0u}, 0u, output,
-                                                  state_unordered_access, ClearValue{}, written_address));
-        const RootParameter parameters[2] = {
-            {root_views ? parameter_cbv : parameter_constants, visibility_all, 0u, 0u, root_views ? 0u : 1u, 0u, 0u, 0u},
-            {parameter_uav, visibility_all, 0u, 0u, 0u, 0u, 0u, 0u}};
-        CHECK(av_d3d12_CreateRootSignature12(wire_, root, 0u, 2u, parameters, 0u, nullptr, 0u, nullptr));
-        CHECK(av_d3d12_CreateComputePipeline12(wire_, pipeline, root, fill_cs::program, fill_cs::program_bytes, nullptr,
-                                                0u));
+        make_fill(root_views);
         const IndirectArgument by_views[3] = {{argument_constant_buffer_view, 0u, 0u, 0u},
                                               {argument_unordered_access_view, 1u, 0u, 0u},
                                               {argument_dispatch, 0u, 0u, 0u}};
@@ -271,6 +272,45 @@ public:
             std::memcpy(wire_.memory(upload_memory_, bases_at + 256u * k), &base, sizeof(base));
         }
         CHECK_EQ(wire_.refused(), 0u);
+    }
+
+    // fill_cs dispatches that set no state: the list sets the base as a root constant and the view all write through.
+    void make_dispatches_without_state()
+    {
+        make_fill(false);
+        const IndirectArgument groups_only[1] = {{argument_dispatch, 0u, 0u, 0u}};
+        command_bytes_ = sizeof(Groups);
+        CHECK(av_d3d12_CreateCommandSignature12(wire_, signature, 0u, command_bytes_, 1u, groups_only));
+        const std::uint64_t predicate = 0u;
+        std::memcpy(wire_.memory(upload_memory_, predicate_at), &predicate, sizeof(predicate));
+        CHECK_EQ(wire_.refused(), 0u);
+    }
+
+    // The group counts of the dispatch without state at index.
+    void groups_command(std::uint32_t index, Groups groups)
+    {
+        std::memcpy(wire_.memory(upload_memory_, arguments_at + std::uint64_t{command_bytes_} * index), &groups,
+                    sizeof(groups));
+    }
+
+    // Each group of a dispatch without state writes the next 64 words from base, so a dispatch of x groups writes
+    // regions 0 to x - 1.
+    void dispatch_without_state(std::uint32_t base, std::uint32_t max_commands, bool counted, Predicate predicate)
+    {
+        CHECK(av_d3d12_ResetCommandAllocator12(wire_, allocator));
+        CHECK(av_d3d12_ResetCommandList12(wire_, list, allocator, 0u));
+        CHECK(av_d3d12_SetRootSignature12(wire_, list, 1u, root));
+        CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
+        CHECK(av_d3d12_SetRootConstants12(wire_, list, 1u, 0u, 0u, 1u, &base));
+        CHECK(av_d3d12_SetRootView12(wire_, list, 1u, 1u, view_unordered_access, written_address));
+        if (predicate != Predicate::unset)
+            CHECK(av_d3d12_SetPredication12(wire_, list, upload, predicate_at,
+                                            predicate == Predicate::passes ? predication_op_not_equal_zero
+                                                                           : predication_op_equal_zero));
+        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, counted ? upload : 0u,
+                                          counted ? counts_at : 0u));
+        if (predicate != Predicate::unset) CHECK(av_d3d12_SetPredication12(wire_, list, 0u, 0u, 0u));
+        read_written();
     }
 
     // Dispatch index writes base_of(k) into region k, or region 0 when the list sets the view.
@@ -295,13 +335,7 @@ public:
         CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
         if (!root_views_) CHECK(av_d3d12_SetRootView12(wire_, list, 1u, 1u, view_unordered_access, written_address));
         CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, 0u, 0u));
-        const Barrier to_copy = {0u, 0u, written, 0xffffffffu, state_unordered_access, state_copy_source, 0u, 0u};
-        CHECK(av_d3d12_ResourceBarrier12(wire_, list, 1u, &to_copy));
-        CHECK(av_d3d12_CopyBufferRegion12(wire_, list, readback, 0u, written, 0u, written_bytes));
-        const Barrier back = {0u, 0u, written, 0xffffffffu, state_copy_source, state_unordered_access, 0u, 0u};
-        CHECK(av_d3d12_ResourceBarrier12(wire_, list, 1u, &back));
-        std::memset(wire_.memory(readback_memory_, 0u), 0xcd, written_bytes);
-        submit();
+        read_written();
     }
 
     // What fill_cs wrote at the first and last thread of region k.
@@ -316,7 +350,45 @@ public:
         }
     }
 
+    // Region k holds nothing a group of a dispatch without state from base writes there.
+    void judge_unwritten(std::uint32_t k, std::uint32_t base) const
+    {
+        for (const std::uint32_t at : {0u, fill_threads - 1u}) {
+            std::uint32_t value = 0u;
+            std::memcpy(&value, wire_.memory(readback_memory_, 256u * k + 4u * at), sizeof(value));
+            const std::uint32_t dispatched = base + 3u * (fill_threads * k + at);
+            CHECK(value != dispatched);
+            if (value == dispatched) std::fprintf(stderr, "region %u holds 0x%08x at %u, written by a group\n", k, value, at);
+        }
+    }
+
 private:
+    void make_fill(bool root_views)
+    {
+        open();
+        ResourceDesc output = buffer_of(written_bytes);
+        output.flags = flag_unordered_access;
+        CHECK(av_d3d12_CreateCommittedResource12(wire_, written, HeapProperties{1u, 0u, 0u, 0u}, 0u, output,
+                                                  state_unordered_access, ClearValue{}, written_address));
+        const RootParameter parameters[2] = {
+            {root_views ? parameter_cbv : parameter_constants, visibility_all, 0u, 0u, root_views ? 0u : 1u, 0u, 0u, 0u},
+            {parameter_uav, visibility_all, 0u, 0u, 0u, 0u, 0u, 0u}};
+        CHECK(av_d3d12_CreateRootSignature12(wire_, root, 0u, 2u, parameters, 0u, nullptr, 0u, nullptr));
+        CHECK(av_d3d12_CreateComputePipeline12(wire_, pipeline, root, fill_cs::program, fill_cs::program_bytes, nullptr,
+                                                0u));
+    }
+
+    void read_written()
+    {
+        const Barrier to_copy = {0u, 0u, written, 0xffffffffu, state_unordered_access, state_copy_source, 0u, 0u};
+        CHECK(av_d3d12_ResourceBarrier12(wire_, list, 1u, &to_copy));
+        CHECK(av_d3d12_CopyBufferRegion12(wire_, list, readback, 0u, written, 0u, written_bytes));
+        const Barrier back = {0u, 0u, written, 0xffffffffu, state_copy_source, state_unordered_access, 0u, 0u};
+        CHECK(av_d3d12_ResourceBarrier12(wire_, list, 1u, &back));
+        std::memset(wire_.memory(readback_memory_, 0u), 0xcd, written_bytes);
+        submit();
+    }
+
     void open()
     {
         std::uint32_t hresult = 1u;
@@ -529,9 +601,9 @@ private:
 };
 
 template <typename Judge>
-void on_each_gpu(IndirectPath path, NullRange null_range, Judge judge)
+void on_each_gpu(IndirectPath path, NullRange null_range, Predication predication, Judge judge)
 {
-    Withheld withheld(path, null_range);
+    Withheld withheld(path, null_range, predication);
     av::ExecutorLogRig rig;
     av::LoaderHostApis apis(rig.log);
     apis.open();
@@ -563,6 +635,21 @@ void on_each_gpu(IndirectPath path, NullRange null_range, Judge judge)
     if (judged == 0u)
         std::fprintf(stderr, "no GPU here runs vkd3d-proton over guest heaps with %s: nothing judged on that path\n",
                      name_of(path));
+}
+
+template <typename Judge>
+void on_each_gpu(IndirectPath path, NullRange null_range, Judge judge)
+{
+    on_each_gpu(path, null_range, Predication::conditional_rendering, judge);
+}
+
+template <typename Judge>
+void on_each_gpu_and_predication(Judge judge)
+{
+    for (const Predication predication : {Predication::conditional_rendering, Predication::compute}) {
+        on_each_gpu(IndirectPath::generated, NullRange::sparse, predication, judge);
+        on_each_gpu(IndirectPath::emulated, NullRange::sparse, predication, judge);
+    }
 }
 
 template <typename Judge>
@@ -843,6 +930,60 @@ TEST(d3d12_indirect_state_device, a_dispatch_of_more_than_65535_groups_in_any_di
         rig.dispatch_command(2u, 2u, Groups{1u, 1u, most_groups + 1u});
         rig.dispatch(regions);
         rig.judge_written(0u, base_of(0u));
+    });
+}
+
+// A signature of group counts alone sets no state, so vkd3d-proton dispatches it without device generated commands
+// or its emulation: every way it takes bounds the counts the same way.
+TEST(d3d12_indirect_state_device, a_dispatch_without_state_of_more_than_65535_groups_in_any_dimension_dispatches_nothing)
+{
+    on_each_gpu([](Rig &rig) {
+        rig.make_dispatches_without_state();
+        rig.groups_command(0u, one_group);
+        rig.groups_command(1u, Groups{2u, 1u, 1u});
+        rig.groups_command(2u, Groups{regions, most_groups + 1u, 1u});
+        rig.groups_command(3u, Groups{regions, 1u, most_groups + 1u});
+        rig.count(4u);
+        for (const bool counted : {false, true}) {
+            const std::uint32_t base = base_of(counted ? 1u : 0u);
+            rig.dispatch_without_state(base, 4u, counted, Predicate::unset);
+            rig.judge_written(0u, base);
+            rig.judge_written(1u, base + 3u * fill_threads);
+            rig.judge_unwritten(2u, base);
+        }
+    });
+}
+
+TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_dispatches_without_state)
+{
+    on_each_gpu([](Rig &rig) {
+        rig.make_dispatches_without_state();
+        rig.groups_command(0u, one_group);
+        rig.groups_command(1u, Groups{2u, 1u, 1u});
+        rig.groups_command(2u, Groups{regions, 1u, 1u});
+        rig.count(2u);
+        rig.dispatch_without_state(base_of(0u), regions, true, Predicate::unset);
+        rig.judge_written(0u, base_of(0u));
+        rig.judge_written(1u, base_of(0u) + 3u * fill_threads);
+        rig.judge_unwritten(2u, base_of(0u));
+    });
+}
+
+// Without conditional rendering vkd3d-proton evaluated the predicate into a copy of the first command alone and read
+// the others past it.
+TEST(d3d12_indirect_state_device, a_predicate_skips_or_runs_every_dispatch_without_state)
+{
+    on_each_gpu_and_predication([](Rig &rig) {
+        rig.make_dispatches_without_state();
+        rig.groups_command(0u, one_group);
+        rig.groups_command(1u, Groups{2u, 1u, 1u});
+        rig.groups_command(2u, Groups{regions, most_groups + 1u, 1u});
+        rig.dispatch_without_state(base_of(0u), regions, false, Predicate::fails);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.judge_unwritten(k, base_of(0u));
+        rig.dispatch_without_state(base_of(0u), regions, false, Predicate::passes);
+        rig.judge_written(0u, base_of(0u));
+        rig.judge_written(1u, base_of(0u) + 3u * fill_threads);
+        rig.judge_unwritten(2u, base_of(0u));
     });
 }
 
