@@ -5,6 +5,7 @@
 #include "core/trace/state_writer.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/dxvk_vulkan_device.hpp"
 #include "executor/shim/exported_image_layout.hpp"
 #include "executor/shim/vkd3d_image_export.hpp"
@@ -35,13 +36,15 @@ ExportableImages::~ExportableImages()
     release();
 }
 
-ID3D11Texture2D *ExportableImages::import(Vkd3dImageExport &image, const D3D11_TEXTURE2D_DESC1 &desc)
+ID3D11Texture2D *ExportableImages::import(Vkd3dImageExport &image, const SharedPayload &memory,
+                                         const D3D11_TEXTURE2D_DESC1 &desc)
 {
     AV_SCOPE("ExportableImages::import");
     const auto refuse = [this](const char *why) { lines_.name("an image cannot be imported:", why); };
     collect();
-    if (!image.whole() || !vulkan_.connected()) {
-        refuse(!image.whole() ? "the export is part of an allocation" : "DXVK's Vulkan device is not reached");
+    const bool whole = memory.held() && image.described();
+    if (!whole || !vulkan_.connected()) {
+        refuse(!whole ? "the export is part of an allocation" : "DXVK's Vulkan device is not reached");
         return nullptr;
     }
     ExportableImage *const made = record();
@@ -67,12 +70,9 @@ ID3D11Texture2D *ExportableImages::import(Vkd3dImageExport &image, const D3D11_T
         discard(*made);
         return nullptr;
     }
-    OwnedFd memory;
-    image.take(memory);
     const uint32_t type = image.memory_type();
-    if (!made_image.bind_imported(memory, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, image.size(),
-                                  type < VK_MAX_MEMORY_TYPES ? 1u << type : 0u)) {
-        refuse(memory.held() ? "the memory's fd was not imported" : "the imported memory was not bound");
+    if (!made_image.bind_payload(memory, image.size(), type < VK_MAX_MEMORY_TYPES ? 1u << type : 0u)) {
+        refuse("vkd3d-proton's memory was not imported into DXVK's device and bound");
         discard(*made);
         return nullptr;
     }
@@ -182,12 +182,12 @@ bool ExportableImages::carry(ID3D11Texture2D *texture, OwnedFd &descriptor, uint
     return true;
 }
 
-bool ExportableImages::export_memory(ID3D11Texture2D *texture, OwnedFd &descriptor)
+bool ExportableImages::export_memory(ID3D11Texture2D *texture, SharedPayload &payload)
 {
     AV_SCOPE("ExportableImages::export_memory");
-    descriptor.close();
+    payload.drop();
     const ExportableImage *const made = image_of(texture);
-    return made != nullptr && made->rows() && made->image().export_dma_buf(descriptor);
+    return made != nullptr && made->rows() && made->image().share(payload);
 }
 
 bool ExportableImages::export_image(ID3D11Texture2D *texture, AvExportedImage &image)

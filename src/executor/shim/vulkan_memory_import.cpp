@@ -6,7 +6,7 @@
 
 namespace av {
 
-VulkanMemoryImport::VulkanMemoryImport(const VulkanDeviceTable &table) : table_(table), payload_file_(), held_(0u)
+VulkanMemoryImport::VulkanMemoryImport(const VulkanDeviceTable &table) : table_(table), held_(0u)
 {
     AV_SCOPE("VulkanMemoryImport::VulkanMemoryImport");
 }
@@ -50,9 +50,7 @@ bool VulkanMemoryImport::import_dmabuf(OwnedFd &descriptor, uint64_t size, uint3
         (host.memoryTypes[memory_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0u)
         return false;
     VkDeviceMemory made = VK_NULL_HANDLE;
-    if (!table_.import_memory(descriptor, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, size, memory_type, nullptr,
-                              made))
-        return false;
+    if (!table_.import_memory(descriptor, size, memory_type, nullptr, made)) return false;
     memory = reinterpret_cast<uint64_t>(made);
     held_++;
     return true;
@@ -112,34 +110,36 @@ VkExternalMemoryHandleTypeFlags VulkanMemoryImport::image_external_types(const V
                : 0u;
 }
 
-bool VulkanMemoryImport::export_memory(uint64_t memory, VkExternalMemoryHandleTypeFlagBits type, OwnedFd &descriptor)
+bool VulkanMemoryImport::export_memory(uint64_t memory, OwnedFd &descriptor)
 {
     AV_SCOPE("VulkanMemoryImport::export_memory");
     int        fd = -1;
-    const bool exported = table_.memory_fd(reinterpret_cast<VkDeviceMemory>(memory), type, fd);
+    const bool exported = table_.dma_buf_fd(reinterpret_cast<VkDeviceMemory>(memory), fd);
     descriptor.hold(fd);
     return exported;
 }
 
-bool VulkanMemoryImport::export_semaphore(uint64_t semaphore, OwnedFd &descriptor)
+bool VulkanMemoryImport::share_memory(uint64_t memory, SharedPayload &payload)
+{
+    AV_SCOPE("VulkanMemoryImport::share_memory");
+    return table_.memory_payload(reinterpret_cast<VkDeviceMemory>(memory), payload);
+}
+
+bool VulkanMemoryImport::export_semaphore(uint64_t semaphore, SharedPayload &payload)
 {
     AV_SCOPE("VulkanMemoryImport::export_semaphore");
-    int        fd = -1;
-    const bool exported =
-        table_.semaphore_fd(reinterpret_cast<VkSemaphore>(semaphore), VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, fd);
-    descriptor.hold(fd);
-    return exported;
+    return table_.semaphore_payload(reinterpret_cast<VkSemaphore>(semaphore), payload);
 }
 
-bool VulkanMemoryImport::import_shared_memory(int fd, VkExternalMemoryHandleTypeFlagBits type, uint64_t size,
-                                              uint32_t memory_type, uint64_t &memory, uint64_t &bytes)
+bool VulkanMemoryImport::import_shared_memory(int fd, uint64_t size, uint32_t memory_type, uint64_t &memory,
+                                              uint64_t &bytes)
 {
     AV_SCOPE("VulkanMemoryImport::import_shared_memory");
     OwnedFd        copy;
     VkDeviceMemory made = VK_NULL_HANDLE;
     if (!copy.hold_copy(fd)) return false;
-    const uint64_t whole = type == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT ? copy.payload(size) : size;
-    if (!table_.import_memory(copy, type, whole, memory_type, nullptr, made)) return false;
+    const uint64_t whole = copy.payload(size);
+    if (!table_.import_memory(copy, whole, memory_type, nullptr, made)) return false;
     memory = reinterpret_cast<uint64_t>(made);
     bytes = whole;
     held_++;
@@ -154,7 +154,7 @@ bool VulkanMemoryImport::import_dedicated(int fd, uint64_t size, uint32_t memory
     const VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr,
                                                      reinterpret_cast<VkImage>(image), VK_NULL_HANDLE};
     if (!copy.hold_copy(fd) ||
-        !table_.import_memory(copy, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, size, memory_type, &dedicated, made))
+        !table_.import_memory(copy, size, memory_type, &dedicated, made))
         return false;
     memory = reinterpret_cast<uint64_t>(made);
     held_++;
@@ -169,40 +169,10 @@ void VulkanMemoryImport::destroy_semaphore(uint64_t semaphore)
     held_--;
 }
 
-// Handed a descriptor that is no semaphore payload, NVIDIA 620 refuses it and then every later semaphore import of
-// the device until the semaphore it was refused into is destroyed. The specification lets an OPAQUE_FD import take
-// only a payload a driver exported, so a descriptor not opened on the file this driver's own payloads are opened on
-// never reaches it.
-bool VulkanMemoryImport::import_semaphore_payload(int fd, uint64_t semaphore)
+bool VulkanMemoryImport::import_semaphore_payload(const SharedPayload &payload, uint64_t semaphore)
 {
     AV_SCOPE("VulkanMemoryImport::import_semaphore_payload");
-    OwnedFd copy;
-    if (semaphore == 0u || !copy.hold_copy(fd)) return false;
-    const auto into = reinterpret_cast<VkSemaphore>(semaphore);
-    const FileIdentity before = copy.identity();
-    if (!before.same(payload_file())) return false;
-    if (!table_.import_semaphore_fd(into, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, copy.fd())) {
-        copy.settle_failed_import(before);
-        return false;
-    }
-    static_cast<void>(copy.take());
-    return true;
-}
-
-const FileIdentity &VulkanMemoryImport::payload_file()
-{
-    AV_SCOPE("VulkanMemoryImport::payload_file");
-    if (payload_file_.known()) return payload_file_;
-    const VkExportSemaphoreCreateInfo exportable = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr,
-                                                    VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT};
-    VkSemaphore probe = VK_NULL_HANDLE;
-    if (!table_.create_semaphore(&exportable, probe)) return payload_file_;
-    int        fd = -1;
-    const bool exported = table_.semaphore_fd(probe, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, fd);
-    const OwnedFd payload(fd);
-    if (exported) payload_file_ = payload.identity();
-    table_.destroy_semaphore(probe);
-    return payload_file_;
+    return semaphore != 0u && table_.import_semaphore_payload(reinterpret_cast<VkSemaphore>(semaphore), payload);
 }
 
 uint32_t VulkanMemoryImport::held() const

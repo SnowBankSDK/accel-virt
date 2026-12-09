@@ -9,6 +9,7 @@
 #include "harness/executor/executor_log_rig.hpp"
 #include "harness/executor/host_gl_answers.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 #include "proto/generated/opengl/gl_protocol_ids.h"
@@ -103,12 +104,11 @@ TEST(d3d_gl_interop_device, a_shared_texture_written_through_opengl_reads_back_t
     shared.bind_flags = bind_shader_resource | bind_render_target;
     shared.misc_flags = misc_shared;
     CHECK(av_d3d_CreateResource(wire, 1u, shared, key, 0u, 0u));
-    std::uint32_t handle_kind = 0u;
-    av::OwnedFd  descriptor;
-    CHECK(direct3d.export_object(AV_SHARED_MEMORY, 1u, handle_kind, descriptor));
-    CHECK_EQ(handle_kind, std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
-    CHECK(descriptor.held());
-    const off_t bytes = descriptor.held() ? lseek(descriptor.fd(), 0, SEEK_END) : 0;
+    av::SharedPayload descriptor;
+    CHECK(direct3d.export_object(AV_SHARED_MEMORY, 1u, descriptor));
+    CHECK_EQ(descriptor.handle_kind(), std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
+    CHECK(descriptor.dma_buf() >= 0);
+    const off_t bytes = descriptor.held() ? lseek(descriptor.dma_buf(), 0, SEEK_END) : 0;
     CHECK(bytes > 0);
     CHECK(d3d_session.publish(key, AV_SHARED_MEMORY, static_cast<std::uint64_t>(bytes), 1u) == av::Status::ok);
 
@@ -116,9 +116,9 @@ TEST(d3d_gl_interop_device, a_shared_texture_written_through_opengl_reads_back_t
     CHECK(opengl.initialize(apis.gl_display(gpu), nullptr, nullptr));
     static_cast<void>(av::OpenGlBackendProbe::gl(opengl));
     const av::HostGlAnswers answers;
-    const bool takes = answers.takes_memory_object(descriptor.fd(), static_cast<std::uint64_t>(bytes)) ||
+    const bool takes = answers.takes_memory_object(descriptor.dma_buf(), static_cast<std::uint64_t>(bytes)) ||
                        answers.takes_rows(drm_format_abgr8888);
-    descriptor.close();
+    descriptor.drop();
     av::SessionShares gl_session;
     gl_session.bind(*shares, domain, opengl);
     std::uint64_t memory = 0u;

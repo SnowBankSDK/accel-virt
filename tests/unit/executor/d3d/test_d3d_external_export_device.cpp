@@ -10,6 +10,7 @@
 #include "harness/executor/executor_log_rig.hpp"
 #include "harness/executor/host_gl_answers.hpp"
 #include "harness/executor/root_under_test.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/d3d/resource_misc.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
@@ -494,16 +495,15 @@ TEST(d3d_external_export_device, only_a_texture_asked_for_as_rows_is_opened_by_a
     if (!rig.usable()) return;
     CHECK(av_d3d_CreateResource(rig.wire(), 1u, texture(across, down, misc_shared_rows), surface, 0u, 0u));
     CHECK(av_d3d_CreateResource(rig.wire(), 2u, texture(across, down, misc_shared), surface + 1u, 0u, 0u));
-    std::uint32_t handle_kind = 0u;
-    av::OwnedFd   rows;
-    CHECK(rig.backend().export_object(AV_SHARED_MEMORY, 1u, handle_kind, rows));
-    CHECK_EQ(handle_kind, std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
-    CHECK(rows.held());
+    av::SharedPayload rows;
+    CHECK(rig.backend().export_object(AV_SHARED_MEMORY, 1u, rows));
+    CHECK_EQ(rows.handle_kind(), std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
+    CHECK(rows.dma_buf() >= 0);
     AvExportedImage image = {};
     CHECK(rig.root().export_surface(rig.domain(), surface + 1u, 0u, image));
     close(image.fd);
-    av::OwnedFd tiled;
-    const bool  handed = rig.backend().export_object(AV_SHARED_MEMORY, 2u, handle_kind, tiled);
+    av::SharedPayload tiled;
+    const bool        handed = rig.backend().export_object(AV_SHARED_MEMORY, 2u, tiled);
     CHECK_EQ(handed, image.modifier == drm_format_mod_linear);
     CHECK_EQ(tiled.held(), handed);
     std::fprintf(stderr, "a shared %ux%u texture not asked for as rows: modifier %016llx\n", across, down,

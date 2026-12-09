@@ -1,5 +1,7 @@
 #include "core/log/driver_log.hpp"
 #include "core/trace/state_writer.hpp"
+#include "device/abi/av_executor.h"
+#include "executor/sharing/driver_uuids.hpp"
 #include "executor/sharing/d3d_shares.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "harness/executor/counted_object.hpp"
@@ -104,6 +106,25 @@ TEST(host_shares, an_object_one_session_publishes_another_opens_as_its_own)
   const std::uint64_t made = f.opened(0x2Au, f.reader);
   CHECK_EQ(made, MockSessionBackend::object_handle + 1u);
   CHECK_EQ(f.reader.imported_objects(), 1u);
+  CHECK(f.shares.invariants_hold()); }
+
+TEST(host_shares, an_opaque_payload_reaches_only_an_importer_of_the_driver_and_device_that_exported_it)
+{ constexpr std::uint8_t driver[av::DriverUuids::bytes] = {0x4Eu, 0x56u};
+  constexpr std::uint8_t first_gpu[av::DriverUuids::bytes] = {0x01u};
+  constexpr std::uint8_t second_gpu[av::DriverUuids::bytes] = {0x02u};
+  Fixture f;
+  f.publisher.export_as(AV_SHARED_HANDLE_OPAQUE_FD, av::DriverUuids(driver, first_gpu));
+  f.reader.import_as(av::DriverUuids(driver, second_gpu));
+  f.other.import_as(av::DriverUuids(driver, first_gpu));
+  f.published(0x2Au);
+  std::uint64_t made = 9u;
+  CHECK_STATUS(f.shares.open(domain, 0x2Au, kind, size, f.reader, 0u, made), Status::not_supported);
+  CHECK_EQ(made, 0u);
+  CHECK_EQ(f.reader.imported_objects(), 0u);
+  CHECK_EQ(f.reader.imported_descriptor(), -1);
+  CHECK_STATUS(f.shares.open(domain, 0x2Au, kind, size, f.other, 0u, made), Status::ok);
+  CHECK_EQ(f.other.imported_objects(), 1u);
+  CHECK(f.other.imported_descriptor() >= 0);
   CHECK(f.shares.invariants_hold()); }
 
 TEST(host_shares, an_open_hands_the_importer_no_more_than_the_exported_memory_whatever_size_was_declared)

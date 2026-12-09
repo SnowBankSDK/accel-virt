@@ -12,6 +12,7 @@
 #include "executor/shim/gl_display.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "harness/executor/host_gl_answers.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
@@ -490,7 +491,7 @@ TEST(opengl_backend_device, imports_a_dma_buf_as_a_memory_object_and_as_a_semaph
       OpenGlBackend backend(displays.log());
       CHECK(backend.initialize(displays.at(index), nullptr, nullptr));
       std::uint64_t memory = 9u;
-      if (!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor(),
+      if (!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()),
                                  page, av::SharedImageShape(), 0u, memory, detail)) {
           std::fprintf(stderr, "display %u imports no memory object from a descriptor\n", index);
           CHECK_EQ(memory, 0u);
@@ -499,7 +500,7 @@ TEST(opengl_backend_device, imports_a_dma_buf_as_a_memory_object_and_as_a_semaph
       }
       CHECK(memory != 0u);
       std::uint64_t again = 0u;
-      CHECK(backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor(),
+      CHECK(backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()),
                                   page, av::SharedImageShape(), 0u, again, detail));
       CHECK(again != 0u);
       CHECK(again != memory);
@@ -511,21 +512,20 @@ TEST(opengl_backend_device, imports_a_dma_buf_as_a_memory_object_and_as_a_semaph
       backend.release_object(AV_SHARED_MEMORY, memory, detail);
 
       std::uint64_t fence = 0u;
-      if (backend.import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor(),
+      if (backend.import_object(AV_SHARED_MONITORED_FENCE, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()),
                                 0u, av::SharedImageShape(), 0u, fence, detail)) {
           CHECK(fence != 0u);
           backend.release_object(AV_SHARED_NATIVE_FENCE, fence, detail);
       }
       std::uint64_t native = 0u;
-      if (backend.import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor(),
+      if (backend.import_object(AV_SHARED_NATIVE_FENCE, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()),
                                 4096u, av::SharedImageShape(), 0u, native, detail)) {
           CHECK(native != 0u);
           backend.release_object(AV_SHARED_NATIVE_FENCE, native, detail);
       }
       backend.shut_down();
       std::uint64_t after = 9u;
-      CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_DMA_BUF,
-                                   descriptor.descriptor(), 0u, av::SharedImageShape(), 0u, after, detail));
+      CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()), 0u, av::SharedImageShape(), 0u, after, detail));
       CHECK_EQ(after, 0u);
   } }
 
@@ -538,13 +538,13 @@ TEST(opengl_backend_device, a_context_imports_more_than_any_fixed_table_held)
       OpenGlBackend backend(displays.log());
       CHECK(backend.initialize(displays.at(index), nullptr, nullptr));
       std::uint64_t made[many] = {};
-      if (!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor(),
+      if (!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()),
                                  page, av::SharedImageShape(), 0u, made[0], detail)) {
           backend.shut_down();
           continue;
       }
       for (std::uint32_t i = 1u; i < many; i++)
-          CHECK(backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor(),
+          CHECK(backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, descriptor.descriptor()),
                                       page, av::SharedImageShape(), 0u, made[i], detail));
       for (std::uint32_t i = 1u; i < many; i++) CHECK(made[i] != made[i - 1u]);
       for (const std::uint64_t name : made) backend.release_object(AV_SHARED_MEMORY, name, detail);

@@ -6,7 +6,7 @@
 
 namespace av {
 
-class OwnedFd;
+class SharedPayload;
 class VulkanDeviceTable;
 
 class VulkanTimeline {
@@ -17,8 +17,8 @@ public:
     VulkanTimeline &operator=(const VulkanTimeline &) = delete;
 
     [[nodiscard]] bool make_exportable(const VulkanDeviceTable &table);
-    [[nodiscard]] bool import_fd(const VulkanDeviceTable &table, OwnedFd &descriptor);
-    [[nodiscard]] bool export_fd(OwnedFd &descriptor) const;
+    [[nodiscard]] bool import_payload(const VulkanDeviceTable &table, const SharedPayload &payload);
+    [[nodiscard]] bool export_payload(SharedPayload &payload) const;
     [[nodiscard]] bool wait(uint64_t value, uint64_t nanoseconds) const;
     void               release();
 

@@ -5,6 +5,7 @@
 #include "executor/teardown_budget.hpp"
 #include "executor/vram_ledger.hpp"
 #include "harness/executor/generous_budget.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "core/log/driver_log.hpp"
 #include "device/abi/av_executor.h"
 #include "executor/executor_log.hpp"
@@ -273,7 +274,8 @@ private:
 bool import_memory(OpenGlBackend &backend, int fd, std::uint64_t claimed, const av::SharedImageShape &shape,
                    std::uint64_t &name, std::uint64_t &detail)
 {
-    return backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, fd, claimed, shape, 0u, name, detail);
+    return backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, fd), claimed, shape, 0u, name,
+                                 detail);
 }
 
 bool skipped()

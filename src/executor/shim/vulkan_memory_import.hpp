@@ -1,14 +1,13 @@
 #ifndef AV_VULKAN_MEMORY_IMPORT_HPP
 #define AV_VULKAN_MEMORY_IMPORT_HPP
 
-#include "core/support/file_identity.hpp"
-
 #include <stdint.h>
 #include <vulkan/vulkan_core.h>
 
 namespace av {
 
 class OwnedFd;
+class SharedPayload;
 class VulkanDeviceTable;
 
 class VulkanMemoryImport {
@@ -29,21 +28,19 @@ public:
     VkExternalMemoryHandleTypeFlags image_external_types(const VkImageCreateInfo &create,
                                                          VkExternalMemoryHandleTypeFlagBits type) const;
 
-    [[nodiscard]] bool export_memory(uint64_t memory, VkExternalMemoryHandleTypeFlagBits type, OwnedFd &descriptor);
-    [[nodiscard]] bool export_semaphore(uint64_t semaphore, OwnedFd &descriptor);
-    [[nodiscard]] bool import_shared_memory(int fd, VkExternalMemoryHandleTypeFlagBits type, uint64_t size,
-                                            uint32_t memory_type, uint64_t &memory, uint64_t &bytes);
+    [[nodiscard]] bool export_memory(uint64_t memory, OwnedFd &descriptor);
+    [[nodiscard]] bool share_memory(uint64_t memory, SharedPayload &payload);
+    [[nodiscard]] bool export_semaphore(uint64_t semaphore, SharedPayload &payload);
+    [[nodiscard]] bool import_shared_memory(int fd, uint64_t size, uint32_t memory_type, uint64_t &memory,
+                                            uint64_t &bytes);
     [[nodiscard]] bool import_dedicated(int fd, uint64_t size, uint32_t memory_type, uint64_t image, uint64_t &memory);
     void               destroy_semaphore(uint64_t semaphore);
-    [[nodiscard]] bool import_semaphore_payload(int fd, uint64_t semaphore);
+    [[nodiscard]] bool import_semaphore_payload(const SharedPayload &payload, uint64_t semaphore);
 
     uint32_t held() const;
 
 private:
-    const FileIdentity &payload_file();
-
     const VulkanDeviceTable &table_;
-    FileIdentity             payload_file_;
     uint32_t                 held_;
 };
 

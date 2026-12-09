@@ -7,6 +7,7 @@
 #include "executor/source_memory.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
 
 #include "core/log/driver_log.hpp"
 #include "core/support/untestable.hpp"
@@ -1556,7 +1557,7 @@ bool VulkanBackend::place_exported(GuestDevice &device, uint32_t guest_type, uin
 {
     AV_SCOPE("VulkanBackend::place_exported");
     OwnedFd descriptor;
-    if (!device.memory().export_memory(memory, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, descriptor)) {
+    if (!device.memory().export_memory(memory, descriptor)) {
         lines_.write("placed memory the host driver would not export as a dma-buf; refused");
         return false;
     }
@@ -1630,27 +1631,20 @@ bool VulkanBackend::adopt(SourceMemory &memory, const BlobRole &role, uint64_t &
     return true;
 }
 
-bool VulkanBackend::export_object(uint32_t kind, uint64_t wire_handle, uint32_t &handle_kind, OwnedFd &descriptor)
+bool VulkanBackend::export_object(uint32_t kind, uint64_t wire_handle, SharedPayload &payload)
 {
     AV_SCOPE("VulkanBackend::export_object");
-    handle_kind = 0u;
+    payload.drop();
     const bool fence = kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE;
     if (!fence && kind != AV_SHARED_MEMORY) return false;
     if (!holds_as(wire_handle, fence ? vkproto::HandleKind::semaphore : vkproto::HandleKind::device_memory)) return false;
     GuestDevice *const owner = owner_of(wire_handle);
     if (owner == nullptr) return false;
-    if (fence) {
-        if (!owner->memory().export_semaphore(wire_handle, descriptor)) return false;
-        handle_kind = AV_SHARED_HANDLE_OPAQUE_FD;
-        return true;
-    }
-    if (!owner->memory().export_memory(wire_handle, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, descriptor))
-        return false;
-    handle_kind = AV_SHARED_HANDLE_DMA_BUF;
-    return true;
+    return fence ? owner->memory().export_semaphore(wire_handle, payload)
+                 : owner->memory().share_memory(wire_handle, payload);
 }
 
-bool VulkanBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, uint64_t size,
+bool VulkanBackend::import_object(uint32_t kind, const SharedPayload &payload, uint64_t size,
                                   const SharedImageShape &shape, uint64_t into,
                                   uint64_t &wire_handle, uint64_t &detail)
 {
@@ -1658,10 +1652,11 @@ bool VulkanBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, u
     static_cast<void>(shape);
     wire_handle = 0u;
     detail = 0u;
-    if (fd < 0 || into == 0u) return false;
+    if (!payload.held() || into == 0u) return false;
     if (kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE)
-        return handle_kind == AV_SHARED_HANDLE_OPAQUE_FD && import_payload(fd, into, wire_handle, detail);
-    if (kind != AV_SHARED_MEMORY || size == 0u || handle_kind != AV_SHARED_HANDLE_DMA_BUF) return false;
+        return import_payload(payload, into, wire_handle, detail);
+    const int fd = payload.dma_buf();
+    if (kind != AV_SHARED_MEMORY || size == 0u || fd < 0) return false;
     GuestDevice *const device = device_of(into);
     return device != nullptr && import_memory(*device, fd, size, wire_handle);
 }
@@ -1677,8 +1672,7 @@ bool VulkanBackend::import_memory(GuestDevice &device, int fd, uint64_t size, ui
         for (uint32_t left = candidates[pass]; left != 0u && !imported;) {
             const uint32_t type = device.memory().import_type(left);
             if (type >= max_memory_types) break;
-            imported = device.memory().import_shared_memory(fd, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, size,
-                                                            type, wire_handle, bytes);
+            imported = device.memory().import_shared_memory(fd, size, type, wire_handle, bytes);
             left &= ~(1u << type);
         }
     }
@@ -1694,12 +1688,13 @@ bool VulkanBackend::import_memory(GuestDevice &device, int fd, uint64_t size, ui
     return false;
 }
 
-bool VulkanBackend::import_payload(int fd, uint64_t into, uint64_t &wire_handle, uint64_t &detail)
+bool VulkanBackend::import_payload(const SharedPayload &payload, uint64_t into, uint64_t &wire_handle,
+                                   uint64_t &detail)
 {
     AV_SCOPE("VulkanBackend::import_payload");
     if (!holds_as(into, vkproto::HandleKind::semaphore)) return false;
     GuestDevice *const owner = owner_of(into);
-    if (owner == nullptr || !owner->memory().import_semaphore_payload(fd, into)) return false;
+    if (owner == nullptr || !owner->memory().import_semaphore_payload(payload, into)) return false;
     wire_handle = into;
     detail = guest_semaphore;
     return true;

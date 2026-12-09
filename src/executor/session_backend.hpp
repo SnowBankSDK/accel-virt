@@ -7,9 +7,9 @@ namespace av {
 
 class BlobRole;
 class ByteLedger;
-class OwnedFd;
 class SessionLease;
 class SharedImageShape;
+class SharedPayload;
 class SourceMemory;
 class TeardownBudget;
 class WireArena;
@@ -37,9 +37,8 @@ public:
     virtual void unbind_arena(const SourceMemory &memory) = 0;
     virtual void retire_arena(const SourceMemory &memory) = 0;
 
-    [[nodiscard]] virtual bool export_object(uint32_t kind, uint64_t wire_handle, uint32_t &handle_kind,
-                                             OwnedFd &descriptor) = 0;
-    [[nodiscard]] virtual bool import_object(uint32_t kind, uint32_t handle_kind, int fd, uint64_t size,
+    [[nodiscard]] virtual bool export_object(uint32_t kind, uint64_t wire_handle, SharedPayload &payload) = 0;
+    [[nodiscard]] virtual bool import_object(uint32_t kind, const SharedPayload &payload, uint64_t size,
                                              const SharedImageShape &shape, uint64_t into,
                                              uint64_t &wire_handle, uint64_t &detail) = 0;
     virtual void               release_object(uint32_t kind, uint64_t wire_handle, uint64_t detail) = 0;

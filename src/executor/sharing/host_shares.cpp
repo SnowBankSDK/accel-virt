@@ -6,8 +6,8 @@
 #include "core/trace/function_scope.hpp"
 #include "core/trace/report_gate.hpp"
 #include "core/trace/state_writer.hpp"
-#include "executor/owned_fd.hpp"
 #include "executor/session_backend.hpp"
+#include "executor/sharing/shared_payload.hpp"
 
 
 namespace av {
@@ -36,33 +36,31 @@ Status HostShares::publish(uint32_t domain, uint64_t id, uint32_t kind, uint64_t
         {
             const ThreadLockHold locked(lock_);
             const bool publisher = known->publisher() == &session;
-            if (publisher && known->origin() != ShareOrigin::object && known->descriptor() < 0)
+            if (publisher && known->origin() != ShareOrigin::object && !known->exported())
                 known->describe(kind, size);
             mine = publisher && known->accepts(kind, size);
-            exported = known->descriptor() >= 0;
+            exported = known->exported();
         }
         Status answer = mine ? Status::ok : Status::conflict;
         if (mine && !exported) {
-            uint32_t handle_kind = 0u;
-            OwnedFd  descriptor;
-            if (!session.export_object(kind, handle, handle_kind, descriptor)) {
+            SharedPayload payload;
+            if (!session.export_object(kind, handle, payload)) {
                 answer = Status::not_supported;
             } else {
                 const ThreadLockHold locked(lock_);
-                if (known->descriptor() < 0) known->keep_descriptor(handle_kind, descriptor);
+                if (!known->exported()) known->keep_payload(payload);
             }
         }
         settle(*known);
         return answer;
     }
 
-    uint32_t handle_kind = 0u;
-    OwnedFd  descriptor;
-    if (!session.export_object(kind, handle, handle_kind, descriptor)) return Status::not_supported;
+    SharedPayload payload;
+    if (!session.export_object(kind, handle, payload)) return Status::not_supported;
     const ThreadLockHold locked(lock_);
     Share *const share = make(domain, id, kind, size, ShareOrigin::object);
     if (share == nullptr) return index_.find(domain, id) != nullptr ? Status::conflict : Status::no_memory;
-    share->keep_descriptor(handle_kind, descriptor);
+    share->keep_payload(payload);
     share->publish_by(&session);
     return Status::ok;
 }
@@ -74,24 +72,21 @@ Status HostShares::open(uint32_t domain, uint64_t id, uint32_t kind, uint64_t si
     handle = 0u;
     Share *const share = pinned(domain, id);
     if (share == nullptr) return Status::not_found;
-    Status   answer = Status::ok;
-    uint32_t         handle_kind = 0u;
-    int              fd = -1;
-    uint64_t         bytes = 0u;
-    SharedImageShape shape;
+    Status               answer = Status::ok;
+    uint64_t             bytes = 0u;
+    SharedImageShape     shape;
+    const SharedPayload &payload = share->payload();
     {
         const ThreadLockHold locked(lock_);
         shape = share->shape();
         bytes = share->importable();
-        if (share->descriptor() < 0) answer = Status::not_found;
+        if (!share->exported()) answer = Status::not_found;
         else if (!share->accepts(kind, size)) answer = Status::invalid_parameter;
         else if (share->holder_into(session, into) != nullptr) answer = Status::conflict;
-        handle_kind = share->handle_kind();
-        fd = share->descriptor();
     }
     uint64_t made = 0u;
     uint64_t detail = 0u;
-    if (answer == Status::ok && !session.import_object(kind, handle_kind, fd, bytes, shape, into, made, detail))
+    if (answer == Status::ok && !session.import_object(kind, payload, bytes, shape, into, made, detail))
         answer = Status::not_supported;
     if (answer == Status::ok) {
         const ThreadLockHold locked(lock_);
@@ -263,7 +258,7 @@ void HostShares::report(StateWriter &writer)
         writer.number("size", share.size());
         writer.flag("guest_holds", share.guest_holds());
         writer.flag("published", share.publisher() != nullptr);
-        writer.flag("exported", share.descriptor() >= 0);
+        writer.flag("exported", share.exported());
         uint32_t holders = 0u;
         for (const ShareHolder *holder = share.holders(); holder != nullptr; holder = holder->next()) holders++;
         writer.number("holders", holders);
@@ -321,7 +316,7 @@ void HostShares::forget(Share &share)
     AV_SCOPE("HostShares::forget");
     if (share.indexed()) index_.remove(share.domain(), share.id());
     share.unindex();
-    share.drop_descriptor();
+    share.drop_payload();
     share.direct3d().retire_all(retired_);
 }
 

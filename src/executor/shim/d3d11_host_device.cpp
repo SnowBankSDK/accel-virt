@@ -17,6 +17,7 @@
 #include "core/platform/poll_budget.hpp"
 #include "executor/sharing/d3d_shares.hpp"
 #include "executor/sharing/host_shares.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "core/trace/state_writer.hpp"
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/shim/vkd3d_image_export.hpp"
@@ -823,7 +824,8 @@ ID3D11Texture2D *D3d11HostDevice::view_of(ID3D12Resource *resource)
         desc.DepthOrArraySize != 1u || desc.SampleDesc.Count != 1u)
         return nullptr;
     Vkd3dImageExport image;
-    if (!device12_->export_image(resource, image)) return nullptr;
+    SharedPayload    memory;
+    if (!device12_->export_image(resource, image, memory)) return nullptr;
     D3D11_TEXTURE2D_DESC1 shown = {};
     shown.Width = static_cast<UINT>(desc.Width);
     shown.Height = desc.Height;
@@ -834,7 +836,7 @@ ID3D11Texture2D *D3d11HostDevice::view_of(ID3D12Resource *resource)
     shown.Usage = D3D11_USAGE_DEFAULT;
     shown.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     if ((desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0) shown.BindFlags |= D3D11_BIND_RENDER_TARGET;
-    ID3D11Texture2D *const texture = images_.import(image, shown);
+    ID3D11Texture2D *const texture = images_.import(image, memory, shown);
     if (texture == nullptr)
         LogLine(lines_)
             .text("a Direct3D 12 surface ")
@@ -879,10 +881,10 @@ bool D3d11HostDevice::carry_image(ID3D11Texture2D *texture, OwnedFd &descriptor,
     return true;
 }
 
-bool D3d11HostDevice::export_memory(ID3D11Texture2D *texture, OwnedFd &descriptor)
+bool D3d11HostDevice::export_memory(ID3D11Texture2D *texture, SharedPayload &payload)
 {
     AV_SCOPE("D3d11HostDevice::export_memory");
-    return images_.export_memory(texture, descriptor);
+    return images_.export_memory(texture, payload);
 }
 
 DxvkVulkanDevice &D3d11HostDevice::vulkan()

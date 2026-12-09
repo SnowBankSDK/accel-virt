@@ -12,6 +12,7 @@
 #include "executor/shim/opencl_device.hpp"
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 
@@ -153,11 +154,10 @@ void opened_by_opencl(std::uint32_t dxgi)
     CHECK(av_d3d_ReadSubresource(wire, 1u, 0u, &hresult, &acquired_pitch, &acquired_depth, acquired, sizeof acquired,
                                  &acquired_bytes));
     CHECK_EQ(hresult, 0u);
-    std::uint32_t handle_kind = 0u;
-    av::OwnedFd   descriptor;
-    CHECK(direct3d.export_object(AV_SHARED_MEMORY, 1u, handle_kind, descriptor));
-    const off_t bytes = descriptor.held() ? lseek(descriptor.fd(), 0, SEEK_END) : 0;
-    descriptor.close();
+    av::SharedPayload descriptor;
+    CHECK(direct3d.export_object(AV_SHARED_MEMORY, 1u, descriptor));
+    const off_t bytes = descriptor.held() ? lseek(descriptor.dma_buf(), 0, SEEK_END) : 0;
+    descriptor.drop();
     CHECK(bytes > 0);
     CHECK(d3d_session.publish(key, AV_SHARED_MEMORY, static_cast<std::uint64_t>(bytes), 1u) == av::Status::ok);
 

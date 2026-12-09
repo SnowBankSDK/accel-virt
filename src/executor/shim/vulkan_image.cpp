@@ -42,14 +42,26 @@ bool VulkanImage::bind_exportable(uint32_t type)
     return bound(size);
 }
 
-bool VulkanImage::bind_imported(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle, VkDeviceSize size,
-                                uint32_t allowed)
+bool VulkanImage::bind_imported(OwnedFd &descriptor, VkDeviceSize size, uint32_t allowed)
 {
     AV_SCOPE("VulkanImage::bind_imported");
     const VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, image_,
                                                      VK_NULL_HANDLE};
     if (table_ == nullptr || memory_ != VK_NULL_HANDLE ||
-        !table_->import_memory_among(descriptor, handle, size, allowed, &dedicated, memory_)) {
+        !table_->import_memory_among(descriptor, size, allowed, &dedicated, memory_)) {
+        release();
+        return false;
+    }
+    return bound(size);
+}
+
+bool VulkanImage::bind_payload(const SharedPayload &payload, VkDeviceSize size, uint32_t allowed)
+{
+    AV_SCOPE("VulkanImage::bind_payload");
+    const VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, image_,
+                                                     VK_NULL_HANDLE};
+    if (table_ == nullptr || memory_ != VK_NULL_HANDLE ||
+        !table_->import_payload(payload, size, allowed, &dedicated, memory_)) {
         release();
         return false;
     }
@@ -87,17 +99,22 @@ bool VulkanImage::import_dma_buf(OwnedFd &descriptor)
     if (descriptor.payload(needs.size) < needs.size) return false;
     const uint32_t importable = table_->dma_buf_types(descriptor.fd());
     const uint32_t allowed = needs.memoryTypeBits & (importable != 0u ? importable : ~0u);
-    return bind_imported(descriptor, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, needs.size, allowed);
+    return bind_imported(descriptor, needs.size, allowed);
 }
 
 bool VulkanImage::export_dma_buf(OwnedFd &descriptor) const
 {
     AV_SCOPE("VulkanImage::export_dma_buf");
     int fd = -1;
-    const bool exported =
-        table_ != nullptr && table_->memory_fd(memory_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd);
+    const bool exported = table_ != nullptr && table_->dma_buf_fd(memory_, fd);
     descriptor.hold(fd);
     return exported;
+}
+
+bool VulkanImage::share(SharedPayload &payload) const
+{
+    AV_SCOPE("VulkanImage::share");
+    return table_ != nullptr && table_->memory_payload(memory_, payload);
 }
 
 uint64_t VulkanImage::modifier() const

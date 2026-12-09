@@ -100,7 +100,7 @@ Status CompositorMemory::allocate(uint32_t type, uint64_t size, ExportedMemory &
     if (!device_.opened() || !table.allocate_exportable(size, type, made)) return Status::no_memory;
     int     fd = -1;
     void   *pointer = nullptr;
-    const bool exported = table.memory_fd(made, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd);
+    const bool exported = table.dma_buf_fd(made, fd);
     OwnedFd descriptor(fd);
     if (!exported || !table.map_memory(made, pointer)) {
         table.free_memory(made);

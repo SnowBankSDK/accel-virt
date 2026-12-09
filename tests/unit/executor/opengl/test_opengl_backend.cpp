@@ -10,6 +10,7 @@
 #include "executor/shim/gl_display.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "harness/platform/mock_platform.hpp"
@@ -279,13 +280,13 @@ TEST(opengl_backend, a_context_on_a_real_gpu_runs_a_command_and_refuses_a_broken
 TEST(opengl_backend, a_backend_with_no_context_exports_imports_and_releases_nothing)
 { Lines backend_lines;
   OpenGlBackend backend(backend_lines.log);
-  std::uint32_t handle_kind = 9u;
-  av::OwnedFd   descriptor;
-  CHECK(!backend.export_object(AV_SHARED_MEMORY, 1u, handle_kind, descriptor));
-  CHECK_EQ(handle_kind, 0u);
-  CHECK(!descriptor.held());
+  av::SharedPayload payload;
+  CHECK(!backend.export_object(AV_SHARED_MEMORY, 1u, payload));
+  CHECK_EQ(payload.handle_kind(), 0u);
+  CHECK(!payload.held());
   std::uint64_t made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, 0, 4096u, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, 0), 4096u,
+                               av::SharedImageShape(), 0u, made, detail));
   CHECK_EQ(made, 0u);
   backend.release_object(AV_SHARED_MEMORY, 1u, detail);
   backend.shut_down(); }
@@ -294,13 +295,16 @@ TEST(opengl_backend, an_import_of_the_wrong_shape_never_reaches_a_driver)
 { Lines backend_lines;
   OpenGlBackend backend(backend_lines.log);
   std::uint64_t made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_OPAQUE_FD, 0, 4096u, av::SharedImageShape(), 0u, made, detail));
+  const av::PayloadOf dma_buf(AV_SHARED_HANDLE_DMA_BUF, 0);
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, 0), 4096u,
+                               av::SharedImageShape(), 0u, made, detail));
   CHECK_EQ(made, 0u);
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, -1, 4096u, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE + 1u, AV_SHARED_HANDLE_DMA_BUF, 0, 4096u, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(0u, AV_SHARED_HANDLE_DMA_BUF, 0, 4096u, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, 0, 0u, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, 0, 4096u, av::SharedImageShape(), 1u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, -1), 4096u,
+                               av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE + 1u, dma_buf, 4096u, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(0u, dma_buf, 4096u, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, dma_buf, 0u, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, dma_buf, 4096u, av::SharedImageShape(), 1u, made, detail));
   CHECK_EQ(made, 0u); }
 
 namespace {

@@ -13,6 +13,7 @@
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/mock_host_apis.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "harness/platform/mock_platform.hpp"
 #include "harness/executor/vulkan_backend_probe.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
@@ -563,20 +564,19 @@ TEST(vulkan_backend, a_template_it_never_made_sizes_no_blob)
 TEST(vulkan_backend, a_backend_with_no_device_exports_imports_and_releases_nothing)
 { Rig rig;
   VulkanBackend backend(rig.lines);
-  std::uint32_t handle_kind = 9u;
-  av::OwnedFd   descriptor;
-  CHECK(!backend.export_object(AV_SHARED_MEMORY, 0x40u, handle_kind, descriptor));
-  CHECK_EQ(handle_kind, 0u);
-  CHECK(!descriptor.held());
-  CHECK(!backend.export_object(AV_SHARED_MONITORED_FENCE, 0x40u, handle_kind, descriptor));
-  CHECK(!backend.export_object(AV_SHARED_MEMORY, 0u, handle_kind, descriptor));
+  av::SharedPayload payload;
+  CHECK(!backend.export_object(AV_SHARED_MEMORY, 0x40u, payload));
+  CHECK_EQ(payload.handle_kind(), 0u);
+  CHECK(!payload.held());
+  CHECK(!backend.export_object(AV_SHARED_MONITORED_FENCE, 0x40u, payload));
+  CHECK(!backend.export_object(AV_SHARED_MEMORY, 0u, payload));
 
   std::uint64_t made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, 3, 4096u, av::SharedImageShape(), 0x7001u,
-                               made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, 0), 4096u,
+                               av::SharedImageShape(), 0x7001u, made, detail));
   CHECK_EQ(made, 0u);
-  CHECK(!backend.import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, 3, 0u, av::SharedImageShape(),
-                               0x7002u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MONITORED_FENCE, av::PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, 0), 0u,
+                               av::SharedImageShape(), 0x7002u, made, detail));
   backend.release_object(AV_SHARED_MEMORY, 0x40u, detail);
   backend.release_object(AV_SHARED_MONITORED_FENCE, 0u, detail); }
 

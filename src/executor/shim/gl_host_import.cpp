@@ -2,6 +2,7 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/gl_context.hpp"
 #include "executor/shim/gl_dma_buf_images.hpp"
 
@@ -13,6 +14,9 @@ constexpr GLenum dedicated_memory_object = 0x9581u;
 constexpr GLenum major_version = 0x821Bu;
 constexpr GLenum minor_version = 0x821Cu;
 constexpr GLint  first_version_with_named_storage = 45;
+constexpr GLenum device_uuid_count = 0x9596u;
+constexpr GLenum device_uuid = 0x9597u;
+constexpr GLenum driver_uuid = 0x9598u;
 
 }
 
@@ -20,7 +24,8 @@ GlHostImport::GlHostImport()
     : create_memory_objects_(nullptr), import_memory_fd_(nullptr), memory_parameter_(nullptr),
       delete_memory_objects_(nullptr),
       gen_semaphores_(nullptr), import_semaphore_fd_(nullptr), delete_semaphores_(nullptr),
-      get_integerv_(nullptr), extensions_(), errors_(), context_(nullptr), images_(nullptr),
+      get_integerv_(nullptr), unsigned_bytes_(nullptr), unsigned_bytes_at_(nullptr), devices_{}, device_count_(0u),
+      extensions_(), errors_(), context_(nullptr), images_(nullptr),
       memory_(false), buffers_(false), fences_(false)
 {
     AV_SCOPE("GlHostImport::GlHostImport");
@@ -51,8 +56,13 @@ void GlHostImport::configure(GlContext &context)
     delete_semaphores_ =
         reinterpret_cast<void(APIENTRY *)(GLsizei, const GLuint *)>(context.resolve("glDeleteSemaphoresEXT"));
     get_integerv_ = reinterpret_cast<void(APIENTRY *)(GLenum, GLint *)>(context.resolve("glGetIntegerv"));
+    unsigned_bytes_ =
+        reinterpret_cast<void(APIENTRY *)(GLenum, GLubyte *)>(context.resolve("glGetUnsignedBytevEXT"));
+    unsigned_bytes_at_ =
+        reinterpret_cast<void(APIENTRY *)(GLenum, GLuint, GLubyte *)>(context.resolve("glGetUnsignedBytei_vEXT"));
     extensions_.configure(context);
     errors_.resolve(context);
+    learn_devices();
     memory_ = create_memory_objects_ != nullptr && import_memory_fd_ != nullptr &&
               memory_parameter_ != nullptr && delete_memory_objects_ != nullptr && errors_.resolved() && lists("GL_EXT_memory_object_fd");
     buffers_ = memory_ && lists("GL_EXT_memory_object") && names_buffers();
@@ -64,9 +74,42 @@ void GlHostImport::give_back()
 {
     AV_SCOPE("GlHostImport::give_back");
     context_ = nullptr;
+    device_count_ = 0u;
     memory_ = false;
     buffers_ = false;
     fences_ = false;
+}
+
+// EXT_external_objects names the driver and the devices of the context; an OPAQUE_FD payload is valid here only
+// from a driver and device among them.
+void GlHostImport::learn_devices()
+{
+    AV_SCOPE("GlHostImport::learn_devices");
+    device_count_ = 0u;
+    if (unsigned_bytes_ == nullptr || unsigned_bytes_at_ == nullptr || get_integerv_ == nullptr ||
+        !errors_.resolved() || (!lists("GL_EXT_semaphore") && !lists("GL_EXT_memory_object")))
+        return;
+    static_cast<void>(errors_.clear());
+    GLubyte driver[DriverUuids::bytes] = {};
+    GLint   count = 0;
+    unsigned_bytes_(driver_uuid, driver);
+    get_integerv_(device_uuid_count, &count);
+    for (GLint index = 0; index < count && device_count_ < most_devices; index++) {
+        GLubyte device[DriverUuids::bytes] = {};
+        unsigned_bytes_at_(device_uuid, static_cast<GLuint>(index), device);
+        devices_[device_count_++] = DriverUuids(driver, device);
+    }
+    if (!errors_.clear()) device_count_ = 0u;
+}
+
+int GlHostImport::opaque_of(const SharedPayload &payload) const
+{
+    AV_SCOPE("GlHostImport::opaque_of");
+    for (uint32_t index = 0u; index < device_count_; index++) {
+        const int fd = payload.opaque_for(devices_[index]);
+        if (fd >= 0) return fd;
+    }
+    return -1;
 }
 
 GlContext *GlHostImport::current()
@@ -157,11 +200,11 @@ bool GlHostImport::reserve_memory(uint32_t &name)
     return true;
 }
 
-bool GlHostImport::import_semaphore(int fd, uint32_t &name)
+bool GlHostImport::import_semaphore(const SharedPayload &payload, uint32_t &name)
 {
     AV_SCOPE("GlHostImport::import_semaphore");
     OwnedFd taken;
-    if (!fences_ || current() == nullptr || !taken.hold_copy(fd)) return false;
+    if (!fences_ || !taken.hold_copy(opaque_of(payload)) || current() == nullptr) return false;
     GLuint made = 0u;
     gen_semaphores_(1, &made);
     static_cast<void>(errors_.clear());

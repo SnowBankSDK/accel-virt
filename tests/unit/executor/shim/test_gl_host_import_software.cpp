@@ -1,0 +1,177 @@
+#include "device/abi/av_executor.h"
+#include "executor/opengl/gl_context_attributes.hpp"
+#include "executor/sharing/driver_uuids.hpp"
+#include "executor/sharing/shared_payload.hpp"
+#include "executor/shim/gl_context.hpp"
+#include "executor/shim/gl_host_import.hpp"
+#include "harness/executor/payload_of.hpp"
+#include "harness/executor/software_gl.hpp"
+#include "harness/framework/test_registry.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <EGL/egl.h>
+
+namespace av {
+
+// llvmpipe names its driver and device but takes no semaphore, so the semaphore entry points are a driver's that
+// counts what reaches it; the identities are the context's own.
+struct GlHostImportProbe {
+    static std::uint32_t imports;
+    static std::uint32_t made;
+
+    static void APIENTRY gen(GLsizei count, GLuint *names)
+    {
+        for (GLsizei index = 0; index < count; index++) names[index] = ++made;
+    }
+    static void APIENTRY import_fd(GLuint, GLenum, GLint fd)
+    {
+        imports++;
+        ::close(fd);
+    }
+    static void APIENTRY remove(GLsizei, const GLuint *) {}
+
+    static void count_semaphores(GlHostImport &import)
+    {
+        imports = 0u;
+        made = 0u;
+        import.gen_semaphores_ = gen;
+        import.import_semaphore_fd_ = import_fd;
+        import.delete_semaphores_ = remove;
+        import.fences_ = true;
+    }
+    static std::uint32_t      devices(const GlHostImport &import) { return import.device_count_; }
+    static const DriverUuids &device(const GlHostImport &import, std::uint32_t index) { return import.devices_[index]; }
+};
+
+std::uint32_t GlHostImportProbe::imports = 0u;
+std::uint32_t GlHostImportProbe::made = 0u;
+
+}
+
+using av::DriverUuids;
+using av::GlHostImportProbe;
+using av::PayloadOf;
+
+namespace {
+
+struct SoftwareOnly {
+    SoftwareOnly()
+    {
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", "swrast", 1);
+        setenv("GALLIUM_DRIVER", "llvmpipe", 1);
+        setenv("__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json", 1);
+        setenv("VK_DRIVER_FILES", "/nonexistent", 1);
+        setenv("VK_ICD_FILENAMES", "/nonexistent", 1);
+        setenv("OCL_ICD_VENDORS", "/nonexistent", 1);
+    }
+};
+
+const SoftwareOnly software_only;
+
+av::SoftwareGl &software()
+{
+    static av::SoftwareGl display;
+    return display;
+}
+
+constexpr unsigned gl_driver_uuid = 0x9598u;
+
+using GetUnsignedBytev = void (*)(unsigned, unsigned char *);
+
+class Rig {
+public:
+    Rig() : context_(), import_(), opened_(false)
+    {
+        if (!software().usable()) {
+            std::fprintf(stderr, "no llvmpipe EGL device: software GL tests skipped\n");
+            return;
+        }
+        const av::GlContextAttributes plain(nullptr);
+        opened_ = context_.open(*software().display(), plain, nullptr);
+        CHECK(opened_);
+        if (opened_) import_.configure(context_);
+    }
+    ~Rig() { context_.close(); }
+
+    bool             opened() const { return opened_; }
+    av::GlHostImport &import() { return import_; }
+
+    // What the context reports through EXT_external_objects, asked here without the import's help, with one byte
+    // of the driver's or the device's UUID changed when asked: what another driver or another device would say.
+    DriverUuids reported(std::uint32_t changed_driver_byte = DriverUuids::bytes,
+                         std::uint32_t changed_device_byte = DriverUuids::bytes)
+    {
+        std::uint8_t driver[DriverUuids::bytes] = {};
+        std::uint8_t device[DriverUuids::bytes] = {};
+        CHECK(context_.make_current());
+        auto *const get = reinterpret_cast<GetUnsignedBytev>(eglGetProcAddress("glGetUnsignedBytevEXT"));
+        CHECK(get != nullptr);
+        if (get != nullptr) get(gl_driver_uuid, driver);
+        for (std::uint32_t index = 0u; index < DriverUuids::bytes; index++) device[index] = software().uuid()[index];
+        if (changed_driver_byte < DriverUuids::bytes) driver[changed_driver_byte] ^= 0x5Au;
+        if (changed_device_byte < DriverUuids::bytes) device[changed_device_byte] ^= 0x5Au;
+        return DriverUuids(driver, device);
+    }
+
+private:
+    av::GlContext    context_;
+    av::GlHostImport import_;
+    bool             opened_;
+};
+
+int made_file()
+{
+    const int fd = ::memfd_create("payload", MFD_CLOEXEC);
+    CHECK(fd >= 0);
+    return fd;
+}
+
+}
+
+TEST(gl_host_import_software, learns_the_driver_and_device_its_context_names)
+{ Rig rig;
+  if (!rig.opened()) return;
+  CHECK(GlHostImportProbe::devices(rig.import()) >= 1u);
+  const DriverUuids reported = rig.reported();
+  CHECK(reported.known());
+  CHECK(GlHostImportProbe::device(rig.import(), 0u).same(reported)); }
+
+TEST(gl_host_import_software, a_semaphore_payload_of_another_driver_or_device_never_reaches_the_driver)
+{ Rig rig;
+  if (!rig.opened()) return;
+  GlHostImportProbe::count_semaphores(rig.import());
+  const DriverUuids own = rig.reported();
+  CHECK(own.known());
+  const int shared = made_file();
+  const av::OwnedFd held(shared);
+  std::uint32_t name = 0u;
+  CHECK(!rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, shared, rig.reported(0u)), name));
+  CHECK(!rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, shared, rig.reported(DriverUuids::bytes, 15u)),
+                                       name));
+  CHECK(!rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, shared), name));
+  CHECK(!rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_DMA_BUF, shared, own), name));
+  CHECK_EQ(GlHostImportProbe::imports, 0u);
+  CHECK_EQ(GlHostImportProbe::made, 0u);
+  CHECK_EQ(name, 0u);
+  CHECK(rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, shared, own), name));
+  CHECK_EQ(GlHostImportProbe::imports, 1u);
+  CHECK(name != 0u); }
+
+TEST(gl_host_import_software, a_context_given_back_takes_no_payload)
+{ Rig rig;
+  if (!rig.opened()) return;
+  GlHostImportProbe::count_semaphores(rig.import());
+  const DriverUuids own = rig.reported();
+  rig.import().give_back();
+  CHECK_EQ(GlHostImportProbe::devices(rig.import()), 0u);
+  const int shared = made_file();
+  const av::OwnedFd held(shared);
+  std::uint32_t name = 0u;
+  CHECK(!rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, shared, own), name));
+  CHECK_EQ(GlHostImportProbe::imports, 0u); }

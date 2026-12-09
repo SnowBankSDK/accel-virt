@@ -1,7 +1,9 @@
 #include "executor/shim/vkd3d_image_export.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "device/abi/av_executor.h"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/shared_payload.hpp"
 
 
 namespace av {
@@ -16,15 +18,16 @@ Vkd3dImageExport::Vkd3dImageExport()
 Vkd3dImageExport::~Vkd3dImageExport()
 {
     AV_SCOPE("Vkd3dImageExport::~Vkd3dImageExport");
-    OwnedFd left;
-    take(left);
+    const OwnedFd left(fd_);
 }
 
-void Vkd3dImageExport::take(OwnedFd &memory)
+// vkd3d-proton exports its allocation as an OPAQUE_FD of its own device, which only that device's driver may import.
+void Vkd3dImageExport::take(SharedPayload &memory, const DriverUuids &exporter)
 {
     AV_SCOPE("Vkd3dImageExport::take");
-    memory.hold(fd_);
+    OwnedFd taken(fd_);
     fd_ = -1;
+    memory.keep(AV_SHARED_HANDLE_OPAQUE_FD, taken, exporter);
 }
 
 uint32_t Vkd3dImageExport::memory_type() const
@@ -39,10 +42,10 @@ VkDeviceSize Vkd3dImageExport::size() const
     return size_;
 }
 
-bool Vkd3dImageExport::whole() const
+bool Vkd3dImageExport::described() const
 {
-    AV_SCOPE("Vkd3dImageExport::whole");
-    return fd_ >= 0 && view_format_count_ <= max_view_formats && queue_family_count_ <= max_queue_families;
+    AV_SCOPE("Vkd3dImageExport::described");
+    return view_format_count_ <= max_view_formats && queue_family_count_ <= max_queue_families;
 }
 
 const VkImageCreateInfo &Vkd3dImageExport::image()

@@ -14,6 +14,7 @@
 #include "executor/shim/opencl_device.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "harness/executor/driver_patience.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/submission/blob_role.hpp"
 #include "proto/wire/guest_bytes.hpp"
@@ -309,7 +310,8 @@ TEST(opencl_backend, a_display_that_never_opened_leaves_the_context_sharing_noth
   CHECK(backend.initialize(host.device(), &closed, nullptr, lines.imports));
   cl_device_id const device = static_cast<cl_device_id>(host.device()->device());
   std::uint64_t made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, 0, 4096u, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, 0), 4096u,
+                               av::SharedImageShape(), 0u, made, detail));
   CHECK_EQ(made, 0u);
   char   answered[4096] = {};
   CHECK_EQ(backend.on_clGetDeviceInfo(device, CL_DEVICE_EXTENSIONS, sizeof answered, answered, nullptr),

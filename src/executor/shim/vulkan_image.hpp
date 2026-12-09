@@ -7,6 +7,7 @@
 namespace av {
 
 class OwnedFd;
+class SharedPayload;
 class VulkanDeviceTable;
 
 class VulkanImage {
@@ -19,14 +20,15 @@ public:
     [[nodiscard]] bool   create(const VulkanDeviceTable &table, const VkImageCreateInfo &info);
     VkMemoryRequirements requirements() const;
     [[nodiscard]] bool   bind_exportable(uint32_t type);
-    [[nodiscard]] bool   bind_imported(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle,
-                                       VkDeviceSize size, uint32_t allowed);
+    [[nodiscard]] bool   bind_imported(OwnedFd &descriptor, VkDeviceSize size, uint32_t allowed);
+    [[nodiscard]] bool   bind_payload(const SharedPayload &payload, VkDeviceSize size, uint32_t allowed);
 
     [[nodiscard]] bool make_exportable(const VulkanDeviceTable &table, const VkImageCreateInfo &info);
     [[nodiscard]] bool import_dma_buf(const VulkanDeviceTable &table, const VkImageCreateInfo &info,
                                       OwnedFd &descriptor);
     [[nodiscard]] bool import_dma_buf(OwnedFd &descriptor);
     [[nodiscard]] bool export_dma_buf(OwnedFd &descriptor) const;
+    [[nodiscard]] bool share(SharedPayload &payload) const;
     uint64_t            modifier() const;
     VkSubresourceLayout row_layout() const;
     void                release();

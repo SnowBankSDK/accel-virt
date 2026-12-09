@@ -40,6 +40,7 @@ public:
     [[nodiscard]] bool connect(ID3D12Device *device);
     void               release();
     ID3D12Resource    *adopt(OwnedFd &descriptor, const SharedImageShape &shape);
+    const DriverUuids &uuids() const;
     void               retired() override;
 
 private:

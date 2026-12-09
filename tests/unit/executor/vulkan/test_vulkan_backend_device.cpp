@@ -12,7 +12,11 @@
 #include "executor/import_table.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
+#include "executor/opengl/opengl_backend.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
+#include "harness/executor/payload_of.hpp"
+#include "executor/sharing/driver_uuids.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "harness/executor/vulkan_backend_probe.hpp"
 #include "harness/platform/mock_platform.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
@@ -1396,28 +1400,28 @@ TEST(vulkan_backend_device, shares_memory_as_a_dma_buf)
       CHECK_EQ(vkproto::av_vkAllocateMemory(wire, translation, device, &allocate, nullptr, &shared), VK_SUCCESS);
       const std::uint64_t handle = as_wire(shared);
 
-      std::uint32_t handle_kind = 9u;
-      av::OwnedFd   descriptor;
-      CHECK(!made.backend().export_object(AV_SHARED_MEMORY, handle + 0x1000u, handle_kind, descriptor));
-      CHECK_EQ(handle_kind, 0u);
-      CHECK(!descriptor.held());
-      CHECK(!made.backend().export_object(AV_SHARED_MEMORY, 0u, handle_kind, descriptor));
-      CHECK(!made.backend().export_object(AV_SHARED_NATIVE_FENCE + 1u, handle, handle_kind, descriptor));
+      av::SharedPayload payload;
+      CHECK(!made.backend().export_object(AV_SHARED_MEMORY, handle + 0x1000u, payload));
+      CHECK_EQ(payload.handle_kind(), 0u);
+      CHECK(!payload.held());
+      CHECK(!made.backend().export_object(AV_SHARED_MEMORY, 0u, payload));
+      CHECK(!made.backend().export_object(AV_SHARED_NATIVE_FENCE + 1u, handle, payload));
 
-      if (!made.backend().export_object(AV_SHARED_MEMORY, handle, handle_kind, descriptor)) continue;
-      CHECK_EQ(handle_kind, AV_SHARED_HANDLE_DMA_BUF);
-      CHECK(descriptor.held());
-      const int fd = descriptor.fd();
+      if (!made.backend().export_object(AV_SHARED_MEMORY, handle, payload)) continue;
+      CHECK_EQ(payload.handle_kind(), AV_SHARED_HANDLE_DMA_BUF);
+      const int fd = payload.dma_buf();
+      CHECK(fd >= 0);
 
       std::uint64_t imported = 9u;
-      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, handle_kind, -1, page, av::SharedImageShape(), made.device(), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, -1), page,
+                                          av::SharedImageShape(), made.device(), imported, detail));
       CHECK_EQ(imported, 0u);
-      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_OPAQUE_FD, fd, page, av::SharedImageShape(),
-                                          made.device(), imported, detail));
-      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, handle_kind, fd, 0u, av::SharedImageShape(), made.device(), imported, detail));
-      CHECK(!made.backend().import_object(AV_SHARED_NATIVE_FENCE + 1u, handle_kind, fd, page, av::SharedImageShape(), made.device(), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, fd), page,
+                                          av::SharedImageShape(), made.device(), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, payload, 0u, av::SharedImageShape(), made.device(), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_NATIVE_FENCE + 1u, payload, page, av::SharedImageShape(), made.device(), imported, detail));
 
-      CHECK(made.backend().import_object(AV_SHARED_MEMORY, handle_kind, fd, page, av::SharedImageShape(), made.device(), imported, detail));
+      CHECK(made.backend().import_object(AV_SHARED_MEMORY, payload, page, av::SharedImageShape(), made.device(), imported, detail));
       CHECK(imported != 0u);
       CHECK(imported != handle);
       CHECK(made.backend().knows_handle(imported));
@@ -1450,8 +1454,8 @@ TEST(vulkan_backend_device, a_refused_export_and_an_unimportable_descriptor_are_
       CHECK_EQ(::pipe(ends), 0);
       ::close(ends[1]);
       std::uint64_t imported = 9u;
-      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, ends[0], page, av::SharedImageShape(),
-                                          made.device(), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, ends[0]), page,
+                                          av::SharedImageShape(), made.device(), imported, detail));
       CHECK_EQ(imported, 0u);
       ::close(ends[0]);
 
@@ -1461,7 +1465,26 @@ TEST(vulkan_backend_device, a_refused_export_and_an_unimportable_descriptor_are_
   }
 }
 
-TEST(vulkan_backend_device, exports_and_imports_a_fence_as_an_opaque_fd_only)
+namespace {
+
+// The physical device's own UUIDs, and the same with one byte of the driver's or the device's changed: what a payload of
+// another driver, or of another GPU of this driver, says of itself.
+av::DriverUuids identity_of(std::uint64_t physical, std::uint32_t changed_driver_byte, std::uint32_t changed_device_byte)
+{ VkPhysicalDeviceIDProperties identity = {};
+  identity.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+  VkPhysicalDeviceProperties2 properties = {};
+  properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  properties.pNext = &identity;
+  ::vkGetPhysicalDeviceProperties2(as_handle<VkPhysicalDevice>(physical), &properties);
+  if (changed_driver_byte < VK_UUID_SIZE) identity.driverUUID[changed_driver_byte] ^= 0x5Au;
+  if (changed_device_byte < VK_UUID_SIZE) identity.deviceUUID[changed_device_byte] ^= 0x5Au;
+  return av::DriverUuids(identity.driverUUID, identity.deviceUUID); }
+
+constexpr std::uint32_t unchanged = VK_UUID_SIZE;
+
+}
+
+TEST(vulkan_backend_device, exports_and_imports_a_fence_as_an_opaque_fd_of_its_own_driver_and_device_only)
 { av::LoaderHostApis &host = opened_host();
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
@@ -1475,8 +1498,6 @@ TEST(vulkan_backend_device, exports_and_imports_a_fence_as_an_opaque_fd_only)
       plain_create.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
       VkSemaphore plain = VK_NULL_HANDLE;
       CHECK_EQ(vkproto::av_vkCreateSemaphore(wire, translation, device, &plain_create, nullptr, &plain), VK_SUCCESS);
-      std::uint32_t handle_kind = 9u;
-      av::OwnedFd   descriptor;
       std::uint64_t none = 0u;
       CHECK(made.backend().knows_handle(as_wire(plain)));
       made.backend().release_object(AV_SHARED_MONITORED_FENCE, as_wire(plain), none);
@@ -1497,34 +1518,82 @@ TEST(vulkan_backend_device, exports_and_imports_a_fence_as_an_opaque_fd_only)
       VkSemaphore target = VK_NULL_HANDLE;
       CHECK_EQ(vkproto::av_vkCreateSemaphore(wire, translation, device, &create, nullptr, &target), VK_SUCCESS);
 
-      if (!made.backend().export_object(AV_SHARED_NATIVE_FENCE, as_wire(semaphore), handle_kind, descriptor))
-          continue;
-      CHECK_EQ(handle_kind, AV_SHARED_HANDLE_OPAQUE_FD);
-      CHECK(descriptor.held());
-      const int fd = descriptor.fd();
+      av::SharedPayload fenced;
+      if (!made.backend().export_object(AV_SHARED_NATIVE_FENCE, as_wire(semaphore), fenced)) continue;
+      CHECK_EQ(fenced.handle_kind(), AV_SHARED_HANDLE_OPAQUE_FD);
+      const av::DriverUuids own = identity_of(made.physical(), unchanged, unchanged);
+      const int             fd = fenced.opaque_for(own);
+      CHECK(fd >= 0);
 
+      // Each refusal below is made before the driver sees the descriptor: NVIDIA 620 refuses every later import
+      // of a device once one invalid import reached it, so the last import here proves none did.
       std::uint64_t imported = 9u;
-      CHECK(!made.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_DMA_BUF, fd, 0u,
+      CHECK(!made.backend().import_object(AV_SHARED_MONITORED_FENCE, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, fd, own),
+                                          0u, av::SharedImageShape(), as_wire(target), imported, detail));
+      CHECK_EQ(imported, 0u);
+      const av::PayloadOf other_gpu(AV_SHARED_HANDLE_OPAQUE_FD, fd, identity_of(made.physical(), unchanged, 0u));
+      const av::PayloadOf other_driver(AV_SHARED_HANDLE_OPAQUE_FD, fd, identity_of(made.physical(), 0u, unchanged));
+      CHECK(!made.backend().import_object(AV_SHARED_MONITORED_FENCE, other_gpu, 0u, av::SharedImageShape(),
+                                          as_wire(target), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_MONITORED_FENCE, other_driver, 0u, av::SharedImageShape(),
+                                          as_wire(target), imported, detail));
+      CHECK(!made.backend().import_object(AV_SHARED_MONITORED_FENCE, av::PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, fd), 0u,
                                           av::SharedImageShape(), as_wire(target), imported, detail));
       CHECK_EQ(imported, 0u);
-      int ends[2] = {-1, -1};
-      CHECK_EQ(::pipe(ends), 0);
-      ::close(ends[1]);
-      CHECK(!made.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, ends[0], 0u,
-                                          av::SharedImageShape(), as_wire(target), imported, detail));
-      CHECK_EQ(imported, 0u);
-      CHECK(!made.backend().import_object(AV_SHARED_NATIVE_FENCE, handle_kind, fd, 0u, av::SharedImageShape(), 0u,
-                                          imported, detail));
-      CHECK(!made.backend().import_object(AV_SHARED_NATIVE_FENCE, handle_kind, fd, 0u, av::SharedImageShape(),
+      CHECK(!made.backend().import_object(AV_SHARED_NATIVE_FENCE, fenced, 0u, av::SharedImageShape(), 0u, imported,
+                                          detail));
+      CHECK(!made.backend().import_object(AV_SHARED_NATIVE_FENCE, fenced, 0u, av::SharedImageShape(),
                                           as_wire(target) + 0x1000u, imported, detail));
-      ::close(ends[0]);
 
-      CHECK(made.backend().import_object(AV_SHARED_NATIVE_FENCE, handle_kind, fd, 0u, av::SharedImageShape(),
-                                         as_wire(target), imported, detail));
+      CHECK(made.backend().import_object(AV_SHARED_NATIVE_FENCE, fenced, 0u, av::SharedImageShape(), as_wire(target),
+                                         imported, detail));
       CHECK_EQ(imported, as_wire(target));
       made.backend().release_object(AV_SHARED_NATIVE_FENCE, imported, detail);
       CHECK(made.backend().knows_handle(as_wire(target)));
       CHECK(::fcntl(fd, F_GETFD) != -1);
+  }
+}
+
+TEST(vulkan_backend_device, a_fence_it_exports_is_taken_by_the_gl_of_its_own_gpu_and_one_of_another_never_reaches_it)
+{ av::LoaderHostApis &host = opened_host();
+  for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
+      if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u || host.gl_display(i) == nullptr) continue;
+      const char *const extensions[] = {"VK_KHR_external_semaphore_fd"};
+      GuestDevice made(host, i, 1u, extensions);
+      if (made.device() == 0u) continue;
+      BackendTransport wire(made.backend());
+      const VkDevice   device = as_handle<VkDevice>(made.device());
+      VkExportSemaphoreCreateInfo exportable = {};
+      exportable.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO;
+      exportable.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+      VkSemaphoreCreateInfo create = {};
+      create.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+      create.pNext = &exportable;
+      VkSemaphore semaphore = VK_NULL_HANDLE;
+      CHECK_EQ(vkproto::av_vkCreateSemaphore(wire, translation, device, &create, nullptr, &semaphore), VK_SUCCESS);
+      av::SharedPayload fenced;
+      if (!made.backend().export_object(AV_SHARED_MONITORED_FENCE, as_wire(semaphore), fenced)) continue;
+      const int fd = fenced.opaque_for(identity_of(made.physical(), unchanged, unchanged));
+      CHECK(fd >= 0);
+
+      av::RecordingLog  gl_sink;
+      av::DriverLog     gl_lines(gl_sink, "opengl: ");
+      av::OpenGlBackend opengl(gl_lines);
+      CHECK(opengl.initialize(host.gl_display(i), nullptr, nullptr));
+      std::uint64_t name = 9u;
+      const av::PayloadOf other_gpu(AV_SHARED_HANDLE_OPAQUE_FD, fd, identity_of(made.physical(), unchanged, 3u));
+      const av::PayloadOf other_driver(AV_SHARED_HANDLE_OPAQUE_FD, fd, identity_of(made.physical(), 3u, unchanged));
+      CHECK(!opengl.import_object(AV_SHARED_MONITORED_FENCE, other_gpu, 0u, av::SharedImageShape(), 0u, name, detail));
+      CHECK(!opengl.import_object(AV_SHARED_MONITORED_FENCE, other_driver, 0u, av::SharedImageShape(), 0u, name, detail));
+      CHECK_EQ(name, 0u);
+      // EXT_external_objects_fd: the GL takes the payload of a Vulkan whose driverUUID and deviceUUID it reports.
+      const bool taken =
+          opengl.import_object(AV_SHARED_MONITORED_FENCE, fenced, 0u, av::SharedImageShape(), 0u, name, detail);
+      std::fprintf(stderr, "gpu %u: the GL %s a fence its Vulkan exported\n", i, taken ? "takes" : "refuses");
+      CHECK(taken);
+      CHECK_EQ(taken, name != 0u);
+      if (taken) opengl.release_object(AV_SHARED_MONITORED_FENCE, name, detail);
+      opengl.shut_down();
   }
 }
 
@@ -2157,8 +2226,8 @@ TEST(vulkan_backend_device, a_window_slot_imported_at_the_size_the_guest_packs_s
           continue;
       }
       std::uint64_t imported = 0u;
-      CHECK(made.backend().import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, fd, packed, av::SharedImageShape(),
-                                         made.device(), imported, detail));
+      CHECK(made.backend().import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, fd), packed,
+                                         av::SharedImageShape(), made.device(), imported, detail));
       close(fd);
       BackendTransport wire(made.backend());
       VkImage chained = VK_NULL_HANDLE;

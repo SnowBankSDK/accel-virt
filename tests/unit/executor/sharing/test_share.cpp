@@ -1,5 +1,8 @@
+#include "device/abi/av_executor.h"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/driver_uuids.hpp"
 #include "executor/sharing/share.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/sharing/share_holder.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "harness/executor/mock_session_backend.hpp"
@@ -16,6 +19,16 @@ using av::ShareHolder;
 using av::ShareOrigin;
 using av::SharedImageShape;
 
+namespace {
+
+void keep(Share &share, std::uint32_t handle_kind, OwnedFd &descriptor, const av::DriverUuids &exporter = {})
+{ av::SharedPayload payload;
+  payload.keep(handle_kind, descriptor, exporter);
+  share.keep_payload(payload);
+  CHECK(!payload.held()); }
+
+}
+
 TEST(share, names_its_object)
 { const Share share(3u, 0x2Au, 7u, 4096u, ShareOrigin::d3d12);
   CHECK_EQ(share.domain(), 3u);
@@ -23,8 +36,8 @@ TEST(share, names_its_object)
   CHECK_EQ(share.kind(), 7u);
   CHECK_EQ(share.size(), 4096u);
   CHECK(share.origin() == ShareOrigin::d3d12);
-  CHECK_EQ(share.descriptor(), -1);
-  CHECK_EQ(share.handle_kind(), 0u);
+  CHECK(!share.exported());
+  CHECK_EQ(share.payload().handle_kind(), 0u);
   CHECK(share.holders() == nullptr);
   CHECK(share.publisher() == nullptr);
   CHECK(!share.shape().described());
@@ -122,16 +135,18 @@ TEST(share, keeps_one_descriptor_it_owns_until_it_is_dropped)
   const int made = ::memfd_create("share", MFD_CLOEXEC);
   CHECK(made >= 0);
   OwnedFd descriptor(made);
-  share.keep_descriptor(2u, descriptor);
+  keep(share, AV_SHARED_HANDLE_DMA_BUF, descriptor);
   CHECK(!descriptor.held());
-  CHECK_EQ(share.descriptor(), made);
-  CHECK_EQ(share.handle_kind(), 2u);
+  CHECK(share.exported());
+  CHECK_EQ(share.payload().dma_buf(), made);
+  CHECK_EQ(share.payload().handle_kind(), AV_SHARED_HANDLE_DMA_BUF);
   CHECK(::fcntl(made, F_GETFD) != -1);
-  share.drop_descriptor();
-  CHECK_EQ(share.descriptor(), -1);
+  share.drop_payload();
+  CHECK(!share.exported());
+  CHECK_EQ(share.payload().dma_buf(), -1);
   CHECK_EQ(::fcntl(made, F_GETFD), -1);
-  share.drop_descriptor();
-  CHECK_EQ(share.descriptor(), -1); }
+  share.drop_payload();
+  CHECK(!share.exported()); }
 
 TEST(share, a_descriptor_kept_again_closes_the_one_before)
 { Share share(1u, 1u, 7u, 4096u, ShareOrigin::object);
@@ -139,11 +154,26 @@ TEST(share, a_descriptor_kept_again_closes_the_one_before)
   const int second = ::memfd_create("share", MFD_CLOEXEC);
   OwnedFd   one(first);
   OwnedFd   two(second);
-  share.keep_descriptor(1u, one);
-  share.keep_descriptor(3u, two);
-  CHECK_EQ(share.descriptor(), second);
-  CHECK_EQ(share.handle_kind(), 3u);
+  keep(share, AV_SHARED_HANDLE_OPAQUE_FD, one);
+  keep(share, AV_SHARED_HANDLE_DMA_BUF, two);
+  CHECK_EQ(share.payload().dma_buf(), second);
+  CHECK_EQ(share.payload().handle_kind(), AV_SHARED_HANDLE_DMA_BUF);
   CHECK_EQ(::fcntl(first, F_GETFD), -1); }
+
+TEST(share, hands_its_opaque_payload_only_to_an_importer_of_the_exporting_driver_and_device)
+{ constexpr std::uint8_t driver[av::DriverUuids::bytes] = {0xD1u, 1u, 2u, 3u};
+  constexpr std::uint8_t device[av::DriverUuids::bytes] = {0xDEu, 4u, 5u, 6u};
+  constexpr std::uint8_t elsewhere[av::DriverUuids::bytes] = {0xEEu, 7u};
+  const av::DriverUuids exporter(driver, device);
+  Share     share(1u, 1u, 7u, 4096u, ShareOrigin::object);
+  const int made = ::memfd_create("share", MFD_CLOEXEC);
+  OwnedFd   descriptor(made);
+  keep(share, AV_SHARED_HANDLE_OPAQUE_FD, descriptor, exporter);
+  CHECK_EQ(share.payload().opaque_for(av::DriverUuids(driver, device)), made);
+  CHECK_EQ(share.payload().opaque_for(av::DriverUuids(driver, elsewhere)), -1);
+  CHECK_EQ(share.payload().opaque_for(av::DriverUuids(elsewhere, device)), -1);
+  CHECK_EQ(share.payload().opaque_for(av::DriverUuids()), -1);
+  CHECK_EQ(share.payload().dma_buf(), -1); }
 
 TEST(share, remembers_the_image_the_publisher_described)
 { Share share(1u, 1u, 7u, 4096u, ShareOrigin::object);
@@ -178,18 +208,18 @@ TEST(share, an_importer_is_handed_no_more_than_the_memory_its_descriptor_exports
   CHECK(small >= 0);
   CHECK_EQ(::ftruncate(small, 4096), 0);
   OwnedFd four_kib(small);
-  lying.keep_descriptor(2u, four_kib);
+  keep(lying, AV_SHARED_HANDLE_DMA_BUF, four_kib);
   CHECK_EQ(lying.importable(), 4096u);
   CHECK_EQ(lying.size(), 256u << 20);
   CHECK(lying.accepts(7u, 256u << 20));
-  lying.drop_descriptor();
+  lying.drop_payload();
   CHECK_EQ(lying.importable(), 256u << 20);
 
   Share honest(1u, 2u, 7u, 1000u, ShareOrigin::object);
   const int page = ::memfd_create("share", MFD_CLOEXEC);
   CHECK_EQ(::ftruncate(page, 4096), 0);
   OwnedFd padded(page);
-  honest.keep_descriptor(2u, padded);
+  keep(honest, AV_SHARED_HANDLE_DMA_BUF, padded);
   CHECK_EQ(honest.importable(), 1000u);
 
   Share unmeasured(1u, 3u, 7u, 8192u, ShareOrigin::object);
@@ -197,5 +227,5 @@ TEST(share, an_importer_is_handed_no_more_than_the_memory_its_descriptor_exports
   CHECK_EQ(::pipe(ends), 0);
   ::close(ends[1]);
   OwnedFd piped(ends[0]);
-  unmeasured.keep_descriptor(2u, piped);
+  keep(unmeasured, AV_SHARED_HANDLE_DMA_BUF, piped);
   CHECK_EQ(unmeasured.importable(), 8192u); }

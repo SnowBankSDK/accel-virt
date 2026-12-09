@@ -8,6 +8,7 @@
 #include "executor/teardown_budget.hpp"
 
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
 
 #include "core/log/log_line.hpp"
 #include "core/support/status.hpp"
@@ -624,31 +625,32 @@ uint64_t OpenGlBackend::ran() const
     return ran_;
 }
 
-bool OpenGlBackend::export_object(uint32_t, uint64_t, uint32_t &handle_kind, OwnedFd &)
+bool OpenGlBackend::export_object(uint32_t, uint64_t, SharedPayload &payload)
 {
     AV_SCOPE("OpenGlBackend::export_object");
-    handle_kind = 0u;
+    payload.drop();
     return false;
 }
 
-bool OpenGlBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, uint64_t size,
+bool OpenGlBackend::import_object(uint32_t kind, const SharedPayload &payload, uint64_t size,
                                   const SharedImageShape &shape, uint64_t into,
                                   uint64_t &wire_handle, uint64_t &detail)
 {
     AV_SCOPE("OpenGlBackend::import_object");
     wire_handle = 0u;
     detail = 0u;
-    if (fd < 0 || into != 0u) return false;
+    if (!payload.held() || into != 0u) return false;
     uint32_t name = 0u;
     if (kind == AV_SHARED_MEMORY) {
-        if (handle_kind != AV_SHARED_HANDLE_DMA_BUF || size == 0u) return false;
+        const int fd = payload.dma_buf();
+        if (fd < 0 || size == 0u) return false;
         OwnedFd probe;
         if (!probe.hold_copy(fd)) return false;
         const uint64_t real = probe.extent();
         const uint64_t bytes = real < size ? real : size;
         if (bytes == 0u || !import_memory(fd, bytes, shape, name)) return false;
     } else if (kind == AV_SHARED_MONITORED_FENCE || kind == AV_SHARED_NATIVE_FENCE) {
-        if (handle_kind != AV_SHARED_HANDLE_OPAQUE_FD || !import_.import_semaphore(fd, name)) return false;
+        if (!import_.import_semaphore(payload, name)) return false;
     } else {
         return false;
     }

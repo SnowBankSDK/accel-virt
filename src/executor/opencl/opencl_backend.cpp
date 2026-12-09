@@ -12,6 +12,7 @@
 
 #include "core/log/driver_log.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
 
 #include "executor/opengl/opengl_backend.hpp"
 
@@ -1594,22 +1595,22 @@ void OpenClBackend::bind_signal(void (*signal)(void *context), void *context)
     events_.bind(signal, context);
 }
 
-bool OpenClBackend::export_object(uint32_t, uint64_t, uint32_t &handle_kind, OwnedFd &)
+bool OpenClBackend::export_object(uint32_t, uint64_t, SharedPayload &payload)
 {
     AV_SCOPE("OpenClBackend::export_object");
-    handle_kind = 0u;
+    payload.drop();
     return false;
 }
 
-bool OpenClBackend::import_object(uint32_t kind, uint32_t handle_kind, int fd, uint64_t size,
+bool OpenClBackend::import_object(uint32_t kind, const SharedPayload &payload, uint64_t size,
                                   const SharedImageShape &shape, uint64_t into,
                                   uint64_t &wire_handle, uint64_t &detail)
 {
     AV_SCOPE("OpenClBackend::import_object");
     wire_handle = 0u;
     detail = 0u;
-    if (kind != AV_SHARED_MEMORY || handle_kind != AV_SHARED_HANDLE_DMA_BUF || fd < 0 || size == 0u || into != 0u)
-        return false;
+    const int fd = payload.dma_buf();
+    if (kind != AV_SHARED_MEMORY || fd < 0 || size == 0u || into != 0u) return false;
     if (!imports_ || !imports_into_guest_context()) return false;
     if (acquire_queue() == nullptr) { AV_UNTESTABLE("no host beside a test here refuses a command queue"); return false; }
     uint32_t memory = 0u, buffer = 0u;

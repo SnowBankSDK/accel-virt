@@ -7,7 +7,7 @@
 
 namespace av {
 
-class OwnedFd;
+class SharedPayload;
 class D3d11HostDevice;
 
 class ComposeOrder {
@@ -16,7 +16,7 @@ public:
     ComposeOrder(const ComposeOrder &) = delete;
     ComposeOrder &operator=(const ComposeOrder &) = delete;
 
-    [[nodiscard]] bool connect(D3d11HostDevice &device11, OwnedFd &descriptor);
+    [[nodiscard]] bool connect(D3d11HostDevice &device11, const SharedPayload &timeline);
     bool               connected() const;
     uint64_t           next() const;
     uint64_t           value() const;

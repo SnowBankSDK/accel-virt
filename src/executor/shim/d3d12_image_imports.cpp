@@ -78,6 +78,12 @@ void D3d12ImageImports::release()
     borrow_ = nullptr;
 }
 
+const DriverUuids &D3d12ImageImports::uuids() const
+{
+    AV_SCOPE("D3d12ImageImports::uuids");
+    return table_.uuids();
+}
+
 ID3D12Resource *D3d12ImageImports::adopt(OwnedFd &descriptor, const SharedImageShape &shape)
 {
     AV_SCOPE("D3d12ImageImports::adopt");

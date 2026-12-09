@@ -6,6 +6,7 @@
 #include "executor/owned_fd.hpp"
 #include "executor/sharing/session_shares.hpp"
 #include "executor/sharing/share.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/compositor_device.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d_headers.hpp"
@@ -173,16 +174,15 @@ D3d9FlipShares::Lane *D3d9FlipShares::lane_for(IDirect3DDevice9 *device)
 D3d9FlipShares::Lane *D3d9FlipShares::connect(IDirect3DDevice9 *device, Lane &lane, CompositorDevice &compositor)
 {
     AV_SCOPE("D3d9FlipShares::connect");
-    OwnedFd for_d3d9;
-    OwnedFd for_d3d11;
-    OwnedFd for_reuse;
-    bool    connected = lane.vulkan_.connect(device) && lane.timeline_.make_exportable(compositor.table()) &&
-                        lane.timeline_.export_fd(for_d3d9) &&
-                        lane.signalled_.import_fd(lane.vulkan_.table(), for_d3d9) && lane.timeline_.export_fd(for_d3d11);
-    if (connected) connected = lane.order_.connect(*device11_, for_d3d11);
+    SharedPayload compositor_timeline;
+    SharedPayload consumed;
+    bool          connected = lane.vulkan_.connect(device) && lane.timeline_.make_exportable(compositor.table()) &&
+                              lane.timeline_.export_payload(compositor_timeline) &&
+                              lane.signalled_.import_payload(lane.vulkan_.table(), compositor_timeline);
+    if (connected) connected = lane.order_.connect(*device11_, compositor_timeline);
     if (connected) connected = lane.consumed_.make_exportable(device11_->vulkan().table()) &&
-                               lane.consumed_.export_fd(for_reuse) &&
-                               lane.reusable_.import_fd(lane.vulkan_.table(), for_reuse);
+                               lane.consumed_.export_payload(consumed) &&
+                               lane.reusable_.import_payload(lane.vulkan_.table(), consumed);
     if (connected) return &lane;
     close_lane(lane);
     lane.refused_ = true;

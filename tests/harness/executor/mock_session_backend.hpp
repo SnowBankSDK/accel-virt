@@ -4,6 +4,7 @@
 #include "executor/owned_fd.hpp"
 #include "executor/session_backend.hpp"
 #include "executor/source_memory.hpp"
+#include "executor/sharing/driver_uuids.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 
 #include <cstddef>
@@ -62,11 +63,15 @@ public:
     void retire_arena(const SourceMemory &memory) override;
     std::uint32_t unbound() const;
     std::uint32_t unbound_when_retired() const;
-    [[nodiscard]] bool export_object(std::uint32_t kind, std::uint64_t wire_handle,
-                                     std::uint32_t &handle_kind, OwnedFd &descriptor) override;
-    [[nodiscard]] bool import_object(std::uint32_t kind, std::uint32_t handle_kind, int fd,
-                                     std::uint64_t size, const av::SharedImageShape &shape,
-                                     std::uint64_t into, std::uint64_t &wire_handle, std::uint64_t &detail) override;
+    [[nodiscard]] bool export_object(std::uint32_t kind, std::uint64_t wire_handle, SharedPayload &payload) override;
+    [[nodiscard]] bool import_object(std::uint32_t kind, const SharedPayload &payload, std::uint64_t size,
+                                     const av::SharedImageShape &shape, std::uint64_t into,
+                                     std::uint64_t &wire_handle, std::uint64_t &detail) override;
+    // Exports as a driver of these UUIDs would, and imports an OPAQUE_FD payload only through the rule, as a driver of
+    // the importing UUIDs.
+    void export_as(std::uint32_t handle_kind, const DriverUuids &exporter);
+    void import_as(const DriverUuids &importer);
+    int  imported_descriptor() const { return descriptor_; }
     const av::SharedImageShape &imported_shape() const { return imported_shape_; }
     std::uint64_t               imported_size() const { return imported_size_; }
     void                        export_bytes(std::uint64_t bytes) { export_bytes_ = bytes; }
@@ -131,6 +136,9 @@ private:
     std::uint32_t abandoned_before_shut_down_ = 0u;
     std::uint32_t released_before_shut_down_ = 0u;
     int           descriptor_;
+    std::uint32_t export_kind_;
+    DriverUuids   exporter_;
+    DriverUuids   importer_;
     void        (*signal_)(void *context);
     void         *signal_context_;
     void        (*during_export_)(void *context);

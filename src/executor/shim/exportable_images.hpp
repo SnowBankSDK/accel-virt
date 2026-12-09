@@ -19,6 +19,7 @@ namespace av {
 
 class DriverLog;
 class OwnedFd;
+class SharedPayload;
 class DxvkVulkanDevice;
 class ExportableImageInfo;
 class StateWriter;
@@ -31,7 +32,7 @@ public:
     ExportableImages(const ExportableImages &) = delete;
     ExportableImages &operator=(const ExportableImages &) = delete;
 
-    ID3D11Texture2D *import(Vkd3dImageExport &image, const D3D11_TEXTURE2D_DESC1 &desc);
+    ID3D11Texture2D *import(Vkd3dImageExport &image, const SharedPayload &memory, const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D *make_rows(const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D *make_tiled(const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D *adopt(OwnedFd &descriptor, const D3D11_TEXTURE2D_DESC1 &desc);
@@ -39,7 +40,7 @@ public:
                            uint64_t offset, uint64_t pitch);
     [[nodiscard]] bool carry(ID3D11Texture2D *texture, OwnedFd &descriptor, uint64_t &modifier, uint64_t &offset,
                              uint64_t &pitch);
-    [[nodiscard]] bool export_memory(ID3D11Texture2D *texture, OwnedFd &descriptor);
+    [[nodiscard]] bool export_memory(ID3D11Texture2D *texture, SharedPayload &payload);
     [[nodiscard]] bool row_pitch(ID3D11Texture2D *texture, uint32_t &pitch);
     [[nodiscard]] bool export_image(ID3D11Texture2D *texture, AvExportedImage &image);
     [[nodiscard]] bool export_twin(ID3D11Texture2D *texture, AvExportedImage &image);

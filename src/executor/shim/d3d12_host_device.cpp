@@ -6,6 +6,9 @@
 #include "executor/shim/d3d_runtime.hpp"
 #include "core/log/log_line.hpp"
 #include "executor/sharing/host_shares.hpp"
+#include "executor/sharing/shared_payload.hpp"
+#include "device/abi/av_executor.h"
+#include "executor/shim/vkd3d_image_export.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/vulkan_device_table.hpp"
 
@@ -175,10 +178,12 @@ bool D3d12HostDevice::exports_heaps() const
     return device_ != nullptr && runtime_ != nullptr && runtime_->exports_heaps();
 }
 
-bool D3d12HostDevice::export_image(ID3D12Resource *resource, Vkd3dImageExport &image) const
+bool D3d12HostDevice::export_image(ID3D12Resource *resource, Vkd3dImageExport &image, SharedPayload &memory) const
 {
     AV_SCOPE("D3d12HostDevice::export_image");
-    return runtime_ != nullptr && SUCCEEDED(runtime_->export_image(resource, image));
+    if (runtime_ == nullptr || FAILED(runtime_->export_image(resource, image))) return false;
+    image.take(memory, imports_.uuids());
+    return true;
 }
 
 bool D3d12HostDevice::translates_indirect_addresses() const
@@ -198,12 +203,13 @@ bool D3d12HostDevice::set_indirect_va_table(ID3D12GraphicsCommandList *list, uin
     return true;
 }
 
-bool D3d12HostDevice::export_fence(ID3D12Fence *fence, OwnedFd &descriptor) const
+bool D3d12HostDevice::export_fence(ID3D12Fence *fence, SharedPayload &timeline) const
 {
     AV_SCOPE("D3d12HostDevice::export_fence");
     int        fd = -1;
     const bool exported = runtime_ != nullptr && SUCCEEDED(runtime_->export_fence(fence, fd));
-    descriptor.hold(exported ? fd : -1);
+    OwnedFd    descriptor(exported ? fd : -1);
+    if (exported) timeline.keep(AV_SHARED_HANDLE_OPAQUE_FD, descriptor, imports_.uuids());
     return exported;
 }
 

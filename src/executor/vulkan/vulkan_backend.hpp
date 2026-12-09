@@ -61,8 +61,8 @@ class SessionLease;
 class ByteLedger;
 
 class DriverLog;
-class OwnedFd;
 class SharedImageShape;
+class SharedPayload;
 
 class HostGpu;
 class FormatUsages;
@@ -647,9 +647,8 @@ public:
     void unbind_arena(const SourceMemory &memory) override;
     void retire_arena(const SourceMemory &memory) override;
 
-    [[nodiscard]] bool export_object(uint32_t kind, uint64_t wire_handle, uint32_t &handle_kind,
-                                     OwnedFd &descriptor) override;
-    [[nodiscard]] bool import_object(uint32_t kind, uint32_t handle_kind, int fd, uint64_t size,
+    [[nodiscard]] bool export_object(uint32_t kind, uint64_t wire_handle, SharedPayload &payload) override;
+    [[nodiscard]] bool import_object(uint32_t kind, const SharedPayload &payload, uint64_t size,
                                      const SharedImageShape &shape, uint64_t into,
                                      uint64_t &wire_handle, uint64_t &detail) override;
     void               release_object(uint32_t kind, uint64_t wire_handle, uint64_t detail) override;
@@ -799,7 +798,8 @@ private:
     [[nodiscard]] bool sparse_held(VkDevice device, const VkBindSparseInfo *binds, uint32_t count);
     bool               dedicates(const VkBindImageMemoryInfo &bind) const;
     bool               dedicate_bind(VkDevice device, const VkBindImageMemoryInfo &bind, uint64_t &used);
-    [[nodiscard]] bool import_payload(int fd, uint64_t into, uint64_t &wire_handle, uint64_t &detail);
+    [[nodiscard]] bool import_payload(const SharedPayload &payload, uint64_t into, uint64_t &wire_handle,
+                                      uint64_t &detail);
     bool               imports_nothing(const void *next) const;
     bool               exports_memory(const void *next) const;
     bool               replays_capture(const void *next) const;

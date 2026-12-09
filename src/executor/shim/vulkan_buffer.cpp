@@ -37,8 +37,7 @@ bool VulkanBuffer::import(const VulkanDeviceTable &table, OwnedFd &descriptor, V
                                  ? static_cast<const void *>(&addressed)
                                  : static_cast<const void *>(&dedicated);
     const uint32_t allowed = needs.size <= size ? types & needs.memoryTypeBits : 0u;
-    if (table.import_memory_among(descriptor, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, size, allowed, next,
-                                  memory_) &&
+    if (table.import_memory_among(descriptor, size, allowed, next, memory_) &&
         table.bind_buffer(buffer_, memory_))
         return true;
     release();

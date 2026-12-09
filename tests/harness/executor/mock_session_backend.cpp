@@ -1,6 +1,7 @@
 #include "harness/executor/mock_session_backend.hpp"
 
 #include "device/abi/av_executor.h"
+#include "executor/sharing/shared_payload.hpp"
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -14,7 +15,7 @@ namespace av {
 MockSessionBackend::MockSessionBackend()
     : answer_bytes_(0u), ran_(0u), adopted_(0u), abandoned_(0u), unbound_(0u), unbound_when_retired_(0u), lost_(false), losable_(true), adopts_(true), marked_(0u), reached_(0u),
       shares_(true), exported_objects_(0u), imported_objects_(0u), released_objects_(0u),
-      descriptor_(-1), signal_(nullptr), signal_context_(nullptr), during_export_(nullptr),
+      descriptor_(-1), export_kind_(AV_SHARED_HANDLE_DMA_BUF), exporter_(), importer_(), signal_(nullptr), signal_context_(nullptr), during_export_(nullptr),
       during_export_context_(nullptr)
 {}
 
@@ -206,12 +207,19 @@ void MockSessionBackend::before_next_export(void (*during)(void *context), void 
     during_export_context_ = context;
 }
 
-bool MockSessionBackend::export_object(std::uint32_t kind, std::uint64_t wire_handle,
-                                       std::uint32_t &handle_kind, OwnedFd &descriptor)
+void MockSessionBackend::export_as(std::uint32_t handle_kind, const DriverUuids &exporter)
 {
-    handle_kind = 0u;
-    descriptor.close();
+    export_kind_ = handle_kind;
+    exporter_ = exporter;
+}
+
+void MockSessionBackend::import_as(const DriverUuids &importer) { importer_ = importer; }
+
+bool MockSessionBackend::export_object(std::uint32_t kind, std::uint64_t wire_handle, SharedPayload &payload)
+{
+    payload.drop();
     if (!shares_ || wire_handle == 0u || kind == 0u) return false;
+    OwnedFd descriptor;
     if (export_bytes_ != 0u) {
         const int made = ::memfd_create("exported", MFD_CLOEXEC);
         if (made < 0) return false;
@@ -223,7 +231,7 @@ bool MockSessionBackend::export_object(std::uint32_t kind, std::uint64_t wire_ha
         ::close(ends[1]);
         descriptor.hold(ends[0]);
     }
-    handle_kind = AV_SHARED_HANDLE_DMA_BUF;
+    payload.keep(export_kind_, descriptor, exporter_);
     exported_objects_++;
     void (*const during)(void *) = during_export_;
     during_export_ = nullptr;
@@ -231,15 +239,16 @@ bool MockSessionBackend::export_object(std::uint32_t kind, std::uint64_t wire_ha
     return true;
 }
 
-bool MockSessionBackend::import_object(std::uint32_t kind, std::uint32_t handle_kind, int fd,
-                                       std::uint64_t size, const av::SharedImageShape &shape,
-                                       std::uint64_t into, std::uint64_t &wire_handle, std::uint64_t &detail)
+bool MockSessionBackend::import_object(std::uint32_t kind, const SharedPayload &payload, std::uint64_t size,
+                                       const av::SharedImageShape &shape, std::uint64_t into,
+                                       std::uint64_t &wire_handle, std::uint64_t &detail)
 {
     imported_shape_ = shape;
     imported_size_ = size;
     wire_handle = 0u;
     detail = 0u;
-    if (!shares_ || fd < 0 || kind == 0u || handle_kind == 0u || size == 0u) return false;
+    const int fd = payload.handle_kind() == AV_SHARED_HANDLE_OPAQUE_FD ? payload.opaque_for(importer_) : payload.dma_buf();
+    if (!shares_ || fd < 0 || kind == 0u || size == 0u) return false;
     descriptor_ = fd;
     imported_objects_++;
     wire_handle = into != 0u ? into : object_handle + imported_objects_;

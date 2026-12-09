@@ -13,6 +13,7 @@
 
 #include "executor/executor_log.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
 
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
@@ -569,10 +570,10 @@ ID3D11Texture2D *D3dBackend::lent_texture(const D3D11_TEXTURE2D_DESC &texture, u
     return made;
 }
 
-bool D3dBackend::export_object(uint32_t kind, uint64_t wire_handle, uint32_t &handle_kind, OwnedFd &descriptor)
+bool D3dBackend::export_object(uint32_t kind, uint64_t wire_handle, SharedPayload &payload)
 {
     AV_SCOPE("D3dBackend::export_object");
-    handle_kind = 0u;
+    payload.drop();
     if (device11_ == nullptr || kind != AV_SHARED_MEMORY || wire_handle == 0u || wire_handle > UINT32_MAX)
         return false;
     ID3D11Resource *const resource = objects_.find_resource(static_cast<uint32_t>(wire_handle));
@@ -582,14 +583,13 @@ bool D3dBackend::export_object(uint32_t kind, uint64_t wire_handle, uint32_t &ha
         return false;
     const bool locked = !held_;
     if (locked) device11_->lock(nullptr);
-    const bool exported = device11_->export_memory(texture, descriptor);
+    const bool exported = device11_->export_memory(texture, payload);
     if (locked) device11_->unlock();
     texture->Release();
-    if (exported) handle_kind = AV_SHARED_HANDLE_DMA_BUF;
     return exported;
 }
 
-bool D3dBackend::import_object(uint32_t, uint32_t, int, uint64_t, const SharedImageShape &, uint64_t,
+bool D3dBackend::import_object(uint32_t, const SharedPayload &, uint64_t, const SharedImageShape &, uint64_t,
                                uint64_t &wire_handle, uint64_t &detail)
 {
     AV_SCOPE("D3dBackend::import_object");

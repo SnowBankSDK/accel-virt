@@ -5,6 +5,7 @@
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 #include "proto/vulkan/exportable_image_info.hpp"
@@ -16,6 +17,7 @@
 #include <unistd.h>
 
 #include <vulkan/vulkan_core.h>
+#include <fcntl.h>
 
 namespace {
 
@@ -246,12 +248,12 @@ TEST(d3d_vulkan_interop_device, a_shared_texture_written_through_vulkan_reads_ba
         shared.bind_flags = bind_shader_resource | bind_render_target;
         shared.misc_flags = misc_shared;
         CHECK(av_d3d_CreateResource(wire, resource, shared, key + round, 0u, 0u));
-        std::uint32_t handle_kind = 0u;
-        av::OwnedFd   descriptor;
-        CHECK(direct3d.export_object(AV_SHARED_MEMORY, resource, handle_kind, descriptor));
-        CHECK_EQ(handle_kind, std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
-        CHECK(descriptor.held());
-        const int fd = descriptor.take();
+        av::SharedPayload descriptor;
+        CHECK(direct3d.export_object(AV_SHARED_MEMORY, resource, descriptor));
+        CHECK_EQ(descriptor.handle_kind(), std::uint32_t{AV_SHARED_HANDLE_DMA_BUF});
+        CHECK(descriptor.dma_buf() >= 0);
+        const int fd = fcntl(descriptor.dma_buf(), F_DUPFD_CLOEXEC, 0);
+        descriptor.drop();
         const off_t bytes = lseek(fd, 0, SEEK_END);
         CHECK(bytes > 0);
 

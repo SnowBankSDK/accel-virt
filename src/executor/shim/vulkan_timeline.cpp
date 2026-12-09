@@ -1,7 +1,7 @@
 #include "executor/shim/vulkan_timeline.hpp"
 
 #include "core/trace/function_scope.hpp"
-#include "executor/owned_fd.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/vulkan_device_table.hpp"
 
 
@@ -31,32 +31,25 @@ bool VulkanTimeline::make_exportable(const VulkanDeviceTable &table)
     return true;
 }
 
-bool VulkanTimeline::import_fd(const VulkanDeviceTable &table, OwnedFd &descriptor)
+bool VulkanTimeline::import_payload(const VulkanDeviceTable &table, const SharedPayload &payload)
 {
-    AV_SCOPE("VulkanTimeline::import_fd");
-    if (!descriptor.held()) return false;
+    AV_SCOPE("VulkanTimeline::import_payload");
+    if (!payload.held()) return false;
     const VkSemaphoreTypeCreateInfo typed = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, nullptr,
                                              VK_SEMAPHORE_TYPE_TIMELINE, 0u};
     if (made() || !table.create_semaphore(&typed, semaphore_)) return false;
     table_ = &table;
-    const FileIdentity before = descriptor.identity();
-    if (!table.import_semaphore_fd(semaphore_, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, descriptor.fd())) {
-        descriptor.settle_failed_import(before);
+    if (!table.import_semaphore_payload(semaphore_, payload)) {
         release();
         return false;
     }
-    static_cast<void>(descriptor.take());
     return true;
 }
 
-bool VulkanTimeline::export_fd(OwnedFd &descriptor) const
+bool VulkanTimeline::export_payload(SharedPayload &payload) const
 {
-    AV_SCOPE("VulkanTimeline::export_fd");
-    int        fd = -1;
-    const bool exported =
-        table_ != nullptr && table_->semaphore_fd(semaphore_, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, fd);
-    descriptor.hold(fd);
-    return exported;
+    AV_SCOPE("VulkanTimeline::export_payload");
+    return table_ != nullptr && table_->semaphore_payload(semaphore_, payload);
 }
 
 bool VulkanTimeline::wait(uint64_t value, uint64_t nanoseconds) const

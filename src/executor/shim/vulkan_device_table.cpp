@@ -1,7 +1,9 @@
 #include "executor/shim/vulkan_device_table.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "device/abi/av_executor.h"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/host_memory_types.hpp"
 
 #include <vulkan/vulkan.h>
@@ -16,7 +18,7 @@ constexpr uint64_t drm_format_mod_invalid = 0x00ffffffffffffffull;
 }
 
 VulkanDeviceTable::VulkanDeviceTable()
-    : physical_(VK_NULL_HANDLE), device_(VK_NULL_HANDLE), memory_{}, imports_(memory_), origin_(), integrated_(false), render_minor_(-1), format_properties_(nullptr),
+    : physical_(VK_NULL_HANDLE), device_(VK_NULL_HANDLE), memory_{}, imports_(memory_), origin_(), uuids_(), integrated_(false), render_minor_(-1), format_properties_(nullptr),
       format_features_(nullptr), image_modifier_(nullptr),
       create_image_(nullptr), destroy_image_(nullptr), requirements_(nullptr), allocate_(nullptr), free_(nullptr), map_(nullptr),
       bind_(nullptr), layout_(nullptr), memory_fd_(nullptr), create_semaphore_(nullptr), destroy_semaphore_(nullptr),
@@ -99,6 +101,12 @@ int64_t VulkanDeviceTable::render_minor() const
     return loaded() ? render_minor_ : -1;
 }
 
+const DriverUuids &VulkanDeviceTable::uuids() const
+{
+    AV_SCOPE("VulkanDeviceTable::uuids");
+    return uuids_;
+}
+
 bool VulkanDeviceTable::integrated() const
 {
     AV_SCOPE("VulkanDeviceTable::integrated");
@@ -133,6 +141,7 @@ void VulkanDeviceTable::learn_origin(VkInstance instance, VkPhysicalDevice physi
     properties.pNext = &identity;
     described(physical, &properties);
     origin_.learn(identity.deviceUUID);
+    uuids_ = DriverUuids(identity.driverUUID, identity.deviceUUID);
     render_minor_ = drm.hasRender == VK_TRUE ? drm.renderMinor : -1;
 }
 
@@ -140,6 +149,7 @@ void VulkanDeviceTable::forget()
 {
     AV_SCOPE("VulkanDeviceTable::forget");
     origin_.forget();
+    uuids_ = DriverUuids();
     render_minor_ = -1;
     physical_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
@@ -368,10 +378,17 @@ bool VulkanDeviceTable::allocate_exportable(VkImage image, VkDeviceSize size, ui
     return false;
 }
 
-bool VulkanDeviceTable::import_memory(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle,
-                                      VkDeviceSize size, uint32_t type, const void *next, VkDeviceMemory &memory) const
+bool VulkanDeviceTable::import_memory(OwnedFd &descriptor, VkDeviceSize size, uint32_t type, const void *next,
+                                      VkDeviceMemory &memory) const
 {
     AV_SCOPE("VulkanDeviceTable::import_memory");
+    return import_handle(descriptor, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, size, type, next, memory);
+}
+
+bool VulkanDeviceTable::import_handle(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle,
+                                      VkDeviceSize size, uint32_t type, const void *next, VkDeviceMemory &memory) const
+{
+    AV_SCOPE("VulkanDeviceTable::import_handle");
     memory = VK_NULL_HANDLE;
     if (!loaded() || !descriptor.held() || type >= memory_.memoryTypeCount) return false;
     const VkImportMemoryFdInfoKHR imported = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, next, handle,
@@ -387,9 +404,8 @@ bool VulkanDeviceTable::import_memory(OwnedFd &descriptor, VkExternalMemoryHandl
     return true;
 }
 
-bool VulkanDeviceTable::import_memory_among(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle,
-                                            VkDeviceSize size, uint32_t allowed, const void *next,
-                                            VkDeviceMemory &memory) const
+bool VulkanDeviceTable::import_memory_among(OwnedFd &descriptor, VkDeviceSize size, uint32_t allowed,
+                                            const void *next, VkDeviceMemory &memory) const
 {
     AV_SCOPE("VulkanDeviceTable::import_memory_among");
     memory = VK_NULL_HANDLE;
@@ -398,13 +414,32 @@ bool VulkanDeviceTable::import_memory_among(OwnedFd &descriptor, VkExternalMemor
         if (type == DmaBufImportType::no_type) return false;
         OwnedFd attempt;
         if (!attempt.hold_copy(descriptor.fd())) return false;
-        if (import_memory(attempt, handle, size, type, next, memory)) {
+        if (import_memory(attempt, size, type, next, memory)) {
             descriptor.close();
             return true;
         }
         left &= ~(1u << type);
     }
     return false;
+}
+
+// A payload this device's own driver exported is the only opaque memory the driver may be handed; which one it is
+// is the payload's to say (SharedPayload::opaque_for), and every type the caller allows is then the driver's own.
+bool VulkanDeviceTable::import_payload(const SharedPayload &payload, VkDeviceSize size, uint32_t allowed,
+                                       const void *next, VkDeviceMemory &memory) const
+{
+    AV_SCOPE("VulkanDeviceTable::import_payload");
+    memory = VK_NULL_HANDLE;
+    const int fd = payload.opaque_for(uuids_);
+    if (!loaded() || fd < 0) return false;
+    for (uint32_t left = allowed;;) {
+        const uint32_t type = imports_.choose(left);
+        if (type == DmaBufImportType::no_type) return false;
+        OwnedFd attempt;
+        if (!attempt.hold_copy(fd)) return false;
+        if (import_handle(attempt, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, size, type, next, memory)) return true;
+        left &= ~(1u << type);
+    }
 }
 
 bool VulkanDeviceTable::map_memory(VkDeviceMemory memory, void *&pointer) const
@@ -495,18 +530,29 @@ void VulkanDeviceTable::free_memory(VkDeviceMemory memory) const
     if (loaded() && memory != VK_NULL_HANDLE) free_(device_, memory, nullptr);
 }
 
-bool VulkanDeviceTable::memory_fd(VkDeviceMemory memory, VkExternalMemoryHandleTypeFlagBits type, int &fd) const
+bool VulkanDeviceTable::dma_buf_fd(VkDeviceMemory memory, int &fd) const
 {
-    AV_SCOPE("VulkanDeviceTable::memory_fd");
+    AV_SCOPE("VulkanDeviceTable::dma_buf_fd");
     fd = -1;
     if (!loaded() || memory_fd_ == nullptr || memory == VK_NULL_HANDLE) return false;
-    const VkMemoryGetFdInfoKHR asked = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, memory, type};
+    const VkMemoryGetFdInfoKHR asked = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, memory,
+                                        VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
     if (memory_fd_(device_, &asked, &fd) == VK_SUCCESS) {
-        if (type == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) static_cast<void>(origin_.stamp(fd));
+        static_cast<void>(origin_.stamp(fd));
         return true;
     }
     fd = -1;
     return false;
+}
+
+bool VulkanDeviceTable::memory_payload(VkDeviceMemory memory, SharedPayload &payload) const
+{
+    AV_SCOPE("VulkanDeviceTable::memory_payload");
+    int        fd = -1;
+    const bool exported = dma_buf_fd(memory, fd);
+    OwnedFd    descriptor(fd);
+    if (exported) payload.keep(AV_SHARED_HANDLE_DMA_BUF, descriptor, uuids_);
+    return exported;
 }
 
 VkSubresourceLayout VulkanDeviceTable::row_layout(VkImage image) const
@@ -535,14 +581,39 @@ void VulkanDeviceTable::destroy_semaphore(VkSemaphore semaphore) const
     if (loaded() && semaphore != VK_NULL_HANDLE) destroy_semaphore_(device_, semaphore, nullptr);
 }
 
-bool VulkanDeviceTable::import_semaphore_fd(VkSemaphore semaphore, VkExternalSemaphoreHandleTypeFlagBits type,
-                                            int fd) const
+// A successful import takes the descriptor; a refused one leaves it with the caller unless the driver closed it.
+bool VulkanDeviceTable::import_semaphore_payload(VkSemaphore semaphore, const SharedPayload &payload) const
 {
-    AV_SCOPE("VulkanDeviceTable::import_semaphore_fd");
-    if (!loaded() || import_semaphore_ == nullptr) return false;
+    AV_SCOPE("VulkanDeviceTable::import_semaphore_payload");
+    OwnedFd copy;
+    if (!loaded() || import_semaphore_ == nullptr || semaphore == VK_NULL_HANDLE ||
+        !copy.hold_copy(payload.opaque_for(uuids_)))
+        return false;
     const VkImportSemaphoreFdInfoKHR imported = {VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, nullptr, semaphore,
-                                                 0u, type, fd};
-    return import_semaphore_(device_, &imported) == VK_SUCCESS;
+                                                 0u, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, copy.fd()};
+    const FileIdentity before = copy.identity();
+    if (import_semaphore_(device_, &imported) != VK_SUCCESS) {
+        copy.settle_failed_import(before);
+        return false;
+    }
+    static_cast<void>(copy.take());
+    return true;
+}
+
+bool VulkanDeviceTable::semaphore_payload(VkSemaphore semaphore, SharedPayload &payload) const
+{
+    AV_SCOPE("VulkanDeviceTable::semaphore_payload");
+    int        fd = -1;
+    const bool exported = semaphore_fd(semaphore, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT, fd);
+    OwnedFd    descriptor(fd);
+    if (exported) payload.keep(AV_SHARED_HANDLE_OPAQUE_FD, descriptor, uuids_);
+    return exported;
+}
+
+bool VulkanDeviceTable::sync_fd(VkSemaphore semaphore, int &fd) const
+{
+    AV_SCOPE("VulkanDeviceTable::sync_fd");
+    return semaphore_fd(semaphore, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, fd);
 }
 
 bool VulkanDeviceTable::semaphore_fd(VkSemaphore semaphore, VkExternalSemaphoreHandleTypeFlagBits type,

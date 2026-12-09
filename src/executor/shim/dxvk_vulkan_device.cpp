@@ -78,10 +78,10 @@ bool DxvkVulkanDevice::wrap(const D3D11_TEXTURE2D_DESC1 &desc, VkImage image, ID
     return interop_ != nullptr && SUCCEEDED(interop_->CreateTexture2DFromVkImage(&desc, image, &texture));
 }
 
-bool DxvkVulkanDevice::import_timeline(OwnedFd &descriptor, VulkanTimeline &timeline) const
+bool DxvkVulkanDevice::import_timeline(const SharedPayload &payload, VulkanTimeline &timeline) const
 {
     AV_SCOPE("DxvkVulkanDevice::import_timeline");
-    return timeline.import_fd(table_, descriptor);
+    return timeline.import_payload(table_, payload);
 }
 
 bool DxvkVulkanDevice::wait(const VulkanTimeline &timeline, uint64_t value)
@@ -131,7 +131,7 @@ bool DxvkVulkanDevice::sync_file(int &fd)
     const bool submitted = table_.submit(gated_.queue(), submit);
     gated_.unlock();
     if (!submitted) return false;
-    if (table_.semaphore_fd(sync_, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, fd)) return true;
+    if (table_.sync_fd(sync_, fd)) return true;
     sync_spent_ = true;
     return false;
 }

@@ -1,8 +1,11 @@
 #include "core/log/driver_log.hpp"
 #include "device/abi/av_executor.h"
 #include "executor/owned_fd.hpp"
+#include "executor/sharing/driver_uuids.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
 
@@ -23,6 +26,9 @@ constexpr std::uint64_t physical = 0x200u;
 constexpr std::uint64_t device = 0x300u;
 constexpr std::uint64_t page = 4096u;
 constexpr std::uint32_t most_frees = 8u;
+constexpr std::uint8_t  driver_uuid[VK_UUID_SIZE] = {0x4Eu, 0x56u, 0x49u, 0x44u};
+constexpr std::uint8_t  device_uuid[VK_UUID_SIZE] = {0x33u, 0x30u, 0x37u, 0x30u};
+constexpr std::uint8_t  other_uuid[VK_UUID_SIZE] = {0x33u, 0x30u, 0x38u, 0x30u};
 
 struct MemoryDriver {
     std::uint64_t next = 0xA000u;
@@ -65,8 +71,8 @@ public:
     std::uint64_t import()
     { std::uint64_t made = 0u;
       std::uint64_t detail = 0u;
-      if (!backend_.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, fd_, page, av::SharedImageShape(), device,
-                                  made, detail))
+      if (!backend_.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, fd_), page,
+                                  av::SharedImageShape(), device, made, detail))
           return 0u;
       return made; }
 
@@ -132,9 +138,13 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice,
   properties->memoryHeaps[0].size = 8ull << 30;
   properties->memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT; }
 
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2 *properties);
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *name)
 { if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceMemoryProperties);
+  if (std::strcmp(name, "vkGetPhysicalDeviceProperties2") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&vkGetPhysicalDeviceProperties2);
   return nullptr; }
 
 static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_fd(VkDevice, const VkMemoryGetFdInfoKHR *, int *fd)
@@ -142,7 +152,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_fd(VkDevice, const VkMemoryGet
   *fd = memfd_create("exported", 0);
   return VK_SUCCESS; }
 
-// Every semaphore payload the driver exports is a new descriptor of one file, as NVIDIA's are of /dev/nvidiactl.
+// Every semaphore payload the driver exports is a new descriptor of one file, as NVIDIA's are of /dev/nvidiactl
+// whichever of its GPUs exported it.
 int payloads = -1;
 
 static VKAPI_ATTR VkResult VKAPI_CALL fake_semaphore_fd(VkDevice, const VkSemaphoreGetFdInfoKHR *, int *fd)
@@ -182,7 +193,13 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures(VkPhysicalDevice, VkPhysi
   features->robustBufferAccess = VK_TRUE; }
 
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2 *properties)
-{ properties->properties = {}; }
+{ properties->properties = {};
+  for (auto *link = static_cast<VkBaseOutStructure *>(properties->pNext); link != nullptr; link = link->pNext)
+      if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES) {
+          auto *const identity = reinterpret_cast<VkPhysicalDeviceIDProperties *>(link);
+          std::memcpy(identity->driverUUID, driver_uuid, VK_UUID_SIZE);
+          std::memcpy(identity->deviceUUID, device_uuid, VK_UUID_SIZE);
+      } }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice, const char *, uint32_t *count,
                                                                     VkExtensionProperties *)
@@ -240,50 +257,61 @@ TEST(vulkan_share_memory, a_share_exports_or_imports_only_a_handle_of_the_kind_i
   rig.backend().made(HandleKind::device_memory, memory);
   rig.backend().made(HandleKind::semaphore, semaphore);
   rig.backend().made_through(0u);
-  std::uint32_t handle_kind = 7u;
-  av::OwnedFd   refused;
-  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, buffer, handle_kind, refused));
-  CHECK_EQ(handle_kind, 0u);
-  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, semaphore, handle_kind, refused));
-  CHECK(!rig.backend().export_object(AV_SHARED_MONITORED_FENCE, memory, handle_kind, refused));
-  CHECK(!rig.backend().export_object(AV_SHARED_NATIVE_FENCE, buffer, handle_kind, refused));
-  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, 0x9999u, handle_kind, refused));
+  av::SharedPayload refused;
+  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, buffer, refused));
+  CHECK(!refused.held());
+  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, semaphore, refused));
+  CHECK(!rig.backend().export_object(AV_SHARED_MONITORED_FENCE, memory, refused));
+  CHECK(!rig.backend().export_object(AV_SHARED_NATIVE_FENCE, buffer, refused));
+  CHECK(!rig.backend().export_object(AV_SHARED_MEMORY, 0x9999u, refused));
   CHECK_EQ(driver.exports, 0u);
-  av::OwnedFd shared;
-  CHECK(rig.backend().export_object(AV_SHARED_MEMORY, memory, handle_kind, shared));
-  CHECK_EQ(handle_kind, static_cast<std::uint32_t>(AV_SHARED_HANDLE_DMA_BUF));
-  av::OwnedFd fenced;
-  CHECK(rig.backend().export_object(AV_SHARED_MONITORED_FENCE, semaphore, handle_kind, fenced));
-  CHECK_EQ(handle_kind, static_cast<std::uint32_t>(AV_SHARED_HANDLE_OPAQUE_FD));
+  av::SharedPayload shared;
+  CHECK(rig.backend().export_object(AV_SHARED_MEMORY, memory, shared));
+  CHECK_EQ(shared.handle_kind(), static_cast<std::uint32_t>(AV_SHARED_HANDLE_DMA_BUF));
+  av::SharedPayload fenced;
+  CHECK(rig.backend().export_object(AV_SHARED_MONITORED_FENCE, semaphore, fenced));
+  CHECK_EQ(fenced.handle_kind(), static_cast<std::uint32_t>(AV_SHARED_HANDLE_OPAQUE_FD));
   CHECK_EQ(driver.exports, 2u);
   std::uint64_t made = 0u;
   std::uint64_t detail = 0u;
-  CHECK(!rig.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
-                                     av::SharedImageShape(), buffer, made, detail));
-  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
-                                     av::SharedImageShape(), memory, made, detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_MONITORED_FENCE, fenced, 0u, av::SharedImageShape(), buffer, made,
+                                     detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, fenced, 0u, av::SharedImageShape(), memory, made, detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_MEMORY, fenced, page, av::SharedImageShape(), device, made, detail));
   CHECK_EQ(driver.semaphore_imports, 0u);
-  CHECK(rig.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, fenced.fd(), 0u,
-                                    av::SharedImageShape(), semaphore, made, detail));
+  CHECK_EQ(driver.imports, 0u);
+  CHECK(rig.backend().import_object(AV_SHARED_MONITORED_FENCE, fenced, 0u, av::SharedImageShape(), semaphore, made,
+                                    detail));
   CHECK_EQ(made, semaphore);
   CHECK_EQ(driver.semaphore_imports, 1u); }
 
-TEST(vulkan_share_memory, a_fence_reaches_the_driver_only_on_the_file_its_own_payloads_are_opened_on)
+// A payload of another GPU of the same driver is a descriptor of the same file, so only the UUIDs the exporter
+// stamped on it tell the two apart.
+TEST(vulkan_share_memory, a_fence_reaches_the_driver_only_from_the_driver_and_device_that_exported_it)
 { Rig rig;
   constexpr std::uint64_t semaphore = 0x6000u;
   rig.backend().made_through(device);
   rig.backend().made(HandleKind::semaphore, semaphore);
   rig.backend().made_through(0u);
+  av::SharedPayload ours;
+  CHECK(rig.backend().export_object(AV_SHARED_NATIVE_FENCE, semaphore, ours));
   std::uint64_t made = 0u;
   std::uint64_t detail = 0u;
-  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
-                                     av::SharedImageShape(), semaphore, made, detail));
+  const int     same_file = payloads;
+  const av::PayloadOf other_gpu(AV_SHARED_HANDLE_OPAQUE_FD, same_file, av::DriverUuids(driver_uuid, other_uuid));
+  const av::PayloadOf other_driver(AV_SHARED_HANDLE_OPAQUE_FD, same_file, av::DriverUuids(other_uuid, device_uuid));
+  const av::PayloadOf unnamed(AV_SHARED_HANDLE_OPAQUE_FD, same_file);
+  const av::PayloadOf dma_buf(AV_SHARED_HANDLE_DMA_BUF, rig.fd(), av::DriverUuids(driver_uuid, device_uuid));
+  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, other_gpu, 0u, av::SharedImageShape(), semaphore, made,
+                                     detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, other_driver, 0u, av::SharedImageShape(), semaphore, made,
+                                     detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_MONITORED_FENCE, unnamed, 0u, av::SharedImageShape(), semaphore, made,
+                                     detail));
+  CHECK(!rig.backend().import_object(AV_SHARED_MONITORED_FENCE, dma_buf, 0u, av::SharedImageShape(), semaphore, made,
+                                     detail));
   CHECK_EQ(made, 0u);
   CHECK_EQ(driver.semaphore_imports, 0u);
-  const int other = dup(payloads);
-  CHECK(other >= 0);
-  CHECK(rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, other, 0u,
-                                    av::SharedImageShape(), semaphore, made, detail));
+  CHECK(rig.backend().import_object(AV_SHARED_NATIVE_FENCE, ours, 0u, av::SharedImageShape(), semaphore, made, detail));
   CHECK_EQ(made, semaphore);
-  CHECK_EQ(driver.semaphore_imports, 1u);
-  close(other); }
+  CHECK_EQ(driver.semaphore_imports, 1u); }

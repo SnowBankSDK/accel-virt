@@ -6,7 +6,8 @@
 
 namespace av {
 
-class OwnedFd;
+class DriverUuids;
+class SharedPayload;
 
 class Vkd3dImageExport {
 public:
@@ -18,11 +19,11 @@ public:
     Vkd3dImageExport(const Vkd3dImageExport &) = delete;
     Vkd3dImageExport &operator=(const Vkd3dImageExport &) = delete;
 
-    void                     take(OwnedFd &memory);
+    void                     take(SharedPayload &memory, const DriverUuids &exporter);
     uint32_t                 memory_type() const;
     VkDeviceSize             size() const;
     const VkImageCreateInfo &image();
-    bool                     whole() const;
+    bool                     described() const;
 
 private:
     int                             fd_;

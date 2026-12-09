@@ -1,6 +1,7 @@
 #ifndef AV_VULKAN_DEVICE_TABLE_HPP
 #define AV_VULKAN_DEVICE_TABLE_HPP
 
+#include "executor/sharing/driver_uuids.hpp"
 #include "executor/vulkan/dma_buf_import_type.hpp"
 #include "executor/vulkan/dma_buf_origin.hpp"
 
@@ -10,6 +11,7 @@
 namespace av {
 
 class OwnedFd;
+class SharedPayload;
 
 class VulkanDeviceTable {
 public:
@@ -25,6 +27,7 @@ public:
     bool               integrated() const;
     bool               snoops_host_memory() const;
     int64_t            render_minor() const;
+    const DriverUuids &uuids() const;
     VkPhysicalDevice   physical() const;
     VkDevice           device() const;
     [[nodiscard]] bool lose() const;
@@ -42,12 +45,12 @@ public:
     [[nodiscard]] bool    allocate_exportable(VkDeviceSize size, uint32_t type, VkDeviceMemory &memory) const;
     [[nodiscard]] bool    allocate_exportable(VkImage image, VkDeviceSize size, uint32_t type,
                                               VkDeviceMemory &memory) const;
-    [[nodiscard]] bool    import_memory(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle,
-                                        VkDeviceSize size, uint32_t type, const void *next,
+    [[nodiscard]] bool    import_memory(OwnedFd &descriptor, VkDeviceSize size, uint32_t type, const void *next,
                                         VkDeviceMemory &memory) const;
-    [[nodiscard]] bool    import_memory_among(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle,
-                                              VkDeviceSize size, uint32_t allowed, const void *next,
-                                              VkDeviceMemory &memory) const;
+    [[nodiscard]] bool    import_memory_among(OwnedFd &descriptor, VkDeviceSize size, uint32_t allowed,
+                                              const void *next, VkDeviceMemory &memory) const;
+    [[nodiscard]] bool    import_payload(const SharedPayload &payload, VkDeviceSize size, uint32_t allowed,
+                                         const void *next, VkDeviceMemory &memory) const;
     [[nodiscard]] bool    map_memory(VkDeviceMemory memory, void *&pointer) const;
 
     [[nodiscard]] bool   create_image(const VkImageCreateInfo &info, VkImage &image) const;
@@ -55,7 +58,8 @@ public:
     VkMemoryRequirements requirements(VkImage image) const;
     [[nodiscard]] bool   bind_image(VkImage image, VkDeviceMemory memory) const;
     void                 free_memory(VkDeviceMemory memory) const;
-    [[nodiscard]] bool   memory_fd(VkDeviceMemory memory, VkExternalMemoryHandleTypeFlagBits type, int &fd) const;
+    [[nodiscard]] bool   dma_buf_fd(VkDeviceMemory memory, int &fd) const;
+    [[nodiscard]] bool   memory_payload(VkDeviceMemory memory, SharedPayload &payload) const;
     VkSubresourceLayout  row_layout(VkImage image) const;
 
     [[nodiscard]] bool create_buffer(const VkBufferCreateInfo &info, VkBuffer &buffer) const;
@@ -65,10 +69,9 @@ public:
     [[nodiscard]] bool bind_buffer(VkBuffer buffer, VkDeviceMemory memory) const;
     [[nodiscard]] bool create_semaphore(const void *chain, VkSemaphore &semaphore) const;
     void               destroy_semaphore(VkSemaphore semaphore) const;
-    [[nodiscard]] bool import_semaphore_fd(VkSemaphore semaphore, VkExternalSemaphoreHandleTypeFlagBits type,
-                                           int fd) const;
-    [[nodiscard]] bool semaphore_fd(VkSemaphore semaphore, VkExternalSemaphoreHandleTypeFlagBits type,
-                                    int &fd) const;
+    [[nodiscard]] bool import_semaphore_payload(VkSemaphore semaphore, const SharedPayload &payload) const;
+    [[nodiscard]] bool semaphore_payload(VkSemaphore semaphore, SharedPayload &payload) const;
+    [[nodiscard]] bool sync_fd(VkSemaphore semaphore, int &fd) const;
     [[nodiscard]] bool wait_semaphore(VkSemaphore semaphore, uint64_t value, uint64_t nanoseconds) const;
 
     [[nodiscard]] bool create_command_pool(uint32_t family, VkCommandPool &pool) const;
@@ -88,6 +91,9 @@ public:
 
 private:
     void learn_origin(VkInstance instance, VkPhysicalDevice physical);
+    bool import_handle(OwnedFd &descriptor, VkExternalMemoryHandleTypeFlagBits handle, VkDeviceSize size,
+                       uint32_t type, const void *next, VkDeviceMemory &memory) const;
+    bool semaphore_fd(VkSemaphore semaphore, VkExternalSemaphoreHandleTypeFlagBits type, int &fd) const;
     bool supports_layout(const VkImageCreateInfo &info, const VkImageFormatListCreateInfo *views,
                          const uint64_t *modifier) const;
 
@@ -96,6 +102,7 @@ private:
     VkPhysicalDeviceMemoryProperties memory_;
     DmaBufImportType                 imports_;
     DmaBufOrigin                     origin_;
+    DriverUuids                      uuids_;
     bool                             integrated_;
     int64_t                          render_minor_;
     PFN_vkGetPhysicalDeviceImageFormatProperties2 format_properties_;

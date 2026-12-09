@@ -26,6 +26,7 @@ namespace av {
 class DriverLog;
 class OwnedFd;
 class SharedImageShape;
+class SharedPayload;
 class D3d11HostDevice;
 class D3dRuntime;
 class WakeSignal;
@@ -57,11 +58,12 @@ public:
     ID3D12Heap                *create_exported_heap(const D3D12_HEAP_DESC &desc, OwnedFd &descriptor) const;
     bool                       exports_heaps() const;
     ID3D12RootSignature       *root_signature(const void *desc) const;
-    [[nodiscard]] bool         export_image(ID3D12Resource *resource, Vkd3dImageExport &image) const;
+    [[nodiscard]] bool         export_image(ID3D12Resource *resource, Vkd3dImageExport &image,
+                                            SharedPayload &memory) const;
     ID3D12Resource            *adopt_image(OwnedFd &descriptor, const SharedImageShape &shape);
     bool                       translates_indirect_addresses() const;
     [[nodiscard]] bool         set_indirect_va_table(ID3D12GraphicsCommandList *list, uint64_t table) const;
-    [[nodiscard]] bool         export_fence(ID3D12Fence *fence, OwnedFd &descriptor) const;
+    [[nodiscard]] bool         export_fence(ID3D12Fence *fence, SharedPayload &timeline) const;
     StagedFrame               *stage_frame(ID3D12CommandQueue *queue, ID3D12Resource *source);
 
 private:

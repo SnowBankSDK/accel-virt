@@ -39,6 +39,7 @@ namespace av {
 class DriverLog;
 class OwnedFd;
 class SharedImageShape;
+class SharedPayload;
 class VulkanBuffer;
 
 class D3dRuntime;
@@ -104,7 +105,7 @@ public:
     [[nodiscard]] bool exportable_pitch(ID3D11Texture2D *texture, uint32_t &pitch);
     ID3D11Texture2D   *make_rows(const D3D11_TEXTURE2D_DESC1 &desc);
     ID3D11Texture2D   *make_tiled(const D3D11_TEXTURE2D_DESC1 &desc);
-    [[nodiscard]] bool export_memory(ID3D11Texture2D *texture, OwnedFd &descriptor);
+    [[nodiscard]] bool export_memory(ID3D11Texture2D *texture, SharedPayload &payload);
     [[nodiscard]] bool carry_image(ID3D11Texture2D *texture, OwnedFd &descriptor, SharedImageShape &shape);
     bool               slices() const;
     [[nodiscard]] bool import_to_draw(OwnedFd &descriptor, uint64_t bytes, VulkanBuffer &buffer) override;

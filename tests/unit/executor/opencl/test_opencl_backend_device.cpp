@@ -13,6 +13,8 @@
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/shim/opencl_device.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "executor/sharing/shared_payload.hpp"
+#include "harness/executor/payload_of.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/submission/blob_role.hpp"
 #include "proto/generated/opencl/cl_protocol_ids.h"
@@ -295,7 +297,7 @@ TEST(opencl_backend_device, a_descriptor_another_api_wrote_is_read_back_through_
       if (context == nullptr) { std::fprintf(stderr, "gpu %u makes no context\n", index); backend.shut_down(); continue; }
 
       std::uint64_t shared = 0u;
-      if (!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+      if (!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(),
                                  0u, shared, detail)) {
           std::fprintf(stderr, "gpu %u imports no shared object into OpenCL\n", index);
           backend.shut_down();
@@ -360,7 +362,7 @@ TEST(opencl_backend_device, the_device_s_extensions_are_the_host_s_with_external
   Exported written;
   if (guest_context(backend, *hosts.device(0u)) != nullptr && written.make(hosts.uuid(0u))) {
       std::uint64_t shared = 0u;
-      const bool    imported = backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page,
+      const bool    imported = backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page,
                                                      av::SharedImageShape(), 0u, shared, detail);
       CHECK_EQ(imported, shares);
       if (imported) backend.release_object(AV_SHARED_MEMORY, shared, detail);
@@ -377,15 +379,15 @@ TEST(opencl_backend_device, an_import_with_no_guest_context_is_refused_and_costs
   if (!written.make(hosts.uuid(0u))) { backend.shut_down(); return; }
 
   std::uint64_t made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(), 0u, made, detail));
   CHECK_EQ(made, 0u);
 
   if (guest_context(backend, *hosts.device(0u)) == nullptr) { backend.shut_down(); return; }
-  if (backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(), 0u, made, detail)) {
+  if (backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(), 0u, made, detail)) {
       CHECK(made != 0u);
       backend.release_object(AV_SHARED_MEMORY, made, detail);
   }
-  if (backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(), 0u, made, detail))
+  if (backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(), 0u, made, detail))
       CHECK(backend.handle_for(av::clproto::HandleKind::mem, made) != nullptr);
   backend.shut_down(); }
 
@@ -399,7 +401,7 @@ TEST(opencl_backend_device, an_import_after_the_guest_released_its_only_context_
   if (!written.make(hosts.uuid(0u))) { backend.shut_down(); return; }
   cl_context const context = guest_context(backend, *hosts.device(0u));
   std::uint64_t    made = 9u;
-  if (context == nullptr || !backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page,
+  if (context == nullptr || !backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page,
                                                    av::SharedImageShape(), 0u, made, detail)) {
       std::fprintf(stderr, "this host imports no shared object into OpenCL\n");
       backend.shut_down();
@@ -410,7 +412,7 @@ TEST(opencl_backend_device, an_import_after_the_guest_released_its_only_context_
   backend.released(av::clproto::HandleKind::context, context);
 
   made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(),
                                0u, made, detail));
   CHECK_EQ(made, 0u);
   CHECK(::fcntl(written.handle(), F_GETFD) != -1);
@@ -426,7 +428,7 @@ TEST(opencl_backend_device, an_import_while_a_second_guest_context_is_live_is_re
   if (!written.make(hosts.uuid(0u))) { backend.shut_down(); return; }
   std::uint64_t made = 9u;
   if (guest_context(backend, *hosts.device(0u)) == nullptr ||
-      !backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+      !backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(),
                              0u, made, detail)) {
       std::fprintf(stderr, "this host imports no shared object into OpenCL\n");
       backend.shut_down();
@@ -437,13 +439,13 @@ TEST(opencl_backend_device, an_import_while_a_second_guest_context_is_live_is_re
   CHECK(second != nullptr);
 
   made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(),
                                0u, made, detail));
   CHECK_EQ(made, 0u);
 
   CHECK_EQ(backend.on_clReleaseContext(second), CL_SUCCESS);
   backend.released(av::clproto::HandleKind::context, second);
-  CHECK(backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+  CHECK(backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(),
                               0u, made, detail));
   CHECK(backend.handle_for(av::clproto::HandleKind::mem, made) != nullptr);
   backend.release_object(AV_SHARED_MEMORY, made, detail);
@@ -492,21 +494,20 @@ TEST(opencl_backend_device, an_import_of_the_wrong_shape_makes_nothing)
   if (context == nullptr) { backend.shut_down(); return; }
 
   std::uint64_t made = 9u;
-  CHECK(!backend.import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_DMA_BUF, written.handle(), 0u, av::SharedImageShape(),
+  CHECK(!backend.import_object(AV_SHARED_MONITORED_FENCE, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), 0u, av::SharedImageShape(),
                                0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_DMA_BUF, written.handle(), 0u, av::SharedImageShape(),
+  CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), 0u, av::SharedImageShape(),
                                0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_OPAQUE_FD, written.handle(), page, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, -1, page, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), 0u, av::SharedImageShape(), 0u, made, detail));
-  CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE + 1u, AV_SHARED_HANDLE_DMA_BUF, written.handle(),
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, written.handle()), page, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, -1), page, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), 0u, av::SharedImageShape(), 0u, made, detail));
+  CHECK(!backend.import_object(AV_SHARED_NATIVE_FENCE + 1u, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()),
                                page, av::SharedImageShape(), 0u, made, detail));
   CHECK_EQ(made, 0u);
-  std::uint32_t handle_kind = 9u;
-  av::OwnedFd   fd;
-  CHECK(!backend.export_object(AV_SHARED_MEMORY, 1u, handle_kind, fd));
-  CHECK_EQ(handle_kind, 0u);
-  CHECK(!fd.held());
+  av::SharedPayload payload;
+  CHECK(!backend.export_object(AV_SHARED_MEMORY, 1u, payload));
+  CHECK_EQ(payload.handle_kind(), 0u);
+  CHECK(!payload.held());
   backend.shut_down(); }
 
 TEST(opencl_backend_device, each_import_is_released_with_the_gl_objects_it_answered)
@@ -523,12 +524,12 @@ TEST(opencl_backend_device, each_import_is_released_with_the_gl_objects_it_answe
   if (context == nullptr) { backend.shut_down(); return; }
   std::uint64_t first = 0u;
   std::uint64_t second = 0u;
-  if (!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(), 0u, first, detail)) {
+  if (!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(), 0u, first, detail)) {
       backend.shut_down();
       return;
   }
   const std::uint64_t first_detail = detail;
-  CHECK(backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(), 0u, second, detail));
+  CHECK(backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(), 0u, second, detail));
   const std::uint64_t second_detail = detail;
   CHECK(first != second);
   CHECK(first_detail != second_detail);
@@ -552,7 +553,7 @@ TEST(opencl_backend_device, a_guest_release_of_an_import_is_refused_and_closing_
   cl_context const context = guest_context(backend, *hosts.device(0u));
   if (context == nullptr) { backend.shut_down(); return; }
   std::uint64_t shared = 0u;
-  if (!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page, av::SharedImageShape(),
+  if (!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page, av::SharedImageShape(),
                              0u, shared, detail)) {
       backend.shut_down();
       return;
@@ -981,7 +982,7 @@ TEST(opencl_backend_device, the_copy_path_says_gl_sharing_and_imports_nothing)
   CHECK(!lists(answered, "cl_khr_external_memory"));
   if (guest_context(backend, *hosts.device(0u)) != nullptr && written.make(hosts.uuid(0u))) {
       std::uint64_t made = 9u;
-      CHECK(!backend.import_object(AV_SHARED_MEMORY, AV_SHARED_HANDLE_DMA_BUF, written.handle(), page,
+      CHECK(!backend.import_object(AV_SHARED_MEMORY, av::PayloadOf(AV_SHARED_HANDLE_DMA_BUF, written.handle()), page,
                                    av::SharedImageShape(), 0u, made, detail));
       CHECK_EQ(made, 0u);
   }
