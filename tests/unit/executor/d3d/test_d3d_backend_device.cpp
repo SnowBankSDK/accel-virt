@@ -2608,6 +2608,96 @@ TEST(d3d_backend_device, predicated_clears_copies_and_resolves_run_when_the_pred
 
 namespace {
 
+constexpr std::uint32_t query_occlusion = 1u;
+constexpr std::uint32_t query_pairs_past_one_predicate_buffer = 2100u;
+
+class DxvkConfigScope {
+public:
+    explicit DxvkConfigScope(const char *line);
+    ~DxvkConfigScope();
+    DxvkConfigScope(const DxvkConfigScope &) = delete;
+    DxvkConfigScope &operator=(const DxvkConfigScope &) = delete;
+
+private:
+    bool had_ = false;
+    char previous_[512] = {};
+};
+
+DxvkConfigScope::DxvkConfigScope(const char *line)
+{
+    const char *const was = std::getenv("DXVK_CONFIG");
+    had_ = was != nullptr;
+    if (had_) std::snprintf(previous_, sizeof previous_, "%s", was);
+    setenv("DXVK_CONFIG", line, 1);
+}
+
+DxvkConfigScope::~DxvkConfigScope()
+{
+    if (had_) setenv("DXVK_CONFIG", previous_, 1);
+    else unsetenv("DXVK_CONFIG");
+}
+
+void check_predicate_over_many_query_slots(std::uint32_t predicate_value)
+{
+    // Without implicit flushes no slot completes, and folds into the query's accumulated result,
+    // before the predicate is set: the predicate spans every slot, as on a GPU that lags behind
+    const DxvkConfigScope unflushed("d3d11.reproducibleCommandStream = True");
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    make_triangle(wire);
+    bind_triangle(wire);
+
+    constexpr std::uint32_t cleared = 20u, nested_query = 51u;
+    CHECK(av_d3d_CreateResource(wire, cleared, texture_desc(format_b8g8r8a8, bind_render_target), 0u, 0u, 0u));
+    CHECK(av_d3d_CreateRenderTargetView(wire, 21u, view_desc(cleared, format_b8g8r8a8, rtv_texture2d)));
+    CHECK(av_d3d_ClearRenderTargetView(wire, 21u, Float4{{1.0f, 0.0f, 0.0f, 1.0f}}));
+    CHECK(av_d3d_CreateQuery(wire, predicate_query, query_occlusion_predicate, 0u));
+    CHECK(av_d3d_CreateQuery(wire, nested_query, query_occlusion, 0u));
+
+    // Each begin and end of another occlusion query inside the render pass the draw opened
+    // restarts the GPU query, so the predicate spans two more slots per pair. One batch
+    // keeps the executor from signalling, and so flushing, between them.
+    wire.open_batch();
+    CHECK(av_d3d_BeginQuery(wire, predicate_query));
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    bool nested = true;
+    for (std::uint32_t pair = 0u; pair < query_pairs_past_one_predicate_buffer; pair++)
+        nested = av_d3d_BeginQuery(wire, nested_query) && av_d3d_EndQuery(wire, nested_query) && nested;
+    CHECK(nested);
+    CHECK(av_d3d_EndQuery(wire, predicate_query));
+
+    CHECK(av_d3d_SetPredication(wire, predicate_query, predicate_value));
+    CHECK(av_d3d_ClearRenderTargetView(wire, 21u, Float4{{0.0f, 1.0f, 0.0f, 1.0f}}));
+    CHECK(av_d3d_SetPredication(wire, 0u, 0u));
+    wire.close_batch();
+    CHECK_EQ(first_texel(wire, cleared), predicate_value != 0u ? 0xffff0000u : 0xff00ff00u);
+    CHECK_EQ(wire.refused(), 0u);
+
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    backend.shut_down();
+}
+
+}
+
+TEST(d3d_backend_device, a_predicate_whose_query_spans_more_gpu_queries_than_one_predicate_buffer_holds_still_predicates)
+{
+    check_predicate_over_many_query_slots(1u);
+    check_predicate_over_many_query_slots(0u);
+}
+
+namespace {
+
 struct CountedGate {
     std::uint8_t               uuid[16] = {};
     std::atomic<std::uint32_t> held{0u};
