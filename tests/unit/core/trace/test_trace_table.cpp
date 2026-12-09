@@ -30,7 +30,7 @@ struct TraceTableProbe {
 
 namespace {
 constexpr std::size_t header = 96u;
-constexpr std::size_t slot_size = 56u + 32u * 24u;
+constexpr std::size_t slot_size = 56u + 32u * 32u;
 constexpr std::size_t four_slots = header + 4u * slot_size;
 constexpr std::uint64_t active_bit = 1ull << 63u;
 
@@ -56,7 +56,7 @@ std::uint16_t u16_at(const std::uint8_t *bytes, std::size_t offset)
 }
 
 std::size_t slot_at(std::uint32_t slot) { return header + slot * slot_size; }
-std::size_t frame_at(std::uint32_t slot, std::uint32_t depth) { return slot_at(slot) + 56u + depth * 24u; }
+std::size_t frame_at(std::uint32_t slot, std::uint32_t depth) { return slot_at(slot) + 56u + depth * 32u; }
 
 constexpr ScopeName outer("Outer::run");
 constexpr ScopeName middle("Middle::step");
@@ -94,12 +94,12 @@ TEST(trace_table_initialize, writes_the_documented_header_and_zeroes_only_the_ta
 { TableFixture fixture;
   const std::uint8_t *bytes = fixture.bytes();
   CHECK(std::memcmp(bytes, "AVTRACE", 8u) == 0);
-  CHECK_EQ(u32_at(bytes, 8u), 1u);
+  CHECK_EQ(u32_at(bytes, 8u), 2u);
   CHECK_EQ(u32_at(bytes, 12u), 96u);
   CHECK_EQ(u32_at(bytes, 16u), 4u);
   CHECK_EQ(u32_at(bytes, 20u), slot_size);
   CHECK_EQ(u32_at(bytes, 24u), 32u);
-  CHECK_EQ(u32_at(bytes, 28u), 24u);
+  CHECK_EQ(u32_at(bytes, 28u), 32u);
   CHECK(std::memcmp(bytes + 32u, "avvk\0\0\0\0\0\0\0\0\0\0\0", 16u) == 0);
   CHECK_EQ(u32_at(bytes, 48u), 4242u);
   CHECK_EQ(u32_at(bytes, 52u), 0u);
@@ -176,13 +176,13 @@ TEST(trace_table_enter, pushes_nested_frames_with_name_level_time_and_text)
   CHECK_EQ(u32_at(bytes, slot_at(slot) + 8u), 2u);
   CHECK_EQ(u32_at(bytes, slot_at(slot) + 12u), 9u);
   CHECK_EQ(u64_at(bytes, slot_at(slot) + 16u), 2u);
-  CHECK_EQ(u32_at(bytes, frame_at(slot, 0u)), outer.id());
-  CHECK_EQ(u16_at(bytes, frame_at(slot, 0u) + 4u), 0u);
-  CHECK_EQ(u64_at(bytes, frame_at(slot, 0u) + 8u), 1000u);
-  CHECK_EQ(u64_at(bytes, frame_at(slot, 0u) + 16u), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(outer.text())));
-  CHECK_EQ(u32_at(bytes, frame_at(slot, 1u)), middle.id());
-  CHECK_EQ(u16_at(bytes, frame_at(slot, 1u) + 4u), 2u);
-  CHECK_EQ(u64_at(bytes, frame_at(slot, 1u) + 8u), 1100u);
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 0u)), outer.id());
+  CHECK_EQ(u16_at(bytes, frame_at(slot, 0u) + 8u), 0u);
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 0u) + 16u), 1000u);
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 0u) + 24u), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(outer.text())));
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 1u)), middle.id());
+  CHECK_EQ(u16_at(bytes, frame_at(slot, 1u) + 8u), 2u);
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 1u) + 16u), 1100u);
   CHECK_EQ(fixture.host.exchanges(), 1u); }
 
 TEST(trace_table_leave, the_outermost_leave_makes_the_slot_idle_and_remembers_the_function)
@@ -196,13 +196,13 @@ TEST(trace_table_leave, the_outermost_leave_makes_the_slot_idle_and_remembers_th
   const std::uint8_t *bytes = fixture.bytes();
   CHECK_EQ(u32_at(bytes, slot_at(slot) + 8u), 1u);
   CHECK_EQ(u64_at(bytes, slot_at(slot)), 0x77u | active_bit);
-  CHECK_EQ(u32_at(bytes, slot_at(slot) + 24u), 0u);
+  CHECK_EQ(u64_at(bytes, slot_at(slot) + 24u), 0u);
   fixture.host.set_clock(7777u);
   fixture.table.leave(slot);
   CHECK(fixture.table.invariants_hold());
   CHECK_EQ(u64_at(bytes, slot_at(slot)), 0x77u);
   CHECK_EQ(u32_at(bytes, slot_at(slot) + 8u), 0u);
-  CHECK_EQ(u32_at(bytes, slot_at(slot) + 24u), outer.id());
+  CHECK_EQ(u64_at(bytes, slot_at(slot) + 24u), outer.id());
   CHECK_EQ(u64_at(bytes, slot_at(slot) + 32u), 7777u);
   CHECK_EQ(u64_at(bytes, slot_at(slot) + 40u), 0u);
   fixture.table.leave(slot);
@@ -233,8 +233,8 @@ TEST(trace_table_enter, a_thread_returns_to_its_idle_slot_and_keeps_its_count)
   CHECK_EQ(fixture.table.enter(middle), first);
   CHECK(fixture.table.invariants_hold());
   CHECK_EQ(u64_at(fixture.bytes(), slot_at(first) + 16u), 2u);
-  CHECK_EQ(u32_at(fixture.bytes(), slot_at(first) + 24u), outer.id());
-  CHECK_EQ(u32_at(fixture.bytes(), frame_at(first, 0u)), middle.id()); }
+  CHECK_EQ(u64_at(fixture.bytes(), slot_at(first) + 24u), outer.id());
+  CHECK_EQ(u64_at(fixture.bytes(), frame_at(first, 0u)), middle.id()); }
 
 TEST(trace_table_enter, a_full_table_gives_up_another_thread_s_idle_slot_and_its_history)
 { TableFixture fixture;
@@ -260,7 +260,7 @@ TEST(trace_table_enter, a_full_table_gives_up_another_thread_s_idle_slot_and_its
   CHECK_EQ(u64_at(fixture.bytes(), at), 0x999u | active_bit);
   CHECK_EQ(u32_at(fixture.bytes(), at + 12u), 99u);
   CHECK_EQ(u64_at(fixture.bytes(), at + 16u), 1u);
-  CHECK_EQ(u32_at(fixture.bytes(), at + 24u), 0u);
+  CHECK_EQ(u64_at(fixture.bytes(), at + 24u), 0u);
   CHECK_EQ(u64_at(fixture.bytes(), at + 32u), 0u);
   CHECK_EQ(u64_at(fixture.bytes(), at + 40u), 0u);
   CHECK_EQ(u64_at(fixture.bytes(), at + 48u), 0u);
@@ -314,7 +314,7 @@ TEST(trace_table_leave, a_lost_swap_leaves_the_slot_active_and_the_thread_resume
   const std::uint32_t exchanges = fixture.host.exchanges();
   CHECK_EQ(fixture.table.enter(middle), slot);
   CHECK_EQ(fixture.host.exchanges(), exchanges);
-  CHECK_EQ(u32_at(fixture.bytes(), frame_at(slot, 0u)), middle.id()); }
+  CHECK_EQ(u64_at(fixture.bytes(), frame_at(slot, 0u)), middle.id()); }
 
 TEST(trace_table_enter, refuses_a_key_that_is_zero_or_has_the_active_bit)
 { TableFixture fixture;
@@ -340,15 +340,15 @@ TEST(trace_table_enter, frames_past_the_stored_depth_are_counted_not_written)
   const std::uint8_t *bytes = fixture.bytes();
   CHECK_EQ(u32_at(bytes, slot_at(slot) + 8u), 40u);
   CHECK_EQ(u64_at(bytes, slot_at(slot) + 16u), 40u);
-  CHECK_EQ(u64_at(bytes, frame_at(slot, 31u) + 8u), 131u);
-  CHECK_EQ(u32_at(bytes, frame_at(slot, 31u)), outer.id());
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 31u) + 16u), 131u);
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 31u)), outer.id());
   if (slot < 3u) CHECK_EQ(u64_at(bytes, slot_at(slot + 1u)), 0u);
   for (std::uint32_t depth = 0u; depth < 40u; depth++) {
     fixture.table.leave(slot);
     CHECK(fixture.table.invariants_hold());
   }
   CHECK_EQ(u64_at(bytes, slot_at(slot)), 0x10u);
-  CHECK_EQ(u32_at(bytes, slot_at(slot) + 24u), outer.id()); }
+  CHECK_EQ(u64_at(bytes, slot_at(slot) + 24u), outer.id()); }
 
 TEST(trace_table_enter, an_interrupt_inside_a_push_nests_above_the_frame)
 { TableFixture fixture;
@@ -359,8 +359,8 @@ TEST(trace_table_enter, an_interrupt_inside_a_push_nests_above_the_frame)
   CHECK(fixture.table.invariants_hold());
   const std::uint8_t *bytes = fixture.bytes();
   CHECK_EQ(u32_at(bytes, slot_at(slot) + 8u), 2u);
-  CHECK_EQ(u32_at(bytes, frame_at(slot, 1u)), middle.id());
-  CHECK_EQ(u32_at(bytes, frame_at(slot, 2u)), inner.id());
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 1u)), middle.id());
+  CHECK_EQ(u64_at(bytes, frame_at(slot, 2u)), inner.id());
   CHECK_EQ(u64_at(bytes, slot_at(slot) + 16u), 3u); }
 
 TEST(trace_table_locks, records_the_lock_waited_on_then_held_then_released)
@@ -488,14 +488,14 @@ namespace {
 struct Events {
     static constexpr std::uint32_t slots = 4u;
     static constexpr std::uint32_t per_slot = 8u;
-    alignas(8) std::uint8_t bytes[32u + slots * (16u + per_slot * 16u)] = {};
+    alignas(8) std::uint8_t bytes[32u + slots * (16u + per_slot * 24u)] = {};
     av::EventRing ring;
 
     Events() { CHECK_STATUS(ring.initialize(bytes, sizeof bytes, slots, per_slot), Status::ok); }
-    std::uint64_t count(std::uint32_t slot) const { return u64_at(bytes, 32u + slot * (16u + per_slot * 16u)); }
+    std::uint64_t count(std::uint32_t slot) const { return u64_at(bytes, 32u + slot * (16u + per_slot * 24u)); }
     std::size_t   at(std::uint32_t slot, std::uint32_t index) const
     {
-        return 32u + slot * (16u + per_slot * 16u) + 16u + index * 16u;
+        return 32u + slot * (16u + per_slot * 24u) + 16u + index * 24u;
     }
 };
 
@@ -515,10 +515,10 @@ TEST(trace_table_record_events, each_enter_and_leave_is_an_event)
   fixture.table.leave(slot);
   CHECK(events.count(slot) == 2u);
   CHECK(u64_at(events.bytes, events.at(slot, 0u)) == 600u);
-  CHECK_EQ(u32_at(events.bytes, events.at(slot, 0u) + 8u), outer.id());
-  CHECK_EQ(u32_at(events.bytes, events.at(slot, 0u) + 12u), 7u | 0x80000000u);
+  CHECK_EQ(u64_at(events.bytes, events.at(slot, 0u) + 8u), outer.id());
+  CHECK_EQ(u32_at(events.bytes, events.at(slot, 0u) + 16u), 7u | 0x80000000u);
   CHECK(u64_at(events.bytes, events.at(slot, 1u)) == 650u);
-  CHECK_EQ(u32_at(events.bytes, events.at(slot, 1u) + 12u), 7u);
+  CHECK_EQ(u32_at(events.bytes, events.at(slot, 1u) + 16u), 7u);
   CHECK(fixture.table.invariants_hold()); }
 
 TEST(trace_table_limit_depth, scopes_past_the_limit_are_neither_pushed_nor_recorded)

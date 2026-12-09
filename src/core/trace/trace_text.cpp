@@ -13,7 +13,7 @@ namespace {
 constexpr uint64_t ticks_per_millisecond = TraceLayout::ticks_per_second / 1000u;
 constexpr uint32_t address_digits = 16u;
 constexpr uint32_t code_digits = 8u;
-constexpr uint32_t id_digits = 8u;
+constexpr uint32_t id_digits = 16u;
 
 }
 
@@ -129,7 +129,7 @@ void TraceText::frame(TextBuffer &out, const TraceSlotView &view) const
     age(out, " for_ms=", view.entered(frame_));
 }
 
-void TraceText::name(TextBuffer &out, uint32_t id, uint64_t text) const
+void TraceText::name(TextBuffer &out, uint64_t id, uint64_t text) const
 {
     char copy[max_name + 1u] = {};
     bool terminated = false;

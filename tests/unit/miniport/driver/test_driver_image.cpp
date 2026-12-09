@@ -75,7 +75,7 @@ TEST(driver_image_enter, lays_the_trace_table_out_first_and_logs_where_it_is)
 { Entered entered;
   CHECK_EQ(entered.enter_traced(), 0);
   MockPlatform &platform = entered.image().platform();
-  CHECK(platform.logged_line("avgpu: trace table at physical 0x0000000100000000 bytes 52832\n"));
+  CHECK(platform.logged_line("avgpu: trace table at physical 0x0000000100000000 bytes 69216\n"));
   CHECK(av::scope_binding.table() != nullptr);
   CHECK(!platform.bugcheck_registered());
   entered.image().leave();
@@ -158,7 +158,7 @@ TEST(driver_image_bugcheck, writes_the_table_through_the_registered_routine)
                                  &run_bugcheck, 0u, trace_scopes), 0);
   MockPlatform &platform = entered.image().platform();
   CHECK(platform.bugcheck_registered());
-  CHECK_EQ(platform.bugcheck_bytes(), 52832u);
+  CHECK_EQ(platform.bugcheck_bytes(), 69216u);
   CHECK(platform.bugcheck_buffer() == static_cast<const void *>(av::scope_binding.table()->region()));
   CHECK(platform.bugcheck());
   CHECK(platform.bugcheck_line("avgpu: trace module=avgpu pid=0 slots=64\n"));

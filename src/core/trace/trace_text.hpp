@@ -31,7 +31,7 @@ private:
     void crash(TextBuffer &out) const;
     void thread(TextBuffer &out, const TraceSlotView &view) const;
     void frame(TextBuffer &out, const TraceSlotView &view) const;
-    void name(TextBuffer &out, uint32_t id, uint64_t text) const;
+    void name(TextBuffer &out, uint64_t id, uint64_t text) const;
     void age(TextBuffer &out, const char *key, uint64_t since) const;
     void advance_slot();
 

@@ -25,7 +25,7 @@ struct DriverTraceProbe {
 
 namespace {
 
-constexpr std::size_t table_bytes = 96u + 64u * 824u;
+constexpr std::size_t table_bytes = 96u + 64u * 1080u;
 
 void no_bugcheck(void *, std::uint32_t) {}
 
@@ -53,7 +53,7 @@ TEST(driver_trace_start, binds_a_64_slot_table_and_registers_it_for_the_dump)
   CHECK(std::memcmp(table->region(), "AVTRACE", 8u) == 0);
   CHECK(std::memcmp(table->region() + 32u, "avgpu\0", 7u) == 0);
   CHECK_EQ(traced.platform.logged(), 1u);
-  CHECK(std::strcmp(traced.platform.last_log(), "avgpu: trace table at physical 0x0000000100000000 bytes 52832") == 0);
+  CHECK(std::strcmp(traced.platform.last_log(), "avgpu: trace table at physical 0x0000000100000000 bytes 69216") == 0);
   traced.trace.start(&no_bugcheck);
   CHECK_EQ(traced.platform.logged(), 1u);
   CHECK(av::scope_binding.table() == table);

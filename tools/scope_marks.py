@@ -17,8 +17,8 @@ MARK = re.compile(r'\s*AV_SCOPE\(\s*"([^"]*)"\s*\)\s*;')
 MARK_ANYWHERE = re.compile(r'AV_SCOPE\(\s*"([^"]*)"\s*\)')
 QUOTED_INCLUDE = re.compile(r'^#include "([^"]+)"')
 INDENT = "    "
-FNV_OFFSET = 2166136261
-FNV_PRIME = 16777619
+FNV_OFFSET = 14695981039346656037
+FNV_PRIME = 1099511628211
 
 EXCLUDED_DIRECTORIES = ("src/core/trace/", "src/proto/generated/", "src/um/sample/")
 EXCLUDED_FILES = ("src/km/ddi_record_layout.cpp", "src/km/ddi_table_layout.cpp",
@@ -50,7 +50,7 @@ CONTAINER_KINDS = SCOPE_KINDS | {ci.CursorKind.NAMESPACE, ci.CursorKind.LINKAGE_
 def scope_id(name):
     value = FNV_OFFSET
     for byte in name.encode():
-        value = ((value ^ byte) * FNV_PRIME) & 0xFFFFFFFF
+        value = ((value ^ byte) * FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
     return value
 
 
@@ -350,7 +350,7 @@ def collisions(names):
     for name in sorted(names):
         other = seen.setdefault(scope_id(name), name)
         if other != name:
-            found.append(f'scope id {scope_id(name):08x} is both "{other}" and "{name}"')
+            found.append(f'scope id {scope_id(name):016x} is both "{other}" and "{name}"')
     return found
 
 
@@ -365,7 +365,7 @@ def main():
     root = os.path.realpath(args.root)
     if args.names:
         for name in sorted(all_marks(root), key=lambda n: (scope_id(n), n)):
-            print(f"{scope_id(name):08x} {name}")
+            print(f"{scope_id(name):016x} {name}")
         return 0
     known = compile_flags(root)
     resources = resource_flags()

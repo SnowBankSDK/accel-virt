@@ -54,7 +54,7 @@ public:
 
 struct Bound {
     av::MockTraceHost host;
-    alignas(8) std::uint8_t bytes[96u + 824u] = {};
+    alignas(8) std::uint8_t bytes[96u + 1080u] = {};
     av::TraceTable table{host};
 
     Bound()
@@ -94,7 +94,7 @@ TEST(trace_escape_answer, pages_the_bound_table_out_whole)
   FixedReporter reporter;
   TraceEscape escape(platform, reporter);
   platform.advance_time(1234u);
-  std::uint8_t copy[96u + 824u] = {};
+  std::uint8_t copy[96u + 1080u] = {};
   std::uint64_t clock = 0u;
   CHECK_EQ(read_all(escape, Kind::table, copy, sizeof copy, clock), sizeof copy);
   CHECK(std::memcmp(copy, bound.bytes, sizeof copy) == 0);

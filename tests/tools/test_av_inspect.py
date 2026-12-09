@@ -25,8 +25,8 @@ MS = 10_000
 
 
 def header(slots, module=b"avvk", process=4242, crash=None, **overrides):
-    fields = {"magic": b"AVTRACE\0", "version": 1, "header": 96, "slots": slots, "slot_bytes": 824, "frames": 32,
-              "frame_bytes": 24, "module": module.ljust(16, b"\0")}
+    fields = {"magic": b"AVTRACE\0", "version": 2, "header": 96, "slots": slots, "slot_bytes": 1080, "frames": 32,
+              "frame_bytes": 32, "module": module.ljust(16, b"\0")}
     fields.update(overrides)
     code, address, thread, at = crash or (0, 0, 0, 0)
     data = (fields["magic"] + struct.pack("<IIIIII", fields["version"], fields["header"], fields["slots"],
@@ -38,10 +38,10 @@ def header(slots, module=b"avvk", process=4242, crash=None, **overrides):
 
 
 def slot(owner=0, depth=0, thread=0, entries=0, last_left=0, left_at=0, waiting=0, holding=0, frames=()):
-    data = struct.pack("<QIIQIIQQQ", owner, depth, thread, entries, last_left, 0, left_at, waiting, holding)
+    data = struct.pack("<QIIQQQQQ", owner, depth, thread, entries, last_left, left_at, waiting, holding)
     for name, level, entered in frames:
-        data += struct.pack("<IHHQQ", name, level, 0, entered, 0x7FF600000000 + name)
-    return data.ljust(824, b"\0")
+        data += struct.pack("<QHHIQQ", name, level, 0, 0, entered, (0x7FF600000000 + name) & 0xFFFFFFFFFFFFFFFF)
+    return data.ljust(1080, b"\0")
 
 
 def snapshot(kind, clock, payload):
@@ -66,9 +66,11 @@ def busy_table():
 
 class TraceFormat(unittest.TestCase):
     def test_fnv1a_is_the_published_function(self):
-        self.assertEqual(trace_format.fnv1a(""), 0x811C9DC5)
-        self.assertEqual(trace_format.fnv1a("a"), 0xE40C292C)
-        self.assertEqual(trace_format.fnv1a("foobar"), 0xBF9CF968)
+        self.assertEqual(trace_format.fnv1a(""), 0xCBF29CE484222325)
+        self.assertEqual(trace_format.fnv1a("a"), 0xAF63DC4C8601EC8C)
+        self.assertEqual(trace_format.fnv1a("foobar"), 0x85944171F73967E8)
+        self.assertNotEqual(trace_format.fnv1a("server:glmem:ErrorsSinceMark"),
+                            trace_format.fnv1a("vkEnumeratePhysicalDevices"))
 
     def test_a_table_reads_back_every_documented_field(self):
         table = trace_format.parse_table(header(2, crash=(0xC0000005, 0x140001000, 12, 77))
@@ -89,9 +91,9 @@ class TraceFormat(unittest.TestCase):
         self.assertNotIn("crash", trace_format.parse_table(header(0)))
 
     def test_every_broken_header_field_is_refused_by_name(self):
-        cases = {"magic": header(1, magic=b"AVTRACX\0"), "version": header(1, version=2),
-                 "header bytes": header(1, header=97), "slot bytes": header(1, slot_bytes=823),
-                 "frames per slot": header(1, frames=31), "frame bytes": header(1, frame_bytes=25),
+        cases = {"magic": header(1, magic=b"AVTRACX\0"), "version": header(1, version=1),
+                 "header bytes": header(1, header=97), "slot bytes": header(1, slot_bytes=1079),
+                 "frames per slot": header(1, frames=31), "frame bytes": header(1, frame_bytes=33),
                  "slot count": header(257)}
         for field, data in cases.items():
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, f"^{field}:"):
@@ -155,7 +157,7 @@ class TraceFormat(unittest.TestCase):
                                                 frames=[(0xABCDEF01, 15, 5_000 * MS), (RUN, 0, 0)]))
         described = trace_format.describe_threads(table, NAMES, now=10_000 * MS, stall_seconds=5)
         thread = described["threads"][0]
-        self.assertEqual(thread["frames"][0]["name"], "#abcdef01")
+        self.assertEqual(thread["frames"][0]["name"], "#00000000abcdef01")
         self.assertEqual(thread["frames"][0]["level"], 15)
         self.assertIsNone(thread["frames"][1]["age_ms"])
         self.assertFalse(thread["stalled"])
@@ -270,8 +272,8 @@ class ServerLoop(unittest.TestCase):
     def test_scope_names_come_from_the_sources_when_the_tool_is_absent(self):
         failed, names = self.call("scope_names")
         self.assertFalse(failed)
-        self.assertEqual(names, [{"id": f"{WAIT:#010x}", "name": "GdiKmt::wait"},
-                                 {"id": f"{RUN:#010x}", "name": "IcdRoot::destroy_instance"}])
+        self.assertEqual(names, [{"id": f"{WAIT:#018x}", "name": "GdiKmt::wait"},
+                                 {"id": f"{RUN:#018x}", "name": "IcdRoot::destroy_instance"}])
         self.assertEqual(self.call("scope_names", pattern="Kmt")[1], [names[0]])
         self.assertEqual(self.call("scope_name", id=f"{RUN:#x}"), (False, "IcdRoot::destroy_instance"))
         self.assertEqual(self.call("scope_name", id=WAIT), (False, "GdiKmt::wait"))

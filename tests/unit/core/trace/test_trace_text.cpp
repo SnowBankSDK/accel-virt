@@ -38,7 +38,7 @@ struct TraceTextProbe {
 
 namespace {
 
-constexpr std::size_t two_slots = 96u + 2u * 824u;
+constexpr std::size_t two_slots = 96u + 2u * 1080u;
 constexpr std::uint64_t ms = 10000u;
 
 struct FakeImage {
@@ -63,7 +63,7 @@ struct Table {
         CHECK_STATUS(table.initialize(bytes, sizeof bytes, "avvk", 4242u), Status::ok);
     }
     void read() { CHECK_STATUS(snapshot.read(bytes, sizeof bytes), Status::ok); }
-    std::uint32_t frame_offset(std::uint32_t slot, std::uint32_t depth) const { return 96u + slot * 824u + 56u + depth * 24u; }
+    std::uint32_t frame_offset(std::uint32_t slot, std::uint32_t depth) const { return 96u + slot * 1080u + 56u + depth * 32u; }
 };
 
 void render(TraceText &text, char *joined, std::size_t capacity)
@@ -152,7 +152,7 @@ TEST(trace_text, an_idle_thread_shows_its_last_function_and_how_long_ago)
   char expected[256];
   TextBuffer built(expected, sizeof expected);
   built.append("trace module=avvk pid=4242 slots=2\nthread 9 idle depth=0 entries=1 holding=0x0000000000000055 last=#");
-  built.append_hex(outer.id(), 8u);
+  built.append_hex(outer.id(), 16u);
   built.append(" left_ms=2");
   CHECK(std::strcmp(joined, expected) == 0); }
 
@@ -176,22 +176,22 @@ TEST(trace_text, names_that_cannot_be_trusted_are_printed_as_their_id)
   const ScopeName too_long(image.bytes + 30);
   table.table.enter(too_long);
   table.read();
-  const std::uint32_t mismatched_id = mismatched.id() ^ 0x01u;
+  const std::uint64_t mismatched_id = mismatched.id() ^ 0x01u;
   TraceText text(table.snapshot, image.range(), 0u);
   char joined[1024];
   render(text, joined, sizeof joined);
   char expected[512];
   TextBuffer built(expected, sizeof expected);
   built.append("trace module=avvk pid=4242 slots=2\nthread 9 active depth=5 entries=5\n  #0 #");
-  built.append_hex(outside.id(), 8u);
+  built.append_hex(outside.id(), 16u);
   built.append(" irql=0 for_ms=0\n  #1 #");
-  built.append_hex(mismatched_id, 8u);
+  built.append_hex(mismatched_id, 16u);
   built.append(" irql=0 for_ms=0\n  #2 #");
-  built.append_hex(unterminated.id(), 8u);
+  built.append_hex(unterminated.id(), 16u);
   built.append(" irql=0 for_ms=0\n  #3 #");
-  built.append_hex(empty.id(), 8u);
+  built.append_hex(empty.id(), 16u);
   built.append(" irql=0 for_ms=0\n  #4 #");
-  built.append_hex(too_long.id(), 8u);
+  built.append_hex(too_long.id(), 16u);
   built.append(" irql=0 for_ms=0");
   CHECK(std::strcmp(joined, expected) == 0); }
 

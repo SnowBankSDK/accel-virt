@@ -14,14 +14,15 @@ public:
     }
 
     constexpr const char *text() const { return text_; }
-    constexpr uint32_t    id() const { return id_; }
+    constexpr uint64_t    id() const { return id_; }
 
 private:
-    static constexpr uint32_t fnv_offset = 2166136261u;
-    static constexpr uint32_t fnv_prime = 16777619u;
+    // 64-bit FNV-1a: tens of thousands of names share one id space, which 32 bits fill with collisions.
+    static constexpr uint64_t fnv_offset = 14695981039346656037ull;
+    static constexpr uint64_t fnv_prime = 1099511628211ull;
 
     const char *text_;
-    uint32_t    id_;
+    uint64_t    id_;
 };
 
 }

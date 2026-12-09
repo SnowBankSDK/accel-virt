@@ -6,6 +6,7 @@ from source_tree import SourceTree
 from tool_run import ROOT, run
 
 sys.path.insert(0, str(ROOT / "tools"))
+import scope_marks  # noqa: E402
 from scope_marks import scope_id  # noqa: E402
 
 TOOL = ROOT / "tools" / "scope_marks.py"
@@ -14,11 +15,15 @@ SCOPE_HEADER = ("#ifndef AV_FUNCTION_SCOPE_HPP\n#define AV_FUNCTION_SCOPE_HPP\n"
 INCLUDE = '#include "core/trace/function_scope.hpp"'
 
 
+def narrow_id(name):
+    return scope_id(name) & 0xFFFF
+
+
 def colliding_names():
     seen = {}
     for number in itertools.count():
         name = f"n{number}"
-        other = seen.setdefault(scope_id(name), name)
+        other = seen.setdefault(narrow_id(name), name)
         if other != name:
             return other, name
 
@@ -39,9 +44,12 @@ class ScopeMarks(unittest.TestCase):
         return (self.tree.root / relative).read_text()
 
     def test_fnv1a_ids_match_the_published_vectors(self):
-        self.assertEqual(scope_id(""), 0x811C9DC5)
-        self.assertEqual(scope_id("a"), 0xE40C292C)
-        self.assertEqual(scope_id("foobar"), 0xBF9CF968)
+        self.assertEqual(scope_id(""), 0xCBF29CE484222325)
+        self.assertEqual(scope_id("a"), 0xAF63DC4C8601EC8C)
+        self.assertEqual(scope_id("foobar"), 0x85944171F73967E8)
+
+    def test_names_that_share_a_32_bit_id_have_distinct_ids(self):
+        self.assertNotEqual(scope_id("server:glmem:ErrorsSinceMark"), scope_id("vkEnumeratePhysicalDevices"))
 
     def test_reports_an_unmarked_method_with_its_qualified_name(self):
         self.tree.write("src/core/thing.cpp",
@@ -235,23 +243,24 @@ class ScopeMarks(unittest.TestCase):
         self.assertEqual(self.apply().returncode, 1)
         self.assertNotIn("AV_SCOPE", self.read("src/core/broken.cpp"))
 
-    def test_two_names_with_one_id_fail_the_check(self):
+    def test_two_names_with_one_id_are_reported(self):
         first, second = colliding_names()
-        self.tree.write("src/core/pair.cpp",
-                        f'{INCLUDE}\n\nvoid {first}()\n{{\n    AV_SCOPE("{first}");\n}}\n\n'
-                        f'void {second}()\n{{\n    AV_SCOPE("{second}");\n}}\n')
-        result = self.check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(f'scope id {scope_id(first):08x} is both "{min(first, second)}" and "{max(first, second)}"',
-                      result.stderr)
+        original = scope_marks.scope_id
+        scope_marks.scope_id = narrow_id
+        self.addCleanup(setattr, scope_marks, "scope_id", original)
+        found = scope_marks.collisions({first, second, "other"})
+        self.assertEqual(found, [f'scope id {narrow_id(first):016x} is both "{min(first, second)}" '
+                                 f'and "{max(first, second)}"'])
+        scope_marks.scope_id = original
+        self.assertEqual(scope_marks.collisions({first, second, "other"}), [])
 
     def test_names_lists_every_mark_generated_code_included(self):
         self.tree.write("src/core/one.cpp", f'{INCLUDE}\n\nvoid one()\n{{\n    AV_SCOPE("one");\n}}\n')
         self.tree.write("src/proto/generated/vulkan/wrap.cpp", 'void w()\n{\n    AV_SCOPE("Wrap_vkCreateInstance");\n}\n')
         result = run(TOOL, "--names", self.tree.root)
         self.assertEqual(result.returncode, 0, result.stderr)
-        expected = sorted([f"{scope_id('one'):08x} one",
-                           f"{scope_id('Wrap_vkCreateInstance'):08x} Wrap_vkCreateInstance"])
+        expected = sorted([f"{scope_id('one'):016x} one",
+                           f"{scope_id('Wrap_vkCreateInstance'):016x} Wrap_vkCreateInstance"])
         self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_the_repository_is_judged_and_every_function_in_it_is_marked(self):

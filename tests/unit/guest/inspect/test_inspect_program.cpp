@@ -24,7 +24,7 @@ using Kind = av::TraceEscapeRecord::Kind;
 
 namespace {
 
-constexpr std::size_t two_slots = 96u + 2u * 824u;
+constexpr std::size_t two_slots = 96u + 2u * 1080u;
 
 const std::uint16_t *wide(const char16_t *text) { return reinterpret_cast<const std::uint16_t *>(text); }
 

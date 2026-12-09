@@ -14,7 +14,7 @@ using av::Status;
 namespace {
 constexpr std::size_t header = 32u;
 constexpr std::size_t slot_header = 16u;
-constexpr std::size_t event = 16u;
+constexpr std::size_t event = 24u;
 constexpr std::uint32_t slots = 2u;
 constexpr std::uint32_t events = 3u;
 constexpr std::size_t slot_bytes = slot_header + events * event;
@@ -60,7 +60,7 @@ TEST(event_ring_initialize, writes_the_header_a_reader_checks)
 { Ring ring;
   CHECK(ring.ring.recording());
   CHECK_EQ(u32_at(ring.bytes, 0u), 0x45564B52u);
-  CHECK_EQ(u32_at(ring.bytes, 4u), 1u);
+  CHECK_EQ(u32_at(ring.bytes, 4u), 2u);
   CHECK_EQ(u32_at(ring.bytes, 8u), slots);
   CHECK_EQ(u32_at(ring.bytes, 12u), events);
   CHECK(u64_at(ring.bytes, 16u) == 0u);
@@ -89,17 +89,18 @@ TEST(event_ring_describe_clock, puts_the_ticks_per_second_in_the_header)
 
 TEST(event_ring_record, writes_the_time_name_and_thread_with_the_begin_bit)
 { Ring ring;
-  ring.ring.record(1u, 0x1122334455ull, 0xABCDu, 7u, true);
+  ring.ring.record(1u, 0x1122334455ull, 0xFEDCBA987654ABCDull, 7u, true);
   ring.ring.record(1u, 0x1122334466ull, 0u, 7u, false);
   CHECK(ring.written(1u) == 2u);
   CHECK(ring.written(0u) == 0u);
   CHECK(u64_at(ring.bytes, event_at(1u, 0u)) == 0x1122334455ull);
-  CHECK_EQ(u32_at(ring.bytes, event_at(1u, 0u) + 8u), 0xABCDu);
-  CHECK_EQ(u32_at(ring.bytes, event_at(1u, 0u) + 12u), 7u | begin_bit);
+  CHECK(u64_at(ring.bytes, event_at(1u, 0u) + 8u) == 0xFEDCBA987654ABCDull);
+  CHECK_EQ(u32_at(ring.bytes, event_at(1u, 0u) + 16u), 7u | begin_bit);
+  CHECK_EQ(u32_at(ring.bytes, event_at(1u, 0u) + 20u), 0u);
   CHECK(u64_at(ring.bytes, event_at(1u, 1u)) == 0x1122334466ull);
-  CHECK_EQ(u32_at(ring.bytes, event_at(1u, 1u) + 12u), 7u);
+  CHECK_EQ(u32_at(ring.bytes, event_at(1u, 1u) + 16u), 7u);
   ring.ring.record(0u, 1u, 1u, 0xFFFFFFFFu, false);
-  CHECK_EQ(u32_at(ring.bytes, event_at(0u, 0u) + 12u), 0x7FFFFFFFu); }
+  CHECK_EQ(u32_at(ring.bytes, event_at(0u, 0u) + 16u), 0x7FFFFFFFu); }
 
 TEST(event_ring_record, overwrites_the_oldest_once_full)
 { Ring ring;

@@ -37,7 +37,8 @@ import av_inspect  # noqa: E402
 MAGIC = 0x45564B52
 HEADER = 32
 SLOT_HEADER = 16
-EVENT = 16
+EVENT = 24
+EVENT_FIELDS = struct.Struct("<QQI")
 BEGIN = 0x80000000
 MODULES = ("device", "executor")
 TICKS_PER_US = 10
@@ -47,7 +48,7 @@ def read_ring(path, since=0):
     with open(path, "rb") as handle:
         data = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
     magic, version, slots, per_slot = struct.unpack_from("<IIII", data, 0)
-    if magic != MAGIC or version != 1:
+    if magic != MAGIC or version != 2:
         raise SystemExit(f"{path}: not an event ring")
     stride = SLOT_HEADER + per_slot * EVENT
     for slot in range(slots):
@@ -59,7 +60,7 @@ def read_ring(path, since=0):
         events = []
         for index in range(written - 1, first - 1, -1):
             at = base + SLOT_HEADER + (index % per_slot) * EVENT
-            time, name, word = struct.unpack_from("<QII", data, at)
+            time, name, word = EVENT_FIELDS.unpack_from(data, at)
             if time < since:
                 break
             events.append((time, name, word & ~BEGIN, bool(word & BEGIN)))
@@ -97,7 +98,7 @@ def collect(pid, seconds, names, now):
                 if begin:
                     depth[thread] = depth.get(thread, 0) + 1
                     trace.append({"ph": "B", "pid": index + 1, "tid": thread, "ts": time / TICKS_PER_US,
-                                  "name": names.get(name, f"#{name:08x}")})
+                                  "name": names.get(name, f"#{name:016x}")})
                 elif depth.get(thread, 0) > 0:
                     depth[thread] -= 1
                     trace.append({"ph": "E", "pid": index + 1, "tid": thread, "ts": time / TICKS_PER_US})
@@ -210,14 +211,15 @@ def guest_rings(work, scratch, kept=GUEST_EVENTS_KEPT):
             "$zip = New-Object IO.Compression.GZipStream($out, [IO.Compression.CompressionMode]::Compress); "
             "$w = New-Object IO.BinaryWriter($zip); $w.Write([uint32]0x00435641); $w.Write([uint32]$slots); "
             "for ($slot = 0; $slot -lt $slots; $slot++) { "
-            "  $base = 32 + [int64]$slot * (16 + [int64]$per * 16); $in.Seek($base, 'Begin') | Out-Null; "
+            f"  $base = 32 + [int64]$slot * (16 + [int64]$per * {EVENT}); $in.Seek($base, 'Begin') | Out-Null; "
             "  $written = $r.ReadUInt64(); if ($written -eq 0) { continue } "
             f"  $n = [Math]::Min([Math]::Min($written, [uint64]$per), [uint64]{kept}); $first = $written - $n; "
             "  $w.Write([uint32]$slot); $w.Write([uint32]$n); "
             "  $at = $first % $per; $head = [Math]::Min($n, [uint64]$per - $at); "
-            "  $buffer = New-Object byte[] ([int]($head * 16)); $in.Seek($base + 16 + [int64]$at * 16, 'Begin') | Out-Null; "
+            f"  $buffer = New-Object byte[] ([int]($head * {EVENT})); "
+            f"$in.Seek($base + 16 + [int64]$at * {EVENT}, 'Begin') | Out-Null; "
             "  $in.Read($buffer, 0, $buffer.Length) | Out-Null; $w.Write($buffer); "
-            "  if ($n -gt $head) { $rest = New-Object byte[] ([int](($n - $head) * 16)); "
+            f"  if ($n -gt $head) {{ $rest = New-Object byte[] ([int](($n - $head) * {EVENT})); "
             "    $in.Seek($base + 16, 'Begin') | Out-Null; $in.Read($rest, 0, $rest.Length) | Out-Null; $w.Write($rest) } } "
             "$w.Close(); $in.Close()")
         local = scratch / f"{name}.c.gz"
@@ -248,7 +250,7 @@ def read_compact(path):
         at += 8
         events = []
         for index in range(count):
-            time, name, word = struct.unpack_from("<QII", data, at + index * EVENT)
+            time, name, word = EVENT_FIELDS.unpack_from(data, at + index * EVENT)
             events.append((time, name, word & ~BEGIN, bool(word & BEGIN)))
         at += count * EVENT
         yield slot, events
@@ -289,7 +291,7 @@ def collect_guest(work, seconds, names, scratch, end=None):
                 if begin:
                     depth[thread] = depth.get(thread, 0) + 1
                     trace.append({"ph": "B", "pid": pid, "tid": thread, "ts": at / TICKS_PER_US,
-                                  "name": names.get(scope, f"#{scope:08x}")})
+                                  "name": names.get(scope, f"#{scope:016x}")})
                 elif depth.get(thread, 0) > 0:
                     depth[thread] -= 1
                     trace.append({"ph": "E", "pid": pid, "tid": thread, "ts": at / TICKS_PER_US})

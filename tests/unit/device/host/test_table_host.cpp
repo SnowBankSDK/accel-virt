@@ -159,7 +159,7 @@ TEST(table_host, forwards_a_try_lock_and_its_answer)
 TEST(table_host, marks_each_mutex_in_the_bound_trace)
 { MockHost mock; MockHostOps ops(mock); TableHost host(ops.table());
   av::MockTraceHost clock;
-  alignas(8) std::uint8_t bytes[96u + 824u] = {};
+  alignas(8) std::uint8_t bytes[96u + 1080u] = {};
   av::TraceTable table(clock);
   CHECK_STATUS(table.initialize(bytes, sizeof bytes, "device", 1u), Status::ok);
   av::scope_binding.bind(table);

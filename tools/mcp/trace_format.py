@@ -2,18 +2,18 @@ import re
 import struct
 
 MAGIC = b"AVTRACE\0"
-VERSION = 1
+VERSION = 2
 HEADER_BYTES = 96
 SLOT_HEADER_BYTES = 56
-FRAME_BYTES = 24
+FRAME_BYTES = 32
 FRAMES_PER_SLOT = 32
 SLOT_BYTES = SLOT_HEADER_BYTES + FRAMES_PER_SLOT * FRAME_BYTES
 MODULE_BYTES = 16
 MAX_SLOTS = 256
 ACTIVE = 1 << 63
 TICKS_PER_MS = 10_000
-FNV_OFFSET = 2166136261
-FNV_PRIME = 16777619
+FNV_OFFSET = 14695981039346656037
+FNV_PRIME = 1099511628211
 
 SNAPSHOT_MAGIC = b"AVSNAP1\0"
 SNAPSHOT_HEADER = struct.Struct("<8sQII")
@@ -23,15 +23,15 @@ SNAPSHOT_ERROR = 3
 SNAPSHOT_KINDS = {SNAPSHOT_TABLE: "table", SNAPSHOT_STATE: "state", SNAPSHOT_ERROR: "error"}
 
 HEADER = struct.Struct("<8sIIIIII16sIIQQIIQQ")
-SLOT = struct.Struct("<QIIQIIQQQ")
-FRAME = struct.Struct("<IHHQQ")
+SLOT = struct.Struct("<QIIQQQQQ")
+FRAME = struct.Struct("<QHHIQQ")
 STATE_FIELD = re.compile(r"(\S+?)=(\S*)")
 
 
 def fnv1a(name):
     value = FNV_OFFSET
     for byte in name.encode():
-        value = ((value ^ byte) * FNV_PRIME) & 0xFFFFFFFF
+        value = ((value ^ byte) * FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
     return value
 
 
@@ -61,12 +61,13 @@ def parse_table(data):
         table["crash"] = {"code": crash_code, "address": crash_address, "thread": crash_thread, "at": crashed_at}
     for index in range(slots):
         start = HEADER_BYTES + index * SLOT_BYTES
-        owner, depth, thread, entries, last_left, _reserved, left_at, waiting, holding = SLOT.unpack_from(data, start)
+        owner, depth, thread, entries, last_left, left_at, waiting, holding = SLOT.unpack_from(data, start)
         if owner == 0:
             continue
         frames_read = []
         for level in range(min(depth, FRAMES_PER_SLOT)):
-            name, irql, _pad, entered, text = FRAME.unpack_from(data, start + SLOT_HEADER_BYTES + level * FRAME_BYTES)
+            name, irql, _pad, _gap, entered, text = FRAME.unpack_from(data,
+                                                                      start + SLOT_HEADER_BYTES + level * FRAME_BYTES)
             frames_read.append({"name_id": name, "level": irql, "entered": entered, "text": text})
         table["slots"].append({"slot": index, "key": owner & ~ACTIVE, "active": bool(owner & ACTIVE),
                                "depth": depth, "thread": thread, "entries": entries, "last_left_id": last_left,
@@ -113,13 +114,13 @@ def describe_threads(table, names, now=None, stall_seconds=5.0):
             holders.setdefault(slot["holding"], []).append(slot["thread"])
     threads = []
     for slot in table["slots"]:
-        frames = [{"name": names.get(frame["name_id"], f"#{frame['name_id']:08x}"), "level": frame["level"],
+        frames = [{"name": names.get(frame["name_id"], f"#{frame['name_id']:016x}"), "level": frame["level"],
                    "age_ms": age_ms(now, frame["entered"])} for frame in slot["frames"]]
         described = {"thread": slot["thread"], "active": slot["active"], "depth": slot["depth"],
                      "unstored_frames": max(0, slot["depth"] - len(frames)), "entries": slot["entries"],
                      "frames": frames}
         if slot["last_left_id"]:
-            described["last_left"] = names.get(slot["last_left_id"], f"#{slot['last_left_id']:08x}")
+            described["last_left"] = names.get(slot["last_left_id"], f"#{slot['last_left_id']:016x}")
             described["left_ms_ago"] = age_ms(now, slot["left_at"])
         if slot["active"] and slot["waiting_on"]:
             described["waiting_on"] = f"{slot['waiting_on']:#x}"

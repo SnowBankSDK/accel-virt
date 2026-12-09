@@ -14,15 +14,12 @@ uint32_t TraceSlotView::thread_number() const { return static_cast<uint32_t>(rea
 uint32_t TraceSlotView::depth() const { return static_cast<uint32_t>(read(TraceLayout::depth_at, 4u)); }
 uint32_t TraceSlotView::stored() const { return depth() < frames_ ? depth() : frames_; }
 uint64_t TraceSlotView::entries() const { return read(TraceLayout::entries_at, 8u); }
-uint32_t TraceSlotView::last_left() const { return static_cast<uint32_t>(read(TraceLayout::last_left_at, 4u)); }
+uint64_t TraceSlotView::last_left() const { return read(TraceLayout::last_left_at, 8u); }
 uint64_t TraceSlotView::left_at() const { return read(TraceLayout::left_at, 8u); }
 uint64_t TraceSlotView::waiting_on() const { return read(TraceLayout::waiting_at, 8u); }
 uint64_t TraceSlotView::holding() const { return read(TraceLayout::holding_at, 8u); }
 
-uint32_t TraceSlotView::name(uint32_t frame) const
-{
-    return static_cast<uint32_t>(frame_field(frame, TraceLayout::name_at, 4u));
-}
+uint64_t TraceSlotView::name(uint32_t frame) const { return frame_field(frame, TraceLayout::name_at, 8u); }
 
 uint16_t TraceSlotView::level(uint32_t frame) const
 {

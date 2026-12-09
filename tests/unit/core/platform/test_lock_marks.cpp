@@ -31,7 +31,7 @@ using av::WaitMutex;
 
 namespace {
 
-constexpr std::size_t one_slot = 96u + 824u;
+constexpr std::size_t one_slot = 96u + 1080u;
 
 struct Marked {
     av::MockTraceHost host;

@@ -46,7 +46,7 @@ bool EventRing::recording() const
     return region_ != nullptr;
 }
 
-void EventRing::record(uint32_t slot, uint64_t time, uint32_t name, uint32_t thread, bool begin)
+void EventRing::record(uint32_t slot, uint64_t time, uint64_t name, uint32_t thread, bool begin)
 {
     if (region_ == nullptr || slot >= slots_) return;
     const uint64_t stop = __atomic_load_n(reinterpret_cast<const uint64_t *>(region_ + 24u), __ATOMIC_RELAXED);
@@ -57,8 +57,9 @@ void EventRing::record(uint32_t slot, uint64_t time, uint32_t name, uint32_t thr
     __builtin_memcpy(&written, base, sizeof written);
     uint8_t *const event = base + slot_header_bytes + (written % events_per_slot_) * event_bytes;
     put64(event, time);
-    put32(event + 8u, name);
-    put32(event + 12u, (thread & ~begin_bit) | (begin ? begin_bit : 0u));
+    put64(event + 8u, name);
+    put32(event + 16u, (thread & ~begin_bit) | (begin ? begin_bit : 0u));
+    put32(event + 20u, 0u);
     __atomic_store_n(reinterpret_cast<uint64_t *>(base), written + 1u, __ATOMIC_RELEASE);
 }
 

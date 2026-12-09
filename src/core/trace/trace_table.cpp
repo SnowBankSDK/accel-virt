@@ -110,8 +110,7 @@ void TraceTable::leave(uint32_t slot)
     if (events_ != nullptr) events_->record(slot, host_.clock(), 0u, host_.thread_number(), false);
     write32(at + TraceLayout::depth_at, depth - 1u);
     if (depth != 1u) return;
-    write32(at + TraceLayout::last_left_at,
-            read32(at + TraceLayout::slot_header_bytes + TraceLayout::name_at));
+    write64(at + TraceLayout::last_left_at, read64(at + TraceLayout::slot_header_bytes + TraceLayout::name_at));
     write64(at + TraceLayout::left_at, host_.clock());
     write64(at + TraceLayout::waiting_at, 0u);
     static_cast<void>(host_.exchange(owner(slot), key | TraceLayout::active, key));
@@ -252,7 +251,7 @@ bool TraceTable::take(uint32_t slot, uint64_t expected, uint64_t key)
     write64(at + TraceLayout::waiting_at, 0u);
     if (expected == key) return true;
     write64(at + TraceLayout::entries_at, 0u);
-    write32(at + TraceLayout::last_left_at, 0u);
+    write64(at + TraceLayout::last_left_at, 0u);
     write64(at + TraceLayout::left_at, 0u);
     write64(at + TraceLayout::holding_at, 0u);
     return true;
@@ -266,7 +265,7 @@ void TraceTable::push(uint32_t slot, const ScopeName &name)
     write64(at + TraceLayout::entries_at, read64(at + TraceLayout::entries_at) + 1u);
     if (depth >= TraceLayout::frames_per_slot) return;
     const size_t frame = at + TraceLayout::slot_header_bytes + static_cast<size_t>(depth) * TraceLayout::frame_bytes;
-    write32(frame + TraceLayout::name_at, name.id());
+    write64(frame + TraceLayout::name_at, name.id());
     write16(frame + TraceLayout::level_at, host_.level());
     write64(frame + TraceLayout::entered_at, host_.clock());
     write64(frame + TraceLayout::text_at, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(name.text())));

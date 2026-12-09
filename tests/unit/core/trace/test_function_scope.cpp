@@ -19,7 +19,7 @@ using av::TraceTable;
 
 namespace {
 
-constexpr std::size_t one_slot = 96u + 56u + 32u * 24u;
+constexpr std::size_t one_slot = 96u + 56u + 32u * 32u;
 
 struct BoundTable {
     MockTraceHost host;
@@ -53,18 +53,24 @@ TEST(scope_name, its_id_is_fnv1a_of_the_name_and_computed_while_compiling)
   constexpr ScopeName a("a");
   constexpr ScopeName foobar("foobar");
   constexpr ScopeName none(nullptr);
-  static_assert(foobar.id() == 0xBF9CF968u);
-  CHECK_EQ(empty.id(), 0x811C9DC5u);
-  CHECK_EQ(a.id(), 0xE40C292Cu);
-  CHECK_EQ(foobar.id(), 0xBF9CF968u);
-  CHECK_EQ(none.id(), 0x811C9DC5u);
+  static_assert(foobar.id() == 0x85944171F73967E8ull);
+  CHECK_EQ(empty.id(), 0xCBF29CE484222325ull);
+  CHECK_EQ(a.id(), 0xAF63DC4C8601EC8Cull);
+  CHECK_EQ(foobar.id(), 0x85944171F73967E8ull);
+  CHECK_EQ(none.id(), 0xCBF29CE484222325ull);
   CHECK(std::strcmp(foobar.text(), "foobar") == 0);
   CHECK(none.text() == nullptr);
   const char *volatile_names[] = {nullptr, "foobar"};
   const ScopeName runtime_none(volatile_names[0]);
   const ScopeName runtime_foobar(volatile_names[1]);
-  CHECK_EQ(runtime_none.id(), 0x811C9DC5u);
-  CHECK_EQ(runtime_foobar.id(), 0xBF9CF968u); }
+  CHECK_EQ(runtime_none.id(), 0xCBF29CE484222325ull);
+  CHECK_EQ(runtime_foobar.id(), 0x85944171F73967E8ull); }
+
+TEST(scope_name, names_whose_32_bit_ids_collided_have_distinct_ids)
+{ constexpr ScopeName gl("server:glmem:ErrorsSinceMark");
+  constexpr ScopeName vk("vkEnumeratePhysicalDevices");
+  static_assert(gl.id() != vk.id());
+  CHECK(gl.id() != vk.id()); }
 
 TEST(scope_binding, holds_the_table_until_unbound)
 { ScopeBinding binding;

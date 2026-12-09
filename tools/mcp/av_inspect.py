@@ -495,7 +495,7 @@ class Inspector:
 
     def scope_names(self, pattern=None):
         names = self.scopes.load()
-        return [{"id": f"{identity:#010x}", "name": name} for identity, name in sorted(names.items(),
+        return [{"id": f"{identity:#018x}", "name": name} for identity, name in sorted(names.items(),
                                                                                        key=lambda item: item[1])
                 if pattern is None or pattern in name]
 
@@ -506,7 +506,7 @@ class Inspector:
             raise ToolError(f"{id!r} is not a number") from error
         name = self.scopes.load().get(identity)
         if name is None:
-            raise ToolError(f"no traced function has id {identity:#010x}")
+            raise ToolError(f"no traced function has id {identity:#018x}")
         return name
 
 

@@ -11,10 +11,10 @@ class ByteRange;
 class TraceLayout {
 public:
     enum : uint32_t {
-        version = 1u,
+        version = 2u,
         header_bytes = 96u,
         slot_header_bytes = 56u,
-        frame_bytes = 24u,
+        frame_bytes = 32u,
         frames_per_slot = 32u,
         slot_bytes = slot_header_bytes + frames_per_slot * frame_bytes,
         module_bytes = 16u,
@@ -29,7 +29,7 @@ public:
         owner_at = 0u, depth_at = 8u, thread_at = 12u, entries_at = 16u, last_left_at = 24u, left_at = 32u,
         waiting_at = 40u, holding_at = 48u,
     };
-    enum : uint32_t { name_at = 0u, level_at = 4u, entered_at = 8u, text_at = 16u };
+    enum : uint32_t { name_at = 0u, level_at = 8u, entered_at = 16u, text_at = 24u };
     static constexpr uint64_t magic = 0x0045434152545641ull;
     static constexpr uint64_t ticks_per_second = 10000000ull;
     static constexpr uint64_t active = 1ull << 63u;

@@ -27,7 +27,7 @@ struct TraceSnapshotProbe {
 
 namespace {
 
-constexpr std::size_t slot_size = 824u;
+constexpr std::size_t slot_size = 1080u;
 constexpr std::size_t two_slots = 96u + 2u * slot_size;
 constexpr ScopeName   outer("Outer::run");
 constexpr ScopeName   inner("Inner::leaf");
@@ -144,8 +144,8 @@ TEST(trace_snapshot_read, refuses_every_broken_header_field_and_keeps_what_it_he
   CHECK_STATUS(snapshot.read(written.bytes, sizeof written.bytes), Status::ok);
   struct Break { std::size_t offset; std::uint32_t value; };
   const Break breaks[] = {
-    {0u, 0x544B5653u}, {8u, 2u}, {8u, 0u}, {12u, 95u}, {12u, 97u}, {16u, 3u}, {16u, 257u},
-    {16u, 0xFFFFFFFFu}, {20u, 823u}, {20u, 825u}, {24u, 31u}, {24u, 33u}, {28u, 23u}, {28u, 25u},
+    {0u, 0x544B5653u}, {8u, 1u}, {8u, 3u}, {12u, 95u}, {12u, 97u}, {16u, 3u}, {16u, 257u},
+    {16u, 0xFFFFFFFFu}, {20u, 1079u}, {20u, 1081u}, {24u, 31u}, {24u, 33u}, {28u, 31u}, {28u, 33u},
   };
   for (const Break &broken : breaks) {
     std::uint8_t copy[two_slots];
@@ -200,7 +200,7 @@ TEST(trace_snapshot_read, hostile_tables_never_read_outside_the_bytes)
   av::HostileSweep sweep(&reject, written.bytes, sizeof written.bytes);
   sweep.run();
   CHECK(sweep.cases_run() > sizeof written.bytes);
-  const std::uint32_t acceptable = 13184u + 384u + 128u + 1u + 1u;
+  const std::uint32_t acceptable = 17280u + 384u + 128u + 1u + 1u;
   CHECK(sweep.rejections() >= sweep.cases_run() - acceptable); }
 
 TEST(trace_snapshot, before_a_read_holds_nothing)

@@ -63,7 +63,7 @@ private:
     TraceHost  &host_;
     EventRing  *events_;
     uint32_t    max_depth_;
-    uint32_t    only_[max_only];
+    uint64_t    only_[max_only];
     uint32_t    only_count_;
     uint8_t    *region_;
     TraceLayout layout_;

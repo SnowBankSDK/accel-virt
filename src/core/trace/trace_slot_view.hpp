@@ -17,11 +17,11 @@ public:
     uint32_t depth() const;
     uint32_t stored() const;
     uint64_t entries() const;
-    uint32_t last_left() const;
+    uint64_t last_left() const;
     uint64_t left_at() const;
     uint64_t waiting_on() const;
     uint64_t holding() const;
-    uint32_t name(uint32_t frame) const;
+    uint64_t name(uint32_t frame) const;
     uint16_t level(uint32_t frame) const;
     uint64_t entered(uint32_t frame) const;
     uint64_t text(uint32_t frame) const;
