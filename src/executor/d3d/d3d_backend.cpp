@@ -671,34 +671,42 @@ bool D3dBackend::extent_of(ID3D11Resource *resource, uint32_t subresource, uint3
     return true;
 }
 
-ID3D11Resource *D3dBackend::staging_for(ID3D11Resource *resource, uint32_t, uint32_t width, uint32_t height,
-                                        uint32_t depth, uint32_t format)
+// What the runtime answers for the staging copy is the read's answer when it fails: E_OUTOFMEMORY where the host has no
+// memory for it, as D3D11 reports it for the copy a Map of the guest's staging resource stands for.
+HRESULT D3dBackend::staging_for(ID3D11Resource *resource, uint32_t, uint32_t width, uint32_t height, uint32_t depth,
+                                uint32_t format, ID3D11Resource *&staging)
 {
     AV_SCOPE("D3dBackend::staging_for");
+    staging = nullptr;
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     resource->GetType(&dimension);
     ID3D11Device5 *const device = device11_->device();
+    HRESULT result = E_FAIL;
     if (dimension == D3D11_RESOURCE_DIMENSION_BUFFER) {
         const D3D11_BUFFER_DESC buffer = {width, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
         ID3D11Buffer *made = nullptr;
-        return SUCCEEDED(device->CreateBuffer(&buffer, nullptr, &made)) ? made : nullptr;
-    }
-    if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D) {
+        result = device->CreateBuffer(&buffer, nullptr, &made);
+        if (SUCCEEDED(result)) staging = made;
+    } else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D) {
         const D3D11_TEXTURE1D_DESC texture = {width, 1u, 1u, static_cast<DXGI_FORMAT>(format), D3D11_USAGE_STAGING,
                                               0u,    D3D11_CPU_ACCESS_READ, 0u};
         ID3D11Texture1D *made = nullptr;
-        return SUCCEEDED(device->CreateTexture1D(&texture, nullptr, &made)) ? made : nullptr;
-    }
-    if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+        result = device->CreateTexture1D(&texture, nullptr, &made);
+        if (SUCCEEDED(result)) staging = made;
+    } else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
         const D3D11_TEXTURE2D_DESC texture = {width, height, 1u, 1u, static_cast<DXGI_FORMAT>(format), {1u, 0u},
                                               D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u};
         ID3D11Texture2D *made = nullptr;
-        return SUCCEEDED(device->CreateTexture2D(&texture, nullptr, &made)) ? made : nullptr;
+        result = device->CreateTexture2D(&texture, nullptr, &made);
+        if (SUCCEEDED(result)) staging = made;
+    } else {
+        const D3D11_TEXTURE3D_DESC texture = {width, height, depth, 1u, static_cast<DXGI_FORMAT>(format),
+                                              D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u};
+        ID3D11Texture3D *made = nullptr;
+        result = device->CreateTexture3D(&texture, nullptr, &made);
+        if (SUCCEEDED(result)) staging = made;
     }
-    const D3D11_TEXTURE3D_DESC texture = {width, height, depth, 1u, static_cast<DXGI_FORMAT>(format),
-                                          D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u};
-    ID3D11Texture3D *made = nullptr;
-    return SUCCEEDED(device->CreateTexture3D(&texture, nullptr, &made)) ? made : nullptr;
+    return result;
 }
 
 bool D3dBackend::on_CreateDevice11(uint32_t device, uint32_t feature_level, uint32_t, uint32_t &hresult,
@@ -2393,8 +2401,12 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
     }
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
-    ID3D11Resource *const staging = staging_for(found, subresource, width, height, depth, format);
-    if (staging == nullptr) return true;
+    ID3D11Resource *staging = nullptr;
+    const HRESULT   made = staging_for(found, subresource, width, height, depth, format, staging);
+    if (FAILED(made)) {
+        hresult = static_cast<uint32_t>(made);
+        return true;
+    }
     device11_->context()->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, found, subresource, nullptr);
     await_gpu_unlocked();
     if (device11_->lost()) {

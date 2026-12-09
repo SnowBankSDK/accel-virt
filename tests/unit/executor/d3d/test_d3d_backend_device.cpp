@@ -2121,6 +2121,69 @@ TEST(d3d_backend_device, a_map_of_a_dynamic_texture_that_gets_no_host_memory_for
     CHECK(!device->lost());
 }
 
+// A read copies its resource through a staging copy made when the read comes: where the host has no memory for that
+// copy the read is out of memory, as D3D11 answers it, and the device and the resource stay for the next read.
+TEST(d3d_backend_device, a_read_whose_staging_copy_the_host_has_no_memory_for_is_out_of_memory_and_the_next_read_works)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    constexpr std::uint32_t edge = 4096u;
+    constexpr std::uint64_t texture_bytes = std::uint64_t{edge} * edge * 4u;
+    if (vram->free_bytes() < 2u * texture_bytes) {
+        std::fprintf(stderr, "less than 128 MiB of video memory free: nothing judged\n");
+        return;
+    }
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    constexpr std::uint32_t out_of_memory = 0x8007000Eu;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    ResourceDesc texture = {};
+    texture.dimension = 3u;
+    texture.width = edge;
+    texture.height = edge;
+    texture.depth_or_array = 1u;
+    texture.mip_levels = 1u;
+    texture.format = format_b8g8r8a8;
+    texture.sample_count = 1u;
+    texture.bind_flags = bind_render_target;
+    CHECK(av_d3d_CreateResource(wire, 30u, texture, 0u, 0u, 0u));
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    std::uint8_t  piece[16];
+    std::uint32_t row_pitch = 1u, depth_pitch = 1u;
+    std::uint64_t read = 1u;
+    std::uint64_t refusals = 0u;
+    {
+        const av::MemorySqueeze squeeze(*vram, *host);
+        refusals = vram->refusals() + host->refusals();
+        CHECK(av_d3d_ReadSubresourceRange(wire, 30u, 0u, 0u, &hresult, &row_pitch, &depth_pitch, piece, sizeof piece,
+                                          &read));
+    }
+    CHECK(vram->refusals() + host->refusals() > refusals);
+    CHECK_EQ(hresult, out_of_memory);
+    CHECK_EQ(read, 0u);
+    CHECK_EQ(row_pitch, 0u);
+    hresult = 1u;
+    CHECK(av_d3d_ReadSubresourceRange(wire, 30u, 0u, 0u, &hresult, &row_pitch, &depth_pitch, piece, sizeof piece, &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(read, sizeof piece);
+    CHECK_EQ(row_pitch, edge * 4u);
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK(!backend.lost());
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+}
+
 TEST(d3d_backend_device, a_first_video_blit_when_the_host_has_no_memory_left_fails_and_the_next_blit_works)
 {
     av::ExecutorLogRig rig;
