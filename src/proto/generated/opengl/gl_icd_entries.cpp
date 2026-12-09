@@ -192,7 +192,7 @@ void APIENTRY Wrap_glBindTransformFeedback(GLenum target, GLuint id) {
     AV_SCOPE("glBindTransformFeedback");
     auto* av_t = ::av::glicd::wire();
     if (av_t == nullptr) return;
-    ::av::glicd::bind_buffers_indexed(0x8C8Eu);
+    ::av::glicd::transform_feedback_bound();
     ::av::glproto::av_glBindTransformFeedback(*av_t, target, id);
 }
 

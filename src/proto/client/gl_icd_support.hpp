@@ -39,6 +39,7 @@ void             host_writes_target(GLenum target) noexcept;
 void             host_writes_buffer(GLuint buffer) noexcept;
 void             bind_buffer_indexed(GLenum target, GLuint buffer) noexcept;
 void             bind_buffers_indexed(GLenum target) noexcept;
+void             transform_feedback_bound() noexcept;
 void             shaders_write_buffers() noexcept;
 void             client_attributes_pushed(GLbitfield mask) noexcept;
 void             client_attributes_popped() noexcept;

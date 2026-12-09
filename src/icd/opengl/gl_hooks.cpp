@@ -215,6 +215,12 @@ void bind_buffers_indexed(GLenum target) noexcept
     if (gl_icd_binding.bound()) gl_icd_binding.root().manual().bind_buffers_indexed(target);
 }
 
+void transform_feedback_bound() noexcept
+{
+    AV_SCOPE("transform_feedback_bound");
+    if (gl_icd_binding.bound()) gl_icd_binding.root().manual().transform_feedback_bound();
+}
+
 void shaders_write_buffers() noexcept
 {
     AV_SCOPE("shaders_write_buffers");

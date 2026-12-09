@@ -58,6 +58,7 @@ public:
     void  host_writes_buffer(uint32_t buffer);
     void  bind_buffer_indexed(uint32_t target, uint32_t buffer);
     void  bind_buffers_indexed(uint32_t target);
+    void  transform_feedback_bound();
     void  shaders_write_buffers();
     bool  unpack_slice_bound();
     bool  slice_unpack_pixels(const void *&pixels, size_t bytes);

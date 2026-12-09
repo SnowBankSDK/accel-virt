@@ -136,9 +136,12 @@ TEST(gl_hooks, answer_from_the_current_context)
   glicd::bind_buffer_indexed(0x8A11u , 6u);
   CHECK_EQ(context.arrays().bound_buffer(0x8A11u), 6u);
   glicd::bind_buffers_indexed(0x8A11u);
-  CHECK_EQ(context.arrays().bound_buffer(0x8A11u), av::glicd::ClientArrayState::unknown);
+  CHECK_EQ(context.arrays().bound_buffer(0x8A11u), 6u);
   glicd::client_attributes_popped();
   CHECK_EQ(shadows.held(), 0u);
   CHECK(shadows.trusted());
   glicd::shaders_write_buffers();
-  CHECK(!shadows.trusted()); }
+  CHECK(!shadows.trusted());
+  glicd::bind_buffer_indexed(0x8C8Eu, 7u);
+  glicd::transform_feedback_bound();
+  CHECK_EQ(context.arrays().bound_buffer(0x8C8Eu), av::glicd::ClientArrayState::unknown); }

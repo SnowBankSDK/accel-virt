@@ -2283,7 +2283,7 @@ BUFFER_WRITES = {
     "glTransformFeedbackBufferBase": "::av::glicd::shaders_write_buffers()",
     "glTransformFeedbackBufferRange": "::av::glicd::shaders_write_buffers()",
     "glBeginTransformFeedback": "::av::glicd::shaders_write_buffers()",
-    "glBindTransformFeedback": "::av::glicd::bind_buffers_indexed(0x8C8Eu)",
+    "glBindTransformFeedback": "::av::glicd::transform_feedback_bound()",
     "glBindImageTexture": "::av::glicd::shaders_write_buffers()",
     "glBindImageTextures": "::av::glicd::shaders_write_buffers()",
     "glMakeBufferResidentNV": "::av::glicd::shaders_write_buffers()",

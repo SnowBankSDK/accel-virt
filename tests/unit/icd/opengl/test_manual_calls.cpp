@@ -1274,6 +1274,33 @@ TEST(manual_calls, a_binding_the_icd_lost_track_of_is_asked_of_the_host_once_and
   CHECK_EQ(current.context().take_error(), 0u);
   for (std::uint32_t at = 4u; at < current.sent(); at++) CHECK(current.sent_since(at) != ids::kCmd_glGetIntegerv); }
 
+TEST(manual_calls, a_multi_bind_leaves_the_general_binding_and_a_map_there_is_of_the_buffer_bound_before)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  constexpr GLenum   uniform = 0x8A11u, storage = 0x90D2u;
+  const GLuint       several[] = {8u, 9u};
+  const GLintptr     offsets[] = {0, 0};
+  const GLsizeiptr   sizes[] = {16, 16};
+  const std::uint8_t data[8] = {4, 4, 4, 4, 2, 2, 2, 2};
+  gen::Wrap_glBindBuffer(uniform, 7u);
+  gen::Wrap_glBindBuffersBase(uniform, 0u, 2, several);
+  gen::Wrap_glBindBuffersRange(uniform, 0u, 2, several, offsets, sizes);
+  gen::Wrap_glBindBuffersBase(uniform, 0u, 2, nullptr);
+  CHECK_EQ(current.context().arrays().bound_buffer(uniform), 7u);
+  answer_size(host, sizeof data);
+  host.gl_bytes(data, sizeof data);
+  auto *const mapped = static_cast<std::uint8_t *>(gen::Wrap_glMapBuffer(uniform, gl_read_write));
+  CHECK(mapped != nullptr && std::memcmp(mapped, data, sizeof data) == 0);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent(), 6u);
+  CHECK_EQ(current.sent_since(4u), ids::kCmd_glGetNamedBufferParameteri64v);
+  CHECK_EQ(current.argument_since(4u, 0u), 7u);
+  CHECK(current.context().shadows().trusted());
+  gen::Wrap_glBindBuffer(storage, 5u);
+  gen::Wrap_glBindBuffersBase(storage, 0u, 2, several);
+  CHECK_EQ(current.context().arrays().bound_buffer(storage), 5u);
+  CHECK(!current.context().shadows().trusted()); }
+
 TEST(manual_calls, a_binding_asked_of_a_host_that_never_answers_maps_nothing_and_sends_nothing_more)
 { Current current;
   constexpr GLenum feedback_buffer = 0x8C8Eu;
@@ -1290,7 +1317,6 @@ TEST(manual_calls, a_binding_asked_of_a_host_that_never_answers_maps_nothing_and
 
 TEST(manual_calls, map_refusals_are_recorded)
 { Current current;
-  av::ScriptedHost &host = current.rig().host();
   void *pointer = reinterpret_cast<void *>(0x1u);
   gen::Wrap_glBindBuffer(array_buffer, 7u);
   CHECK(gen::Wrap_glMapBuffer(array_buffer, 0x1234u) == nullptr);
@@ -1320,11 +1346,10 @@ TEST(manual_calls, map_refusals_are_recorded)
   CHECK_EQ(current.error(), gl_invalid_operation);
   CHECK_EQ(current.sent(), 2u);
   const GLuint several[] = {7u};
-  host.gl_integer(0);
   gen::Wrap_glBindBuffersBase(0x8A11u, 0u, 1, several);
   CHECK(!gen::Wrap_glUnmapBuffer(0x8A11u));
   CHECK_EQ(current.error(), gl_invalid_operation);
-  CHECK_EQ(current.sent(), 4u);
+  CHECK_EQ(current.sent(), 3u);
   CHECK_EQ(current.sent_since(2u), ids::kCmd_glBindBuffersBase); }
 
 TEST(manual_calls, the_ext_direct_state_calls_are_refused_without_a_host_call)
@@ -2557,10 +2582,12 @@ TEST(manual_calls, a_command_the_host_runs_forgets_the_copy_of_the_buffer_it_wri
   CHECK(kept(1u));
   CHECK(kept(8u));
   const GLuint several[] = {9u};
+  calls.bind_buffer(uniform, 8u);
   gen::Wrap_glBindBuffersBase(uniform, 0u, 1, several);
   CHECK(shadows.trusted());
   gen::Wrap_glClearBufferData(uniform, rgba8, rgba, ubyte, nullptr);
-  CHECK_EQ(shadows.held(), 0u);
+  CHECK(!kept(8u));
+  CHECK(kept(1u));
   CHECK(shadows.trusted()); }
 
 TEST(manual_calls, buffer_sub_data_goes_into_the_copy_of_the_buffer_bound_or_named)
@@ -2592,10 +2619,10 @@ TEST(manual_calls, buffer_sub_data_goes_into_the_copy_of_the_buffer_bound_or_nam
   const GLsizeiptr sizes[] = {16};
   const std::uint8_t later[4] = {5u, 6u, 7u, 8u};
   gen::Wrap_glBindBuffersRange(uniform, 0u, 1, several, offsets, sizes);
-  current.rig().host().gl_integer(5);
   const std::uint32_t before = current.sent();
   gen::Wrap_glBufferSubData(uniform, 0, sizeof later, later);
-  CHECK_EQ(current.sent_since(before), ids::kCmd_glGetIntegerv);
+  CHECK_EQ(current.sent(), before + 1u);
+  CHECK_EQ(current.sent_since(before), ids::kCmd_glBufferSubData);
   CHECK(std::memcmp(shadows.covering(5u, 0u, 4u), later, sizeof later) == 0);
   CHECK_EQ(shadows.covering(3u, 0u, 1u)[0], 0u); }
 
@@ -2660,10 +2687,12 @@ TEST(manual_calls, new_storage_is_fresh_and_a_deleted_buffer_has_no_copy)
   calls.named_buffer_storage(9u, sizeof data, data, 0u);
   CHECK(!shadows.fresh(9u));
   const GLuint several[] = {6u};
+  calls.bind_buffer(uniform, 4u);
   gen::Wrap_glBindBuffersBase(uniform, 0u, 1, several);
-  calls.buffer_data(uniform, sizeof data, nullptr, stream_draw);
-  CHECK(!shadows.fresh(3u));
+  calls.buffer_data(uniform, sizeof data, data, stream_draw);
   CHECK(!shadows.fresh(4u));
+  CHECK(shadows.fresh(3u));
+  CHECK(!shadows.fresh(6u));
   const GLuint deleted[] = {7u};
   shadows.keep(7u, 0u, sizeof data, data);
   calls.delete_buffers(1, deleted);

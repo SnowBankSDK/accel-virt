@@ -324,13 +324,24 @@ void ManualCalls::bind_buffer_indexed(uint32_t target, uint32_t buffer)
     if (buffer != 0u && shader_writable(target)) context->shadows().distrust();
 }
 
+// glBindBuffersBase and glBindBuffersRange leave the general binding of their target as it was (GL 4.6 6.1.1,
+// ARB_multi_bind issue 10), so what the ICD keeps of it still holds.
 void ManualCalls::bind_buffers_indexed(uint32_t target)
 {
     AV_SCOPE("ManualCalls::bind_buffers_indexed");
     GuestGlContext *const context = sending();
+    if (context != nullptr && shader_writable(target)) context->shadows().distrust();
+}
+
+// GL 4.6 13.3.1 moved the general transform feedback buffer binding to context state, which glBindTransformFeedback
+// leaves alone, but warns that drivers may still keep it in the object: the ICD forgets it and asks the host.
+void ManualCalls::transform_feedback_bound()
+{
+    AV_SCOPE("ManualCalls::transform_feedback_bound");
+    GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    context->arrays().forget_buffer(target);
-    if (shader_writable(target)) context->shadows().distrust();
+    context->arrays().forget_buffer(ClientArrayState::transform_feedback_buffer);
+    context->shadows().distrust();
 }
 
 void ManualCalls::shaders_write_buffers()
