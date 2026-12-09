@@ -137,6 +137,7 @@ GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlBufferBindi
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
     static_cast<void>(own_.enter(nullptr, nullptr));
+    stores_.charge_to(own_);
 }
 
 void GlVramGuard::bind(ByteLedger *vram, ByteLedger *host)
@@ -147,6 +148,7 @@ void GlVramGuard::bind(ByteLedger *vram, ByteLedger *host)
     books_->leave();
     books_ = &own_;
     static_cast<void>(own_.enter(vram, host));
+    stores_.charge_to(own_);
 }
 
 void GlVramGuard::install()
@@ -164,6 +166,7 @@ void GlVramGuard::join(GlVramBooks &group)
     if (books_ == &group || !group.enter(vram_, host_)) return;
     books_->leave();
     books_ = &group;
+    stores_.charge_to(group);
 }
 
 void GlVramGuard::part()
@@ -172,6 +175,7 @@ void GlVramGuard::part()
     books_->leave();
     books_ = &own_;
     static_cast<void>(own_.enter(vram_, host_));
+    stores_.charge_to(own_);
 }
 
 void GlVramGuard::abandon()
@@ -180,6 +184,7 @@ void GlVramGuard::abandon()
     books_->abandon();
     books_ = &own_;
     static_cast<void>(own_.enter(vram_, host_));
+    stores_.charge_to(own_);
 }
 
 bool GlVramGuard::refuse()

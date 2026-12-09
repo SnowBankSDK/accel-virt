@@ -1,7 +1,9 @@
 #include "executor/opengl/gl_buffer_stores.hpp"
 #include "executor/opengl/gl_pinned_pages.hpp"
 #include "executor/opengl/gl_store_book.hpp"
+#include "executor/opengl/gl_vram_books.hpp"
 #include "executor/source_memory.hpp"
+#include "executor/vram_ledger.hpp"
 #include "harness/executor/lent_pages.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
@@ -292,3 +294,31 @@ TEST(gl_store_book, a_context_outside_a_share_group_has_no_room_for_a_pin)
   CHECK_EQ(alone.room_for_pin(), av::Status::not_supported);
   CHECK_EQ(rig.other.room_for_pin(), av::Status::ok);
   CHECK(rig.one.invariants_hold()); }
+
+TEST(gl_store_book, a_kept_store_that_charges_nothing_gives_back_the_charge_the_buffer_held_in_the_books_it_charges_to)
+{ constexpr std::uint64_t mib = 1ull << 20;
+  using Charge = av::GlVramBooks::Kind;
+  av::FailingBlocks blocks;
+  av::GlVramBooks   books(blocks);
+  av::VramLedger    vram;
+  av::VramLedger    host;
+  vram.learn(1024 * mib);
+  host.learn(1024 * mib);
+  CHECK(books.enter(&vram, &host));
+  GlStoreBook book(blocks);
+  CHECK(books.charge(Charge::buffer, 3u, 0u, 100 * mib));
+  CHECK(books.charge(Charge::host_buffer, 3u, 0u, 100 * mib));
+  made(book, 3u, GlBufferStores::Store{Kind::pinned, 0u, 16u}, 0u);
+  CHECK_EQ(vram.used(), 100 * mib);
+  book.charge_to(books);
+  made(book, 3u, GlBufferStores::Store{Kind::slice, 0u, 16u}, invalid_operation);
+  made(book, 3u, first, 0u);
+  made(book, 3u, GlBufferStores::Store{Kind::data, GlBufferStores::data_flags, 16u}, 0u);
+  CHECK_EQ(vram.used(), 100 * mib);
+  CHECK_EQ(host.used(), 100 * mib);
+  made(book, 3u, GlBufferStores::Store{Kind::memory, 0u, 16u}, 0u);
+  CHECK_EQ(vram.used(), 0u);
+  CHECK_EQ(host.used(), 0u);
+  CHECK_EQ(books.objects(), 0u);
+  CHECK(book.invariants_hold());
+  CHECK(books.invariants_hold()); }

@@ -1499,6 +1499,35 @@ TEST(opengl_backend_software, a_pin_of_memory_the_context_was_not_lent_or_past_i
   CHECK_EQ(lent.unmapped(), 1u);
   backend.shut_down(); }
 
+TEST(opengl_backend_software, a_pin_over_a_glBufferData_store_gives_back_that_store_s_charge_and_a_glBufferData_over_the_pin_charges_its_own)
+{ if (skipped()) return;
+  constexpr std::uint64_t mib = 1ull << 20;
+  av::LentPages     lent;
+  av::GlMemoryGroup group;
+  av::VramLedger    ledger;
+  ledger.learn(64u * mib);
+  OpenGlBackend backend(executor_log.opengl());
+  backend.use_vram(&ledger, nullptr);
+  CHECK(backend.initialize(software().display(), nullptr, nullptr, &group));
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, backend, 1u, handle);
+  const unsigned    buffer = make_buffer_of(backend);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(buffer).varint(mib).pod8(0u).varint(pin_static_draw).run(backend));
+  CHECK_EQ(ledger.used(), mib);
+  CHECK(pin(backend, buffer, handle, 0x100u));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, pin_invalid_operation_kind), 0u);
+  CHECK_EQ(ledger.used(), 0u);
+  CHECK(stored_bytes_of(backend, buffer, pinned_bytes));
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(buffer).varint(16u).pod8(0u).varint(pin_static_draw).run(backend));
+  CHECK_EQ(ledger.used(), 16u);
+  CHECK_EQ(group.pinned_pages().pinned(), 0u);
+  backend.end_batch();
+  CHECK(backend.drain(av::GenerousBudget().budget()));
+  retired(backend, pages, handle);
+  backend.shut_down();
+  CHECK_EQ(ledger.used(), 0u);
+  CHECK_EQ(lent.unmapped(), 1u); }
+
 TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)
 { if (skipped()) return;
   constexpr std::uint64_t mib = 1ull << 20;

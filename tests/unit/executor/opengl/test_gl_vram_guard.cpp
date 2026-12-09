@@ -983,3 +983,68 @@ TEST(gl_vram_guard, a_store_the_books_refuse_records_nothing)
   CHECK(!rig.run(kVram_glBufferData, {0x1234u, 64, 0, stream_draw}));
   CHECK_EQ(rig.word().count(invalid_enum_kind), 1u);
   CHECK(!rig.stores().pending()); }
+
+namespace {
+
+constexpr std::uint32_t store_kinds = 5u;
+
+// A store of each kind, made as the backend makes it: glBufferData and glBufferStorage through the guard, which
+// charges them (both kept for reading back, so the host's ledger is charged too), and a memory object's, a pin's and a
+// slice's through the store book alone, whose pages are no card memory of the call's.
+bool make_store(Rig &rig, std::uint32_t kind, std::uint32_t buffer, std::uint64_t bytes)
+{ using Kind = av::GlBufferStores::Kind;
+  if (kind == 0u) return rig.run(kVram_glNamedBufferData, {buffer, bytes, 0u, static_read});
+  if (kind == 1u) return rig.run(kVram_glNamedBufferStorage, {buffer, bytes, 0u, map_write_bit});
+  const Kind uncharged[] = {Kind::memory, Kind::pinned, Kind::slice};
+  if (rig.stores().open(buffer, av::GlBufferStores::Store{uncharged[kind - 2u], 0u, bytes}) != av::Status::ok)
+      return false;
+  rig.stores().settle(0u);
+  return true; }
+
+}
+
+TEST(gl_vram_guard_host_ram, a_store_that_replaces_another_leaves_the_books_holding_its_own_charge_whatever_the_two_kinds)
+{ for (std::uint32_t replaced = 0u; replaced < store_kinds; replaced++)
+      for (std::uint32_t made = 0u; made < store_kinds; made++) {
+          HostRig fixture;
+          const std::uint64_t charged = made < 2u ? 100 * mib : 0u;
+          CHECK(make_store(fixture.rig, replaced, 3u, 200 * mib));
+          CHECK(make_store(fixture.rig, made, 3u, 100 * mib));
+          CHECK_EQ(fixture.rig.ledger().used(), charged);
+          CHECK_EQ(fixture.host.used(), charged);
+          CHECK_EQ(fixture.rig.guard().held(), charged);
+          CHECK_EQ(fixture.rig.guard().host_held(), charged);
+          const std::uint32_t gone[] = {3u};
+          CHECK(fixture.rig.run(kVram_glDeleteBuffers, {1u, reinterpret_cast<std::uintptr_t>(gone)}));
+          CHECK_EQ(fixture.rig.ledger().used(), 0u);
+          CHECK_EQ(fixture.host.used(), 0u);
+          CHECK(fixture.rig.guard().invariants_hold());
+      } }
+
+TEST(gl_vram_guard_host_ram, a_store_the_driver_refuses_leaves_the_charge_of_the_one_the_buffer_keeps)
+{ HostRig fixture;
+  CHECK(make_store(fixture.rig, 0u, 3u, 200 * mib));
+  CHECK_EQ(fixture.rig.stores().open(3u, av::GlBufferStores::Store{av::GlBufferStores::Kind::pinned, 0u, 1u}),
+           av::Status::ok);
+  fixture.rig.stores().settle(0x0502u);
+  CHECK_EQ(fixture.rig.ledger().used(), 200 * mib);
+  CHECK_EQ(fixture.host.used(), 200 * mib);
+  CHECK(fixture.rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard_share_group, a_replaced_store_gives_its_charge_back_to_the_books_the_context_charges_in_or_out_of_its_group)
+{ GroupRig group;
+  CHECK(group.first.run(kVram_glNamedBufferData, {1, 100 * mib}));
+  CHECK_EQ(group.first.ledger().used(), 100 * mib);
+  CHECK_EQ(group.first.stores().open(1u, av::GlBufferStores::Store{av::GlBufferStores::Kind::slice, 0u, 1u}),
+           av::Status::ok);
+  group.first.stores().settle(0u);
+  CHECK_EQ(group.first.ledger().used(), 0u);
+  CHECK_EQ(group.first.guard().objects(), 0u);
+  group.first.guard().part();
+  CHECK(group.first.run(kVram_glNamedBufferData, {2, 100 * mib}));
+  CHECK_EQ(group.first.ledger().used(), 100 * mib);
+  CHECK_EQ(group.first.stores().open(2u, av::GlBufferStores::Store{av::GlBufferStores::Kind::memory, 0u, 1u}),
+           av::Status::ok);
+  group.first.stores().settle(0u);
+  CHECK_EQ(group.first.ledger().used(), 0u);
+  CHECK(group.first.guard().invariants_hold()); }

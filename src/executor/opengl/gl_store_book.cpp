@@ -2,11 +2,12 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/opengl/gl_pinned_pages.hpp"
+#include "executor/opengl/gl_vram_books.hpp"
 
 namespace av {
 
 GlStoreBook::GlStoreBook(BlockSource &blocks)
-    : own_(blocks), stores_(&own_), pins_(nullptr), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u),
+    : own_(blocks), stores_(&own_), pins_(nullptr), books_(nullptr), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u),
       open_(false), spare_(false)
 {
     AV_SCOPE("GlStoreBook::GlStoreBook");
@@ -30,6 +31,12 @@ void GlStoreBook::part()
     stores_ = &own_;
     pins_ = nullptr;
     own_.enter();
+}
+
+void GlStoreBook::charge_to(GlVramBooks &books)
+{
+    AV_SCOPE("GlStoreBook::charge_to");
+    books_ = &books;
 }
 
 // The refusals name buffers of the group being left, whose names another group may give out again.
@@ -67,6 +74,11 @@ void GlStoreBook::settle(uint32_t verdict)
     if (verdict != 0u) return note_refusal();
     const GlBufferStores::Kind replaced = stores_->keep(buffer_, store_);
     if (replaced == GlBufferStores::Kind::pinned && pins_ != nullptr) pins_->end(1, &buffer_);
+    // The buffer's charge becomes the new store's: glBufferData's and glBufferStorage's is the call's own, which the
+    // guard keeps once this verdict is recorded; a memory object's, a pin's or a slice's pages are the guest's or
+    // another API's, so the store charges nothing and the one it replaced gives its charge back.
+    if (books_ != nullptr && store_.kind_ != GlBufferStores::Kind::data && store_.kind_ != GlBufferStores::Kind::storage)
+        books_->forget(GlVramBooks::Kind::buffer, 1u, &buffer_);
     if (refused_.count() != 0u) static_cast<void>(refused_.erase(buffer_));
 }
 
