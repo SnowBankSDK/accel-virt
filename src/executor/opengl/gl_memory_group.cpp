@@ -5,7 +5,8 @@
 namespace av {
 
 GlMemoryGroup::GlMemoryGroup()
-    : lock_(), members_{}, count_(0u), fences_(), reserved_(), heap_(), vram_(heap_), stores_(heap_), pins_(heap_)
+    : lock_(), members_{}, count_(0u), fences_(), reserved_(), heap_(), vram_(heap_), books_(vram_), stores_(heap_),
+      pins_(heap_)
 {
     AV_SCOPE("GlMemoryGroup::GlMemoryGroup");
 }
@@ -65,6 +66,12 @@ GlVramBooks &GlMemoryGroup::vram_books()
 {
     AV_SCOPE("GlMemoryGroup::vram_books");
     return vram_;
+}
+
+GlGroupBooks &GlMemoryGroup::group_books()
+{
+    AV_SCOPE("GlMemoryGroup::group_books");
+    return books_;
 }
 
 GlBufferStores &GlMemoryGroup::buffer_stores()

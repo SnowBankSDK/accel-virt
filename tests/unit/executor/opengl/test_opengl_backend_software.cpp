@@ -1609,6 +1609,7 @@ TEST(opengl_backend_software, a_texture_stays_charged_while_any_context_of_its_s
   maker.shut_down();
   CHECK_EQ(ledger.used(), mib);
   CHECK_EQ(group.vram_books().members(), 1u);
+  CHECK_EQ(group.group_books().books(), 1u);
   CHECK(Command(av::glproto::kCmd_glDeleteTextures).varint(1u).pod8(1u).varint(sizeof texture).pod32(texture).run(kept));
   CHECK_EQ(ledger.used(), 0u);
   av::ObjectStorage<OpenGlBackend> leaked;
@@ -1622,6 +1623,40 @@ TEST(opengl_backend_software, a_texture_stays_charged_while_any_context_of_its_s
   kept.shut_down();
   CHECK_EQ(group.vram_books().members(), 0u);
   CHECK_EQ(ledger.used(), mib); }
+
+TEST(opengl_backend_software, a_share_group_on_two_ledgers_gives_each_charge_back_to_the_ledger_it_was_made_on_whoever_ends_it)
+{ if (skipped()) return;
+  constexpr std::uint64_t mib = 1ull << 20;
+  constexpr unsigned      stream_draw = 0x88E0u;
+  av::GlMemoryGroup       group;
+  av::VramLedger          near;
+  av::VramLedger          far;
+  near.learn(64u * mib);
+  far.learn(64u * mib);
+  OpenGlBackend maker(executor_log.opengl());
+  OpenGlBackend away(executor_log.opengl());
+  maker.use_vram(&near, nullptr);
+  away.use_vram(&far, nullptr);
+  CHECK(maker.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(away.initialize(software().display(), nullptr, &maker, &group));
+  CHECK_EQ(group.group_books().books(), 2u);
+  const unsigned texture = make_texture_of(away, gl_texture_2d);
+  CHECK(Command(av::glproto::kCmd_glTextureStorage2D).varint(texture).varint(1u).varint(gl_rgba8).varint(512u).varint(512u).run(away));
+  CHECK_EQ(far.used(), mib);
+  CHECK(Command(av::glproto::kCmd_glDeleteTextures).varint(1u).pod8(1u).varint(sizeof texture).pod32(texture).run(maker));
+  CHECK_EQ(far.used(), 0u);
+  const unsigned buffer = make_buffer_of(away);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(buffer).varint(2u * mib).pod8(0u).varint(stream_draw).run(away));
+  CHECK_EQ(far.used(), 2u * mib);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(buffer).varint(mib).pod8(0u).varint(stream_draw).run(maker));
+  CHECK_EQ(far.used(), 0u);
+  CHECK_EQ(near.used(), mib);
+  CHECK(delete_buffer(away, buffer));
+  CHECK_EQ(near.used(), 0u);
+  away.shut_down();
+  CHECK_EQ(group.group_books().books(), 1u);
+  maker.shut_down();
+  CHECK_EQ(group.vram_books().members(), 0u); }
 
 TEST(opengl_backend_software, a_sync_a_sibling_is_waiting_on_outlives_its_owner_s_delete_and_the_sibling_deletes_it_after_its_command)
 { if (skipped()) return;

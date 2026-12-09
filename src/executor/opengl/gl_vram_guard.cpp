@@ -131,13 +131,13 @@ int64_t GlVramGuard::Call::signed_at(glproto::VramSlot slot, int64_t absent) con
 
 GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlBufferBindings &bindings, GlErrorQueue &errors,
                          GlTextureTargets &targets, GlStoreBook &stores)
-    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), stores_(stores), own_(blocks), books_(&own_),
-      pending_(),
+    : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), stores_(stores), own_(blocks), solo_(own_),
+      group_(&solo_), books_(&own_), pending_(),
       vram_(nullptr), host_(nullptr)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
     static_cast<void>(own_.enter(nullptr, nullptr));
-    stores_.charge_to(own_);
+    stores_.charge_to(solo_, own_);
 }
 
 void GlVramGuard::bind(ByteLedger *vram, ByteLedger *host)
@@ -145,10 +145,7 @@ void GlVramGuard::bind(ByteLedger *vram, ByteLedger *host)
     AV_SCOPE("GlVramGuard::bind");
     vram_ = vram;
     host_ = host;
-    books_->leave();
-    books_ = &own_;
-    static_cast<void>(own_.enter(vram, host));
-    stores_.charge_to(own_);
+    part();
 }
 
 void GlVramGuard::install()
@@ -159,32 +156,37 @@ void GlVramGuard::install()
     gl_.av_vram_settle = settle_vram;
 }
 
-// A context that cannot share its group's books, which draw on another GPU's ledgers, keeps its own.
-void GlVramGuard::join(GlVramBooks &group)
+// A context that cannot share its group's books, which draw on another GPU's ledgers, keeps its own among the group's.
+void GlVramGuard::join(GlGroupBooks &group)
 {
     AV_SCOPE("GlVramGuard::join");
-    if (books_ == &group || !group.enter(vram_, host_)) return;
-    books_->leave();
-    books_ = &group;
-    stores_.charge_to(group);
+    if (group_ == &group) return;
+    if (group_ != &solo_) part();
+    GlVramBooks &books = group.join(own_, vram_, host_);
+    if (&books != &own_) own_.leave();
+    group_ = &group;
+    books_ = &books;
+    stores_.charge_to(group, books);
 }
 
 void GlVramGuard::part()
 {
     AV_SCOPE("GlVramGuard::part");
-    books_->leave();
+    group_->part(*books_);
+    group_ = &solo_;
     books_ = &own_;
     static_cast<void>(own_.enter(vram_, host_));
-    stores_.charge_to(own_);
+    stores_.charge_to(solo_, own_);
 }
 
 void GlVramGuard::abandon()
 {
     AV_SCOPE("GlVramGuard::abandon");
-    books_->abandon();
+    group_->abandon(*books_);
+    group_ = &solo_;
     books_ = &own_;
     static_cast<void>(own_.enter(vram_, host_));
-    stores_.charge_to(own_);
+    stores_.charge_to(solo_, own_);
 }
 
 bool GlVramGuard::refuse()
@@ -395,7 +397,7 @@ bool GlVramGuard::commitment(const Call &call)
     const uint32_t level = call.word(glproto::kVramLevel);
     if (name == 0u || level >= GlTextureShape::most_levels) return true;
     uint64_t texel = 0u;
-    if (!books_->texel_of(name, texel)) return true;
+    if (!group_->texel_of(name, texel)) return true;
     const int64_t width = call.signed_at(glproto::kVramWidth, 1), height = call.signed_at(glproto::kVramHeight, 1);
     const int64_t depth = call.signed_at(glproto::kVramDepth, 1);
     if (width < 0 || height < 0 || depth < 0 || width >= largest_region || height >= largest_region ||
@@ -404,7 +406,7 @@ bool GlVramGuard::commitment(const Call &call)
     const uint64_t region =
         saturating_product(saturating_product(static_cast<uint64_t>(width), static_cast<uint64_t>(height)),
                            saturating_product(static_cast<uint64_t>(depth), texel));
-    const uint64_t before = books_->row(Kind::commitment, name, level);
+    const uint64_t before = group_->row(Kind::commitment, name, level);
     uint64_t       after = 0u;
     if (call.at(glproto::kVramCommit, 0u) != 0u) after = region > UINT64_MAX - before ? UINT64_MAX : before + region;
     else after = before > region ? before - region : 0u;
@@ -461,7 +463,7 @@ bool GlVramGuard::derived_levels(const Call &call, uint32_t name, uint32_t targe
 void GlVramGuard::forget(const Call &call, Kind kind)
 {
     AV_SCOPE("GlVramGuard::forget");
-    books_->forget(kind, call.at(glproto::kVramCount, 0u),
+    group_->forget(kind, call.at(glproto::kVramCount, 0u),
                    reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(call.at(glproto::kVramNames, 0u))));
 }
 
@@ -471,7 +473,7 @@ void GlVramGuard::forget(const Call &call, Kind kind)
 bool GlVramGuard::admit(uint32_t command, const uint64_t *args)
 {
     AV_SCOPE("GlVramGuard::admit");
-    pending_.begin(*books_);
+    pending_.begin(*group_, *books_);
     stores_.drop();
     if (command >= glproto::kVramCommands) return vram_ == nullptr || refuse();
     const Call call(glproto::kVramLayouts[command], args);
@@ -572,7 +574,8 @@ uint32_t GlVramGuard::objects()
 bool GlVramGuard::invariants_hold()
 {
     AV_SCOPE("GlVramGuard::invariants_hold");
-    return (books_ == &own_ || own_.objects() == 0u) && books_->invariants_hold() && pending_.invariants_hold();
+    return (books_ == &own_ || own_.objects() == 0u) && (group_ != &solo_ || books_ == &own_) &&
+           group_->invariants_hold() && books_->invariants_hold() && pending_.invariants_hold();
 }
 
 }

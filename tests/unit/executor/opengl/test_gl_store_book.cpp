@@ -1,6 +1,7 @@
 #include "executor/opengl/gl_buffer_stores.hpp"
 #include "executor/opengl/gl_pinned_pages.hpp"
 #include "executor/opengl/gl_store_book.hpp"
+#include "executor/opengl/gl_group_books.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 #include "executor/source_memory.hpp"
 #include "executor/vram_ledger.hpp"
@@ -305,12 +306,13 @@ TEST(gl_store_book, a_kept_store_that_charges_nothing_gives_back_the_charge_the_
   vram.learn(1024 * mib);
   host.learn(1024 * mib);
   CHECK(books.enter(&vram, &host));
-  GlStoreBook book(blocks);
+  av::GlGroupBooks group(books);
+  GlStoreBook      book(blocks);
   CHECK(books.charge(Charge::buffer, 3u, 0u, 100 * mib));
   CHECK(books.charge(Charge::host_buffer, 3u, 0u, 100 * mib));
   made(book, 3u, GlBufferStores::Store{Kind::pinned, 0u, 16u}, 0u);
   CHECK_EQ(vram.used(), 100 * mib);
-  book.charge_to(books);
+  book.charge_to(group, books);
   made(book, 3u, GlBufferStores::Store{Kind::slice, 0u, 16u}, invalid_operation);
   made(book, 3u, first, 0u);
   made(book, 3u, GlBufferStores::Store{Kind::data, GlBufferStores::data_flags, 16u}, 0u);
@@ -322,3 +324,38 @@ TEST(gl_store_book, a_kept_store_that_charges_nothing_gives_back_the_charge_the_
   CHECK_EQ(books.objects(), 0u);
   CHECK(book.invariants_hold());
   CHECK(books.invariants_hold()); }
+
+TEST(gl_store_book, a_kept_store_takes_the_buffer_s_charge_from_every_books_of_the_group_but_the_one_its_context_charges)
+{ constexpr std::uint64_t mib = 1ull << 20;
+  using Charge = av::GlVramBooks::Kind;
+  av::FailingBlocks blocks;
+  av::GlVramBooks   shared(blocks);
+  av::GlVramBooks   away(blocks);
+  av::VramLedger    near;
+  av::VramLedger    far;
+  near.learn(1024 * mib);
+  far.learn(1024 * mib);
+  CHECK(shared.enter(&near, nullptr));
+  CHECK(away.enter(&far, nullptr));
+  av::GlGroupBooks group(shared);
+  CHECK(&group.join(away, &far, nullptr) == &away);
+  GlStoreBook book(blocks);
+  book.charge_to(group, away);
+  CHECK(shared.charge(Charge::buffer, 3u, 0u, 100 * mib));
+  CHECK(away.charge(Charge::buffer, 3u, 0u, 10 * mib));
+  made(book, 3u, GlBufferStores::Store{Kind::storage, 0u, 16u}, invalid_operation);
+  CHECK_EQ(near.used(), 100 * mib);
+  made(book, 3u, GlBufferStores::Store{Kind::storage, 0u, 16u}, 0u);
+  CHECK_EQ(near.used(), 0u);
+  CHECK_EQ(far.used(), 10 * mib);
+  CHECK(shared.charge(Charge::buffer, 3u, 0u, 100 * mib));
+  book.charge_to(group, shared);
+  made(book, 3u, GlBufferStores::Store{Kind::data, GlBufferStores::data_flags, 16u}, 0u);
+  CHECK_EQ(far.used(), 0u);
+  CHECK_EQ(near.used(), 100 * mib);
+  CHECK(away.charge(Charge::buffer, 3u, 0u, 10 * mib));
+  made(book, 3u, GlBufferStores::Store{Kind::pinned, GlBufferStores::data_flags, 16u}, 0u);
+  CHECK_EQ(near.used(), 0u);
+  CHECK_EQ(far.used(), 0u);
+  CHECK(book.invariants_hold());
+  group.part(away); }

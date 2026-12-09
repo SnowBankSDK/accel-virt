@@ -1,6 +1,7 @@
 #ifndef AV_GL_VRAM_GUARD_HPP
 #define AV_GL_VRAM_GUARD_HPP
 
+#include "executor/opengl/gl_group_books.hpp"
 #include "executor/opengl/gl_pending_charges.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 #include "proto/generated/opengl/gl_real_dispatch.h"
@@ -26,7 +27,7 @@ public:
 
     void bind(ByteLedger *vram, ByteLedger *host);
     void install();
-    void join(GlVramBooks &group);
+    void join(GlGroupBooks &group);
     void part();
     void abandon();
 
@@ -87,6 +88,8 @@ private:
     GlTextureTargets &targets_;
     GlStoreBook      &stores_;
     GlVramBooks      own_;
+    GlGroupBooks     solo_;
+    GlGroupBooks    *group_;
     GlVramBooks     *books_;
     GlPendingCharges pending_;
     ByteLedger      *vram_;

@@ -2,6 +2,7 @@
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_store_book.hpp"
 #include "executor/opengl/gl_texture_targets.hpp"
+#include "executor/opengl/gl_group_books.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
 #include "executor/opengl/gl_vram_guard.hpp"
 #include "proto/generated/opengl/gl_sizes.h"
@@ -688,13 +689,14 @@ TEST(gl_vram_guard, a_context_that_shares_with_no_one_returns_everything_it_left
 namespace {
 
 struct GroupRig {
-    GroupRig() : blocks(), books(blocks), first(), second()
+    GroupRig() : blocks(), books(blocks), group_books(books), first(), second()
     { second.guard().bind(&first.ledger(), nullptr);
-      first.guard().join(books);
-      second.guard().join(books); }
+      first.guard().join(group_books);
+      second.guard().join(group_books); }
 
     av::FailingBlocks blocks;
     av::GlVramBooks   books;
+    av::GlGroupBooks  group_books;
     Rig               first;
     Rig               second;
 };
@@ -714,7 +716,7 @@ TEST(gl_vram_guard_share_group, a_context_that_shuts_down_refunds_nothing_its_si
   bool refused = false;
   for (std::uint32_t round = 0u; round < rounds && !refused; round++) {
       group.first.guard().bind(&group.first.ledger(), nullptr);
-      group.first.guard().join(group.books);
+      group.first.guard().join(group.group_books);
       refused = !group.first.run(kVram_glNamedBufferData, {10u + round, 100 * mib});
       if (!refused) kept++;
       group.first.guard().part();
@@ -755,7 +757,7 @@ TEST(gl_vram_guard_share_group, a_group_one_of_whose_contexts_leaked_stays_charg
   CHECK_EQ(group.books.objects(), 0u);
   CHECK_EQ(group.books.held(), 0u);
   CHECK(group.books.invariants_hold());
-  group.second.guard().join(group.books);
+  group.second.guard().join(group.group_books);
   CHECK(group.second.run(kVram_glNamedBufferData, {3, mib}));
   CHECK_EQ(group.first.ledger().used(), 201 * mib);
   group.second.guard().part();
@@ -764,17 +766,45 @@ TEST(gl_vram_guard_share_group, a_group_one_of_whose_contexts_leaked_stays_charg
 TEST(gl_vram_guard_share_group, a_context_on_another_gpu_keeps_its_own_books)
 { GroupRig group;
   Rig elsewhere;
-  elsewhere.guard().join(group.books);
+  elsewhere.guard().join(group.group_books);
   CHECK_EQ(group.books.members(), 2u);
   CHECK(elsewhere.run(kVram_glNamedBufferData, {3, 100 * mib}));
   CHECK_EQ(elsewhere.ledger().used(), 100 * mib);
   CHECK_EQ(group.first.ledger().used(), 0u);
-  elsewhere.guard().join(group.books);
+  elsewhere.guard().join(group.group_books);
   CHECK_EQ(group.books.members(), 2u);
   CHECK(elsewhere.guard().invariants_hold());
+  CHECK_EQ(group.group_books.books(), 2u);
   elsewhere.guard().part();
   CHECK_EQ(elsewhere.ledger().used(), 0u);
-  CHECK_EQ(group.books.members(), 2u); }
+  CHECK_EQ(group.books.members(), 2u);
+  CHECK_EQ(group.group_books.books(), 1u); }
+
+TEST(gl_vram_guard_share_group, an_object_is_refunded_to_the_books_it_was_charged_to_whichever_context_deletes_it)
+{ GroupRig group;
+  Rig elsewhere;
+  elsewhere.guard().join(group.group_books);
+  CHECK(elsewhere.run(kVram_glNamedBufferData, {3, 100 * mib}));
+  texture_target_of[4] = texture_2d;
+  CHECK(elsewhere.run(kVram_glTextureStorage2D, {4, 1, rgba8, 1024, 1024}));
+  CHECK(elsewhere.run(kVram_glNamedRenderbufferStorage, {5, rgba8, 1024, 1024}));
+  CHECK(group.first.run(kVram_glNamedBufferData, {6, 50 * mib}));
+  CHECK_EQ(elsewhere.ledger().used(), 108 * mib);
+  CHECK_EQ(group.first.ledger().used(), 50 * mib);
+  const std::uint32_t buffers[] = {3}, textures[] = {4}, renderbuffers[] = {5}, sibling_s[] = {6};
+  CHECK(group.first.run(kVram_glDeleteBuffers, {1, reinterpret_cast<std::uintptr_t>(buffers)}));
+  CHECK_EQ(elsewhere.ledger().used(), 8 * mib);
+  CHECK(group.second.run(kVram_glDeleteTextures, {1, reinterpret_cast<std::uintptr_t>(textures)}));
+  CHECK(group.first.run(kVram_glDeleteRenderbuffers, {1, reinterpret_cast<std::uintptr_t>(renderbuffers)}));
+  CHECK_EQ(elsewhere.ledger().used(), 0u);
+  CHECK_EQ(elsewhere.guard().objects(), 0u);
+  CHECK(elsewhere.run(kVram_glDeleteBuffers, {1, reinterpret_cast<std::uintptr_t>(sibling_s)}));
+  CHECK_EQ(group.first.ledger().used(), 0u);
+  CHECK_EQ(group.books.objects(), 0u);
+  CHECK(elsewhere.guard().invariants_hold());
+  CHECK(group.first.guard().invariants_hold());
+  elsewhere.guard().part(); }
+
 
 namespace {
 
@@ -1048,3 +1078,43 @@ TEST(gl_vram_guard_share_group, a_replaced_store_gives_its_charge_back_to_the_bo
   group.first.stores().settle(0u);
   CHECK_EQ(group.first.ledger().used(), 0u);
   CHECK(group.first.guard().invariants_hold()); }
+
+TEST(gl_vram_guard_share_group, what_replaces_a_store_a_level_or_a_commitment_gives_back_the_charge_to_the_books_it_was_made_in)
+{ GroupRig group;
+  HostRig  away;
+  away.rig.guard().join(group.group_books);
+  away.rig.bind_buffer(array_buffer, 3);
+  CHECK(away.rig.run(kVram_glBufferData, {array_buffer, 100 * mib, 0, static_read}));
+  CHECK_EQ(away.host.used(), 100 * mib);
+  CHECK(group.first.run(kVram_glNamedBufferData, {3, 50 * mib, 0, stream_draw}));
+  CHECK_EQ(group.first.ledger().used(), 50 * mib);
+  CHECK_EQ(away.rig.ledger().used(), 0u);
+  CHECK_EQ(away.host.used(), 0u);
+  CHECK(away.rig.run(kVram_glNamedBufferData, {3, 20 * mib, 0, stream_draw}));
+  CHECK_EQ(group.first.ledger().used(), 0u);
+  CHECK_EQ(away.rig.ledger().used(), 20 * mib);
+  CHECK_EQ(group.first.stores().open(3u, av::GlBufferStores::Store{av::GlBufferStores::Kind::memory, 0u, 1u}),
+           av::Status::ok);
+  group.first.stores().settle(0u);
+  CHECK_EQ(away.rig.ledger().used(), 0u);
+  bind(texture_2d_binding, 5);
+  CHECK(away.rig.run(kVram_glTexImage2D, {texture_2d, 0, rgba8, 1024, 1024, 0, 0, 0, 0}));
+  CHECK_EQ(away.rig.ledger().used(), 4 * mib);
+  CHECK(group.second.run(kVram_glTexImage2D, {texture_2d, 0, rgba8, 512, 512, 0, 0, 0, 0}));
+  CHECK_EQ(away.rig.ledger().used(), 0u);
+  CHECK_EQ(group.first.ledger().used(), mib);
+  bind(texture_2d_binding, 6);
+  sparse_texture = 6u;
+  CHECK(away.rig.run(kVram_glTexStorage2D, {texture_2d, 1u, rgba8, 16384u, 16384u}));
+  CHECK(away.rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 128u, 64u, 1u, 1u}));
+  CHECK_EQ(away.rig.ledger().used(), 128u * 64u * 4u);
+  CHECK(group.first.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 128u, 0u, 0u, 128u, 64u, 1u, 1u}));
+  CHECK_EQ(away.rig.ledger().used(), 0u);
+  CHECK_EQ(group.first.ledger().used(), mib + 2u * 128u * 64u * 4u);
+  CHECK(away.rig.run(kVram_glTexPageCommitmentARB, {texture_2d, 0u, 0u, 0u, 0u, 4096u, 4096u, 1u, 0u}));
+  CHECK_EQ(group.first.ledger().used(), mib);
+  CHECK_EQ(away.rig.ledger().used(), 0u);
+  CHECK_EQ(away.rig.guard().objects(), 0u);
+  CHECK(away.rig.guard().invariants_hold());
+  CHECK(group.first.guard().invariants_hold());
+  away.rig.guard().part(); }

@@ -1,20 +1,23 @@
 #include "executor/opengl/gl_pending_charges.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opengl/gl_group_books.hpp"
 
 namespace av {
 
 GlPendingCharges::GlPendingCharges()
-    : books_(nullptr), rows_{}, count_(0u), marked_name_(0u), marked_texel_(0u), marked_(false), marked_sparse_(false)
+    : group_(nullptr), books_(nullptr), rows_{}, count_(0u), marked_name_(0u), marked_texel_(0u), marked_(false),
+      marked_sparse_(false)
 {
     AV_SCOPE("GlPendingCharges::GlPendingCharges");
 }
 
 // A command whose charges are still pending when the next one begins never reached the driver, so they go back.
-void GlPendingCharges::begin(GlVramBooks &books)
+void GlPendingCharges::begin(GlGroupBooks &group, GlVramBooks &books)
 {
     AV_SCOPE("GlPendingCharges::begin");
     undo();
+    group_ = &group;
     books_ = &books;
 }
 
@@ -24,7 +27,8 @@ bool GlPendingCharges::raise(GlVramBooks::Kind kind, uint32_t name, uint32_t slo
     if (books_ == nullptr || count_ == most_rows) return false;
     uint64_t before = 0u;
     if (!books_->raise(kind, name, slot, bytes, before)) return false;
-    if (before != bytes) rows_[count_++] = Row{kind, name, slot, before, bytes};
+    if (before != bytes || (bytes == 0u && group_->row(kind, name, slot) != 0u))
+        rows_[count_++] = Row{kind, name, slot, before, bytes};
     return true;
 }
 
@@ -42,7 +46,7 @@ void GlPendingCharges::keep()
 {
     AV_SCOPE("GlPendingCharges::keep");
     for (uint32_t at = 0u; at < count_; at++)
-        static_cast<void>(books_->charge(rows_[at].kind_, rows_[at].name_, rows_[at].slot_, rows_[at].after_));
+        group_->keep(*books_, rows_[at].kind_, rows_[at].name_, rows_[at].slot_, rows_[at].after_);
     if (marked_ && marked_sparse_) books_->make_sparse(marked_name_, marked_texel_);
     else if (marked_) books_->make_dense(marked_name_);
     clear();
@@ -76,9 +80,9 @@ bool GlPendingCharges::pending() const
 bool GlPendingCharges::invariants_hold() const
 {
     AV_SCOPE("GlPendingCharges::invariants_hold");
-    if (count_ > most_rows || (count_ != 0u && books_ == nullptr)) return false;
+    if (count_ > most_rows || (count_ != 0u && (books_ == nullptr || group_ == nullptr))) return false;
     for (uint32_t at = 0u; at < count_; at++)
-        if (rows_[at].before_ == rows_[at].after_) return false;
+        if (rows_[at].before_ == rows_[at].after_ && rows_[at].after_ != 0u) return false;
     return marked_ || (marked_name_ == 0u && marked_texel_ == 0u && !marked_sparse_);
 }
 

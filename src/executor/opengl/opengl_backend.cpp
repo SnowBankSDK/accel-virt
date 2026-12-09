@@ -209,7 +209,7 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
         return false;
     }
     if (group != nullptr) privates_.join(group->reserved_buffers());
-    if (group != nullptr) vram_guard_.join(group->vram_books());
+    if (group != nullptr) vram_guard_.join(group->group_books());
     if (group != nullptr) pins_ = group->pinned_pages().join(progress_) ? &group->pinned_pages() : nullptr;
     if (group != nullptr) store_book_.join(group->buffer_stores(), pins_);
     shared_fences_ = group != nullptr ? &group->fences() : nullptr;

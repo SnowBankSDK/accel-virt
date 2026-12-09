@@ -10,6 +10,7 @@
 namespace av {
 
 class BlockSource;
+class GlGroupBooks;
 class GlPinnedPages;
 class GlVramBooks;
 class SourceMemory;
@@ -19,8 +20,8 @@ class SourceMemory;
 // store it sent on a buffer was taken (a refused call has no effect, GL 4.6 2.3.1) while another context's store may
 // have made the storage the group holds. One call is open at a time: the one the driver is about to judge. A store that
 // replaces a pin ends it in the group's pinned pages, as deleting the buffer does (AMD_pinned_memory). What the books
-// charge for a buffer is its store's: the store a kept call replaces leaves its charge with it (charge_to names the
-// books the context charges).
+// charge for a buffer is its store's: the store a kept call replaces gives its charge back to whichever of the group's
+// books it was charged to (charge_to names the group's books and the ones the context charges).
 class GlStoreBook {
 public:
     explicit GlStoreBook(BlockSource &blocks);
@@ -29,7 +30,7 @@ public:
 
     void join(GlBufferStores &group, GlPinnedPages *pins);
     void part();
-    void charge_to(GlVramBooks &books);
+    void charge_to(GlGroupBooks &group, GlVramBooks &books);
 
     [[nodiscard]] Status open(uint32_t buffer, const GlBufferStores::Store &store);
     void                 settle(uint32_t verdict);
@@ -51,6 +52,7 @@ private:
     GlBufferStores                own_;
     GlBufferStores               *stores_;
     GlPinnedPages                *pins_;
+    GlGroupBooks                 *group_;
     GlVramBooks                  *books_;
     KeyedSlots<uint32_t, uint8_t> refused_;
     GlBufferStores::Store         store_;

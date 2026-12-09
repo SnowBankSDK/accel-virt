@@ -1,14 +1,14 @@
 #include "executor/opengl/gl_store_book.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opengl/gl_group_books.hpp"
 #include "executor/opengl/gl_pinned_pages.hpp"
-#include "executor/opengl/gl_vram_books.hpp"
 
 namespace av {
 
 GlStoreBook::GlStoreBook(BlockSource &blocks)
-    : own_(blocks), stores_(&own_), pins_(nullptr), books_(nullptr), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u),
-      open_(false), spare_(false)
+    : own_(blocks), stores_(&own_), pins_(nullptr), group_(nullptr), books_(nullptr), refused_(blocks, Pool::paged),
+      store_{}, buffer_(0u), made_(0u), open_(false), spare_(false)
 {
     AV_SCOPE("GlStoreBook::GlStoreBook");
     own_.enter();
@@ -33,9 +33,10 @@ void GlStoreBook::part()
     own_.enter();
 }
 
-void GlStoreBook::charge_to(GlVramBooks &books)
+void GlStoreBook::charge_to(GlGroupBooks &group, GlVramBooks &books)
 {
     AV_SCOPE("GlStoreBook::charge_to");
+    group_ = &group;
     books_ = &books;
 }
 
@@ -75,10 +76,12 @@ void GlStoreBook::settle(uint32_t verdict)
     const GlBufferStores::Kind replaced = stores_->keep(buffer_, store_);
     if (replaced == GlBufferStores::Kind::pinned && pins_ != nullptr) pins_->end(1, &buffer_);
     // The buffer's charge becomes the new store's: glBufferData's and glBufferStorage's is the call's own, which the
-    // guard keeps once this verdict is recorded; a memory object's, a pin's or a slice's pages are the guest's or
-    // another API's, so the store charges nothing and the one it replaced gives its charge back.
-    if (books_ != nullptr && store_.kind_ != GlBufferStores::Kind::data && store_.kind_ != GlBufferStores::Kind::storage)
-        books_->forget(GlVramBooks::Kind::buffer, 1u, &buffer_);
+    // guard keeps in the books this context charges once this verdict is recorded, so the books of any other context
+    // the replaced store was charged to give it back; a memory object's, a pin's or a slice's pages are the guest's or
+    // another API's, so the store charges nothing and the one it replaced gives its charge back wherever it was made.
+    const bool charges = store_.kind_ == GlBufferStores::Kind::data || store_.kind_ == GlBufferStores::Kind::storage;
+    if (group_ != nullptr && charges) group_->forget_except(*books_, GlVramBooks::Kind::buffer, buffer_);
+    else if (group_ != nullptr) group_->forget(GlVramBooks::Kind::buffer, 1u, &buffer_);
     if (refused_.count() != 0u) static_cast<void>(refused_.erase(buffer_));
 }
 
