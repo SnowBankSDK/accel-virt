@@ -157,6 +157,34 @@ constexpr unsigned gl_condition_satisfied = 0x911C;
 constexpr unsigned gl_sync_flush_commands_bit = 0x1;
 constexpr std::uint64_t second_ns = 1000000000u;
 
+// EXT_external_objects_fd defines one handle type, OPAQUE_FD, a payload exported by a driver with the same UUIDs.
+// Mesa takes a dma-buf as one and NVIDIA 620 refuses it, so whether the GPU can write the guest's memory is the
+// driver's answer for the allocation's own descriptor.
+bool takes_as_memory_object(OpenGlBackend &backend, int fd, std::uint64_t bytes)
+{ using Create = void (*)(int, unsigned *);
+  using Parameter = void (*)(unsigned, unsigned, const int *);
+  using Import = void (*)(unsigned, std::uint64_t, unsigned, int);
+  using Delete = void (*)(int, const unsigned *);
+  constexpr unsigned dedicated_memory_object = 0x9581u;
+  constexpr unsigned handle_type_opaque_fd = 0x9586u;
+  const auto create = reinterpret_cast<Create>(eglGetProcAddress("glCreateMemoryObjectsEXT"));
+  const auto parameter = reinterpret_cast<Parameter>(eglGetProcAddress("glMemoryObjectParameterivEXT"));
+  const auto import = reinterpret_cast<Import>(eglGetProcAddress("glImportMemoryFdEXT"));
+  const auto remove = reinterpret_cast<Delete>(eglGetProcAddress("glDeleteMemoryObjectsEXT"));
+  if (create == nullptr || parameter == nullptr || import == nullptr || remove == nullptr) return false;
+  const av::glproto::RealGl &gl = OpenGlBackendProbe::gl(backend);
+  while (gl.glGetError() != 0u) {}
+  const int copy = dup(fd);
+  unsigned  memory = 0u;
+  const int dedicated = 1;
+  create(1, &memory);
+  parameter(memory, dedicated_memory_object, &dedicated);
+  import(memory, bytes, handle_type_opaque_fd, copy);
+  const bool taken = gl.glGetError() == 0u;
+  if (!taken) close(copy);
+  remove(1, &memory);
+  return taken; }
+
 bool run_command(OpenGlBackend &backend, std::uint32_t id, const av::WireWriter &frame, const std::uint8_t *bytes,
                  std::uint8_t *reply, std::size_t reply_bytes, std::size_t &replied)
 {
@@ -432,7 +460,7 @@ TEST(opengl_backend_device, a_pixel_read_lands_in_the_adopted_region)
       backend.shut_down();
   } }
 
-TEST(opengl_backend_device, a_pixel_read_into_a_source_region_is_written_by_the_gpu)
+TEST(opengl_backend_device, a_pixel_read_into_a_source_region_is_written_by_the_gpu_where_the_gl_takes_its_memory)
 { Displays displays;
   for (std::uint32_t index = 0u; index < displays.count(); index++) {
       SourceAllocation allocation(displays.source(index), sizeof region);
@@ -444,6 +472,7 @@ TEST(opengl_backend_device, a_pixel_read_into_a_source_region_is_written_by_the_
       std::memset(guest, 0, sizeof region);
       OpenGlBackend backend(displays.log());
       CHECK(backend.initialize(displays.at(index), nullptr, nullptr));
+      const bool taken = takes_as_memory_object(backend, allocation.descriptor(), allocation.memory().size());
       std::uint64_t handle = 0u;
       CHECK(backend.adopt(allocation.memory(), arena_at(0u), handle));
       {
@@ -474,7 +503,7 @@ TEST(opengl_backend_device, a_pixel_read_into_a_source_region_is_written_by_the_
       av::WireReader payload(frame, read.offset());
       av::WireWriter answer(reply, sizeof reply);
       CHECK(backend.run(av::glproto::kCmd_glReadPixels, payload, answer, arena));
-      CHECK(OpenGlBackendProbe::packs(backend));
+      CHECK_EQ(OpenGlBackendProbe::packs(backend), taken);
       CHECK_EQ(guest[page], 255u);
       CHECK_EQ(guest[page + 1u], 0u);
       CHECK_EQ(guest[page + 2u], 255u);
