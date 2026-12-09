@@ -987,7 +987,9 @@ TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_and_
     std::atomic<bool> tripped{false};
     std::atomic<bool> returned{false};
     std::atomic<bool> lost_during_update{false};
+    std::uint32_t     before = 0u;
     triangle.draw_and_keep();
+    CHECK_EQ(read_target(wire, before, 8u), 0u);
     hold.hold();
     triangle.draw_and_keep();
     std::uint64_t refusals = 0u;
@@ -1021,6 +1023,8 @@ TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_and_
     CHECK(device->lost());
     CHECK_EQ(idle_pad.raised.load(), 1u);
     CHECK(held_idle.backend().lost());
+    CHECK_EQ(before & 0xff00ffffu, 0xff000000u);
+    CHECK((before >> 16u & 0xffu) >= 0x7fu && (before >> 16u & 0xffu) <= 0x80u);
     held.backend().shut_down();
     held_idle.backend().shut_down();
     CHECK(device->renew(1000u));
