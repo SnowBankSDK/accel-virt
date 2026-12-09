@@ -4,13 +4,8 @@
 
 namespace av {
 
-extern "C" void CL_CALLBACK av_cl_event_completed(cl_event, cl_int, void *user_data)
-{
-    static_cast<ClEventRegistration *>(user_data)->completed();
-}
-
 ClEventSignals::ClEventSignals(BlockSource &blocks)
-    : slots_(blocks, Pool::paged), cursor_(0u), generation_(1u), taken_(0u), signalled_(0u), stale_(0u), wake_()
+    : ClCallbackOwner(), generation_(1u), taken_(0u), signalled_(0u), stale_(0u), wake_(), registrations_(blocks, *this)
 {
     AV_SCOPE("ClEventSignals::ClEventSignals");
 }
@@ -27,21 +22,11 @@ bool ClEventSignals::bound() const
     return wake_.bound();
 }
 
-ClEventRegistration *ClEventSignals::take()
+ClLentRecord *ClEventSignals::take()
 {
     AV_SCOPE("ClEventSignals::take");
-    const uint32_t made = slots_.slots();
-    uint32_t       slot = KeyedSlots<uint32_t, ClEventRegistration>::no_slot;
-    for (uint32_t looked = 0u; looked < made && slot == KeyedSlots<uint32_t, ClEventRegistration>::no_slot; looked++)
-        if (!slots_.at((cursor_ + looked) % made)->lent()) slot = (cursor_ + looked) % made;
-    if (slot == KeyedSlots<uint32_t, ClEventRegistration>::no_slot) {
-        if (slots_.insert(made, ClEventRegistration(), slot) != Status::ok) return nullptr;
-        slots_.at(slot)->bind(*this);
-    }
-    cursor_ = slot + 1u;
-    ClEventRegistration *const taken = slots_.at(slot);
-    taken->arm(__atomic_load_n(&generation_, __ATOMIC_ACQUIRE));
-    __atomic_fetch_add(&taken_, 1u, __ATOMIC_ACQ_REL);
+    ClLentRecord *const taken = registrations_.lend(__atomic_load_n(&generation_, __ATOMIC_ACQUIRE));
+    if (taken != nullptr) __atomic_fetch_add(&taken_, 1u, __ATOMIC_ACQ_REL);
     return taken;
 }
 
@@ -51,18 +36,26 @@ cl_int ClEventSignals::watch(cl_event event, cl_int type)
 {
     AV_SCOPE("ClEventSignals::watch");
     if (!bound()) return CL_INVALID_OPERATION;
-    ClEventRegistration *const slot = take();
+    ClLentRecord *const slot = take();
     if (slot == nullptr) return CL_OUT_OF_HOST_MEMORY;
-    const cl_int registered = ::clSetEventCallback(event, type, &av_cl_event_completed, slot);
+    const cl_int registered = ::clSetEventCallback(event, type, &av_cl_lent_event_reached, slot);
     if (registered != CL_SUCCESS) give_back(slot);
     return registered;
 }
 
-void ClEventSignals::give_back(ClEventRegistration *registration)
+void ClEventSignals::give_back(ClLentRecord *registration)
 {
     AV_SCOPE("ClEventSignals::give_back");
     if (registration == nullptr || !registration->lent()) return;
-    if (registration->disarm()) answered();
+    if (registration->take_back() != 0u) answered();
+}
+
+// Runs on whichever thread the host driver completes the event on.
+void ClEventSignals::returned(uint64_t generation)
+{
+    AV_SCOPE("ClEventSignals::returned");
+    signal_from_host(generation);
+    answered();
 }
 
 void ClEventSignals::answered()
@@ -77,9 +70,7 @@ void ClEventSignals::shut_down()
 {
     AV_SCOPE("ClEventSignals::shut_down");
     __atomic_add_fetch(&generation_, uint64_t{1}, __ATOMIC_ACQ_REL);
-    slots_.for_each([this](uint32_t, ClEventRegistration &registration) {
-        if (registration.retire()) answered();
-    });
+    __atomic_fetch_sub(&taken_, registrations_.retire(), __ATOMIC_ACQ_REL);
     wake_.clear();
 }
 
@@ -108,7 +99,7 @@ uint64_t ClEventSignals::signalled() const
 uint64_t ClEventSignals::stale() const
 {
     AV_SCOPE("ClEventSignals::stale");
-    return __atomic_load_n(&stale_, __ATOMIC_RELAXED);
+    return __atomic_load_n(&stale_, __ATOMIC_RELAXED) + registrations_.late();
 }
 
 bool ClEventSignals::invariants_hold() const
@@ -117,13 +108,12 @@ bool ClEventSignals::invariants_hold() const
     if (generation_ == 0u) return false;
     uint32_t taken = 0u;
     bool     holds = true;
-    slots_.for_each([this, &taken, &holds](uint32_t, const ClEventRegistration &registration) {
-        holds = holds && registration.invariants_hold();
-        if (registration.generation() == 0u) return;
-        holds = holds && registration.generation() == generation_;
+    registrations_.for_each([this, &taken, &holds](const ClLentRecord &registration) {
+        if (registration.carried() == 0u) return;
+        holds = holds && registration.carried() == generation_;
         ++taken;
     });
-    return holds && taken == taken_;
+    return holds && taken == taken_ && registrations_.invariants_hold();
 }
 
 }

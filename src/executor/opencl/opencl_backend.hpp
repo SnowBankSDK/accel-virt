@@ -22,6 +22,7 @@
 #include "executor/host_object_registry.hpp"
 #include "core/support/keyed_slots.hpp"
 #include "executor/opencl/cl_device_memory.hpp"
+#include "executor/opencl/cl_source_holds.hpp"
 #include "executor/opencl/cl_kernel_arguments.hpp"
 #include "executor/opencl/cl_pointer_uses.hpp"
 #include "executor/opencl/cl_svm_blocks.hpp"
@@ -332,6 +333,7 @@ private:
     ClKernelArguments kernel_arguments_;
     ClSvmBlocks       svm_blocks_;
     ClDeviceMemory   device_memory_;
+    ClSourceHolds    sources_;
     GuestBytes       guest_;
     GuestRegion      arena_;
     const ImportTable *imported_;

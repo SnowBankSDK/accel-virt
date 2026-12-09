@@ -6,11 +6,11 @@
 #include "harness/executor/stalling_ledger.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
+#include "harness/platform/outliving_blocks.hpp"
 
 #include <CL/cl.h>
 
 #include <cstdint>
-#include <cstdlib>
 #include <pthread.h>
 
 using av::ClDeviceMemory;
@@ -55,39 +55,6 @@ void *freed_on_a_driver_thread(void *memory)
     freed_by_the_driver(static_cast<cl_mem>(memory));
     return nullptr;
 }
-
-// What an owner keeps for the driver past its own end is freed when the process ends; these blocks end with the test,
-// after the driver's late callbacks have run into them.
-class OutlivingBlocks final : public av::BlockSource {
-public:
-    OutlivingBlocks() : blocks_(), live_(0u) {}
-    ~OutlivingBlocks()
-    {
-        for (std::uint32_t at = 0u; at < live_; at++) std::free(blocks_[at]);
-    }
-
-    void *allocate(size_t bytes, av::Pool) override
-    {
-        void *const block = live_ < most_blocks ? std::malloc(bytes) : nullptr;
-        if (block != nullptr) blocks_[live_++] = block;
-        return block;
-    }
-    void release(void *block) override
-    {
-        for (std::uint32_t at = 0u; at < live_; at++)
-            if (blocks_[at] == block) blocks_[at] = blocks_[--live_];
-        std::free(block);
-    }
-    void require_irql_at_most(av::Irql, const char *) override {}
-
-    std::uint32_t live() const { return live_; }
-
-private:
-    static constexpr std::uint32_t most_blocks = 16u;
-
-    void         *blocks_[most_blocks];
-    std::uint32_t live_;
-};
 
 // A test ends as a context does: the driver frees what is left and runs the callbacks of what it frees, so no record is
 // still lent to it when the owner goes.
@@ -200,7 +167,7 @@ TEST(cl_device_memory, what_the_driver_frees_is_told_to_the_shared_total_by_its_
   CHECK_EQ(freed.total(), 0u);
   freed_by_the_driver(handle(0x10));
   CHECK_EQ(freed.total(), 8u << 20);
-  rig.memory.destroyed(1u << 20);
+  rig.memory.returned(1u << 20);
   CHECK_EQ(freed.total(), 10u << 20); }
 
 TEST(cl_device_memory, a_claim_past_the_cap_fails_with_the_allocation_failure_and_holds_nothing)
@@ -554,7 +521,7 @@ TEST(cl_device_memory, with_no_ledger_bound_staging_is_made_and_charges_nothing)
   CHECK(memory.invariants_hold()); }
 
 TEST(cl_device_memory, an_owner_that_ends_while_the_driver_holds_its_records_keeps_them_and_their_late_callbacks_reach_nothing_of_it)
-{ OutlivingBlocks   blocks;
+{ av::OutlivingBlocks blocks;
   VramLedger        ledger;
   av::ClFreedMemory freed;
   ledger.learn(16 * gib);
@@ -578,7 +545,7 @@ TEST(cl_device_memory, an_owner_that_ends_while_the_driver_holds_its_records_kee
   CHECK_EQ(freed.total(), 0u); }
 
 TEST(cl_device_memory, an_owner_that_ends_with_every_record_back_from_the_driver_frees_them_all)
-{ OutlivingBlocks blocks;
+{ av::OutlivingBlocks blocks;
   VramLedger      ledger;
   ledger.learn(16 * gib);
   destructors = Destructors{};
@@ -595,7 +562,7 @@ TEST(cl_device_memory, an_owner_that_ends_with_every_record_back_from_the_driver
   CHECK_EQ(ledger.used(), 0u); }
 
 TEST(cl_device_memory, an_owner_that_ends_while_a_callback_gives_a_claim_back_through_it_waits_for_the_callback_to_leave)
-{ OutlivingBlocks                   blocks;
+{ av::OutlivingBlocks               blocks;
   av::StallingLedger                ledger;
   av::ClFreedMemory                 freed;
   av::ObjectStorage<ClDeviceMemory> owner;
@@ -620,7 +587,7 @@ TEST(cl_device_memory, an_owner_that_ends_while_a_callback_gives_a_claim_back_th
   CHECK_EQ(blocks.live(), 0u); }
 
 TEST(cl_device_memory, abandoning_a_session_while_a_callback_gives_a_claim_back_waits_for_the_callback_to_leave)
-{ OutlivingBlocks    blocks;
+{ av::OutlivingBlocks blocks;
   av::StallingLedger ledger;
   destructors = Destructors{};
   ClDeviceMemory memory(blocks);

@@ -7,12 +7,13 @@
 #include "device/abi/av_executor.h"
 #include "executor/opencl/cl_event_signals.hpp"
 #include "executor/opencl/host_svm_ranges.hpp"
-#include "executor/opencl/cl_event_registration.hpp"
+#include "executor/opencl/cl_lent_record.hpp"
 #include "executor/opencl/opencl_backend.hpp"
 #include "executor/shim/gl_display.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/shim/opencl_device.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
+#include "harness/executor/driver_patience.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/submission/blob_role.hpp"
 #include "proto/wire/guest_bytes.hpp"
@@ -696,7 +697,11 @@ struct OpenClBackendProbe {
 
     Status share(void *object, std::uint64_t detail) const
     { return backend.hold_for_share(static_cast<cl_mem>(object), detail); }
-    ClEventRegistration *registration() const { return backend.events_.take(); }
+    ClLentRecord *registration() const { return backend.events_.take(); }
+    // The driver runs an event's callbacks on a thread of its own once the event completes, not before the call that
+    // completed it returns.
+    bool callbacks_ran() const
+    { return av::DriverPatience().waited([this] { return backend.events_.outstanding() == 0u; }); }
 };
 }
 
@@ -710,13 +715,13 @@ TEST(opencl_backend, the_event_callbacks_of_a_backend_that_left_its_device_wake_
   OpenClBackend backend(lines.log);
   backend.bind_signal(&count_backend_wake, nullptr);
   backend_wakes = 0u;
-  av::ClEventRegistration *const kept = av::OpenClBackendProbe{backend}.registration();
-  av::ClEventRegistration *const left = av::OpenClBackendProbe{backend}.registration();
+  av::ClLentRecord *const kept = av::OpenClBackendProbe{backend}.registration();
+  av::ClLentRecord *const left = av::OpenClBackendProbe{backend}.registration();
   CHECK(kept != nullptr && left != nullptr);
-  kept->completed();
+  kept->returned();
   CHECK_EQ(backend_wakes, 1u);
   backend.leave_device();
-  left->completed();
+  left->returned();
   CHECK_EQ(backend_wakes, 1u);
   CHECK(!left->lent());
   backend.shut_down(); }
@@ -1288,4 +1293,5 @@ TEST(opencl_backend, callback_registrations_grow_and_are_refused_only_with_no_ro
   CHECK_EQ(registered, CL_OUT_OF_HOST_MEMORY);
   for (cl_event event : events) CHECK_EQ(::clSetUserEventStatus(event, CL_COMPLETE), CL_SUCCESS);
   for (cl_event event : events) CHECK_EQ(::clReleaseEvent(event), CL_SUCCESS);
+  CHECK(av::OpenClBackendProbe{backend}.callbacks_ran());
   backend.shut_down(); }

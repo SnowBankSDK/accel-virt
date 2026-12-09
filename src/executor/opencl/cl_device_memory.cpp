@@ -5,11 +5,6 @@
 #include "executor/opencl/cl_freed_memory.hpp"
 #include "executor/opencl/cl_image_bytes.hpp"
 
-extern "C" void CL_CALLBACK av_cl_claimed_memory_destroyed(cl_mem, void *user_data)
-{
-    static_cast<av::ClMemoryClaim *>(user_data)->destroyed();
-}
-
 namespace av {
 
 namespace {
@@ -25,18 +20,9 @@ uint64_t key_of(const void *address)
 }
 
 ClDeviceMemory::ClDeviceMemory(BlockSource &blocks)
-    : account_(), host_(), sizes_(blocks, Pool::paged), claims_(), cursor_(0u), freed_(nullptr)
+    : ClCallbackOwner(), account_(), host_(), sizes_(blocks, Pool::paged), freed_(nullptr), claims_(blocks, *this)
 {
     AV_SCOPE("ClDeviceMemory::ClDeviceMemory");
-    static_cast<void>(claims_.construct(blocks, Pool::paged));
-}
-
-ClDeviceMemory::~ClDeviceMemory()
-{
-    AV_SCOPE("ClDeviceMemory::~ClDeviceMemory");
-    retire_records();
-    if (lends()) claims_.forget();
-    else claims_.destroy();
 }
 
 void ClDeviceMemory::bind(ByteLedger *vram, ByteLedger *host)
@@ -75,12 +61,12 @@ bool ClDeviceMemory::keep(cl_mem memory, uint64_t claimed)
 {
     AV_SCOPE("ClDeviceMemory::keep");
     if (claimed == 0u) return true;
-    ClMemoryClaim *const record = lend(claimed);
+    ClLentRecord *const record = claims_.lend(claimed);
     if (record == nullptr) {
         unclaim(claimed);
         return false;
     }
-    if (::clSetMemObjectDestructorCallback(memory, &av_cl_claimed_memory_destroyed, record) == CL_SUCCESS) return true;
+    if (::clSetMemObjectDestructorCallback(memory, &av_cl_lent_memory_freed, record) == CL_SUCCESS) return true;
     unclaim(record->take_back());
     return false;
 }
@@ -126,24 +112,6 @@ cl_mem ClDeviceMemory::staged(cl_mem made, uint64_t claimed, cl_int &status)
     return nullptr;
 }
 
-ClMemoryClaim *ClDeviceMemory::lend(uint64_t claimed)
-{
-    AV_SCOPE("ClDeviceMemory::lend");
-    KeyedSlots<uint32_t, ClMemoryClaim> &claims = claims_.object();
-    const uint32_t                       made = claims.slots();
-    uint32_t                             slot = KeyedSlots<uint32_t, ClMemoryClaim>::no_slot;
-    for (uint32_t looked = 0u; looked < made && slot == KeyedSlots<uint32_t, ClMemoryClaim>::no_slot; looked++)
-        if (!claims.at((cursor_ + looked) % made)->lent()) slot = (cursor_ + looked) % made;
-    if (slot == KeyedSlots<uint32_t, ClMemoryClaim>::no_slot) {
-        if (claims.insert(made, ClMemoryClaim(), slot) != Status::ok) return nullptr;
-        claims.at(slot)->bind(*this);
-    }
-    cursor_ = slot + 1u;
-    ClMemoryClaim *const record = claims.at(slot);
-    record->lend(claimed);
-    return record;
-}
-
 bool ClDeviceMemory::keep_svm(const void *address, uint64_t claimed)
 {
     AV_SCOPE("ClDeviceMemory::keep_svm");
@@ -178,36 +146,18 @@ uint64_t ClDeviceMemory::forget_svm(const void *address)
 }
 
 // Runs on whichever thread the host driver frees the memory on, so it touches only what is atomic.
-void ClDeviceMemory::destroyed(uint64_t claimed)
+void ClDeviceMemory::returned(uint64_t claimed)
 {
-    AV_SCOPE("ClDeviceMemory::destroyed");
+    AV_SCOPE("ClDeviceMemory::returned");
     unclaim(claimed);
     ClFreedMemory *const freed = __atomic_load_n(&freed_, __ATOMIC_ACQUIRE);
     if (freed != nullptr) static_cast<void>(freed->add_object(claimed & ~host_bit));
 }
 
-// From here on a callback gives nothing back through this object, and one that took its claim first has given it back.
-void ClDeviceMemory::retire_records()
-{
-    AV_SCOPE("ClDeviceMemory::retire_records");
-    claims_.object().for_each([](uint32_t, ClMemoryClaim &record) {
-        static_cast<void>(record.retire());
-        record.settle();
-    });
-}
-
-bool ClDeviceMemory::lends() const
-{
-    AV_SCOPE("ClDeviceMemory::lends");
-    bool lent = false;
-    claims_.object().for_each([&lent](uint32_t, const ClMemoryClaim &record) { lent = lent || record.lent(); });
-    return lent;
-}
-
 uint64_t ClDeviceMemory::clear()
 {
     AV_SCOPE("ClDeviceMemory::clear");
-    retire_records();
+    static_cast<void>(claims_.retire());
     const uint64_t left = account_.held() + host_.held();
     sizes_.clear();
     static_cast<void>(account_.close());
@@ -221,7 +171,7 @@ uint64_t ClDeviceMemory::clear()
 void ClDeviceMemory::abandon()
 {
     AV_SCOPE("ClDeviceMemory::abandon");
-    retire_records();
+    static_cast<void>(claims_.retire());
     sizes_.clear();
     static_cast<void>(account_.write_off());
     static_cast<void>(host_.write_off());
@@ -266,11 +216,7 @@ uint64_t ClDeviceMemory::free_bytes() const
 uint32_t ClDeviceMemory::objects() const
 {
     AV_SCOPE("ClDeviceMemory::objects");
-    uint32_t claimed = 0u;
-    claims_.object().for_each([&claimed](uint32_t, const ClMemoryClaim &record) {
-        if (record.claimed() != 0u) claimed++;
-    });
-    return sizes_.count() + claimed;
+    return sizes_.count() + claims_.carrying();
 }
 
 bool ClDeviceMemory::invariants_hold() const
@@ -278,18 +224,14 @@ bool ClDeviceMemory::invariants_hold() const
     AV_SCOPE("ClDeviceMemory::invariants_hold");
     uint64_t total = 0u;
     uint64_t resident = 0u;
-    bool     records = true;
     auto     count = [&total, &resident](uint64_t bytes) {
         if ((bytes & host_bit) != 0u) resident += bytes & ~host_bit;
         else total += bytes;
     };
     sizes_.for_each([&count](uint64_t, const uint64_t &bytes) { count(bytes); });
-    claims_.object().for_each([&count, &records](uint32_t, const ClMemoryClaim &record) {
-        count(record.claimed());
-        records = records && record.invariants_hold();
-    });
-    return records && total == account_.held() && resident == host_.held() && sizes_.invariants_hold() &&
-           claims_.object().invariants_hold();
+    claims_.for_each([&count](const ClLentRecord &record) { count(record.carried()); });
+    return total == account_.held() && resident == host_.held() && sizes_.invariants_hold() &&
+           claims_.invariants_hold();
 }
 
 }

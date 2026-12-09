@@ -1,8 +1,8 @@
 #ifndef AV_CL_EVENT_SIGNALS_HPP
 #define AV_CL_EVENT_SIGNALS_HPP
 
-#include "core/support/keyed_slots.hpp"
-#include "executor/opencl/cl_event_registration.hpp"
+#include "executor/opencl/cl_callback_owner.hpp"
+#include "executor/opencl/cl_lent_records.hpp"
 #include "executor/wake_signal.hpp"
 #include "proto/generated/opencl/cl_dispatch_server.h"
 
@@ -12,7 +12,9 @@ namespace av {
 
 struct ClEventSignalsProbe;
 
-class ClEventSignals {
+// The clSetEventCallback registrations the executor made to wake the session: each rides a ClLentRecord carrying the
+// generation of the session it signals, which a session that ends takes away while the host still holds it.
+class ClEventSignals final : public ClCallbackOwner {
 public:
     explicit ClEventSignals(BlockSource &blocks);
     ClEventSignals(const ClEventSignals &) = delete;
@@ -21,9 +23,10 @@ public:
     void bind(void (*signal)(void *context), void *context);
     bool bound() const;
 
-    ClEventRegistration *take();
-    void                 give_back(ClEventRegistration *registration);
+    ClLentRecord        *take();
+    void                 give_back(ClLentRecord *registration);
     [[nodiscard]] cl_int watch(cl_event event, cl_int type);
+    void                 returned(uint64_t generation) override;
 
     void answered();
 
@@ -40,13 +43,12 @@ public:
 private:
     friend struct ClEventSignalsProbe;
 
-    KeyedSlots<uint32_t, ClEventRegistration> slots_;
-    uint32_t cursor_;
-    uint64_t generation_;
-    uint32_t taken_;
-    uint64_t signalled_;
-    uint64_t   stale_;
-    WakeSignal wake_;
+    uint64_t      generation_;
+    uint32_t      taken_;
+    uint64_t      signalled_;
+    uint64_t      stale_;
+    WakeSignal    wake_;
+    ClLentRecords registrations_;
 };
 
 }

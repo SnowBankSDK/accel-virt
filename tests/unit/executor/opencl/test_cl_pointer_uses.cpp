@@ -78,6 +78,14 @@ void wake(void *) { woken++; }
 void fire(std::uint32_t callback)
 {
     driver.callbacks[callback].notify(driver.callbacks[callback].event, CL_COMPLETE, driver.callbacks[callback].user_data);
+    driver.callbacks[callback].notify = nullptr;
+}
+
+// A driver runs every callback it was handed once its event completes; one the test never fired runs as the test ends.
+void fire_what_is_left()
+{
+    for (std::uint32_t callback = 0u; callback < most_callbacks; callback++)
+        if (driver.callbacks[callback].notify != nullptr) fire(callback);
 }
 
 cl_event  event(std::uint32_t index) { return reinterpret_cast<cl_event>(&driver.events[index]); }
@@ -101,6 +109,9 @@ struct Rig {
     { driver = Driver{};
       woken = 0u;
       signals.bind(&wake, nullptr); }
+    ~Rig() { fire_what_is_left(); }
+    Rig(const Rig &) = delete;
+    Rig &operator=(const Rig &) = delete;
     void used(std::uint64_t memory, std::uint32_t command)
     { CHECK(uses.stage(memory, nullptr));
       uses.commit(event(command)); }

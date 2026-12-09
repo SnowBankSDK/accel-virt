@@ -66,12 +66,6 @@ uint64_t number_of(const void *object)
 
 }
 
-extern "C" void CL_CALLBACK av_cl_memory_destroyed(cl_mem, void *user_data)
-{
-    SourceMemory *const memory = static_cast<SourceMemory *>(user_data);
-    memory->owner()->release(*memory);
-}
-
 OpenClBackend::OpenClBackend(DriverLog &lines) : OpenClBackend(heap_, lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");
@@ -83,7 +77,7 @@ OpenClBackend::OpenClBackend(BlockSource &blocks, DriverLog &lines)
       direct_(blocks, vehicle_, renderbuffer_textures_), copied_(blocks, object_bytes_, renderbuffer_textures_, device_memory_, guest_wait_),
       gl_(nullptr), reaches_gl_(false), imports_(false), context_(nullptr), queue_(nullptr), handles_(blocks),
       shares_(blocks, Pool::paged),
-       svm_(blocks), mapped_(blocks), uses_(blocks, events_), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_, uses_), device_memory_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_, handles_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_, uses_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
+       svm_(blocks), mapped_(blocks), uses_(blocks, events_), kernel_arguments_(blocks), svm_blocks_(blocks, kernel_arguments_, uses_), device_memory_(blocks), sources_(blocks), guest_(), arena_(guest_, lines), imported_(nullptr), events_(blocks), user_events_(blocks), drain_markers_(blocks), read_ahead_(shares_, handles_), clock_(), queue_wait_(clock_), guest_wait_(queue_wait_, user_events_), fresh_(queue_wait_, uses_), pacer_(), transfers_(guest_wait_), paced_queue_(nullptr), marker_(nullptr), ran_(0u),
       lost_(false), lines_(lines)
 {
     AV_SCOPE("OpenClBackend::OpenClBackend");
@@ -598,10 +592,8 @@ cl_mem OpenClBackend::on_clCreateBufferWithProperties(cl_context context,
         if (errcode_ret != nullptr) *errcode_ret = made_status;
         return nullptr;
     }
-    store->acquire();
-    made_status = ::clSetMemObjectDestructorCallback(made, &av_cl_memory_destroyed, store);
+    made_status = sources_.hold(made, *store);
     if (made_status != CL_SUCCESS) {
-        store->owner()->release(*store);
         static_cast<void>(::clReleaseMemObject(made));
         if (errcode_ret != nullptr) *errcode_ret = made_status;
         return nullptr;
