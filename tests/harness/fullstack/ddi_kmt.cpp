@@ -758,11 +758,29 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
     }
     vsync_on_ = vsync_kept_on_;
     blank_waits_++;
-    // A display that skips a blank shows the next one a period late: its clock runs at half its rate for that blank.
-    const std::uint32_t refresh = blank_waits_ == skipped_blank_wait_ ? clock_refresh() : 0u;
-    if (refresh != 0u) static_cast<void>(display_.set_refresh(refresh / 2u));
+    // A display that skips a blank shows the next one a period late: its clock runs at half its rate until it has.
+    VblankRecord settled;
+    const bool   stretched = blank_waits_ == skipped_blank_wait_ && settled_blank(settled);
+    if (stretched) static_cast<void>(display_.set_refresh(settled.refresh_millihz() / 2u));
     const std::uint32_t woken = fences_.vertical_blanks() + (blank_waits_ == repeated_blank_wait_ ? 0u : 1u);
-    for (std::uint64_t waited = 0u; fences_.vertical_blanks() < woken && waited < blank_patience;) {
+    step_to_blank(woken, stretched ? &settled : nullptr, paused_ns);
+    platform_.set_irql(Irql::passive);
+    // A compositor keeps the interrupt on between its waits, so every blank of the gap is reported.
+    const Status disabled =
+        vsync_on_ ? Status::ok
+                  : answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
+    if (stretched) static_cast<void>(display_.set_refresh(settled.refresh_millihz()));
+    started_ns_ += now_ns() - paused_ns;
+    if (fences_.vertical_blanks() < woken) {
+        last_code_ = timed_out;
+        return Status::not_found;
+    }
+    return disabled;
+}
+
+void DdiKmt::step_to_blank(std::uint32_t woken, const VblankRecord *stretched, std::uint64_t &paused_ns)
+{
+    for (std::uint64_t waited = 0u; waited < blank_patience && !woke(woken, stretched);) {
         std::uint64_t deadline = 0u;
         if (!next_host_deadline(deadline)) break;
         const std::uint64_t resumed_ns = now_ns();
@@ -777,18 +795,15 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
         if (!host_.wait_for_deadline_after(reached, clock_patience_ms)) break;
         pump_.deliver();
     }
-    platform_.set_irql(Irql::passive);
-    // A compositor keeps the interrupt on between its waits, so every blank of the gap is reported.
-    const Status disabled =
-        vsync_on_ ? Status::ok
-                  : answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
-    if (refresh != 0u) static_cast<void>(display_.set_refresh(refresh));
-    started_ns_ += now_ns() - paused_ns;
-    if (fences_.vertical_blanks() < woken) {
-        last_code_ = timed_out;
-        return Status::not_found;
-    }
-    return disabled;
+}
+
+bool DdiKmt::woke(std::uint32_t woken, const VblankRecord *stretched) const
+{
+    // An interrupt still on its way for a blank the move to the guest's clock made due can end the wait before the
+    // stretched blank, so the display goes back to its rate only once its page shows a blank past the stretch.
+    if (fences_.vertical_blanks() < woken) return false;
+    VblankRecord newest;
+    return stretched == nullptr || (newest_blank(newest) && newest.sequence() > stretched->sequence());
 }
 
 std::uint8_t *DdiKmt::clock_record() const
@@ -807,14 +822,38 @@ std::uint8_t *DdiKmt::clock_record() const
     return static_cast<std::uint8_t *>(page) + header.record_offset(0u);
 }
 
-std::uint32_t DdiKmt::clock_refresh() const
+bool DdiKmt::read_blank(const std::uint8_t *record, VblankRecord &blank) const
+{
+    const auto *const   generation = reinterpret_cast<const std::uint32_t *>(record + VblankRecord::generation_at);
+    const std::uint32_t before = __atomic_load_n(generation, __ATOMIC_ACQUIRE);
+    const bool decoded = blank.decode(record + VblankRecord::fields_at, VblankRecord::encoded_size) == Status::ok;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return decoded && (before & 1u) == 0u && __atomic_load_n(generation, __ATOMIC_RELAXED) == before;
+}
+
+bool DdiKmt::newest_blank(VblankRecord &blank) const
 {
     const std::uint8_t *const record = clock_record();
-    VblankRecord              blank;
-    if (record == nullptr ||
-        blank.decode(record + VblankRecord::fields_at, VblankRecord::encoded_size) != Status::ok)
-        return 0u;
-    return blank.refresh_millihz();
+    if (record == nullptr) return false;
+    const timespec pause = {0, 100000};
+    for (std::uint32_t waited = 0u; waited <= clock_patience_ms * 10u; waited++) {
+        if (read_blank(record, blank)) return true;
+        nanosleep(&pause, nullptr);
+    }
+    return false;
+}
+
+bool DdiKmt::settled_blank(VblankRecord &blank) const
+{
+    // The display clock's thread may have been awake when the guest's clock moved, so catch_up did not wait for it,
+    // and a retime before it publishes the blanks the move made due would drop them from the display's sequence.
+    const timespec pause = {0, 100000};
+    for (std::uint32_t waited = 0u; waited <= clock_patience_ms * 10u; waited++) {
+        if (!newest_blank(blank)) return false;
+        if (blank.vblank_ns() + blank.period_ns() > host_.peek_clock()) return true;
+        nanosleep(&pause, nullptr);
+    }
+    return false;
 }
 
 void DdiKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait; }

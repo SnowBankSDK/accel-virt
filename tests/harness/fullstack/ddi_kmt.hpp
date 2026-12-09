@@ -20,6 +20,7 @@ class InterruptPump;
 class MockHost;
 class MockPlatform;
 class VirtioGpuAv;
+class VblankRecord;
 struct DxgkargEscapeRecord;
 
 class DdiKmt final : public Kmt {
@@ -197,7 +198,11 @@ private:
     void          catch_up();
     std::uint8_t *clock_record() const;
     Status        escape_held(DxgkargEscapeRecord &request);
-    std::uint32_t clock_refresh() const;
+    bool          read_blank(const std::uint8_t *record, VblankRecord &blank) const;
+    bool          newest_blank(VblankRecord &blank) const;
+    bool          settled_blank(VblankRecord &blank) const;
+    void          step_to_blank(std::uint32_t woken, const VblankRecord *stretched, std::uint64_t &paused_ns);
+    bool          woke(std::uint32_t woken, const VblankRecord *stretched) const;
     Status  refuse(Status status);
 
     Device     *find_device(std::uint32_t handle);
