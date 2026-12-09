@@ -41,8 +41,9 @@ ID3D12Resource *D3d12IndirectTable::current(ID3D12Device &device, uint64_t &addr
         return resource_;
     }
     forget();
-    const uint32_t count = addresses_->count();
-    const uint64_t bytes = GpuRangeTable(0u).bytes_for(count);
+    const uint32_t      count = addresses_->count();
+    const GpuRangeTable shape(count);
+    const uint64_t      bytes = shape.bytes();
     D3D12_HEAP_PROPERTIES heap = {};
     heap.Type = D3D12_HEAP_TYPE_UPLOAD;
     D3D12_RESOURCE_DESC desc = {};
@@ -67,7 +68,7 @@ ID3D12Resource *D3d12IndirectTable::current(ID3D12Device &device, uint64_t &addr
     GpuRangeTable::Row *const rows = reinterpret_cast<GpuRangeTable::Row *>(static_cast<uint8_t *>(mapped) +
                                                                           GpuRangeTable::header_bytes);
     const uint32_t taken = addresses_->rows(rows, count);
-    const bool     filled = taken == count && GpuRangeTable(where).fill(mapped, desc.Width, rows, taken);
+    const bool     filled = taken == count && shape.fill(mapped, desc.Width, rows);
     made->Unmap(0u, &none);
     if (!filled) {
         made->Release();

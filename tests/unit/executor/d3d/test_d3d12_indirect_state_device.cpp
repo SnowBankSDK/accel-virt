@@ -7,6 +7,7 @@
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d12_host_device.hpp"
+#include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/source_memory.hpp"
 #include "harness/executor/d3d12_answers.hpp"
@@ -20,6 +21,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
+#include <string>
 
 namespace {
 
@@ -66,6 +69,13 @@ enum : std::uint32_t {
 
 constexpr std::uint32_t list_type_bundle = 1u;
 
+constexpr std::uint64_t no_root_view = ~std::uint64_t{0};
+constexpr std::uint64_t white_tint = upload_address + tints_at + 256u * regions;
+// Inside no range the guest placed a resource at.
+constexpr std::uint64_t unplaced_address = 0x7000000000ull;
+// A tint of zeros multiplies the white vertices to transparent black.
+constexpr std::uint32_t zeros_colour = 0u;
+
 struct Vertex {
     float x, y;
     float r, g, b, a;
@@ -101,12 +111,15 @@ bool is_wanted(av::LoaderHostApis &apis, std::uint32_t index)
     return std::strcmp(text, wanted_gpu) == 0;
 }
 
+constexpr const char *without_generated_commands = "deviceGeneratedCommands";
+constexpr const char *without_sparse_residency = "deviceGeneratedCommands,sparseResidencyBuffer";
+
 class Withheld {
 public:
-    Withheld()
+    explicit Withheld(const char *features)
     {
         if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
-        setenv("AV_TEST_HOST_WITHOUT", "deviceGeneratedCommands", 1);
+        setenv("AV_TEST_HOST_WITHOUT", features, 1);
     }
     ~Withheld() { unsetenv("AV_TEST_HOST_WITHOUT"); }
 };
@@ -250,7 +263,9 @@ public:
         for (std::uint32_t i = 0u; i < state_count; i++) taken[i] = state_arguments[i];
         taken[state_count] = {argument_draw_indexed, 0u, 0u, 0u};
         command_bytes_ = command_bytes;
-        CHECK(av_d3d12_CreateCommandSignature12(wire_, signature, root, command_bytes, state_count + 1u, taken));
+        // A signature that sets no root argument takes no root signature.
+        CHECK(av_d3d12_CreateCommandSignature12(wire_, signature, state_count == 0u ? 0u : root, command_bytes,
+                                                 state_count + 1u, taken));
         CHECK_EQ(wire_.refused(), 0u);
     }
 
@@ -262,7 +277,7 @@ public:
     void command(std::uint32_t index, const void *state, std::uint32_t state_bytes, const DrawIndexed &draw)
     {
         std::uint8_t *const at = wire_.memory(upload_memory_, arguments_at + std::uint64_t{command_bytes_} * index);
-        std::memcpy(at, state, state_bytes);
+        if (state_bytes != 0u) std::memcpy(at, state, state_bytes);
         std::memcpy(at + state_bytes, &draw, sizeof(draw));
     }
 
@@ -289,7 +304,8 @@ public:
         return recorded;
     }
 
-    void execute(std::uint32_t max_commands, bool counted, bool set_root_view)
+    // root_view is the address the list sets its root constant buffer view to, or no_root_view to leave it unset.
+    void execute(std::uint32_t max_commands, bool counted, std::uint64_t root_view)
     {
         CHECK(av_d3d12_ResetCommandAllocator12(wire_, allocator));
         CHECK(av_d3d12_ResetCommandList12(wire_, list, allocator, 0u));
@@ -303,7 +319,7 @@ public:
         CHECK(av_d3d12_SetScissorRects12(wire_, list, 1u, &scissor));
         CHECK(av_d3d12_SetRootSignature12(wire_, list, 0u, root));
         CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
-        if (set_root_view) CHECK(av_d3d12_SetRootView12(wire_, list, 0u, 0u, 0u, upload_address + tints_at + 256u * regions));
+        if (root_view != no_root_view) CHECK(av_d3d12_SetRootView12(wire_, list, 0u, 0u, 0u, root_view));
         const VertexBufferView binding = {upload_address + vertices_at, 4u * regions * sizeof(Vertex), sizeof(Vertex)};
         CHECK(av_d3d12_SetVertexBuffers12(wire_, list, 0u, 1u, &binding));
         CHECK(av_d3d12_SetIndexBuffer12(wire_, list, upload_address + indices_at, 6u * regions * 2u, format_r16_uint));
@@ -351,9 +367,9 @@ private:
 };
 
 template <typename Judge>
-void on_each_gpu(Judge judge)
+void on_each_gpu(Judge judge, const char *withheld_features = without_generated_commands)
 {
-    Withheld withheld;
+    Withheld withheld(withheld_features);
     av::ExecutorLogRig rig;
     av::LoaderHostApis apis(rig.log);
     apis.open();
@@ -411,7 +427,7 @@ TEST(d3d12_indirect_state_device, indexed_draws_set_their_own_root_constants_wit
             constants_of(k, constants);
             rig.command(k, constants, sizeof(constants));
         }
-        rig.execute(regions, false, false);
+        rig.execute(regions, false, no_root_view);
         judge_regions(rig, regions);
     });
 }
@@ -426,10 +442,10 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_indexed_draws_that_s
             rig.command(k, constants, sizeof(constants));
         }
         rig.count(2u);
-        rig.execute(regions + 1u, true, false);
+        rig.execute(regions + 1u, true, no_root_view);
         judge_regions(rig, 2u);
         rig.count(7u);
-        rig.execute(regions, true, false);
+        rig.execute(regions, true, no_root_view);
         judge_regions(rig, regions);
     });
 }
@@ -442,7 +458,7 @@ TEST(d3d12_indirect_state_device, indexed_draws_set_their_own_root_constant_buff
             const std::uint64_t view = upload_address + tints_at + 256u * k;
             rig.command(k, &view, sizeof(view));
         }
-        rig.execute(regions, false, true);
+        rig.execute(regions, false, white_tint);
         judge_regions(rig, regions);
     });
 }
@@ -456,7 +472,7 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_indexed_draws_that_s
             rig.command(k, &view, sizeof(view));
         }
         rig.count(1u);
-        rig.execute(regions + 1u, true, true);
+        rig.execute(regions + 1u, true, white_tint);
         judge_regions(rig, 1u);
     });
 }
@@ -498,7 +514,7 @@ TEST(d3d12_indirect_state_device, indexed_draws_set_their_own_vertex_and_index_b
     on_each_gpu([](Rig &rig) {
         rig.make(parameter_constants, views_and_constants, 3u, sizeof(ViewsAndConstants) + 20u);
         for (std::uint32_t k = 0u; k < regions; k++) views_command(rig, k);
-        rig.execute(regions, false, false);
+        rig.execute(regions, false, no_root_view);
         judge_regions(rig, regions);
     });
 }
@@ -509,7 +525,7 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_indexed_draws_that_s
         rig.make(parameter_constants, views_and_constants, 3u, sizeof(ViewsAndConstants) + 20u);
         for (std::uint32_t k = 0u; k <= regions; k++) views_command(rig, k);
         rig.count(2u);
-        rig.execute(regions + 1u, true, false);
+        rig.execute(regions + 1u, true, no_root_view);
         judge_regions(rig, 2u);
     });
 }
@@ -524,4 +540,200 @@ TEST(d3d12_indirect_state_device, a_bundle_records_no_indirect_call_whose_addres
         }
         CHECK(!rig.bundle_records_indirect());
     });
+}
+
+namespace {
+
+void judge_colours(const Rig &rig, const std::uint32_t (&expected)[regions])
+{
+    for (std::uint32_t k = 0u; k < regions; k++) {
+        const std::uint32_t found = rig.region(k);
+        CHECK_EQ(found, expected[k]);
+        if (found != expected[k]) std::fprintf(stderr, "region %u is 0x%08x, expected 0x%08x\n", k, found, expected[k]);
+    }
+}
+
+void draws_only(Rig &rig)
+{
+    rig.make(parameter_cbv, nullptr, 0u, sizeof(DrawIndexed));
+    for (std::uint32_t k = 0u; k < regions; k++) rig.command(k, nullptr, 0u);
+}
+
+void null_and_unplaced_views(Rig &rig)
+{
+    rig.make(parameter_cbv, {argument_constant_buffer_view, 0u, 0u, 0u}, 8u + 20u);
+    const std::uint64_t views[regions] = {upload_address + tints_at, 0u, unplaced_address};
+    for (std::uint32_t k = 0u; k < regions; k++) rig.command(k, &views[k], sizeof(views[k]));
+}
+
+}
+
+TEST(d3d12_indirect_state_device, a_draw_whose_root_constant_buffer_view_was_never_set_reads_zeros)
+{
+    for (const char *withheld : {without_generated_commands, without_sparse_residency})
+        on_each_gpu([](Rig &rig) {
+            draws_only(rig);
+            rig.execute(regions, false, no_root_view);
+            judge_colours(rig, {zeros_colour, zeros_colour, zeros_colour});
+        }, withheld);
+}
+
+TEST(d3d12_indirect_state_device, a_draw_whose_root_constant_buffer_view_is_set_to_zero_reads_zeros)
+{
+    for (const char *withheld : {without_generated_commands, without_sparse_residency})
+        on_each_gpu([](Rig &rig) {
+            draws_only(rig);
+            rig.execute(regions, false, 0u);
+            judge_colours(rig, {zeros_colour, zeros_colour, zeros_colour});
+            rig.execute(regions, false, white_tint);
+            judge_colours(rig, {tints[regions].colour, tints[regions].colour, tints[regions].colour});
+        }, withheld);
+}
+
+TEST(d3d12_indirect_state_device, root_constant_buffer_view_arguments_of_zero_or_naming_no_memory_read_zeros)
+{
+    for (const char *withheld : {without_generated_commands, without_sparse_residency})
+        on_each_gpu([](Rig &rig) {
+            null_and_unplaced_views(rig);
+            rig.count(regions);
+            rig.execute(regions, true, white_tint);
+            judge_colours(rig, {tints[0].colour, zeros_colour, zeros_colour});
+        }, withheld);
+}
+
+namespace {
+
+using RootDescriptorVas = UINT (*)(ID3D12GraphicsCommandList *, BOOL, UINT64 *, UINT);
+using NullRootDescriptorVas = HRESULT (*)(ID3D12Device *, UINT64 *, UINT64 *);
+
+constexpr std::uint32_t root_parameters = 3u;
+
+// What vkd3d-proton binds for each raw VA root descriptor of a native list, read without the GPU running anything.
+class BoundRootDescriptors {
+public:
+    BoundRootDescriptors()
+    {
+        const std::string core = std::string(std::getenv("AV_D3D_PATH")) + "/libvkd3d-proton-d3d12core.so";
+        library_ = dlopen(core.c_str(), RTLD_NOW | RTLD_NOLOAD);
+        if (library_ == nullptr) return;
+        bound_ = reinterpret_cast<RootDescriptorVas>(dlsym(library_, "vkd3d_proton_get_root_descriptor_vas"));
+        nulls_ = reinterpret_cast<NullRootDescriptorVas>(dlsym(library_, "vkd3d_proton_get_null_root_descriptor_vas"));
+    }
+    ~BoundRootDescriptors()
+    {
+        if (library_ != nullptr) dlclose(library_);
+    }
+
+    bool present() const { return bound_ != nullptr && nulls_ != nullptr; }
+
+    void nulls(ID3D12Device *device, std::uint64_t &read, std::uint64_t &write) const
+    {
+        UINT64 read_va = 0u, write_va = 0u;
+        CHECK_EQ(nulls_(device, &read_va, &write_va), S_OK);
+        read = read_va;
+        write = write_va;
+    }
+
+    void bound(ID3D12GraphicsCommandList *list, bool compute, std::uint64_t (&vas)[root_parameters]) const
+    {
+        UINT64 found[root_parameters] = {};
+        CHECK_EQ(bound_(list, compute ? TRUE : FALSE, found, root_parameters), root_parameters);
+        for (std::uint32_t i = 0u; i < root_parameters; i++) vas[i] = found[i];
+    }
+
+private:
+    void                 *library_ = nullptr;
+    RootDescriptorVas     bound_ = nullptr;
+    NullRootDescriptorVas nulls_ = nullptr;
+};
+
+void judge_null_root_descriptors(av::D3d12HostDevice &host, const BoundRootDescriptors &exports)
+{
+    ID3D12Device *const device = host.device();
+    D3D12_ROOT_PARAMETER1 parameters[root_parameters] = {};
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    for (D3D12_ROOT_PARAMETER1 &parameter : parameters) parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc = {};
+    desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    desc.Desc_1_1.NumParameters = root_parameters;
+    desc.Desc_1_1.pParameters = parameters;
+    ID3D12RootSignature *const root_signature = host.root_signature(&desc);
+    CHECK(root_signature != nullptr);
+    ID3D12CommandAllocator *allocator = nullptr;
+    ID3D12GraphicsCommandList *list = nullptr;
+    CHECK_EQ(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator),
+                                            reinterpret_cast<void **>(&allocator)), S_OK);
+    CHECK_EQ(device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr,
+                                       __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void **>(&list)), S_OK);
+    if (root_signature == nullptr || list == nullptr) return;
+
+    std::uint64_t read = 0u, write = 0u;
+    exports.nulls(device, read, write);
+    CHECK(read != 0u);
+    CHECK(write != 0u);
+    CHECK(read != write);
+
+    constexpr std::uint64_t placed = 0x10000u;
+    for (const bool compute : {false, true}) {
+        std::uint64_t vas[root_parameters] = {};
+        if (compute) list->SetComputeRootSignature(root_signature);
+        else list->SetGraphicsRootSignature(root_signature);
+        exports.bound(list, compute, vas);
+        CHECK(vas[0] == read);
+        CHECK(vas[1] == read);
+        CHECK(vas[2] == write);
+
+        if (compute) {
+            list->SetComputeRootConstantBufferView(0u, placed);
+            list->SetComputeRootShaderResourceView(1u, 0u);
+            list->SetComputeRootUnorderedAccessView(2u, placed + 256u);
+        } else {
+            list->SetGraphicsRootConstantBufferView(0u, placed);
+            list->SetGraphicsRootShaderResourceView(1u, 0u);
+            list->SetGraphicsRootUnorderedAccessView(2u, placed + 256u);
+        }
+        exports.bound(list, compute, vas);
+        CHECK(vas[0] == placed);
+        CHECK(vas[1] == read);
+        CHECK(vas[2] == placed + 256u);
+
+        if (compute) {
+            list->SetComputeRootConstantBufferView(0u, 0u);
+            list->SetComputeRootUnorderedAccessView(2u, 0u);
+        } else {
+            list->SetGraphicsRootConstantBufferView(0u, 0u);
+            list->SetGraphicsRootUnorderedAccessView(2u, 0u);
+        }
+        exports.bound(list, compute, vas);
+        CHECK(vas[0] == read);
+        CHECK(vas[2] == write);
+    }
+    list->Close();
+    list->Release();
+    allocator->Release();
+    root_signature->Release();
+}
+
+}
+
+TEST(d3d12_indirect_state_device, a_null_or_never_set_raw_root_descriptor_binds_the_device_s_null_range_never_address_zero)
+{
+    for (const char *withheld : {without_generated_commands, without_sparse_residency}) {
+        Withheld held(withheld);
+        av::ExecutorLogRig rig;
+        av::LoaderHostApis apis(rig.log);
+        apis.open();
+        const BoundRootDescriptors exports;
+        CHECK(exports.present());
+        std::uint32_t judged = 0u;
+        for (std::uint32_t index = 0u; exports.present() && index < apis.gpu_count(); index++) {
+            av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
+            if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
+            judge_null_root_descriptors(*device12, exports);
+            judged++;
+        }
+        if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
+    }
 }

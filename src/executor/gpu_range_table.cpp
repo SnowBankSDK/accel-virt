@@ -6,45 +6,42 @@
 
 namespace av {
 
-GpuRangeTable::GpuRangeTable(uint64_t fallback) : fallback_(fallback)
+GpuRangeTable::GpuRangeTable(uint32_t rows) : rows_(rows)
 {
     AV_SCOPE("GpuRangeTable::GpuRangeTable");
 }
 
-uint64_t GpuRangeTable::bytes_for(uint32_t rows) const
+uint64_t GpuRangeTable::bytes() const
 {
-    AV_SCOPE("GpuRangeTable::bytes_for");
-    return header_bytes + uint64_t{rows} * sizeof(Row);
+    AV_SCOPE("GpuRangeTable::bytes");
+    return header_bytes + uint64_t{rows_} * sizeof(Row);
 }
 
-bool GpuRangeTable::fill(void *out, uint64_t capacity, const Row *rows, uint32_t count) const
+bool GpuRangeTable::fill(void *out, uint64_t capacity, const Row *rows) const
 {
     AV_SCOPE("GpuRangeTable::fill");
-    if (out == nullptr || (count != 0u && rows == nullptr) || capacity < bytes_for(count)) return false;
-    for (uint32_t index = 0u; index < count; index++) {
+    if (out == nullptr || (rows_ != 0u && rows == nullptr) || capacity < bytes()) return false;
+    for (uint32_t index = 0u; index < rows_; index++) {
         if (rows[index].bytes_ == 0u || rows[index].guest_ + rows[index].bytes_ < rows[index].guest_) return false;
         if (index != 0u && rows[index].guest_ - rows[index - 1u].guest_ < rows[index - 1u].bytes_) return false;
         if (index != 0u && rows[index].guest_ < rows[index - 1u].guest_) return false;
     }
     uint8_t *const bytes = static_cast<uint8_t *>(out);
-    const uint32_t header[2] = {count, 0u};
+    const uint32_t header[2] = {rows_, 0u};
     memcpy(bytes, header, sizeof header);
-    memcpy(bytes + sizeof header, &fallback_, sizeof fallback_);
-    if (count != 0u && static_cast<const void *>(bytes + header_bytes) != static_cast<const void *>(rows))
-        memcpy(bytes + header_bytes, rows, uint64_t{count} * sizeof(Row));
+    if (rows_ != 0u && static_cast<const void *>(bytes + header_bytes) != static_cast<const void *>(rows))
+        memcpy(bytes + header_bytes, rows, uint64_t{rows_} * sizeof(Row));
     return true;
 }
 
 bool GpuRangeTable::lookup(const void *table, uint64_t guest, uint64_t &host, uint64_t &room) const
 {
     AV_SCOPE("GpuRangeTable::lookup");
-    host = fallback_;
+    host = 0u;
     room = 0u;
     if (table == nullptr) return false;
     const uint8_t *const bytes = static_cast<const uint8_t *>(table);
-    uint32_t             count = 0u;
-    memcpy(&count, bytes, sizeof count);
-    uint32_t low = 0u, high = count;
+    uint32_t low = 0u, high = rows_;
     Row      row = {};
     while (low < high) {
         const uint32_t mid = (low + high) / 2u;

@@ -62,7 +62,7 @@ struct Rig {
 
 }
 
-TEST(d3d12_indirect_table, a_table_maps_each_guest_buffer_to_its_host_address_and_the_rest_to_the_table)
+TEST(d3d12_indirect_table, a_table_maps_each_guest_buffer_to_its_host_address_and_nothing_else)
 { Rig rig;
   CHECK_STATUS(rig.addresses.insert(0x10000u, 0x1000u, 0xA0000000u, 1u), Status::ok);
   CHECK_STATUS(rig.addresses.insert(0x40000u, 0x100u, 0xC0000000u, 2u), Status::ok);
@@ -71,7 +71,7 @@ TEST(d3d12_indirect_table, a_table_maps_each_guest_buffer_to_its_host_address_an
   CHECK(rig.table.current(rig.device, address) == &rig.buffer);
   CHECK(address == table_address);
   CHECK_EQ(rig.buffer.unmaps, 1u);
-  const GpuRangeTable reader(0u);
+  const GpuRangeTable reader(2u);
   std::uint64_t host = 0u, room = 0u;
   CHECK(reader.lookup(rig.buffer.bytes, 0x10010u, host, room));
   CHECK(host == 0xA0000010u);
@@ -79,9 +79,11 @@ TEST(d3d12_indirect_table, a_table_maps_each_guest_buffer_to_its_host_address_an
   CHECK(reader.lookup(rig.buffer.bytes, 0x40000u, host, room));
   CHECK(host == 0xC0000000u);
   CHECK(!reader.lookup(rig.buffer.bytes, 0x11000u, host, room));
-  std::uint64_t fallback = 0u;
-  std::memcpy(&fallback, rig.buffer.bytes + sizeof(std::uint64_t), sizeof fallback);
-  CHECK(fallback == table_address); }
+  CHECK(host == 0u);
+  CHECK(room == 0u);
+  std::uint64_t first_guest = 0u;
+  std::memcpy(&first_guest, rig.buffer.bytes + GpuRangeTable::header_bytes, sizeof first_guest);
+  CHECK(first_guest == 0x10000u); }
 
 TEST(d3d12_indirect_table, the_table_is_made_once_and_made_again_only_when_the_buffers_change)
 { Rig rig;
@@ -98,7 +100,7 @@ TEST(d3d12_indirect_table, the_table_is_made_once_and_made_again_only_when_the_b
   CHECK_EQ(rig.buffer.maps, 2u);
   CHECK_EQ(rig.buffer.references(), 2u);
   std::uint64_t host = 0u, room = 0u;
-  CHECK(GpuRangeTable(0u).lookup(rig.buffer.bytes, 0x20004u, host, room));
+  CHECK(GpuRangeTable(2u).lookup(rig.buffer.bytes, 0x20004u, host, room));
   CHECK(host == 0xB0000004u); }
 
 TEST(d3d12_indirect_table, forgetting_the_table_lets_go_of_it_and_the_next_use_makes_it_again)
