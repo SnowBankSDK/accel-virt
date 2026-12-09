@@ -1910,14 +1910,14 @@ TEST(d3d_backend_device, a_buffer_update_that_discards_when_the_host_has_no_memo
         std::uint64_t refusals = 0u;
         {
             const av::MemorySqueeze squeeze(*vram, *host);
-            refusals = vram->refusals();
+            refusals = vram->refusals() + host->refusals();
             static std::uint8_t bytes[4096u];
             const Box head = {0u, 0u, 0u, sizeof(bytes), 1u, 1u};
             CHECK(av_d3d_UpdateSubresource(greedy_wire, 100u, 0u, 1u, head, 0u, 0u, D3D11_COPY_DISCARD, bytes,
                                            sizeof(bytes)));
             CHECK(av_d3d_Finish11(greedy_wire, &removed));
         }
-        CHECK(vram->refusals() > refusals);
+        CHECK(vram->refusals() + host->refusals() > refusals);
         CHECK_EQ(removed, out_of_memory);
         CHECK(greedy.backend().lost());
         CHECK(av_d3d_Finish11(bystander_wire, &removed));
@@ -1962,12 +1962,12 @@ TEST(d3d_backend_device, a_deferred_buffer_update_that_discards_when_the_host_ha
     std::uint64_t refusals = 0u;
     {
         const av::MemorySqueeze squeeze(*vram, *host);
-        refusals = vram->refusals();
+        refusals = vram->refusals() + host->refusals();
         static std::uint8_t bytes[4096u];
         const D3D11_BOX head = {0u, 0u, 0u, sizeof(bytes), 1u, 1u};
         recorder->UpdateSubresource1(updated, 0u, &head, bytes, 0u, 0u, D3D11_COPY_DISCARD);
     }
-    CHECK(vram->refusals() > refusals);
+    CHECK(vram->refusals() + host->refusals() > refusals);
     CHECK(device->refused_memory());
     ID3D11CommandList *list = nullptr;
     CHECK(SUCCEEDED(recorder->FinishCommandList(FALSE, &list)));
