@@ -3064,6 +3064,204 @@ TEST(d3d_backend_device, a_video_blit_under_a_predicate_that_skips_writes_its_ou
 
 namespace {
 
+// A buffer of dwords counting up from the first
+ID3D11Buffer *counting_buffer(av::D3d11HostDevice &device, UINT dwords, std::uint32_t first, UINT bind, UINT cpu = 0u,
+                              UINT misc = 0u)
+{
+    std::vector<std::uint32_t> values(dwords);
+    for (UINT at = 0u; at < dwords; at++) values[at] = first + at;
+    const D3D11_SUBRESOURCE_DATA initial = {values.data(), 0u, 0u};
+    const D3D11_BUFFER_DESC desc = {dwords * 4u, D3D11_USAGE_DEFAULT, bind, cpu, misc, misc ? 4u : 0u};
+    ID3D11Buffer *buffer = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateBuffer(&desc, &initial, &buffer)));
+    return buffer;
+}
+
+// A dword of a buffer, read through a staging copy made while nothing is predicated
+std::uint32_t dword_of(av::D3d11HostDevice &device, ID3D11Buffer *buffer, UINT dword)
+{
+    const D3D11_BUFFER_DESC desc = {4u, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+    ID3D11Buffer *staging = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateBuffer(&desc, nullptr, &staging)));
+    if (staging == nullptr || buffer == nullptr) return 0u;
+    ID3D11DeviceContext4 *const context = device.context();
+    const D3D11_BOX box = {dword * 4u, 0u, 0u, dword * 4u + 4u, 1u, 1u};
+    context->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, buffer, 0u, &box);
+    std::uint32_t value = 0u;
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(context->Map(staging, 0u, D3D11_MAP_READ, 0u, &mapped)));
+    if (mapped.pData != nullptr) {
+        std::memcpy(&value, mapped.pData, sizeof(value));
+        context->Unmap(staging, 0u);
+    }
+    staging->Release();
+    return value;
+}
+
+ID3D11UnorderedAccessView *counted_view(av::D3d11HostDevice &device, ID3D11Buffer *buffer, UINT elements)
+{
+    D3D11_UNORDERED_ACCESS_VIEW_DESC desc = {};
+    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    desc.Buffer = {0u, elements, D3D11_BUFFER_UAV_FLAG_COUNTER};
+    ID3D11UnorderedAccessView *view = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateUnorderedAccessView(buffer, &desc, &view)));
+    return view;
+}
+
+void set_count(ID3D11DeviceContext *context, ID3D11UnorderedAccessView *view, UINT count)
+{
+    ID3D11UnorderedAccessView *const none = nullptr;
+    context->CSSetUnorderedAccessViews(0u, 1u, &view, &count);
+    context->CSSetUnorderedAccessViews(0u, 1u, &none, nullptr);
+}
+
+// A texture of two levels Direct3D 11 generates mips for, its first level red and its second blue
+ID3D11Texture2D *mip_texture(av::D3d11HostDevice &device, DXGI_FORMAT format, ID3D11ShaderResourceView *&view)
+{
+    const D3D11_TEXTURE2D_DESC desc = {predicated_side, predicated_side, 2u, 1u, format, {1u, 0u},
+                                       D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0u,
+                                       D3D11_RESOURCE_MISC_GENERATE_MIPS};
+    ID3D11Texture2D *texture = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateTexture2D(&desc, nullptr, &texture)));
+    if (texture == nullptr) return nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateShaderResourceView(texture, nullptr, &view)));
+    std::uint32_t texels[predicated_side * predicated_side];
+    for (std::uint32_t &texel : texels) texel = texel_red;
+    device.context()->UpdateSubresource(texture, 0u, nullptr, texels, predicated_side * 4u, 0u);
+    for (std::uint32_t &texel : texels) texel = texel_blue;
+    device.context()->UpdateSubresource(texture, 1u, nullptr, texels, predicated_side * 2u, 0u);
+    return texture;
+}
+
+ID3D11Texture2D *staging_texture(av::D3d11HostDevice &device, std::uint32_t holds)
+{
+    const D3D11_TEXTURE2D_DESC desc = {predicated_side, predicated_side, 1u, 1u, DXGI_FORMAT_R8G8B8A8_UNORM, {1u, 0u},
+                                       D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE, 0u};
+    ID3D11Texture2D *texture = nullptr;
+    CHECK(SUCCEEDED(device.device()->CreateTexture2D(&desc, nullptr, &texture)));
+    if (texture == nullptr) return nullptr;
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    CHECK(SUCCEEDED(device.context()->Map(texture, 0u, D3D11_MAP_WRITE, 0u, &mapped)));
+    if (mapped.pData != nullptr) {
+        for (UINT row = 0u; row < predicated_side; row++)
+            for (UINT column = 0u; column < predicated_side; column++)
+                std::memcpy(static_cast<std::uint8_t *>(mapped.pData) + row * mapped.RowPitch + column * 4u, &holds,
+                            sizeof(holds));
+        device.context()->Unmap(texture, 0u);
+    }
+    return texture;
+}
+
+// Conditional rendering skips draws and dispatches only. Buffer copies and updates, the structure count copy, the
+// clear of a raw buffer view, copies between staging textures and mip generation by blits are transfers, and an
+// update of a buffer the CPU may write goes through its mapping.
+void check_predicated_buffer_operations(BOOL predicate_value)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    device->lock(nullptr);
+    const bool performed = predicate_value != FALSE;
+    ID3D11Buffer *const copy_dst = counting_buffer(*device, 64u, 1000u, 0u);
+    ID3D11Buffer *const copy_src = counting_buffer(*device, 64u, 2000u, 0u);
+    ID3D11Buffer *const region = counting_buffer(*device, 64u, 3000u, 0u);
+    ID3D11Buffer *const small_update = counting_buffer(*device, 64u, 4000u, 0u);
+    ID3D11Buffer *const large_update = counting_buffer(*device, 256u, 5000u, 0u);
+    ID3D11Buffer *const count_dst = counting_buffer(*device, 4u, 6000u, 0u);
+    ID3D11Buffer *const counted = counting_buffer(*device, 16u, 0u, D3D11_BIND_UNORDERED_ACCESS, 0u,
+                                                  D3D11_RESOURCE_MISC_BUFFER_STRUCTURED);
+    ID3D11Buffer *const recounted = counting_buffer(*device, 16u, 0u, D3D11_BIND_UNORDERED_ACCESS, 0u,
+                                                    D3D11_RESOURCE_MISC_BUFFER_STRUCTURED);
+    ID3D11Buffer *const cleared = counting_buffer(*device, 16u, 7000u, D3D11_BIND_UNORDERED_ACCESS);
+    ID3D11Buffer *const mapped_update = counting_buffer(*device, 16u, 8000u, 0u, D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE);
+    ID3D11UnorderedAccessView *const count_view = counted_view(*device, counted, 16u);
+    ID3D11UnorderedAccessView *const recount_view = counted_view(*device, recounted, 16u);
+    D3D11_UNORDERED_ACCESS_VIEW_DESC clear_desc = {};
+    clear_desc.Format = DXGI_FORMAT_R32_UINT;
+    clear_desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    clear_desc.Buffer = {0u, 16u, 0u};
+    ID3D11UnorderedAccessView *clear_view = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateUnorderedAccessView(cleared, &clear_desc, &clear_view)));
+    ID3D11ShaderResourceView *computed_mips_view = nullptr, *rendered_mips_view = nullptr;
+    ID3D11Texture2D *const computed_mips = mip_texture(*device, DXGI_FORMAT_R8G8B8A8_UNORM, computed_mips_view);
+    ID3D11Texture2D *const rendered_mips = mip_texture(*device, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, rendered_mips_view);
+    ID3D11Texture2D *const staged_src = staging_texture(*device, texel_green);
+    ID3D11Texture2D *const staged_dst = staging_texture(*device, texel_blue);
+    ID3D11DeviceContext4 *const context = device->context();
+    set_count(context, count_view, 7u);
+    ID3D11Predicate *const predicate = false_predicate(*device);
+
+    context->SetPredication(predicate, predicate_value);
+    context->CopyResource(copy_dst, copy_src);
+    const D3D11_BOX overlapping = {64u, 0u, 0u, 192u, 1u, 1u};
+    context->CopySubresourceRegion(region, 0u, 0u, 0u, 0u, region, 0u, &overlapping);
+    const std::uint32_t small_data[4] = {77u, 78u, 79u, 80u};
+    const D3D11_BOX small_box = {8u, 0u, 0u, 24u, 1u, 1u};
+    context->UpdateSubresource(small_update, 0u, &small_box, small_data, 0u, 0u);
+    std::uint32_t large_data[128];
+    for (std::uint32_t at = 0u; at < 128u; at++) large_data[at] = 88u + at;
+    const D3D11_BOX large_box = {0u, 0u, 0u, sizeof(large_data), 1u, 1u};
+    context->UpdateSubresource(large_update, 0u, &large_box, large_data, 0u, 0u);
+    context->CopyStructureCount(count_dst, 4u, count_view);
+    const UINT clear_value[4] = {55u, 55u, 55u, 55u};
+    context->ClearUnorderedAccessViewUint(clear_view, clear_value);
+    std::uint32_t mapped_data[16];
+    for (std::uint32_t at = 0u; at < 16u; at++) mapped_data[at] = 99u + at;
+    context->UpdateSubresource(mapped_update, 0u, nullptr, mapped_data, 0u, 0u);
+    context->GenerateMips(computed_mips_view);
+    context->GenerateMips(rendered_mips_view);
+    context->CopyResource(staged_dst, staged_src);
+    // Binding a view with a count sets the count, which Direct3D 11 does not predicate
+    set_count(context, recount_view, 9u);
+    context->SetPredication(nullptr, FALSE);
+
+    CHECK_EQ(dword_of(*device, copy_dst, 5u), performed ? 2005u : 1005u);
+    CHECK_EQ(dword_of(*device, region, 0u), performed ? 3016u : 3000u);
+    CHECK_EQ(dword_of(*device, small_update, 2u), performed ? 77u : 4002u);
+    CHECK_EQ(dword_of(*device, large_update, 3u), performed ? 91u : 5003u);
+    CHECK_EQ(dword_of(*device, count_dst, 1u), performed ? 7u : 6001u);
+    CHECK_EQ(dword_of(*device, cleared, 4u), performed ? 55u : 7004u);
+    CHECK_EQ(dword_of(*device, mapped_update, 2u), performed ? 101u : 8002u);
+    CHECK_EQ(first_texel_of(*device, computed_mips, 1u), performed ? texel_red : texel_blue);
+    CHECK_EQ(first_texel_of(*device, rendered_mips, 1u), performed ? texel_red : texel_blue);
+    CHECK_EQ(first_texel_of(*device, staged_dst, 0u), performed ? texel_green : texel_blue);
+    context->CopyStructureCount(count_dst, 0u, recount_view);
+    CHECK_EQ(dword_of(*device, count_dst, 0u), 9u);
+
+    predicate->Release();
+    staged_dst->Release();
+    staged_src->Release();
+    rendered_mips_view->Release();
+    rendered_mips->Release();
+    computed_mips_view->Release();
+    computed_mips->Release();
+    clear_view->Release();
+    recount_view->Release();
+    count_view->Release();
+    for (ID3D11Buffer *buffer : {copy_dst, copy_src, region, small_update, large_update, count_dst, counted, recounted,
+                                 cleared, mapped_update})
+        buffer->Release();
+    device->unlock();
+    CHECK(!device->lost());
+}
+
+}
+
+TEST(d3d_backend_device, predicated_buffer_copies_updates_counts_clears_and_mip_generation_are_skipped_when_the_predicate_equals_the_value)
+{
+    check_predicated_buffer_operations(FALSE);
+}
+
+TEST(d3d_backend_device, predicated_buffer_copies_updates_counts_clears_and_mip_generation_run_when_the_predicate_differs_from_the_value)
+{
+    check_predicated_buffer_operations(TRUE);
+}
+
+namespace {
+
 constexpr std::uint32_t query_occlusion = 1u;
 constexpr std::uint32_t query_pairs_past_one_predicate_buffer = 2100u;
 
