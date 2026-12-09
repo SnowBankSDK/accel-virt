@@ -8,7 +8,7 @@
 namespace av {
 
 VblankCountRecord::VblankCountRecord()
-    : newest_(0u), newest_ns_(0u), reported_(0u), reported_ns_(0u), armed_(0u)
+    : newest_(0u), newest_ns_(0u), reported_(0u), reported_ns_(0u)
 {
     AV_SCOPE("VblankCountRecord::VblankCountRecord");
 }
@@ -37,14 +37,7 @@ uint64_t VblankCountRecord::reported_ns() const
     return reported_ns_;
 }
 
-uint64_t VblankCountRecord::armed() const
-{
-    AV_SCOPE("VblankCountRecord::armed");
-    return armed_;
-}
-
-VblankCountRecord VblankCountRecord::answered(const VblankRecord &newest, const VblankRecord &reported,
-                                              uint64_t armed) const
+VblankCountRecord VblankCountRecord::answered(const VblankRecord &newest, const VblankRecord &reported) const
 {
     AV_SCOPE("VblankCountRecord::answered");
     VblankCountRecord answer = *this;
@@ -52,7 +45,6 @@ VblankCountRecord VblankCountRecord::answered(const VblankRecord &newest, const 
     answer.newest_ns_ = newest.vblank_ns();
     answer.reported_ = reported.sequence();
     answer.reported_ns_ = reported.vblank_ns();
-    answer.armed_ = armed;
     return answer;
 }
 
@@ -67,7 +59,6 @@ Status VblankCountRecord::encode(uint8_t *bytes, size_t capacity) const
     writer.write_u64(newest_ns_);
     writer.write_u64(reported_);
     writer.write_u64(reported_ns_);
-    writer.write_u64(armed_);
     return writer.status();
 }
 
@@ -95,16 +86,14 @@ Status VblankCountRecord::read(const uint8_t *bytes, size_t length, bool answere
     const uint64_t newest_ns = reader.read_u64();
     const uint64_t reported = reader.read_u64();
     const uint64_t reported_ns = reader.read_u64();
-    const uint64_t armed = reader.read_u64();
     if (reader.status() != Status::ok) return reader.status();
     if (found_magic != magic || found_version != version) return Status::malformed;
-    const bool counted = newest != 0u || newest_ns != 0u || reported != 0u || reported_ns != 0u || armed != 0u;
+    const bool counted = newest != 0u || newest_ns != 0u || reported != 0u || reported_ns != 0u;
     if (!answered && counted) return Status::malformed;
     newest_ = newest;
     newest_ns_ = newest_ns;
     reported_ = reported;
     reported_ns_ = reported_ns;
-    armed_ = armed;
     return Status::ok;
 }
 

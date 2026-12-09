@@ -34,7 +34,10 @@ public:
 private:
     [[nodiscard]] Status count(GuestSession &session);
     [[nodiscard]] Status await_blank(GuestSession &session, VblankCountRecord &blank);
-    void                 judge(const VblankCountRecord &blank);
+    void                 judge();
+    void                 judge_interval(uint32_t wait, uint64_t period);
+    uint64_t             display_period() const;
+    bool                 spanned(uint64_t &blanks, uint64_t &elapsed) const;
     void                 report_blanks();
     uint32_t             off_refresh(uint32_t centihertz) const;
     bool                 near_refresh(uint32_t centihertz) const;
@@ -42,10 +45,9 @@ private:
     Kmt                 &kmt_;
     const AdapterSearch &search_;
     ScenarioSteps        steps_;
-    uint64_t             first_blank_;
-    uint64_t             first_ns_;
-    uint64_t             last_blank_;
-    uint64_t             last_ns_;
+    uint64_t             blanks_[counted_blanks + 1u];
+    uint64_t             blank_ns_[counted_blanks + 1u];
+    uint32_t             waits_;
     uint32_t             doubled_;
     uint32_t             skipped_;
     uint32_t             late_;

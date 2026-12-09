@@ -897,16 +897,18 @@ Status MockKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t dev
     const std::uint32_t waits = calls_[static_cast<unsigned>(Call::wait_for_vertical_blank)];
     const std::uint64_t now = ticks_ + read_ticks_;
     const std::uint64_t newest = blank_period_ != 0u ? now / blank_period_ : 0u;
-    // A driver arms its vsync interrupt for the wait unless it was kept on from the first one.
-    if (waits == 1u || !vsync_kept_on_) armed_blank_ = newest;
     if (waits == repeated_blank_wait_ || blank_period_ == 0u) return succeed();
     ticks_ += blank_boundaries_ ? blank_period_ - now % blank_period_ : blank_period_;
     if (slip_nth_ != 0u && waits % slip_nth_ == 0u) ticks_ += slip_ticks_;
-    reported_blank_ = newest + 1u;
+    reported_slot_ = newest + 1u;
+    // A display that skips a blank makes the one after it the next in its sequence; one that doubles a blank counts it
+    // twice. Either way every later blank keeps the shifted sequence.
     if (waits == skipped_blank_wait_) {
         ticks_ += blank_period_;
-        reported_blank_++;
+        reported_slot_++;
+        skips_from_ = reported_slot_;
     }
+    if (waits == doubled_blank_wait_) doubles_from_ = reported_slot_;
     return succeed();
 }
 
@@ -1399,21 +1401,28 @@ void MockKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait;
 
 void MockKmt::skip_blank_at(std::uint32_t wait) { skipped_blank_wait_ = wait; }
 
-void MockKmt::keep_vsync_on() { vsync_kept_on_ = true; }
+void MockKmt::double_blank_at(std::uint32_t wait) { doubled_blank_wait_ = wait; }
 
 Status MockKmt::count_blanks(std::uint8_t *data)
 {
     const std::uint64_t newest = blank_period_ != 0u ? clock() / blank_period_ : 0u;
-    const VblankRecord  display(0u, newest, blank_ns(newest), VblankRecord::least_millihz);
-    const VblankRecord  reported(0u, reported_blank_, blank_ns(reported_blank_), VblankRecord::least_millihz);
-    static_cast<void>(VblankCountRecord().answered(display, reported, armed_blank_)
-                          .encode(data, VblankCountRecord::encoded_size));
+    const VblankRecord  display(0u, display_sequence(newest), blank_ns(newest), VblankRecord::least_millihz);
+    const VblankRecord  reported(0u, display_sequence(reported_slot_), blank_ns(reported_slot_),
+                                 VblankRecord::least_millihz);
+    static_cast<void>(VblankCountRecord().answered(display, reported).encode(data, VblankCountRecord::encoded_size));
     return succeed();
 }
 
-std::uint64_t MockKmt::blank_ns(std::uint64_t sequence) const
+std::uint64_t MockKmt::blank_ns(std::uint64_t slot) const
 {
-    return sequence * blank_period_ * 1000000000u / frequency_;
+    return slot * blank_period_ * 1000000000u / frequency_;
+}
+
+std::uint64_t MockKmt::display_sequence(std::uint64_t slot) const
+{
+    const std::uint64_t skipped = skips_from_ != 0u && slot >= skips_from_ ? 1u : 0u;
+    const std::uint64_t doubled = doubles_from_ != 0u && slot >= doubles_from_ ? 1u : 0u;
+    return slot - skipped + doubled;
 }
 
 std::uint32_t MockKmt::last_code() const { return last_code_; }

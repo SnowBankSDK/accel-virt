@@ -71,7 +71,6 @@ private:
     uint32_t              enables_;
     uint32_t              reported_frame_ = 0u;
     VblankRecord          last_reported_;
-    uint64_t              armed_ = 0u;
 
     friend struct DeviceVblankProbe;
 };

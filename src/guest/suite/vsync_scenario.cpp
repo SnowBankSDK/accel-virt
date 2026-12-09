@@ -9,8 +9,8 @@
 namespace av {
 
 VsyncScenario::VsyncScenario(Kmt &kmt, GuestReport &report, const AdapterSearch &search)
-    : kmt_(kmt), search_(search), steps_(kmt, report, "vsync"), first_blank_(0u), first_ns_(0u), last_blank_(0u),
-      last_ns_(0u), doubled_(0u), skipped_(0u), late_(0u), expected_centihertz_(expected_hz * 100u)
+    : kmt_(kmt), search_(search), steps_(kmt, report, "vsync"), blanks_{}, blank_ns_{}, waits_(0u), doubled_(0u),
+      skipped_(0u), late_(0u), expected_centihertz_(expected_hz * 100u)
       {
           AV_SCOPE("VsyncScenario::VsyncScenario");
       }
@@ -32,18 +32,17 @@ void VsyncScenario::run()
 Status VsyncScenario::count(GuestSession &session)
 {
     AV_SCOPE("VsyncScenario::count");
-    VblankCountRecord blank;
-    Status            status = await_blank(session, blank);
-    if (status != Status::ok) return status;
-    first_blank_ = blank.reported();
-    first_ns_ = blank.reported_ns();
-    last_blank_ = first_blank_;
-    last_ns_ = first_ns_;
-    for (uint32_t counted = 0u; counted < counted_blanks; counted++) {
-        status = await_blank(session, blank);
+    // Each interval is measured in the display's own blank interval over the whole run, so the waits are judged once
+    // they are all in.
+    for (uint32_t wait = 0u; wait <= counted_blanks; wait++) {
+        VblankCountRecord blank;
+        const Status      status = await_blank(session, blank);
         if (status != Status::ok) return status;
-        judge(blank);
+        blanks_[wait] = blank.reported();
+        blank_ns_[wait] = blank.reported_ns();
+        waits_ = wait + 1u;
     }
+    judge();
     return Status::ok;
 }
 
@@ -55,25 +54,52 @@ Status VsyncScenario::await_blank(GuestSession &session, VblankCountRecord &blan
     return session.count_blanks(blank);
 }
 
-void VsyncScenario::judge(const VblankCountRecord &blank)
+void VsyncScenario::judge()
 {
     AV_SCOPE("VsyncScenario::judge");
-    if (blank.reported() <= last_blank_) {
+    const uint64_t period = display_period();
+    for (uint32_t wait = 1u; wait < waits_; wait++) judge_interval(wait, period);
+}
+
+void VsyncScenario::judge_interval(uint32_t wait, uint64_t period)
+{
+    AV_SCOPE("VsyncScenario::judge_interval");
+    if (blanks_[wait] <= blanks_[wait - 1u]) {
         doubled_++;
         return;
     }
-    // The blanks that passed before the wait switched reporting on were the guest's to miss; once the wait has switched
-    // it on, only the next blank may end it. Reporting left on since before the last wake cannot tell the two apart, so
-    // there every blank the guest did not see is its own lateness.
-    const uint64_t unseen = blank.reported() - last_blank_ - 1u;
-    const bool     armed_by_this_wait = blank.armed() >= last_blank_;
-    const uint64_t slept = armed_by_this_wait && blank.reported() > blank.armed() + 1u
-                               ? blank.reported() - blank.armed() - 1u
-                               : 0u;
-    skipped_ += static_cast<uint32_t>(slept);
-    late_ += static_cast<uint32_t>(unseen - slept);
-    last_blank_ = blank.reported();
-    last_ns_ = blank.reported_ns();
+    const uint64_t produced = blanks_[wait] - blanks_[wait - 1u];
+    if (period == 0u) {
+        doubled_ += static_cast<uint32_t>(produced);
+        return;
+    }
+    // The display made these blanks in this time whenever the guest looked, so lateness moves neither: only an interval
+    // half a blank longer than the blanks it holds is a skip, and half a blank shorter a doubled blank. The blanks the
+    // display owed and made that the wait did not return for are the guest's.
+    const uint64_t passed = blank_ns_[wait] > blank_ns_[wait - 1u] ? blank_ns_[wait] - blank_ns_[wait - 1u] : 0u;
+    const uint64_t most = (2u * passed + period) / (2u * period);
+    const uint64_t least = 2u * passed > period ? (2u * passed + period - 1u) / (2u * period) : 0u;
+    if (most > produced) skipped_ += static_cast<uint32_t>(most - produced);
+    if (produced > least) doubled_ += static_cast<uint32_t>(produced - least);
+    const uint64_t owed = produced < least ? produced : least;
+    if (owed > 1u) late_ += static_cast<uint32_t>(owed - 1u);
+}
+
+uint64_t VsyncScenario::display_period() const
+{
+    AV_SCOPE("VsyncScenario::display_period");
+    uint64_t blanks = 0u;
+    uint64_t elapsed = 0u;
+    return spanned(blanks, elapsed) ? elapsed / blanks : 0u;
+}
+
+bool VsyncScenario::spanned(uint64_t &blanks, uint64_t &elapsed) const
+{
+    AV_SCOPE("VsyncScenario::spanned");
+    if (waits_ < 2u || blanks_[waits_ - 1u] <= blanks_[0] || blank_ns_[waits_ - 1u] <= blank_ns_[0]) return false;
+    blanks = blanks_[waits_ - 1u] - blanks_[0];
+    elapsed = blank_ns_[waits_ - 1u] - blank_ns_[0];
+    return true;
 }
 
 void VsyncScenario::report_blanks()
@@ -88,9 +114,9 @@ void VsyncScenario::report_blanks()
 uint32_t VsyncScenario::rate_centihertz() const
 {
     AV_SCOPE("VsyncScenario::rate_centihertz");
-    const uint64_t elapsed = last_ns_ - first_ns_;
-    if (elapsed == 0u) return 0u;
-    return static_cast<uint32_t>((last_blank_ - first_blank_) * centihertz_nanoseconds / elapsed);
+    uint64_t blanks = 0u;
+    uint64_t elapsed = 0u;
+    return spanned(blanks, elapsed) ? static_cast<uint32_t>(blanks * centihertz_nanoseconds / elapsed) : 0u;
 }
 
 uint32_t VsyncScenario::doubled() const

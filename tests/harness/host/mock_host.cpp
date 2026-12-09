@@ -342,6 +342,16 @@ bool MockHost::wait_for_deadline_after(std::uint64_t after, std::uint32_t millis
     return false;
 }
 
+void *MockHost::find_mapping(bool (*match)(void *context, const void *bytes, std::uint64_t length), void *context)
+{
+    StateLock lock(state_);
+    for (std::uint32_t index = 0u; index < max_guest_mappings; index++) {
+        const GuestMapping &mapping = guest_mappings_[index];
+        if (mapping.pointer != nullptr && match(context, mapping.pointer, mapping.length)) return mapping.pointer;
+    }
+    return nullptr;
+}
+
 bool MockHost::wait_for_overtaken(std::uint32_t milliseconds)
 {
     // A thread the clock released from a timed wait is not a sleeper until it waits again, so the deadlines alone

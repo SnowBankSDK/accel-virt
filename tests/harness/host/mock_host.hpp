@@ -166,6 +166,7 @@ public:
     bool          next_deadline(std::uint64_t &deadline);
     bool          wait_for_deadline_after(std::uint64_t after, std::uint32_t milliseconds);
     bool          wait_for_overtaken(std::uint32_t milliseconds);
+    void         *find_mapping(bool (*match)(void *context, const void *bytes, std::uint64_t length), void *context);
     std::uint32_t    images_shown(std::uint32_t head) const;
     AvExportedImage last_image(std::uint32_t head) const;
     std::uint64_t   last_image_file(std::uint32_t head) const;

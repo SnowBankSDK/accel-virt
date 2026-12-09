@@ -53,7 +53,6 @@ Status DeviceVblank::attach(VirtioGpuDevice &device)
     if (decoded != Status::ok) return decoded;
     if (!response.ok()) return Status::not_supported;
     platform_.store_atomic(sequence_, 0u);
-    platform_.store_atomic(armed_, 0u);
     last_reported_ = VblankRecord();
     phase_.forget();
     ask();
@@ -68,7 +67,6 @@ Status DeviceVblank::enable()
     VblankRecord blank;
     if (page_.read(target, blank) == Status::ok && blank.sequence() > platform_.load_atomic(sequence_))
         platform_.store_atomic(sequence_, blank.sequence());
-    platform_.store_atomic(armed_, platform_.load_atomic(sequence_));
     enables_++;
     reporting_ = true;
     ask();
@@ -192,7 +190,7 @@ Status DeviceVblank::count(VblankCountRecord &record)
     VblankRecord newest;
     const Status read = page_.read(target, newest);
     if (read != Status::ok) return read;
-    record = record.answered(newest, last_reported_, platform_.load_atomic(armed_));
+    record = record.answered(newest, last_reported_);
     return Status::ok;
 }
 

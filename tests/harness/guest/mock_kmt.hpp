@@ -246,7 +246,7 @@ public:
     void          slip_every(std::uint32_t nth, std::uint64_t ticks);
     void          repeat_blank_at(std::uint32_t wait);
     void          skip_blank_at(std::uint32_t wait);
-    void          keep_vsync_on();
+    void          double_blank_at(std::uint32_t wait);
     void          answer_waits(const std::uint8_t *answer, std::uint32_t size);
     void          queue_answer(const std::uint8_t *answer, std::uint32_t size);
     void          queue_too_large(std::uint32_t required);
@@ -363,7 +363,8 @@ private:
     Status        context_views(std::uint32_t context, std::uint8_t *data, std::uint32_t size);
     Status        wake_event(const std::uint8_t *data, std::uint32_t size);
     Status        count_blanks(std::uint8_t *data);
-    std::uint64_t blank_ns(std::uint64_t sequence) const;
+    std::uint64_t blank_ns(std::uint64_t slot) const;
+    std::uint64_t display_sequence(std::uint64_t slot) const;
     void          map_context_memory(Object &context, std::uint8_t order, std::uint32_t reply_bytes);
     void          unmap_context_memory(Object &context);
     Status        window_chunk(std::uint32_t context, std::uint8_t *data, std::uint32_t size);
@@ -466,9 +467,10 @@ private:
     std::uint64_t slip_ticks_;
     std::uint32_t repeated_blank_wait_ = 0u;
     std::uint32_t skipped_blank_wait_ = 0u;
-    bool          vsync_kept_on_ = false;
-    std::uint64_t armed_blank_ = 0u;
-    std::uint64_t reported_blank_ = 0u;
+    std::uint32_t doubled_blank_wait_ = 0u;
+    std::uint64_t skips_from_ = 0u;
+    std::uint64_t doubles_from_ = 0u;
+    std::uint64_t reported_slot_ = 0u;
     std::uint64_t wait_cost_;
     std::uint32_t timeouts_while_consuming_;
     std::uint32_t timeouts_while_beating_;

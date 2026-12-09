@@ -12,7 +12,7 @@ class VblankRecord;
 
 class VblankCountRecord {
 public:
-    static constexpr size_t   encoded_size = 48u;
+    static constexpr size_t   encoded_size = 40u;
     static constexpr uint32_t magic = 0x00475641u;
 
     VblankCountRecord();
@@ -21,8 +21,7 @@ public:
     uint64_t          newest_ns() const;
     uint64_t          reported() const;
     uint64_t          reported_ns() const;
-    uint64_t          armed() const;
-    VblankCountRecord answered(const VblankRecord &newest, const VblankRecord &reported, uint64_t armed) const;
+    VblankCountRecord answered(const VblankRecord &newest, const VblankRecord &reported) const;
 
     [[nodiscard]] Status encode(uint8_t *bytes, size_t capacity) const;
     [[nodiscard]] Status decode(const uint8_t *bytes, size_t length);
@@ -37,7 +36,6 @@ private:
     uint64_t newest_ns_;
     uint64_t reported_;
     uint64_t reported_ns_;
-    uint64_t armed_;
 };
 
 }

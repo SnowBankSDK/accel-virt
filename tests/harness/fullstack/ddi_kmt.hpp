@@ -19,7 +19,7 @@ class FakeVirtioGpuFunction;
 class InterruptPump;
 class MockHost;
 class MockPlatform;
-class VblankCountRecord;
+class VirtioGpuAv;
 
 class DdiKmt final : public Kmt {
 public:
@@ -39,7 +39,7 @@ public:
     static constexpr std::uint64_t chunk_ram_bytes = std::uint64_t{256} << 20u;
 
     DdiKmt(MockPlatform &platform, const DdiTable &table, FakeDxgkrnlFdo &fdo, FakeDxgkrnlAdapter &dxgkrnl,
-           FakeVirtioGpuFunction &function, InterruptPump &pump, MockHost &host);
+           FakeVirtioGpuFunction &function, InterruptPump &pump, MockHost &host, VirtioGpuAv &display);
     ~DdiKmt();
     DdiKmt(const DdiKmt &) = delete;
     void *lend_pages(std::uint64_t bytes, std::uint64_t &physical);
@@ -117,6 +117,8 @@ public:
     Status   wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t device, std::uint32_t source) override;
     void     repeat_blank_at(std::uint32_t wait);
     void     skip_blank_at(std::uint32_t wait);
+    void     be_late_at(std::uint32_t wait, std::uint64_t ns);
+    void     keep_vsync_on();
     Status   scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosition &position) override;
     Status   refresh_millihz(std::uint32_t adapter, std::uint32_t source, std::uint32_t &millihz) override;
     Status   escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
@@ -191,8 +193,8 @@ private:
     std::uint64_t guest_ns() const;
     bool          next_host_deadline(std::uint64_t &deadline);
     void          catch_up();
-    Status        arm_and_wait(std::uint32_t pulses, std::uint64_t &waited, std::uint64_t &paused_ns, bool &clean);
-    bool          count_blanks(VblankCountRecord &count);
+    std::uint8_t *clock_record() const;
+    std::uint32_t clock_refresh() const;
     Status  refuse(Status status);
 
     Device     *find_device(std::uint32_t handle);
@@ -226,6 +228,7 @@ private:
     FakeVirtioGpuFunction       &function_;
     InterruptPump               &pump_;
     MockHost                    &host_;
+    VirtioGpuAv                 &display_;
     FakeHandleTable              handles_;
     NodeFences                   fences_;
     Device                       devices_[max_devices];
@@ -255,6 +258,10 @@ private:
     std::uint32_t                blank_waits_;
     std::uint32_t                repeated_blank_wait_;
     std::uint32_t                skipped_blank_wait_;
+    std::uint32_t                late_wait_;
+    std::uint64_t                late_ns_;
+    bool                         vsync_kept_on_;
+    bool                         vsync_on_;
 };
 
 }

@@ -142,7 +142,7 @@ TEST(device_vblank_enable, each_blank_is_reported_once_while_asked_and_not_befor
   CHECK_EQ(fixture.dxgkrnl().interrupts(), 1u);
   CHECK(fixture.vsync().invariants_hold()); }
 
-TEST(device_vblank_count, answers_the_newest_blank_the_last_one_reported_and_the_sequence_reporting_was_armed_at)
+TEST(device_vblank_count, answers_the_newest_blank_and_the_last_one_reported)
 { Fixture fixture;
   av::VblankCountRecord count;
   CHECK_STATUS(fixture.vsync().count(count), Status::invalid_state);
@@ -166,10 +166,9 @@ TEST(device_vblank_count, answers_the_newest_blank_the_last_one_reported_and_the
   CHECK_EQ(count.newest_ns(), 11u * 16666666u);
   CHECK_EQ(count.reported(), 9u);
   CHECK_EQ(count.reported_ns(), 9u * 16666666u);
-  CHECK_EQ(count.armed(), 3u);
   CHECK_STATUS(fixture.vsync().enable(), Status::ok);
   CHECK_STATUS(fixture.vsync().count(count), Status::ok);
-  CHECK_EQ(count.armed(), 11u);
+  CHECK_EQ(count.newest(), 11u);
   CHECK_EQ(count.reported(), 9u);
   fixture.blank(12u);
   fixture.tick(400u);

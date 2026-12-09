@@ -17,7 +17,6 @@ constexpr std::uint64_t newest = 0x0102030405060708ull;
 constexpr std::uint64_t newest_ns = 0x1112131415161718ull;
 constexpr std::uint64_t reported = 0x0102030405060706ull;
 constexpr std::uint64_t reported_ns = 0x1112131415161700ull;
-constexpr std::uint64_t armed = 0x0102030405060701ull;
 
 class Bytes {
 public:
@@ -35,7 +34,7 @@ private:
 VblankCountRecord answer()
 {
     return VblankCountRecord().answered(VblankRecord(0u, newest, newest_ns, 60000u),
-                                        VblankRecord(0u, reported, reported_ns, 60000u), armed);
+                                        VblankRecord(0u, reported, reported_ns, 60000u));
 }
 
 }
@@ -50,25 +49,23 @@ TEST(vblank_count_record, a_request_is_its_head_and_nothing_counted)
   CHECK_STATUS(decoded.decode(bytes.data(), VblankCountRecord::encoded_size), Status::ok);
   CHECK_EQ(decoded.newest(), 0u);
   CHECK_EQ(decoded.reported(), 0u);
-  CHECK_EQ(decoded.armed(), 0u); }
+  CHECK_EQ(decoded.reported_ns(), 0u); }
 
 TEST(vblank_count_record, the_answer_carries_each_count_where_the_contract_puts_it)
 { Bytes bytes{answer()};
   CHECK_STATUS(bytes.status(), Status::ok);
-  std::uint64_t fields[5] = {};
+  std::uint64_t fields[4] = {};
   std::memcpy(fields, bytes.data() + 8u, sizeof fields);
   CHECK_EQ(fields[0], newest);
   CHECK_EQ(fields[1], newest_ns);
   CHECK_EQ(fields[2], reported);
   CHECK_EQ(fields[3], reported_ns);
-  CHECK_EQ(fields[4], armed);
   VblankCountRecord read;
   CHECK_STATUS(read.read_answer(bytes.data(), VblankCountRecord::encoded_size), Status::ok);
   CHECK_EQ(read.newest(), newest);
   CHECK_EQ(read.newest_ns(), newest_ns);
   CHECK_EQ(read.reported(), reported);
   CHECK_EQ(read.reported_ns(), reported_ns);
-  CHECK_EQ(read.armed(), armed);
   VblankCountRecord request;
   CHECK_STATUS(request.decode(bytes.data(), VblankCountRecord::encoded_size), Status::malformed);
   CHECK_EQ(request.newest(), 0u); }
@@ -91,7 +88,7 @@ TEST(vblank_count_record, every_field_is_judged)
       CHECK_STATUS(decoded.read_answer(answered.data(), VblankCountRecord::encoded_size), Status::malformed);
       CHECK_EQ(decoded.newest(), 0u);
   }
-  const std::size_t counts[] = {8u, 16u, 24u, 32u, 40u};
+  const std::size_t counts[] = {8u, 16u, 24u, 32u};
   for (const std::size_t at : counts) {
       Bytes request{VblankCountRecord()};
       request.put(at, 8u, 1u);

@@ -28,7 +28,8 @@
 #include "guest/kmt/pci_identity.hpp"
 #include "proto/escape/tail_publish_record.hpp"
 #include "proto/escape/umd_adapter_info.hpp"
-#include "proto/escape/vblank_count_record.hpp"
+#include "proto/pages/clock_page_header.hpp"
+#include "proto/pages/vblank_record.hpp"
 #include "proto/resources/allocation_descriptor.hpp"
 #include "proto/resources/shared_object_record.hpp"
 #include "proto/resources/allocation_kind.hpp"
@@ -39,6 +40,7 @@
 #include "harness/host/mock_host.hpp"
 #include "harness/vidmm/fake_vidmm.hpp"
 #include "harness/platform/mock_platform.hpp"
+#include "device/module/virtio_gpu_av.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -76,7 +78,6 @@ constexpr std::int32_t  vsync_disable_no_phase = 2;
 constexpr std::uint64_t blank_patience = 10000000u;
 constexpr std::uint64_t ns_per_tick = 100u;
 constexpr std::uint32_t clock_patience_ms = 2000u;
-constexpr std::uint32_t most_arms = 8u;
 constexpr std::uint16_t subsystem_vendor_offset = 0x2Cu;
 constexpr std::uint16_t subsystem_offset = 0x2Eu;
 
@@ -102,14 +103,15 @@ std::uint16_t config_u16(const std::uint8_t *config, std::uint16_t offset)
 }
 
 DdiKmt::DdiKmt(MockPlatform &platform, const DdiTable &table, FakeDxgkrnlFdo &fdo, FakeDxgkrnlAdapter &dxgkrnl,
-               FakeVirtioGpuFunction &function, InterruptPump &pump, MockHost &host)
+               FakeVirtioGpuFunction &function, InterruptPump &pump, MockHost &host, VirtioGpuAv &display)
     : platform_(platform), table_(table), fdo_(fdo), dxgkrnl_(dxgkrnl), function_(function), pump_(pump), host_(host),
-      handles_(), fences_(), devices_{}, shared_{}, next_shared_handle_(first_shared_handle),
+      display_(display), handles_(), fences_(), devices_{}, shared_{}, next_shared_handle_(first_shared_handle),
       allocations_{}, contexts_{}, queues_{}, hardware_queues_{}, doorbells_{},
       fabric_(platform), hardware_scheduling_(false), refuse_tail_publishing_(false), refuse_host_windows_(false), watching_(false), kernel_copy_{},
       next_handle_(first_handle), next_aperture_page_(0u), next_gpu_address_(first_gpu_address), paging_fence_(0u),
       next_chunk_address_(chunk_ram_address), last_code_(0u), started_ns_(now_ns()), guest_origin_(0u),
-      blank_waits_(0u), repeated_blank_wait_(0u), skipped_blank_wait_(0u)
+      blank_waits_(0u), repeated_blank_wait_(0u), skipped_blank_wait_(0u), late_wait_(0u), late_ns_(0u),
+      vsync_kept_on_(false), vsync_on_(false)
 {
     host_.add_guest_ram(chunk_ram_address, chunk_ram_bytes);
     platform_.back_pages_with(&lend_chunk_ram, this);
@@ -738,33 +740,28 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
 {
     if (adapter != adapter_handle || find_device(device) == nullptr || source != 0u)
         return refuse(Status::invalid_parameter);
+    const auto control = routine<std::int32_t (*)(void *, DxgkargControlInterrupt2Record)>(
+        DdiSlot::DxgkDdiControlInterrupt2);
+    // A guest descheduled before it waits finds the display ahead of it by the time it was away.
+    if (blank_waits_ + 1u == late_wait_) platform_.advance_time(late_ns_ / ns_per_tick);
     // The guest's clock stands still for the whole wait, so the time spent here bringing the host's threads up to it,
     // switching the interrupt on and off and handing them deadlines cannot move the blank it wakes at.
     std::uint64_t paused_ns = now_ns();
     catch_up();
+    const Status enabled =
+        vsync_on_ ? Status::ok
+                  : answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_enable}));
+    if (enabled != Status::ok) {
+        started_ns_ += now_ns() - paused_ns;
+        return enabled;
+    }
+    vsync_on_ = vsync_kept_on_;
     blank_waits_++;
-    const std::uint32_t pulses = blank_waits_ == repeated_blank_wait_ ? 0u : blank_waits_ == skipped_blank_wait_ ? 2u : 1u;
-    // A host thread the rig's clock woke may still be publishing its blank when the next step or the arming reads the
-    // page, and then its blanks arrive in a batch a display keeping its own time never sends: such a wait arms again.
-    std::uint64_t waited = 0u;
-    bool          clean = false;
-    Status        status = Status::ok;
-    for (std::uint32_t arms = 0u; status == Status::ok && !clean && arms < most_arms; arms++)
-        status = arm_and_wait(pulses, waited, paused_ns, clean);
-    started_ns_ += now_ns() - paused_ns;
-    return status;
-}
-
-Status DdiKmt::arm_and_wait(std::uint32_t pulses, std::uint64_t &waited, std::uint64_t &paused_ns, bool &clean)
-{
-    const auto control = routine<std::int32_t (*)(void *, DxgkargControlInterrupt2Record)>(
-        DdiSlot::DxgkDdiControlInterrupt2);
-    const Status enabled = answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_enable}));
-    if (enabled != Status::ok) return enabled;
-    VblankCountRecord   armed;
-    const bool          counted = count_blanks(armed);
-    const std::uint32_t woken = fences_.vertical_blanks() + pulses;
-    while (fences_.vertical_blanks() < woken && waited < blank_patience) {
+    // A display that skips a blank shows the next one a period late: its clock runs at half its rate for that blank.
+    const std::uint32_t refresh = blank_waits_ == skipped_blank_wait_ ? clock_refresh() : 0u;
+    if (refresh != 0u) static_cast<void>(display_.set_refresh(refresh / 2u));
+    const std::uint32_t woken = fences_.vertical_blanks() + (blank_waits_ == repeated_blank_wait_ ? 0u : 1u);
+    for (std::uint64_t waited = 0u; fences_.vertical_blanks() < woken && waited < blank_patience;) {
         std::uint64_t deadline = 0u;
         if (!next_host_deadline(deadline)) break;
         const std::uint64_t resumed_ns = now_ns();
@@ -780,32 +777,56 @@ Status DdiKmt::arm_and_wait(std::uint32_t pulses, std::uint64_t &waited, std::ui
         pump_.deliver();
     }
     platform_.set_irql(Irql::passive);
+    // A compositor keeps the interrupt on between its waits, so every blank of the gap is reported.
     const Status disabled =
-        answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
+        vsync_on_ ? Status::ok
+                  : answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
+    if (refresh != 0u) static_cast<void>(display_.set_refresh(refresh));
+    started_ns_ += now_ns() - paused_ns;
     if (fences_.vertical_blanks() < woken) {
         last_code_ = timed_out;
         return Status::not_found;
     }
-    VblankCountRecord reported;
-    clean = pulses == 0u || !counted || !count_blanks(reported) || reported.reported() == armed.armed() + pulses;
     return disabled;
 }
 
-bool DdiKmt::count_blanks(VblankCountRecord &count)
+std::uint8_t *DdiKmt::clock_record() const
 {
-    std::uint8_t bytes[VblankCountRecord::encoded_size] = {};
-    static_cast<void>(VblankCountRecord().encode(bytes, sizeof bytes));
-    DxgkargEscapeRecord request = {};
-    request.pPrivateDriverData = bytes;
-    request.PrivateDriverDataSize = sizeof bytes;
-    const std::int32_t code = routine<std::int32_t (*)(void *, const DxgkargEscapeRecord *)>(DdiSlot::DxgkDdiEscape)(
-        fdo_.context(), &request);
-    return code == 0 && count.read_answer(bytes, sizeof bytes) == Status::ok;
+    // The device keeps the clock page mapped, and only that page starts with the header the device writes there.
+    void *const page = host_.find_mapping(
+        [](void *, const void *bytes, std::uint64_t length) {
+            ClockPageHeader header;
+            return length >= ClockPageHeader::page_size &&
+                   header.decode(static_cast<const std::uint8_t *>(bytes), ClockPageHeader::encoded_size) == Status::ok;
+        },
+        nullptr);
+    if (page == nullptr) return nullptr;
+    ClockPageHeader header;
+    static_cast<void>(header.decode(static_cast<const std::uint8_t *>(page), ClockPageHeader::encoded_size));
+    return static_cast<std::uint8_t *>(page) + header.record_offset(0u);
+}
+
+std::uint32_t DdiKmt::clock_refresh() const
+{
+    const std::uint8_t *const record = clock_record();
+    VblankRecord              blank;
+    if (record == nullptr ||
+        blank.decode(record + VblankRecord::fields_at, VblankRecord::encoded_size) != Status::ok)
+        return 0u;
+    return blank.refresh_millihz();
 }
 
 void DdiKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait; }
 
 void DdiKmt::skip_blank_at(std::uint32_t wait) { skipped_blank_wait_ = wait; }
+
+void DdiKmt::be_late_at(std::uint32_t wait, std::uint64_t ns)
+{
+    late_wait_ = wait;
+    late_ns_ = ns;
+}
+
+void DdiKmt::keep_vsync_on() { vsync_kept_on_ = true; }
 
 Status DdiKmt::escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
                       std::uint32_t size)

@@ -3768,7 +3768,7 @@ TEST(adapter_escape, is_passive_only)
   fixture.platform().set_irql(Irql::passive);
   CHECK(fixture.platform().claim(Violation::irql_ceiling)); }
 
-TEST(adapter_escape, the_blank_count_answers_the_newest_blank_the_last_reported_and_where_reporting_was_armed)
+TEST(adapter_escape, the_blank_count_answers_the_newest_blank_and_the_last_reported)
 { Fixture fixture;
   std::uint8_t data[av::VblankCountRecord::encoded_size] = {};
   DxgkargEscapeRecord escape = {};
@@ -3792,7 +3792,6 @@ TEST(adapter_escape, the_blank_count_answers_the_newest_blank_the_last_reported_
   CHECK_EQ(answer.newest_ns(), 5u * 16666666u);
   CHECK_EQ(answer.reported(), 4u);
   CHECK_EQ(answer.reported_ns(), 4u * 16666666u);
-  CHECK_EQ(answer.armed(), 2u);
   CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
   CHECK_STATUS(av::VblankCountRecord().encode(data, sizeof data), av::Status::ok);
   escape.PrivateDriverDataSize = sizeof data - 1u;
@@ -3805,8 +3804,7 @@ TEST(adapter_escape, the_blank_count_answers_the_newest_blank_the_last_reported_
   CHECK_STATUS(answer.read_answer(data, sizeof data), av::Status::ok);
   CHECK_EQ(answer.newest(), 6u);
   CHECK_EQ(answer.reported(), 0u);
-  CHECK_EQ(answer.reported_ns(), 0u);
-  CHECK_EQ(answer.armed(), 0u); }
+  CHECK_EQ(answer.reported_ns(), 0u); }
 
 
 namespace {

@@ -43,6 +43,8 @@ void print(const GuestReport &report)
     std::fwrite(report.text(), 1u, report.length(), stderr);
 }
 
+constexpr std::uint64_t late_by_two_and_a_half_blanks_ns = 1000000000u / VsyncScenario::expected_hz * 5u / 2u;
+
 class VsyncRun {
 public:
     explicit VsyncRun(FullStackRig &rig) : search_(rig.kmt()), report_(memory_), vsync_(rig.kmt(), report_, search_)
@@ -108,17 +110,51 @@ TEST(fullstack_suite, a_wait_that_returns_for_the_blank_it_already_saw_fails_as_
   CHECK(vsync.paced());
   CHECK_EQ(run.report().failed(), 1u); }
 
-TEST(fullstack_suite, a_wait_that_sleeps_through_a_blank_fails_as_skipped)
-{ FullStackRig rig;
-  CHECK_EQ(rig.started(), 0);
-  rig.kmt().skip_blank_at(VsyncScenario::counted_blanks / 2u);
-  VsyncRun run(rig);
-  const VsyncScenario &vsync = run.run();
-  CHECK_EQ(vsync.skipped(), 1u);
-  CHECK(reported(run.report(), "FAIL vsync.skipped status=4 1"));
-  CHECK_EQ(vsync.doubled(), 0u);
-  CHECK(vsync.paced());
-  CHECK_EQ(run.report().failed(), 1u); }
+TEST(fullstack_suite, a_display_that_skips_a_blank_fails_as_skipped_with_vsync_off_or_kept_on)
+{ for (const bool kept_on : {false, true}) {
+      FullStackRig rig;
+      CHECK_EQ(rig.started(), 0);
+      if (kept_on) rig.kmt().keep_vsync_on();
+      rig.kmt().skip_blank_at(VsyncScenario::counted_blanks / 2u);
+      VsyncRun run(rig);
+      const VsyncScenario &vsync = run.run();
+      CHECK_EQ(vsync.skipped(), 1u);
+      CHECK(reported(run.report(), "FAIL vsync.skipped status=4 1"));
+      CHECK_EQ(vsync.doubled(), 0u);
+      CHECK(vsync.paced());
+      CHECK_EQ(run.report().failed(), 1u);
+  } }
+
+TEST(fullstack_suite, a_guest_late_by_frames_is_reported_late_and_passes_with_vsync_off_or_kept_on)
+{ for (const bool kept_on : {false, true}) {
+      FullStackRig rig;
+      CHECK_EQ(rig.started(), 0);
+      if (kept_on) rig.kmt().keep_vsync_on();
+      rig.kmt().be_late_at(VsyncScenario::counted_blanks / 2u, late_by_two_and_a_half_blanks_ns);
+      VsyncRun run(rig);
+      const VsyncScenario &vsync = run.run();
+      CHECK(vsync.late() >= 2u);
+      CHECK_EQ(vsync.skipped(), 0u);
+      CHECK_EQ(vsync.doubled(), 0u);
+      CHECK(vsync.paced());
+      CHECK_EQ(run.report().failed(), 0u);
+  } }
+
+TEST(fullstack_suite, a_display_skip_in_the_blanks_a_late_guest_missed_still_fails_as_skipped)
+{ for (const bool kept_on : {false, true}) {
+      FullStackRig rig;
+      CHECK_EQ(rig.started(), 0);
+      if (kept_on) rig.kmt().keep_vsync_on();
+      rig.kmt().be_late_at(VsyncScenario::counted_blanks / 2u, late_by_two_and_a_half_blanks_ns);
+      rig.kmt().skip_blank_at(VsyncScenario::counted_blanks / 2u);
+      VsyncRun run(rig);
+      const VsyncScenario &vsync = run.run();
+      CHECK_EQ(vsync.skipped(), 1u);
+      CHECK(reported(run.report(), "FAIL vsync.skipped status=4 1"));
+      CHECK(vsync.late() >= 2u);
+      CHECK_EQ(vsync.doubled(), 0u);
+      CHECK_EQ(run.report().failed(), 1u);
+  } }
 
 TEST(fullstack_suite, a_display_at_another_rate_than_the_guest_expects_fails_the_vsync_rate)
 { FullStackRig rig;

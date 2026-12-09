@@ -14,6 +14,8 @@
 #include "guest/suite/fence_stress_scenario.hpp"
 #include "guest/suite/vsync_scenario.hpp"
 #include "harness/platform/mock_platform.hpp"
+#include "proto/escape/vblank_count_record.hpp"
+#include "proto/pages/vblank_record.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/guest/mock_kmt.hpp"
 #include "harness/guest/scripted_host.hpp"
@@ -340,7 +342,66 @@ TEST(vsync_scenario, a_display_that_never_blanks_doubles_every_wait_and_has_no_r
   CHECK(has_line(report, "FAIL vsync.rate status=4 0\n"));
   CHECK_STATUS(search.close(), Status::ok); }
 
-TEST(vsync_scenario, a_blank_the_wait_slept_through_is_skipped_wherever_it_falls)
+namespace {
+
+class TimedBlanks final : public av::AdapterEscapes {
+public:
+    TimedBlanks(std::uint64_t period_ns, std::uint32_t stalled_at) : period_ns_(period_ns), stalled_at_(stalled_at), counts_(0u) {}
+
+    std::uint32_t answer(std::uint8_t *data, std::uint32_t size) override
+    {
+        counts_++;
+        const std::uint64_t at = (counts_ == stalled_at_ ? counts_ - 1u : counts_) * period_ns_;
+        const av::VblankRecord blank(0u, counts_, at, VsyncScenario::expected_hz * 1000u);
+        return av::VblankCountRecord().answered(blank, blank).encode(data, size) == Status::ok ? 0u : 1u;
+    }
+
+private:
+    std::uint64_t period_ns_;
+    std::uint32_t stalled_at_;
+    std::uint32_t counts_;
+};
+
+struct TimedRun {
+    std::uint32_t doubled;
+    std::uint32_t skipped;
+    std::uint32_t failed;
+    std::uint32_t rate;
+};
+
+TimedRun run_timed(std::uint64_t period_ns, std::uint32_t stalled_at)
+{
+    MockKmt kmt;
+    kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
+    AdapterSearch search(kmt);
+    CHECK_STATUS(search.find_avgpu(0u), Status::ok);
+    TimedBlanks display(period_ns, stalled_at);
+    kmt.answer_adapter_escapes(&display);
+    av::MockPlatform report_memory;
+    GuestReport report(report_memory);
+    VsyncScenario vsync(kmt, report, search);
+    vsync.run();
+    CHECK_STATUS(search.close(), Status::ok);
+    return TimedRun{vsync.doubled(), vsync.skipped(), report.failed(), vsync.rate_centihertz()};
+}
+
+}
+
+TEST(vsync_scenario, blanks_that_carry_no_time_are_all_doubled_and_have_no_rate)
+{ const TimedRun run = run_timed(0u, 0u);
+  CHECK_EQ(run.doubled, VsyncScenario::counted_blanks);
+  CHECK_EQ(run.skipped, 0u);
+  CHECK_EQ(run.rate, 0u);
+  CHECK_EQ(run.failed, 2u); }
+
+TEST(vsync_scenario, a_blank_stamped_with_the_time_of_the_one_before_is_doubled_and_the_gap_after_it_skipped)
+{ const TimedRun run = run_timed(1000000000u / VsyncScenario::expected_hz, VsyncScenario::counted_blanks / 2u);
+  CHECK_EQ(run.doubled, 1u);
+  CHECK_EQ(run.skipped, 1u);
+  CHECK_EQ(run.rate, 6000u);
+  CHECK_EQ(run.failed, 2u); }
+
+TEST(vsync_scenario, a_display_that_skips_a_blank_fails_wherever_it_falls)
 { struct Case { std::uint32_t wait; std::uint32_t skipped; };
   const Case cases[] = {{1u, 0u}, {2u, 1u}, {VsyncScenario::counted_blanks / 2u, 1u}, {VsyncScenario::counted_blanks + 1u, 1u}};
   for (const Case &one : cases) {
@@ -357,12 +418,35 @@ TEST(vsync_scenario, a_blank_the_wait_slept_through_is_skipped_wherever_it_falls
       CHECK_EQ(has_line(report, "FAIL vsync.skipped status=4 1\n"), one.skipped == 1u);
       CHECK_EQ(vsync.late(), 0u);
       CHECK_EQ(vsync.doubled(), 0u);
-      CHECK_EQ(vsync.rate_centihertz(), 6000u);
-      CHECK(has_line(report, "ok vsync.rate 6000\n"));
+      CHECK_EQ(vsync.rate_centihertz(), one.skipped == 1u ? 5990u : 6000u);
+      CHECK(vsync.paced());
+      CHECK_EQ(report.failed(), one.skipped);
       CHECK_STATUS(search.close(), Status::ok);
   } }
 
-TEST(vsync_scenario, a_blank_the_wait_returned_for_twice_is_doubled_wherever_it_falls)
+TEST(vsync_scenario, a_display_that_doubles_a_blank_fails_wherever_it_falls)
+{ struct Case { std::uint32_t wait; std::uint32_t doubled; };
+  const Case cases[] = {{1u, 0u}, {2u, 1u}, {VsyncScenario::counted_blanks / 2u, 1u}, {VsyncScenario::counted_blanks + 1u, 1u}};
+  for (const Case &one : cases) {
+      MockKmt kmt;
+      kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
+      kmt.double_blank_at(one.wait);
+      AdapterSearch search(kmt);
+      CHECK_STATUS(search.find_avgpu(0u), Status::ok);
+      av::MockPlatform report_memory;
+      GuestReport report(report_memory);
+      VsyncScenario vsync(kmt, report, search);
+      vsync.run();
+      CHECK_EQ(vsync.doubled(), one.doubled);
+      CHECK_EQ(has_line(report, "FAIL vsync.doubled status=4 1\n"), one.doubled == 1u);
+      CHECK_EQ(vsync.skipped(), 0u);
+      CHECK_EQ(vsync.late(), 0u);
+      CHECK_EQ(vsync.rate_centihertz(), one.doubled == 1u ? 6010u : 6000u);
+      CHECK_EQ(report.failed(), one.doubled);
+      CHECK_STATUS(search.close(), Status::ok);
+  } }
+
+TEST(vsync_scenario, a_wait_that_returns_for_the_blank_before_it_again_is_doubled_wherever_it_falls)
 { struct Case { std::uint32_t wait; std::uint32_t doubled; };
   const Case cases[] = {{1u, 0u}, {2u, 1u}, {VsyncScenario::counted_blanks / 2u, 1u}, {VsyncScenario::counted_blanks + 1u, 1u}};
   for (const Case &one : cases) {
@@ -407,21 +491,23 @@ TEST(vsync_scenario, a_guest_late_by_more_than_a_frame_is_late_and_no_display_er
       CHECK_STATUS(search.close(), Status::ok);
   } }
 
-TEST(vsync_scenario, with_reporting_kept_on_a_blank_the_wait_slept_through_cannot_be_told_from_a_late_guest)
+TEST(vsync_scenario, a_skip_inside_a_late_guests_interval_still_fails)
 { MockKmt kmt;
   kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
-  kmt.keep_vsync_on();
-  kmt.skip_blank_at(VsyncScenario::counted_blanks / 2u);
+  kmt.blank_on_boundaries();
+  kmt.slip_every(400u, MockKmt::ticks_per_second / VsyncScenario::expected_hz * 3u);
+  kmt.skip_blank_at(401u);
   AdapterSearch search(kmt);
   CHECK_STATUS(search.find_avgpu(0u), Status::ok);
   av::MockPlatform report_memory;
   GuestReport report(report_memory);
   VsyncScenario vsync(kmt, report, search);
   vsync.run();
-  CHECK_EQ(vsync.skipped(), 0u);
-  CHECK_EQ(vsync.late(), 1u);
-  CHECK(has_line(report, "ok vsync.late 1\n"));
-  CHECK_EQ(report.failed(), 0u);
+  CHECK_EQ(vsync.skipped(), 1u);
+  CHECK_EQ(vsync.late(), 3u);
+  CHECK_EQ(vsync.doubled(), 0u);
+  CHECK(has_line(report, "FAIL vsync.skipped status=4 1\nok vsync.late 3\n"));
+  CHECK_EQ(report.failed(), 1u);
   CHECK_STATUS(search.close(), Status::ok); }
 
 TEST(vsync_scenario, a_refusal_at_the_first_blank_counts_none)

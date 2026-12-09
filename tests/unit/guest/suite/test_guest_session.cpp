@@ -320,7 +320,6 @@ TEST(guest_session_count_blanks, asks_the_adapter_alone_and_reads_back_what_the_
   CHECK_STATUS(session.count_blanks(count), Status::ok);
   CHECK_EQ(count.reported(), blank);
   CHECK_EQ(count.reported_ns(), blank * period * 100u);
-  CHECK_EQ(count.armed(), blank - 1u);
   CHECK_EQ(count.newest(), fixture.kmt().clock() / period);
   CHECK_EQ(fixture.kmt().misuses(), 0u);
   CHECK_STATUS(session.tear_down(), Status::ok); }
