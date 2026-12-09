@@ -2,6 +2,7 @@
 
 #include "core/trace/function_scope.hpp"
 #include "guest/kmt/kmt.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 
 namespace av {
 
@@ -123,6 +124,16 @@ Status GuestSession::await_vertical_blank(uint32_t source)
     AV_SCOPE("GuestSession::await_vertical_blank");
     if (device_ == 0u) return Status::invalid_state;
     return kmt_.wait_for_vertical_blank(adapter_, device_, source);
+}
+
+Status GuestSession::count_blanks(VblankCountRecord &count)
+{
+    AV_SCOPE("GuestSession::count_blanks");
+    uint8_t bytes[VblankCountRecord::encoded_size] = {};
+    static_cast<void>(VblankCountRecord().encode(bytes, sizeof bytes));
+    const Status escaped = kmt_.escape(adapter_, 0u, 0u, bytes, sizeof bytes);
+    if (escaped != Status::ok) return escaped;
+    return count.read_answer(bytes, sizeof bytes);
 }
 
 void GuestSession::note(Status &first, Status status)

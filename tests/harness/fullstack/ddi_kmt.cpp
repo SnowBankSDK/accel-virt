@@ -28,6 +28,7 @@
 #include "guest/kmt/pci_identity.hpp"
 #include "proto/escape/tail_publish_record.hpp"
 #include "proto/escape/umd_adapter_info.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 #include "proto/resources/allocation_descriptor.hpp"
 #include "proto/resources/shared_object_record.hpp"
 #include "proto/resources/allocation_kind.hpp"
@@ -75,6 +76,7 @@ constexpr std::int32_t  vsync_disable_no_phase = 2;
 constexpr std::uint64_t blank_patience = 10000000u;
 constexpr std::uint64_t ns_per_tick = 100u;
 constexpr std::uint32_t clock_patience_ms = 2000u;
+constexpr std::uint32_t most_arms = 8u;
 constexpr std::uint16_t subsystem_vendor_offset = 0x2Cu;
 constexpr std::uint16_t subsystem_offset = 0x2Eu;
 
@@ -736,21 +738,33 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
 {
     if (adapter != adapter_handle || find_device(device) == nullptr || source != 0u)
         return refuse(Status::invalid_parameter);
-    const auto control = routine<std::int32_t (*)(void *, DxgkargControlInterrupt2Record)>(
-        DdiSlot::DxgkDdiControlInterrupt2);
     // The guest's clock stands still for the whole wait, so the time spent here bringing the host's threads up to it,
     // switching the interrupt on and off and handing them deadlines cannot move the blank it wakes at.
     std::uint64_t paused_ns = now_ns();
     catch_up();
-    const Status enabled = answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_enable}));
-    if (enabled != Status::ok) {
-        started_ns_ += now_ns() - paused_ns;
-        return enabled;
-    }
     blank_waits_++;
     const std::uint32_t pulses = blank_waits_ == repeated_blank_wait_ ? 0u : blank_waits_ == skipped_blank_wait_ ? 2u : 1u;
+    // A host thread the rig's clock woke may still be publishing its blank when the next step or the arming reads the
+    // page, and then its blanks arrive in a batch a display keeping its own time never sends: such a wait arms again.
+    std::uint64_t waited = 0u;
+    bool          clean = false;
+    Status        status = Status::ok;
+    for (std::uint32_t arms = 0u; status == Status::ok && !clean && arms < most_arms; arms++)
+        status = arm_and_wait(pulses, waited, paused_ns, clean);
+    started_ns_ += now_ns() - paused_ns;
+    return status;
+}
+
+Status DdiKmt::arm_and_wait(std::uint32_t pulses, std::uint64_t &waited, std::uint64_t &paused_ns, bool &clean)
+{
+    const auto control = routine<std::int32_t (*)(void *, DxgkargControlInterrupt2Record)>(
+        DdiSlot::DxgkDdiControlInterrupt2);
+    const Status enabled = answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_enable}));
+    if (enabled != Status::ok) return enabled;
+    VblankCountRecord   armed;
+    const bool          counted = count_blanks(armed);
     const std::uint32_t woken = fences_.vertical_blanks() + pulses;
-    for (std::uint64_t waited = 0u; fences_.vertical_blanks() < woken && waited < blank_patience;) {
+    while (fences_.vertical_blanks() < woken && waited < blank_patience) {
         std::uint64_t deadline = 0u;
         if (!next_host_deadline(deadline)) break;
         const std::uint64_t resumed_ns = now_ns();
@@ -768,12 +782,25 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
     platform_.set_irql(Irql::passive);
     const Status disabled =
         answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
-    started_ns_ += now_ns() - paused_ns;
     if (fences_.vertical_blanks() < woken) {
         last_code_ = timed_out;
         return Status::not_found;
     }
+    VblankCountRecord reported;
+    clean = pulses == 0u || !counted || !count_blanks(reported) || reported.reported() == armed.armed() + pulses;
     return disabled;
+}
+
+bool DdiKmt::count_blanks(VblankCountRecord &count)
+{
+    std::uint8_t bytes[VblankCountRecord::encoded_size] = {};
+    static_cast<void>(VblankCountRecord().encode(bytes, sizeof bytes));
+    DxgkargEscapeRecord request = {};
+    request.pPrivateDriverData = bytes;
+    request.PrivateDriverDataSize = sizeof bytes;
+    const std::int32_t code = routine<std::int32_t (*)(void *, const DxgkargEscapeRecord *)>(DdiSlot::DxgkDdiEscape)(
+        fdo_.context(), &request);
+    return code == 0 && count.read_answer(bytes, sizeof bytes) == Status::ok;
 }
 
 void DdiKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait; }
@@ -783,21 +810,25 @@ void DdiKmt::skip_blank_at(std::uint32_t wait) { skipped_blank_wait_ = wait; }
 Status DdiKmt::escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
                       std::uint32_t size)
 {
+    const bool           adapter_wide = device == 0u && context == 0u;
     const Device *const  owner = find_device(device);
     const Context *const found = find_context(context);
-    if (adapter != adapter_handle || owner == nullptr || found == nullptr || found->device != device ||
-        data == nullptr || size == 0u || size > max_private_data)
+    if (adapter != adapter_handle || data == nullptr || size == 0u || size > max_private_data)
+        return refuse(Status::invalid_parameter);
+    if (!adapter_wide && (owner == nullptr || found == nullptr || found->device != device))
         return refuse(Status::invalid_parameter);
     if (refuse_tail_publishing_ && TailPublishRecord().decode(data, size) == Status::ok)
         return refuse(Status::not_supported);
     if (refuse_host_windows_ && HostWindowRecord().decode(data, size) == Status::ok)
         return refuse(Status::not_supported);
+    // An escape to the adapter alone asks after the display, which the host's threads draw as of the guest's clock.
+    if (adapter_wide) catch_up();
     std::memcpy(kernel_copy_, data, size);
     DxgkargEscapeRecord request = {};
-    request.hDevice = owner->driver;
+    request.hDevice = adapter_wide ? nullptr : owner->driver;
     request.pPrivateDriverData = kernel_copy_;
     request.PrivateDriverDataSize = size;
-    request.hContext = found->driver;
+    request.hContext = adapter_wide ? nullptr : found->driver;
     const Status escaped = answer(routine<std::int32_t (*)(void *, const DxgkargEscapeRecord *)>(
         DdiSlot::DxgkDdiEscape)(fdo_.context(), &request));
     std::memcpy(data, kernel_copy_, size);
@@ -822,11 +853,13 @@ bool DdiKmt::next_host_deadline(std::uint64_t &deadline)
 
 void DdiKmt::catch_up()
 {
-    std::uint64_t deadline = 0u;
+    // The host's clock follows the guest's even when no sleeping thread is due, and every host thread the move woke
+    // waits again before the guest goes on: the display clock's thread, not yet run or still publishing, would leave
+    // the page behind the guest's clock or half written when the guest reads it.
     const std::uint64_t now = guest_ns();
-    if (!host_.next_deadline(deadline) || deadline > now) return;
+    if (host_.peek_clock() >= now) return;
     host_.set_clock(now);
-    static_cast<void>(host_.wait_for_deadline_after(now, clock_patience_ms));
+    static_cast<void>(host_.wait_for_overtaken(clock_patience_ms));
     pump_.deliver();
 }
 

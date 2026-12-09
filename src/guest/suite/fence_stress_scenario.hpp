@@ -11,6 +11,7 @@ class AdapterSearch;
 class GuestReport;
 class GuestSession;
 class Kmt;
+class VblankCountRecord;
 
 class FenceStressScenario {
 public:
@@ -25,14 +26,18 @@ public:
     uint64_t worst_wait_microseconds() const;
 
 private:
+    [[nodiscard]] Status measure(GuestSession &session, uint64_t address);
     [[nodiscard]] Status stress(GuestSession &session, uint64_t address);
+    uint64_t microseconds(uint64_t ticks) const;
 
     Kmt                 &kmt_;
     const AdapterSearch &search_;
     ScenarioSteps        steps_;
     uint32_t             seconds_;
     uint32_t             completed_;
+    uint32_t             waits_;
     uint32_t             blanks_;
+    uint64_t             spanned_;
     uint64_t             worst_;
     uint64_t             frequency_;
 };

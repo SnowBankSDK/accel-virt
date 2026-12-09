@@ -18,6 +18,8 @@
 #include "proto/escape/tail_publish_record.hpp"
 #include "proto/escape/wake_event_record.hpp"
 #include "proto/escape/host_window_record.hpp"
+#include "proto/escape/vblank_count_record.hpp"
+#include "proto/pages/vblank_record.hpp"
 
 #include <sys/mman.h>
 
@@ -893,11 +895,18 @@ Status MockKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t dev
     if (find(Kind::adapter, adapter) == nullptr || object == nullptr || object->owner != adapter || source != 0u)
         return misuse();
     const std::uint32_t waits = calls_[static_cast<unsigned>(Call::wait_for_vertical_blank)];
-    if (waits == repeated_blank_wait_) return succeed();
     const std::uint64_t now = ticks_ + read_ticks_;
-    ticks_ += blank_boundaries_ && blank_period_ != 0u ? blank_period_ - now % blank_period_ : blank_period_;
+    const std::uint64_t newest = blank_period_ != 0u ? now / blank_period_ : 0u;
+    // A driver arms its vsync interrupt for the wait unless it was kept on from the first one.
+    if (waits == 1u || !vsync_kept_on_) armed_blank_ = newest;
+    if (waits == repeated_blank_wait_ || blank_period_ == 0u) return succeed();
+    ticks_ += blank_boundaries_ ? blank_period_ - now % blank_period_ : blank_period_;
     if (slip_nth_ != 0u && waits % slip_nth_ == 0u) ticks_ += slip_ticks_;
-    if (waits == skipped_blank_wait_) ticks_ += blank_period_;
+    reported_blank_ = newest + 1u;
+    if (waits == skipped_blank_wait_) {
+        ticks_ += blank_period_;
+        reported_blank_++;
+    }
     return succeed();
 }
 
@@ -931,6 +940,8 @@ Status MockKmt::escape(std::uint32_t adapter, std::uint32_t device, std::uint32_
         if (find(Kind::adapter, adapter) == nullptr || data == nullptr || size == 0u) return misuse();
         escape_size_ = size < max_private ? size : max_private;
         for (std::uint32_t i = 0u; i < escape_size_; i++) escape_[i] = data[i];
+        if (adapter_escapes_ == nullptr && VblankCountRecord().decode(data, size) == Status::ok)
+            return count_blanks(data);
         if (adapter_escapes_ == nullptr) return refuse(invalid_parameter);
         const std::uint32_t code = adapter_escapes_->answer(data, size);
         return code == 0u ? succeed() : refuse(code);
@@ -1387,6 +1398,23 @@ void MockKmt::slip_every(std::uint32_t nth, std::uint64_t ticks)
 void MockKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait; }
 
 void MockKmt::skip_blank_at(std::uint32_t wait) { skipped_blank_wait_ = wait; }
+
+void MockKmt::keep_vsync_on() { vsync_kept_on_ = true; }
+
+Status MockKmt::count_blanks(std::uint8_t *data)
+{
+    const std::uint64_t newest = blank_period_ != 0u ? clock() / blank_period_ : 0u;
+    const VblankRecord  display(0u, newest, blank_ns(newest), VblankRecord::least_millihz);
+    const VblankRecord  reported(0u, reported_blank_, blank_ns(reported_blank_), VblankRecord::least_millihz);
+    static_cast<void>(VblankCountRecord().answered(display, reported, armed_blank_)
+                          .encode(data, VblankCountRecord::encoded_size));
+    return succeed();
+}
+
+std::uint64_t MockKmt::blank_ns(std::uint64_t sequence) const
+{
+    return sequence * blank_period_ * 1000000000u / frequency_;
+}
 
 std::uint32_t MockKmt::last_code() const { return last_code_; }
 

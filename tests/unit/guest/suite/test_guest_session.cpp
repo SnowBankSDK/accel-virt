@@ -4,6 +4,7 @@
 #include "guest/suite/guest_session.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/guest/mock_kmt.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 
 using av::ClientDescriptor;
 using av::GuestSession;
@@ -291,3 +292,46 @@ TEST(guest_session_await_vertical_blank, needs_the_device_and_names_it)
   CHECK_EQ(fixture.kmt().calls(MockKmt::Call::wait_for_vertical_blank), 1u);
   CHECK_EQ(fixture.kmt().misuses(), 0u);
   CHECK_STATUS(session.tear_down(), Status::ok); }
+
+namespace {
+
+class Scribbler final : public av::AdapterEscapes {
+public:
+    std::uint32_t answer(std::uint8_t *data, std::uint32_t) override
+    {
+        data[0] = 0u;
+        return 0u;
+    }
+};
+
+}
+
+TEST(guest_session_count_blanks, asks_the_adapter_alone_and_reads_back_what_the_driver_counted)
+{ Fixture fixture;
+  GuestSession session(fixture.kmt(), fixture.adapter());
+  av::VblankCountRecord count;
+  CHECK_STATUS(session.count_blanks(count), Status::ok);
+  CHECK_EQ(fixture.kmt().last_escape_size(), av::VblankCountRecord::encoded_size);
+  CHECK_EQ(count.reported(), 0u);
+  CHECK_STATUS(session.open_device(), Status::ok);
+  const std::uint64_t period = MockKmt::ticks_per_second / 60u;
+  const std::uint64_t blank = fixture.kmt().clock() / period + 1u;
+  CHECK_STATUS(session.await_vertical_blank(0u), Status::ok);
+  CHECK_STATUS(session.count_blanks(count), Status::ok);
+  CHECK_EQ(count.reported(), blank);
+  CHECK_EQ(count.reported_ns(), blank * period * 100u);
+  CHECK_EQ(count.armed(), blank - 1u);
+  CHECK_EQ(count.newest(), fixture.kmt().clock() / period);
+  CHECK_EQ(fixture.kmt().misuses(), 0u);
+  CHECK_STATUS(session.tear_down(), Status::ok); }
+
+TEST(guest_session_count_blanks, a_refusal_or_an_answer_that_is_no_count_is_said)
+{ Fixture fixture;
+  GuestSession session(fixture.kmt(), fixture.adapter());
+  av::VblankCountRecord count;
+  fixture.kmt().fail_at(MockKmt::Call::escape, 1u, 0xC0000001u);
+  CHECK(session.count_blanks(count) != Status::ok);
+  Scribbler scribbler;
+  fixture.kmt().answer_adapter_escapes(&scribbler);
+  CHECK_STATUS(session.count_blanks(count), Status::malformed);
+  CHECK_EQ(count.newest(), 0u); }

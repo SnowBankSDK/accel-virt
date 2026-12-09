@@ -79,14 +79,16 @@ TEST(fullstack_suite, the_in_guest_suite_passes_over_the_real_driver)
     failed = suite.run(); }
   if (failed != 0u) print(report);
   CHECK_EQ(failed, 0u);
-  CHECK_EQ(report.passed(), 37u);
-  CHECK(reported(report, "avtest: 37 passed, 0 failed"));
+  CHECK_EQ(report.passed(), 39u);
+  CHECK(reported(report, "avtest: 39 passed, 0 failed"));
   CHECK(reported(report, "ok adapter.driver_version"));
   CHECK(reported(report, "ok allocation.refuse_hostile"));
   CHECK(reported(report, "ok mapping.map"));
   CHECK(reported(report, "ok submission.wait"));
-  CHECK(std::strstr(report.text(), "\nok vsync.rate ") != nullptr);
-  CHECK(measured(report, "vsync.caught") >= 5995u && measured(report, "vsync.caught") <= 6005u);
+  CHECK(measured(report, "vsync.rate") >= 5995u && measured(report, "vsync.rate") <= 6005u);
+  CHECK(reported(report, "ok vsync.doubled 0"));
+  CHECK(reported(report, "ok vsync.skipped 0"));
+  CHECK(std::strstr(report.text(), "\nok vsync.late ") != nullptr);
   CHECK(reported(report, "ok transport.nop 0"));
   CHECK(std::strstr(report.text(), "\nok transport.latency ") != nullptr);
   CHECK(std::strstr(report.text(), "\nok transport.warm_nop ") != nullptr);
@@ -94,42 +96,42 @@ TEST(fullstack_suite, the_in_guest_suite_passes_over_the_real_driver)
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
 
-TEST(fullstack_suite, a_blank_the_display_pulsed_twice_fails_the_vsync_rate)
+TEST(fullstack_suite, a_wait_that_returns_for_the_blank_it_already_saw_fails_as_doubled)
 { FullStackRig rig;
   CHECK_EQ(rig.started(), 0);
   rig.kmt().repeat_blank_at(VsyncScenario::counted_blanks / 2u);
   VsyncRun run(rig);
   const VsyncScenario &vsync = run.run();
-  CHECK(!vsync.paced());
-  CHECK(vsync.rate_centihertz() >= 6400u && vsync.rate_centihertz() <= 6900u);
-  CHECK(std::strstr(run.report().text(), "\nFAIL vsync.rate ") != nullptr);
-  CHECK(measured(run.report(), "vsync.caught") >= 5980u && measured(run.report(), "vsync.caught") <= 6040u);
+  CHECK_EQ(vsync.doubled(), 1u);
+  CHECK(reported(run.report(), "FAIL vsync.doubled status=4 1"));
+  CHECK_EQ(vsync.skipped(), 0u);
+  CHECK(vsync.paced());
   CHECK_EQ(run.report().failed(), 1u); }
 
-TEST(fullstack_suite, a_blank_the_display_skipped_fails_the_vsync_rate)
+TEST(fullstack_suite, a_wait_that_sleeps_through_a_blank_fails_as_skipped)
 { FullStackRig rig;
   CHECK_EQ(rig.started(), 0);
   rig.kmt().skip_blank_at(VsyncScenario::counted_blanks / 2u);
   VsyncRun run(rig);
   const VsyncScenario &vsync = run.run();
-  CHECK(!vsync.paced());
-  CHECK(vsync.rate_centihertz() >= 5250u && vsync.rate_centihertz() <= 5650u);
-  CHECK(std::strstr(run.report().text(), "\nFAIL vsync.rate ") != nullptr);
-  CHECK(measured(run.report(), "vsync.caught") >= 5960u && measured(run.report(), "vsync.caught") <= 6020u);
+  CHECK_EQ(vsync.skipped(), 1u);
+  CHECK(reported(run.report(), "FAIL vsync.skipped status=4 1"));
+  CHECK_EQ(vsync.doubled(), 0u);
+  CHECK(vsync.paced());
   CHECK_EQ(run.report().failed(), 1u); }
 
-TEST(fullstack_suite, a_display_at_another_rate_than_the_guest_expects_fails_both_vsync_rates)
+TEST(fullstack_suite, a_display_at_another_rate_than_the_guest_expects_fails_the_vsync_rate)
 { FullStackRig rig;
   CHECK_EQ(rig.started(), 0);
   CHECK_STATUS(rig.device().device().set_refresh(50000u), Status::ok);
   VsyncRun run(rig);
   const VsyncScenario &vsync = run.run();
   CHECK(!vsync.paced());
-  CHECK(vsync.rate_centihertz() >= 4800u && vsync.rate_centihertz() <= 5200u);
-  CHECK(vsync.caught_centihertz() >= 4980u && vsync.caught_centihertz() <= 5020u);
+  CHECK(vsync.rate_centihertz() >= 4995u && vsync.rate_centihertz() <= 5005u);
   CHECK(std::strstr(run.report().text(), "\nFAIL vsync.rate ") != nullptr);
-  CHECK(std::strstr(run.report().text(), "\nFAIL vsync.caught ") != nullptr);
-  CHECK_EQ(run.report().failed(), 2u); }
+  CHECK_EQ(vsync.doubled(), 0u);
+  CHECK_EQ(vsync.skipped(), 0u);
+  CHECK_EQ(run.report().failed(), 1u); }
 
 TEST(fullstack_suite, the_fence_stress_run_completes_every_fence_it_submits)
 { FullStackRig rig;
@@ -142,9 +144,12 @@ TEST(fullstack_suite, the_fence_stress_run_completes_every_fence_it_submits)
   if (failed != 0u) print(report);
   CHECK_EQ(failed, 0u);
   const std::uint64_t blanks = measured(report, "stress.blanks");
+  const std::uint64_t spanned = measured(report, "stress.spanned_us");
+  const std::uint64_t waits = measured(report, "stress.waits");
   const std::uint64_t fences = measured(report, "stress.fences");
-  CHECK(blanks >= 40u && blanks <= 61u);
-  CHECK(fences >= blanks * 64u && fences < (blanks + 1u) * 64u); }
+  CHECK(spanned >= 1000000u);
+  CHECK(blanks + 1u >= spanned * 60u / 1000000u && blanks <= (spanned * 60u + 999999u) / 1000000u + 1u);
+  CHECK(fences >= waits * 64u && fences < (waits + 1u) * 64u); }
 
 TEST(fullstack_suite, the_timeout_run_fails_only_where_the_rig_has_no_tdr)
 { FullStackRig rig;

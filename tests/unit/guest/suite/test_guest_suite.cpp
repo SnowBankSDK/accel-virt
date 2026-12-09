@@ -18,6 +18,7 @@
 #include "harness/guest/mock_kmt.hpp"
 #include "harness/guest/scripted_host.hpp"
 
+#include <cstdio>
 #include <cstring>
 
 using av::AdapterScenario;
@@ -47,23 +48,6 @@ bool has_line(const GuestReport &report, const char *line)
 {
     return std::strstr(report.text(), line) != nullptr;
 }
-
-class LateRead final : public av::ClockReader {
-public:
-    LateRead(MockKmt &kmt, std::uint32_t read, std::uint64_t late) : kmt_(kmt), reads_(0u), read_(read), late_(late) {}
-
-    void clock_read() override
-    {
-        if (++reads_ == read_) kmt_.advance(late_);
-    }
-    bool reached() const { return reads_ >= read_; }
-
-private:
-    MockKmt      &kmt_;
-    std::uint32_t reads_;
-    std::uint32_t read_;
-    std::uint64_t late_;
-};
 
 }
 
@@ -102,8 +86,10 @@ TEST(guest_suite, a_driver_that_does_everything_right_passes_every_step)
                     "ok vsync.adapter\n"
                     "ok vsync.device\n"
                     "ok vsync.blanks\n"
+                    "ok vsync.doubled 0\n"
+                    "ok vsync.skipped 0\n"
+                    "ok vsync.late 0\n"
                     "ok vsync.rate 6000\n"
-                    "ok vsync.caught 6000\n"
                     "ok vsync.teardown\n"
                     "ok transport.adapter\n"
                     "ok transport.connection\n"
@@ -114,7 +100,7 @@ TEST(guest_suite, a_driver_that_does_everything_right_passes_every_step)
                     "ok transport.warm_median 1000\n"
                     "ok transport.warm_fastest 1000\n"
                     "ok suite.close_adapter\n"
-                    "avtest: 37 passed, 0 failed\n") == 0);
+                    "avtest: 39 passed, 0 failed\n") == 0);
   CHECK_EQ(kmt.open_objects(), 0u);
   CHECK_EQ(kmt.misuses(), 0u);
   CHECK(report.invariants_hold()); }
@@ -228,7 +214,7 @@ TEST(guest_suite, each_scenario_stops_at_its_first_failure_and_still_tears_down)
   CHECK_EQ(kmt.misuses(), 0u);
   CHECK_STATUS(search.close(), Status::ok); }
 
-TEST(vsync_scenario, counts_the_blanks_of_a_window_and_judges_the_rate)
+TEST(vsync_scenario, judges_each_blank_the_driver_counted_and_the_rate_of_their_timestamps)
 { MockKmt kmt;
   kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
   AdapterSearch search(kmt);
@@ -239,19 +225,17 @@ TEST(vsync_scenario, counts_the_blanks_of_a_window_and_judges_the_rate)
   CHECK_EQ(vsync.rate_centihertz(), 0u);
   CHECK(!vsync.paced());
   vsync.run();
-  CHECK(has_line(report, "ok vsync.device"));
-  CHECK(has_line(report, "ok vsync.blanks"));
-  CHECK(has_line(report, "ok vsync.rate"));
-  CHECK(has_line(report, "ok vsync.teardown"));
+  CHECK(has_line(report, "ok vsync.device\nok vsync.blanks\nok vsync.doubled 0\nok vsync.skipped 0\nok vsync.late 0\n"
+                         "ok vsync.rate 6000\nok vsync.teardown\n"));
   CHECK_EQ(vsync.rate_centihertz(), VsyncScenario::expected_hz * 100u);
-  CHECK_EQ(vsync.caught_centihertz(), VsyncScenario::expected_hz * 100u);
   CHECK(vsync.paced());
-  CHECK_EQ(kmt.calls(MockKmt::Call::wait_for_vertical_blank), VsyncScenario::counted_blanks + 3u);
+  CHECK_EQ(kmt.calls(MockKmt::Call::wait_for_vertical_blank), VsyncScenario::counted_blanks + 1u);
+  CHECK_EQ(kmt.calls(MockKmt::Call::escape), VsyncScenario::counted_blanks + 1u);
   CHECK_STATUS(search.close(), Status::ok);
   CHECK_EQ(kmt.open_objects(), 0u);
   CHECK_EQ(kmt.misuses(), 0u); }
 
-TEST(vsync_scenario, a_rate_more_than_five_percent_off_the_refresh_fails_both_steps)
+TEST(vsync_scenario, a_display_more_than_five_percent_off_the_refresh_fails_the_rate)
 { const std::uint64_t rates[] = {25u, 120u, 50u, 56u, 57u, 63u, 64u};
   for (const std::uint64_t hertz : rates) {
       MockKmt kmt;
@@ -266,10 +250,9 @@ TEST(vsync_scenario, a_rate_more_than_five_percent_off_the_refresh_fails_both_st
       vsync.run();
       const bool within = hertz == 57u || hertz == 63u;
       CHECK_EQ(has_line(report, "ok vsync.rate"), within);
-      CHECK_EQ(has_line(report, "ok vsync.caught"), within);
       CHECK_EQ(vsync.paced(), within);
       CHECK_EQ(vsync.rate_centihertz(), static_cast<std::uint32_t>(hertz * 100u));
-      CHECK_EQ(vsync.caught_centihertz(), static_cast<std::uint32_t>(hertz * 100u));
+      CHECK(has_line(report, "ok vsync.doubled 0\nok vsync.skipped 0\nok vsync.late 0\n"));
       CHECK_STATUS(search.close(), Status::ok);
   } }
 
@@ -287,9 +270,30 @@ TEST(vsync_scenario, a_refused_or_timed_out_wait_stops_the_count)
       vsync.run();
       CHECK(has_line(report, "FAIL vsync.blanks"));
       CHECK(!has_line(report, "vsync.rate"));
+      CHECK(!has_line(report, "vsync.doubled"));
       CHECK(has_line(report, "ok vsync.teardown"));
+      CHECK_EQ(kmt.calls(MockKmt::Call::escape), 4u);
       CHECK_STATUS(search.close(), Status::ok);
       CHECK_EQ(kmt.open_objects(), 0u);
+  } }
+
+TEST(vsync_scenario, a_count_the_driver_refuses_stops_the_count)
+{ const std::uint32_t refusals[] = {1u, 5u};
+  for (const std::uint32_t refusal : refusals) {
+      MockKmt kmt;
+      kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
+      kmt.fail_at(MockKmt::Call::escape, refusal, 0xC0000001u);
+      AdapterSearch search(kmt);
+      CHECK_STATUS(search.find_avgpu(0u), Status::ok);
+      av::MockPlatform report_memory;
+      GuestReport report(report_memory);
+      VsyncScenario vsync(kmt, report, search);
+      vsync.run();
+      CHECK(has_line(report, "FAIL vsync.blanks"));
+      CHECK(!has_line(report, "vsync.rate"));
+      CHECK_EQ(kmt.calls(MockKmt::Call::wait_for_vertical_blank), refusal);
+      CHECK(has_line(report, "ok vsync.teardown"));
+      CHECK_STATUS(search.close(), Status::ok);
   } }
 
 TEST(vsync_scenario, without_a_device_it_counts_nothing)
@@ -305,6 +309,7 @@ TEST(vsync_scenario, without_a_device_it_counts_nothing)
   CHECK(has_line(report, "FAIL vsync.device"));
   CHECK(!has_line(report, "vsync.blanks"));
   CHECK_EQ(kmt.calls(MockKmt::Call::wait_for_vertical_blank), 0u);
+  CHECK_EQ(kmt.calls(MockKmt::Call::escape), 0u);
   CHECK_EQ(vsync.rate_centihertz(), 0u);
   CHECK_STATUS(search.close(), Status::ok); }
 
@@ -318,7 +323,7 @@ TEST(vsync_scenario, without_the_adapter_it_calls_nothing)
   CHECK(has_line(report, "FAIL vsync.adapter"));
   CHECK_EQ(kmt.calls(MockKmt::Call::create_device), 0u); }
 
-TEST(vsync_scenario, a_clock_that_stood_still_is_no_rate)
+TEST(vsync_scenario, a_display_that_never_blanks_doubles_every_wait_and_has_no_rate)
 { MockKmt kmt;
   kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
   kmt.set_blank_period(0u);
@@ -329,72 +334,95 @@ TEST(vsync_scenario, a_clock_that_stood_still_is_no_rate)
   VsyncScenario vsync(kmt, report, search);
   vsync.run();
   CHECK_EQ(vsync.rate_centihertz(), 0u);
-  CHECK(has_line(report, "FAIL vsync.rate"));
-  CHECK(has_line(report, "FAIL vsync.caught"));
+  CHECK_EQ(vsync.doubled(), VsyncScenario::counted_blanks);
+  CHECK(has_line(report, "FAIL vsync.doubled status=4 600\n"));
+  CHECK(has_line(report, "ok vsync.skipped 0\n"));
+  CHECK(has_line(report, "FAIL vsync.rate status=4 0\n"));
   CHECK_STATUS(search.close(), Status::ok); }
 
-TEST(vsync_scenario, a_blank_the_wait_missed_fails_the_rate_wherever_it_falls)
-{ const std::uint32_t waits[] = {3u, VsyncScenario::counted_blanks / 2u, VsyncScenario::counted_blanks + 2u};
-  for (const std::uint32_t wait : waits) {
+TEST(vsync_scenario, a_blank_the_wait_slept_through_is_skipped_wherever_it_falls)
+{ struct Case { std::uint32_t wait; std::uint32_t skipped; };
+  const Case cases[] = {{1u, 0u}, {2u, 1u}, {VsyncScenario::counted_blanks / 2u, 1u}, {VsyncScenario::counted_blanks + 1u, 1u}};
+  for (const Case &one : cases) {
       MockKmt kmt;
       kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
-      kmt.skip_blank_at(wait);
+      kmt.skip_blank_at(one.wait);
       AdapterSearch search(kmt);
       CHECK_STATUS(search.find_avgpu(0u), Status::ok);
       av::MockPlatform report_memory;
       GuestReport report(report_memory);
       VsyncScenario vsync(kmt, report, search);
       vsync.run();
-      CHECK_EQ(vsync.rate_centihertz(), 5454u);
-      CHECK(!vsync.paced());
-      CHECK(has_line(report, "FAIL vsync.rate status=4 5454\n"));
-      CHECK_EQ(vsync.caught_centihertz(), 5990u);
-      CHECK(has_line(report, "ok vsync.caught 5990\n"));
+      CHECK_EQ(vsync.skipped(), one.skipped);
+      CHECK_EQ(has_line(report, "FAIL vsync.skipped status=4 1\n"), one.skipped == 1u);
+      CHECK_EQ(vsync.late(), 0u);
+      CHECK_EQ(vsync.doubled(), 0u);
+      CHECK_EQ(vsync.rate_centihertz(), 6000u);
+      CHECK(has_line(report, "ok vsync.rate 6000\n"));
       CHECK_STATUS(search.close(), Status::ok);
   } }
 
-TEST(vsync_scenario, a_blank_the_wait_saw_twice_fails_the_rate_wherever_it_falls)
-{ const std::uint32_t waits[] = {3u, VsyncScenario::counted_blanks / 2u, VsyncScenario::counted_blanks + 2u};
-  for (const std::uint32_t wait : waits) {
+TEST(vsync_scenario, a_blank_the_wait_returned_for_twice_is_doubled_wherever_it_falls)
+{ struct Case { std::uint32_t wait; std::uint32_t doubled; };
+  const Case cases[] = {{1u, 0u}, {2u, 1u}, {VsyncScenario::counted_blanks / 2u, 1u}, {VsyncScenario::counted_blanks + 1u, 1u}};
+  for (const Case &one : cases) {
       MockKmt kmt;
       kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
-      kmt.repeat_blank_at(wait);
+      kmt.repeat_blank_at(one.wait);
       AdapterSearch search(kmt);
       CHECK_STATUS(search.find_avgpu(0u), Status::ok);
       av::MockPlatform report_memory;
       GuestReport report(report_memory);
       VsyncScenario vsync(kmt, report, search);
       vsync.run();
-      CHECK_EQ(vsync.rate_centihertz(), 6666u);
-      CHECK(!vsync.paced());
-      CHECK(has_line(report, "FAIL vsync.rate status=4 6666\n"));
-      CHECK_EQ(vsync.caught_centihertz(), 6010u);
-      CHECK(has_line(report, "ok vsync.caught 6010\n"));
+      CHECK_EQ(vsync.doubled(), one.doubled);
+      CHECK_EQ(has_line(report, "FAIL vsync.doubled status=4 1\n"), one.doubled == 1u);
+      CHECK_EQ(vsync.skipped(), 0u);
+      CHECK_EQ(vsync.late(), 0u);
+      CHECK_EQ(vsync.rate_centihertz(), 6000u);
       CHECK_STATUS(search.close(), Status::ok);
   } }
 
-TEST(vsync_scenario, a_read_most_of_a_frame_late_is_neither_a_doubled_nor_a_missed_blank)
-{ const std::uint32_t reads[] = {1u, 2u, VsyncScenario::window_blanks + 2u, VsyncScenario::counted_blanks / 2u,
-                                 VsyncScenario::counted_blanks + 2u, VsyncScenario::counted_blanks + 3u};
-  for (const std::uint32_t read : reads) {
+TEST(vsync_scenario, a_guest_late_by_more_than_a_frame_is_late_and_no_display_error)
+{ struct Case { std::uint32_t every; std::uint32_t late; };
+  const Case cases[] = {{1u, VsyncScenario::counted_blanks}, {2u, VsyncScenario::counted_blanks / 2u},
+                        {VsyncScenario::counted_blanks / 2u, 2u}, {VsyncScenario::counted_blanks + 1u, 0u}};
+  for (const Case &one : cases) {
       MockKmt kmt;
       kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
       kmt.blank_on_boundaries();
-      LateRead late(kmt, read, MockKmt::ticks_per_second / VsyncScenario::expected_hz * 9u / 10u);
-      kmt.reads_clock(&late, 0u);
+      kmt.slip_every(one.every, MockKmt::ticks_per_second / VsyncScenario::expected_hz * 3u / 2u);
       AdapterSearch search(kmt);
       CHECK_STATUS(search.find_avgpu(0u), Status::ok);
       av::MockPlatform report_memory;
       GuestReport report(report_memory);
       VsyncScenario vsync(kmt, report, search);
       vsync.run();
-      CHECK(late.reached());
+      CHECK_EQ(vsync.late(), one.late);
+      CHECK_EQ(vsync.skipped(), 0u);
+      CHECK_EQ(vsync.doubled(), 0u);
       CHECK_EQ(vsync.rate_centihertz(), 6000u);
       CHECK(vsync.paced());
-      CHECK(has_line(report, "ok vsync.rate 6000\n"));
-      CHECK(has_line(report, "ok vsync.caught"));
+      CHECK_EQ(report.failed(), 0u);
       CHECK_STATUS(search.close(), Status::ok);
   } }
+
+TEST(vsync_scenario, with_reporting_kept_on_a_blank_the_wait_slept_through_cannot_be_told_from_a_late_guest)
+{ MockKmt kmt;
+  kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
+  kmt.keep_vsync_on();
+  kmt.skip_blank_at(VsyncScenario::counted_blanks / 2u);
+  AdapterSearch search(kmt);
+  CHECK_STATUS(search.find_avgpu(0u), Status::ok);
+  av::MockPlatform report_memory;
+  GuestReport report(report_memory);
+  VsyncScenario vsync(kmt, report, search);
+  vsync.run();
+  CHECK_EQ(vsync.skipped(), 0u);
+  CHECK_EQ(vsync.late(), 1u);
+  CHECK(has_line(report, "ok vsync.late 1\n"));
+  CHECK_EQ(report.failed(), 0u);
+  CHECK_STATUS(search.close(), Status::ok); }
 
 TEST(vsync_scenario, a_refusal_at_the_first_blank_counts_none)
 { MockKmt kmt;
@@ -408,8 +436,8 @@ TEST(vsync_scenario, a_refusal_at_the_first_blank_counts_none)
   vsync.run();
   CHECK(has_line(report, "FAIL vsync.blanks"));
   CHECK_EQ(vsync.rate_centihertz(), 0u);
-  CHECK_EQ(vsync.caught_centihertz(), 0u);
   CHECK_EQ(kmt.calls(MockKmt::Call::wait_for_vertical_blank), 1u);
+  CHECK_EQ(kmt.calls(MockKmt::Call::escape), 0u);
   CHECK_STATUS(search.close(), Status::ok); }
 
 TEST(fence_stress_scenario, runs_until_its_seconds_are_spent_and_reports_what_it_saw)
@@ -425,7 +453,7 @@ TEST(fence_stress_scenario, runs_until_its_seconds_are_spent_and_reports_what_it
   stress.run();
   CHECK(has_line(report, "ok stress.context"));
   CHECK(has_line(report, "ok stress.fences 200\n"));
-  CHECK(has_line(report, "ok stress.worst_wait_us 10000\n"));
+  CHECK(has_line(report, "ok stress.worst_wait_us 10000\nok stress.waits 3\nok stress.blanks 0\nok stress.spanned_us 2000000\n"));
   CHECK(has_line(report, "ok stress.teardown"));
   CHECK_EQ(stress.completed(), 200u);
   CHECK_EQ(kmt.calls(MockKmt::Call::wait_for_vertical_blank),
@@ -434,6 +462,54 @@ TEST(fence_stress_scenario, runs_until_its_seconds_are_spent_and_reports_what_it
   CHECK_STATUS(search.close(), Status::ok);
   CHECK_EQ(kmt.open_objects(), 0u);
   CHECK_EQ(kmt.misuses(), 0u); }
+
+TEST(fence_stress_scenario, counts_the_blanks_the_display_drew_while_the_fences_ran)
+{ MockKmt kmt;
+  kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
+  kmt.spend_on_wait(MockKmt::ticks_per_second / 100u);
+  AdapterSearch search(kmt);
+  CHECK_STATUS(search.find_avgpu(0u), Status::ok);
+  av::MockPlatform report_memory;
+  GuestReport report(report_memory);
+  FenceStressScenario stress(kmt, report, search, 2u);
+  const std::uint64_t period = MockKmt::ticks_per_second / 60u;
+  const std::uint64_t before = kmt.clock() / period;
+  stress.run();
+  const std::uint64_t blanks = kmt.clock() / period - before;
+  CHECK(blanks >= 120u && blanks <= 122u);
+  char line[64];
+  std::snprintf(line, sizeof line, "ok stress.blanks %u\n", static_cast<unsigned>(blanks));
+  CHECK(has_line(report, line));
+  std::snprintf(line, sizeof line, "ok stress.waits %u\n", kmt.calls(MockKmt::Call::wait_for_vertical_blank));
+  CHECK(has_line(report, line));
+  const char *const spanned_line = std::strstr(report.text(), "ok stress.spanned_us ");
+  unsigned long long spanned = 0u;
+  CHECK(spanned_line != nullptr && std::sscanf(spanned_line, "ok stress.spanned_us %llu", &spanned) == 1);
+  CHECK(spanned > 2000000u);
+  CHECK(blanks >= spanned * 60u / 1000000u && blanks <= (spanned * 60u + 999999u) / 1000000u);
+  CHECK_EQ(report.failed(), 0u);
+  CHECK_STATUS(search.close(), Status::ok); }
+
+TEST(fence_stress_scenario, a_count_the_driver_refuses_fails_the_blanks_and_not_the_fences)
+{ const std::uint32_t refusals[] = {1u, 2u};
+  for (const std::uint32_t refusal : refusals) {
+      MockKmt kmt;
+      kmt.add_adapter(av_gpu, AdapterScenario::wddm_3_2);
+      kmt.spend_on_wait(MockKmt::ticks_per_second / 100u);
+      kmt.set_blank_period(0u);
+      kmt.fail_at(MockKmt::Call::escape, refusal, 0xC0000001u);
+      AdapterSearch search(kmt);
+      CHECK_STATUS(search.find_avgpu(0u), Status::ok);
+      av::MockPlatform report_memory;
+      GuestReport report(report_memory);
+      FenceStressScenario stress(kmt, report, search, 2u);
+      stress.run();
+      CHECK(has_line(report, "ok stress.fences 200\n"));
+      CHECK(has_line(report, "FAIL stress.blanks"));
+      CHECK_EQ(kmt.calls(MockKmt::Call::escape), refusal);
+      CHECK_EQ(report.failed(), 1u);
+      CHECK_STATUS(search.close(), Status::ok);
+  } }
 
 TEST(fence_stress_scenario, no_seconds_is_no_run)
 { MockKmt kmt;

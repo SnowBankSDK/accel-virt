@@ -9,6 +9,7 @@
 namespace av {
 
 class Kmt;
+class VblankCountRecord;
 
 class GuestSession {
 public:
@@ -29,6 +30,7 @@ public:
     [[nodiscard]] Status submit(uint64_t commands, uint64_t length);
     [[nodiscard]] Status wait();
     [[nodiscard]] Status await_vertical_blank(uint32_t source);
+    [[nodiscard]] Status count_blanks(VblankCountRecord &count);
     [[nodiscard]] Status tear_down();
     uint32_t             teardown_code() const;
 

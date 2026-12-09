@@ -224,6 +224,7 @@ Status MockHost::create_event(void *&event)
         candidate.sleepers = 0u;
         candidate.deadline = 0u;
         candidate.timed = false;
+        candidate.overtaken = false;
         event = &candidate;
         return Status::ok;
     }
@@ -270,6 +271,7 @@ void MockHost::wait_event(void *event)
         return;
     }
     pthread_mutex_lock(&slot->lock);
+    slot->overtaken = false;
     const bool sleeps = !slot->set;
     if (sleeps) slot->sleepers++;
     while (!slot->set) pthread_cond_wait(&slot->signalled, &slot->lock);
@@ -286,6 +288,7 @@ bool MockHost::wait_event_until(void *event, std::uint64_t deadline)
         return false;
     }
     pthread_mutex_lock(&slot->lock);
+    slot->overtaken = false;
     const bool sleeps = !slot->set && clock_.load() < deadline;
     if (sleeps) slot->sleepers++;
     slot->deadline = deadline;
@@ -306,6 +309,7 @@ void MockHost::set_clock(std::uint64_t now)
     for (Event &slot : events_) {
         if (!slot.live) continue;
         pthread_mutex_lock(&slot.lock);
+        if (slot.timed && slot.deadline <= now) slot.overtaken = true;
         pthread_cond_broadcast(&slot.signalled);
         pthread_mutex_unlock(&slot.lock);
     }
@@ -333,6 +337,28 @@ bool MockHost::wait_for_deadline_after(std::uint64_t after, std::uint32_t millis
     for (std::uint32_t waited = 0u; waited <= milliseconds * 10u; waited++) {
         std::uint64_t deadline = 0u;
         if (next_deadline(deadline) && deadline > after) return true;
+        nanosleep(&pause, nullptr);
+    }
+    return false;
+}
+
+bool MockHost::wait_for_overtaken(std::uint32_t milliseconds)
+{
+    // A thread the clock released from a timed wait is not a sleeper until it waits again, so the deadlines alone
+    // cannot say whether it has finished what its deadline was for.
+    const timespec pause = {0, 100000};
+    for (std::uint32_t waited = 0u; waited <= milliseconds * 10u; waited++) {
+        bool overtaken = false;
+        {
+            StateLock lock(state_);
+            for (Event &event : events_) {
+                if (!event.live) continue;
+                pthread_mutex_lock(&event.lock);
+                overtaken = overtaken || event.overtaken;
+                pthread_mutex_unlock(&event.lock);
+            }
+        }
+        if (!overtaken) return true;
         nanosleep(&pause, nullptr);
     }
     return false;

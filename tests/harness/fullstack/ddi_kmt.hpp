@@ -19,6 +19,7 @@ class FakeVirtioGpuFunction;
 class InterruptPump;
 class MockHost;
 class MockPlatform;
+class VblankCountRecord;
 
 class DdiKmt final : public Kmt {
 public:
@@ -190,6 +191,8 @@ private:
     std::uint64_t guest_ns() const;
     bool          next_host_deadline(std::uint64_t &deadline);
     void          catch_up();
+    Status        arm_and_wait(std::uint32_t pulses, std::uint64_t &waited, std::uint64_t &paused_ns, bool &clean);
+    bool          count_blanks(VblankCountRecord &count);
     Status  refuse(Status status);
 
     Device     *find_device(std::uint32_t handle);
