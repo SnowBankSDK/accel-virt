@@ -634,6 +634,22 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_indexed_draws_that_s
     });
 }
 
+// Commands further apart than their arguments: device generated commands read each at the application's stride
+// whether the list batches the call or not.
+TEST(d3d12_indirect_state_device, indexed_draws_with_a_padded_stride_set_their_own_root_constants)
+{
+    on_each_gpu([](Rig &rig) {
+        rig.make(parameter_constants, {argument_constant, 0u, 0u, 4u}, 16u + 20u + 12u);
+        for (std::uint32_t k = 0u; k < regions; k++) {
+            float constants[4];
+            constants_of(k, constants);
+            rig.command(k, constants, sizeof(constants));
+        }
+        rig.execute(regions, false, no_root_view);
+        judge_regions(rig, regions);
+    });
+}
+
 TEST(d3d12_indirect_state_device, indexed_draws_set_their_own_root_constant_buffer_view)
 {
     on_each_gpu([](Rig &rig) {
@@ -1089,6 +1105,22 @@ ID3D12CommandSignature *signature_of(ID3D12Device *device, ID3D12RootSignature *
     return signature;
 }
 
+// A signature of one indexed draw whose commands are stride bytes apart.
+HRESULT draws_signature_of(ID3D12Device *device, UINT stride)
+{
+    D3D12_INDIRECT_ARGUMENT_DESC argument = {};
+    argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    D3D12_COMMAND_SIGNATURE_DESC desc = {};
+    desc.ByteStride = stride;
+    desc.NumArgumentDescs = 1u;
+    desc.pArgumentDescs = &argument;
+    ID3D12CommandSignature *signature = nullptr;
+    const HRESULT hr = device->CreateCommandSignature(&desc, nullptr, __uuidof(ID3D12CommandSignature),
+                                                      reinterpret_cast<void **>(&signature));
+    if (signature != nullptr) signature->Release();
+    return hr;
+}
+
 ID3D12Resource *arguments_of(ID3D12Device *device)
 {
     D3D12_HEAP_PROPERTIES heap = {};
@@ -1199,3 +1231,28 @@ TEST(d3d12_indirect_state_device, only_indirect_calls_that_set_root_constant_buf
         if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
     }
 }
+
+// D3D12 refuses a command signature whose stride is not a multiple of 4 bytes; vkd3d-proton took one and rounded it up
+// for device generated commands, which then read each command from the wrong place.
+TEST(d3d12_indirect_state_device, a_command_signature_whose_stride_is_not_a_multiple_of_four_bytes_is_refused)
+{
+    for (const IndirectPath path : {IndirectPath::generated, IndirectPath::emulated}) {
+        Withheld held(path, NullRange::sparse);
+        av::ExecutorLogRig rig;
+        av::LoaderHostApis apis(rig.log);
+        apis.open();
+        std::uint32_t judged = 0u;
+        for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
+            av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
+            if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
+            ID3D12Device *const device = device12->device();
+            CHECK_EQ(draws_signature_of(device, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)), S_OK);
+            CHECK_EQ(draws_signature_of(device, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) + 4u), S_OK);
+            for (const UINT stride : {22u, 23u, 25u, 26u, 27u})
+                CHECK_EQ(draws_signature_of(device, stride), E_INVALIDARG);
+            judged++;
+        }
+        if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
+    }
+}
+
