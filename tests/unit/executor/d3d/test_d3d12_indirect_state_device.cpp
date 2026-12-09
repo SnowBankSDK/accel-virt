@@ -327,14 +327,15 @@ public:
         }
     }
 
-    void dispatch(std::uint32_t max_commands)
+    void dispatch(std::uint32_t max_commands, bool counted)
     {
         CHECK(av_d3d12_ResetCommandAllocator12(wire_, allocator));
         CHECK(av_d3d12_ResetCommandList12(wire_, list, allocator, 0u));
         CHECK(av_d3d12_SetRootSignature12(wire_, list, 1u, root));
         CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
         if (!root_views_) CHECK(av_d3d12_SetRootView12(wire_, list, 1u, 1u, view_unordered_access, written_address));
-        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, 0u, 0u));
+        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, counted ? upload : 0u,
+                                          counted ? counts_at : 0u));
         read_written();
     }
 
@@ -350,13 +351,13 @@ public:
         }
     }
 
-    // Region k holds nothing a group of a dispatch without state from base writes there.
-    void judge_unwritten(std::uint32_t k, std::uint32_t base) const
+    // Region k holds nothing a group of fill_cs writing first at the region's first word writes there.
+    void judge_unwritten(std::uint32_t k, std::uint32_t first) const
     {
         for (const std::uint32_t at : {0u, fill_threads - 1u}) {
             std::uint32_t value = 0u;
             std::memcpy(&value, wire_.memory(readback_memory_, 256u * k + 4u * at), sizeof(value));
-            const std::uint32_t dispatched = base + 3u * (fill_threads * k + at);
+            const std::uint32_t dispatched = first + 3u * at;
             CHECK(value != dispatched);
             if (value == dispatched) std::fprintf(stderr, "region %u holds 0x%08x at %u, written by a group\n", k, value, at);
         }
@@ -900,35 +901,37 @@ TEST(d3d12_indirect_state_device, a_draw_after_indexed_draws_that_set_their_own_
 }
 
 
-// vkd3d-proton emulates only graphics command signatures that set state.
-bool dispatches_emulated(const Rig &rig)
-{
-    if (rig.path() != IndirectPath::emulated) return false;
-    std::fprintf(stderr, "%s: a compute command signature that sets state draws nothing: nothing judged\n",
-                 name_of(rig.path()));
-    return true;
-}
-
 TEST(d3d12_indirect_state_device, dispatches_set_their_own_root_constant_buffer_and_unordered_access_views)
 {
     on_each_gpu([](Rig &rig) {
-        if (dispatches_emulated(rig)) return;
         rig.make_dispatches(true);
         for (std::uint32_t k = 0u; k < regions; k++) rig.dispatch_command(k, k, one_group);
-        rig.dispatch(regions);
+        rig.dispatch(regions, false);
         for (std::uint32_t k = 0u; k < regions; k++) rig.judge_written(k, base_of(k));
+    });
+}
+
+TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_dispatches_that_set_their_own_root_views)
+{
+    on_each_gpu([](Rig &rig) {
+        rig.make_dispatches(true);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.dispatch_command(k, k, one_group);
+        rig.count(2u);
+        rig.dispatch(regions, true);
+        rig.judge_written(0u, base_of(0u));
+        rig.judge_written(1u, base_of(1u));
+        rig.judge_unwritten(2u, base_of(2u));
     });
 }
 
 TEST(d3d12_indirect_state_device, a_dispatch_of_more_than_65535_groups_in_any_dimension_dispatches_nothing)
 {
     on_each_gpu([](Rig &rig) {
-        if (dispatches_emulated(rig)) return;
         rig.make_dispatches(false);
         rig.dispatch_command(0u, 0u, one_group);
         rig.dispatch_command(1u, 1u, Groups{1u, most_groups + 1u, 1u});
         rig.dispatch_command(2u, 2u, Groups{1u, 1u, most_groups + 1u});
-        rig.dispatch(regions);
+        rig.dispatch(regions, false);
         rig.judge_written(0u, base_of(0u));
     });
 }
@@ -949,7 +952,7 @@ TEST(d3d12_indirect_state_device, a_dispatch_without_state_of_more_than_65535_gr
             rig.dispatch_without_state(base, 4u, counted, Predicate::unset);
             rig.judge_written(0u, base);
             rig.judge_written(1u, base + 3u * fill_threads);
-            rig.judge_unwritten(2u, base);
+            rig.judge_unwritten(2u, base + 6u * fill_threads);
         }
     });
 }
@@ -965,7 +968,7 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_dispatches_without_s
         rig.dispatch_without_state(base_of(0u), regions, true, Predicate::unset);
         rig.judge_written(0u, base_of(0u));
         rig.judge_written(1u, base_of(0u) + 3u * fill_threads);
-        rig.judge_unwritten(2u, base_of(0u));
+        rig.judge_unwritten(2u, base_of(0u) + 6u * fill_threads);
     });
 }
 
@@ -979,11 +982,11 @@ TEST(d3d12_indirect_state_device, a_predicate_skips_or_runs_every_dispatch_witho
         rig.groups_command(1u, Groups{2u, 1u, 1u});
         rig.groups_command(2u, Groups{regions, most_groups + 1u, 1u});
         rig.dispatch_without_state(base_of(0u), regions, false, Predicate::fails);
-        for (std::uint32_t k = 0u; k < regions; k++) rig.judge_unwritten(k, base_of(0u));
+        for (std::uint32_t k = 0u; k < regions; k++) rig.judge_unwritten(k, base_of(0u) + 3u * fill_threads * k);
         rig.dispatch_without_state(base_of(0u), regions, false, Predicate::passes);
         rig.judge_written(0u, base_of(0u));
         rig.judge_written(1u, base_of(0u) + 3u * fill_threads);
-        rig.judge_unwritten(2u, base_of(0u));
+        rig.judge_unwritten(2u, base_of(0u) + 6u * fill_threads);
     });
 }
 
