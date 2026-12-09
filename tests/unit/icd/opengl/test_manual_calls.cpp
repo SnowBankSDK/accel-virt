@@ -3312,10 +3312,24 @@ TEST(manual_calls, the_pinned_buffer_target_binds_a_name_here_and_pins_the_memor
   CHECK_EQ(current.sent_since(pinned_at + 3u), glmem::kCmd_ErrorsSinceMark);
   CHECK_EQ(current.sent(), pinned_at + 4u);
   CHECK_EQ(current.context().take_error(), 0u);
-  const std::uint32_t pinned = current.sent();
-  calls.buffer_data(pinned_target, 64, pages + 100, 0x88E4u);
-  CHECK_EQ(current.sent(), pinned);
-  CHECK_EQ(current.error(), gl_invalid_operation); }
+  CHECK_EQ(current.context().pinned().held(), 1u);
+  current.rig().host().blob_import(0u, 0x0000700000000500ull);
+  current.rig().host().gl_errors_since_mark(0u);
+  const std::uint32_t again_at = current.sent();
+  calls.buffer_data(pinned_target, 64, pages + 200, 0x88E4u);
+  CHECK_EQ(current.sent_since(again_at + 1u), glmem::kCmd_MarkGlErrors);
+  CHECK_EQ(current.sent_since(again_at + 2u), glmem::kCmd_PinBuffer);
+  CHECK_EQ(current.sent_since(again_at + 3u), glmem::kCmd_ErrorsSinceMark);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.context().pinned().held(), 1u);
+  calls.bind_buffer(0x8892u, 7u);
+  current.rig().host().gl_errors_since_mark(gl_out_of_memory);
+  calls.buffer_data(0x8892u, 64, nullptr, 0x88E4u);
+  CHECK_EQ(current.context().pinned().held(), 1u);
+  current.rig().host().gl_errors_since_mark(0u);
+  calls.buffer_data(0x8892u, 64, nullptr, 0x88E4u);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.context().pinned().held(), 0u); }
 
 TEST(manual_calls, an_atomic_counter_binding_distrusts_the_copies_of_buffers_a_shader_may_write)
 { Current                   current;

@@ -63,7 +63,9 @@ public:
     const SlicedBuffers *member_of(uint64_t id) const;
     const Member        *next_member(uint32_t group, uint32_t &cursor) const;
     uint32_t             owned_by(const SlicedBuffers *owner) const;
+    [[nodiscard]] Status spare_pin();
     [[nodiscard]] Status insert_pin(uint32_t group, uint32_t buffer, const Pin &pin);
+    bool                 holds_pins() const;
     bool                 pinned(uint32_t group, uint32_t buffer) const;
     bool                 take_pin(uint32_t group, uint32_t buffer, Pin &pin);
     void                 drop_pins(const PinnedBuffers *owner);
@@ -76,6 +78,7 @@ private:
     uint32_t root_of(uint32_t token) const;
     bool     placed_under(uint32_t root) const;
     uint64_t key_of(uint32_t group, uint32_t buffer) const;
+    void     count_pins();
 
     ThreadLock                    &lock_;
     KeyedSlots<uint64_t, Row>      rows_;
@@ -84,6 +87,7 @@ private:
     KeyedSlots<uint64_t, Pin>      pins_;
     uint32_t                       next_;
     uint64_t                       next_member_;
+    uint32_t                       pinning_;
 
     friend struct SliceGroupsProbe;
 };

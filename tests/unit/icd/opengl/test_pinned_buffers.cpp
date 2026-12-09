@@ -124,18 +124,30 @@ TEST(pinned_buffers, a_pin_lends_the_pages_under_the_address_and_names_where_in_
   CHECK_EQ(offset, page - 6u);
   CHECK_EQ(rig.channel().memories(), 2u); }
 
-TEST(pinned_buffers, a_buffer_is_pinned_once_and_a_pin_the_channel_refuses_pins_nothing)
+TEST(pinned_buffers, lent_pages_pin_the_buffer_only_once_the_host_took_the_pin_and_a_pin_the_channel_refuses_lends_nothing)
 { Rig rig;
   rig.pinned().bind(7u);
   rig.host().blob_import(0u, first_memory);
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
+  CHECK(!rig.pinned().pinned(7u));
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_EQ(rig.pinned().held(), 0u);
+  CHECK(!rig.pinned().pinned(7u));
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   CHECK_EQ(rig.pinned().held(), 1u);
+  CHECK(rig.pinned().pinned(7u));
+  CHECK(rig.sharer().pinned(7u));
+  CHECK(!rig.outsider().pinned(7u));
   HostAllocation *again = reinterpret_cast<HostAllocation *>(&rig);
-  CHECK_STATUS(rig.pinned().lend(pages, 64u, again, offset), Status::conflict);
-  CHECK(again == nullptr);
+  rig.host().blob_import(0u, first_memory + 1u);
+  CHECK_STATUS(rig.pinned().lend(pages, 64u, again, offset), Status::ok);
+  CHECK_EQ(rig.channel().memories(), 2u);
+  rig.pinned().decline(*again);
+  rig.host().nop();
+  rig.pinned().reclaim();
   CHECK_EQ(rig.channel().memories(), 1u);
+  CHECK_EQ(rig.pinned().held(), 1u);
   rig.pinned().bind(9u);
   rig.host().blob_import(av::BlobImportAnswer::executor_refused, 0u);
   CHECK(rig.pinned().lend(pages + page, 64u, again, offset) != Status::ok);
@@ -158,6 +170,7 @@ TEST(pinned_buffers, a_pin_with_no_memory_to_keep_it_pins_nothing_and_holds_no_p
       pinned = lent_status == Status::ok;
       if (pinned) {
           CHECK_EQ(rig.channel().memories(), 1u);
+          CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
           CHECK_EQ(rig.pinned().held(), 1u);
           continue;
       }
@@ -177,6 +190,7 @@ TEST(pinned_buffers, forgetting_a_buffer_retires_its_pin_until_reclaimed_and_unb
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   const std::uint32_t others[] = {3u, 4u};
   rig.pinned().forget(2, others);
   CHECK_EQ(rig.pinned().bound(), 7u);
@@ -192,15 +206,17 @@ TEST(pinned_buffers, forgetting_a_buffer_retires_its_pin_until_reclaimed_and_unb
   rig.pinned().bind(7u);
   rig.host().blob_import(0u, first_memory + 1u);
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   CHECK(rig.channel().invariants_hold()); }
 
-TEST(pinned_buffers, pages_a_refused_store_gives_back_are_retired_and_pin_no_buffer)
+TEST(pinned_buffers, pages_a_replaced_store_gives_back_are_retired_and_pin_no_buffer)
 { Rig rig;
   rig.pinned().bind(7u);
   rig.host().blob_import(0u, first_memory);
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   rig.pinned().give_back(7u);
   CHECK_EQ(rig.pinned().held(), 0u);
   CHECK_EQ(rig.channel().memories(), 1u);
@@ -209,6 +225,7 @@ TEST(pinned_buffers, pages_a_refused_store_gives_back_are_retired_and_pin_no_buf
   CHECK_EQ(rig.channel().memories(), 0u);
   rig.host().blob_import(0u, first_memory + 1u);
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   CHECK_EQ(rig.channel().memories(), 1u);
   rig.pinned().give_back(8u);
   rig.pinned().give_back(0u);
@@ -222,10 +239,14 @@ TEST(pinned_buffers, a_pin_another_context_of_the_group_deletes_goes_back_throug
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   rig.sharer().bind(7u);
-  HostAllocation *again = reinterpret_cast<HostAllocation *>(&rig);
-  CHECK_STATUS(rig.sharer().lend(pages, 64u, again, offset), Status::conflict);
-  CHECK(again == nullptr);
+  HostAllocation *again = nullptr;
+  rig.host().blob_import(0u, first_memory + 1u);
+  CHECK_STATUS(rig.sharer().lend(pages, 64u, again, offset), Status::ok);
+  CHECK_STATUS(rig.sharer().pin(7u, *again), Status::conflict);
+  rig.host().nop();
+  rig.sharer().reclaim();
   CHECK_EQ(rig.sharer_channel().memories(), 0u);
   const std::uint32_t going[] = {7u};
   rig.sharer().forget(1, going);
@@ -237,8 +258,9 @@ TEST(pinned_buffers, a_pin_another_context_of_the_group_deletes_goes_back_throug
   rig.host().nop();
   rig.pinned().reclaim();
   CHECK_EQ(rig.channel().memories(), 0u);
-  rig.host().blob_import(0u, first_memory + 1u);
+  rig.host().blob_import(0u, first_memory + 2u);
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   CHECK_EQ(rig.pinned().held(), 1u);
   CHECK(rig.groups().invariants_hold()); }
 
@@ -249,9 +271,11 @@ TEST(pinned_buffers, a_context_outside_the_group_neither_sees_nor_lets_go_of_its
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   rig.outsider().bind(7u);
   rig.host().blob_import(0u, first_memory + 1u);
   CHECK_STATUS(rig.outsider().lend(pages + page, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.outsider().pin(7u, *lent), Status::ok);
   const std::uint32_t going[] = {7u};
   rig.outsider().forget(1, going);
   CHECK_EQ(rig.outsider().held(), 0u);
@@ -265,6 +289,7 @@ TEST(pinned_buffers, a_context_that_ends_lets_go_of_its_pins_for_its_channel_to_
   HostAllocation *lent = nullptr;
   std::uint64_t   offset = 0u;
   CHECK_STATUS(rig.pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(rig.pinned().pin(7u, *lent), Status::ok);
   rig.pinned().release();
   CHECK_EQ(rig.pinned().held(), 0u);
   const std::uint32_t going[] = {7u};

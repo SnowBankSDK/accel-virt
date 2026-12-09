@@ -699,9 +699,9 @@ void ManualCalls::delete_transform_feedbacks(int32_t count, const uint32_t *ids)
 }
 
 // The pin names the buffer bound to the pinned target, which the host makes into a buffer object as binding the target
-// does (AMD_pinned_memory). The buffer is then one glBufferData made, whatever flags the host's memory object store has,
-// and the host records it so.
-void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void *data)
+// does (AMD_pinned_memory). The host's own GL makes the pin, so the buffer is then one glBufferData made, and a later store
+// call on it re-specifies it and gives its pages back (StoreReplacement), as pinning it again does.
+void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void *data, uint32_t usage)
 {
     AV_SCOPE("ManualCalls::pin_storage");
     if (size <= 0 || data == nullptr) return context.record(gl_invalid_value);
@@ -714,8 +714,9 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     store.keeps();
     store.open();
     static_cast<void>(glmemproto::av_glmem_PinBuffer(*context.wire(), buffer, lent->handle(), offset,
-                                                     static_cast<uint64_t>(size)));
-    if (!store.taken()) return context.pinned().give_back(buffer);
+                                                     static_cast<uint64_t>(size), usage));
+    if (!store.taken()) return context.pinned().decline(*lent);
+    if (context.pinned().pin(buffer, *lent) != Status::ok) context.record(GuestGlContext::gl_out_of_memory);
     context.mappings().keep_mutable(buffer);
 }
 
@@ -726,7 +727,7 @@ void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, 
     if (context == nullptr) return;
     const uint32_t refused = data_refusal(size, usage);
     if (refused != 0u) return context->record(refused);
-    if (target == PinnedBuffers::target) return pin_storage(*context, size, data);
+    if (target == PinnedBuffers::target) return pin_storage(*context, size, data, usage);
     StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, data != nullptr);
     BufferPieces     pieces(*context->wire());
     const bool       cut = pieces.cuts_write(size, data);

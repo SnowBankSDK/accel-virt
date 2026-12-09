@@ -82,11 +82,14 @@ reply = ["u32 state", "u32 flags", "u64 size", "u32 refused"]
 name = "PinBuffer"
 id = 0x8007
 doc = """The buffer `buffer` of the context, a name glGenBuffers gave (the call makes it a buffer object, as binding it does), from
-now on is `bytes` at `offset` of the memory object `memory`, the application's own pages the guest lent (IMPORT_BLOB): the
-glBufferData of GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD (AMD_pinned_memory). A pin the host cannot make, for any reason,
-records GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with
-the flags glBufferData gives (BufferStorageState)."""
-params = ["u32 buffer", "u64 memory", "u64 offset", "u64 bytes"]
+now on is `bytes` at `offset` of the memory `memory`, the application's own pages the guest lent (IMPORT_BLOB): the
+glBufferData of GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD with `usage` (AMD_pinned_memory). The host makes it with its own GL's
+AMD_pinned_memory over its mapping of those pages, so a later store call on the buffer re-specifies it as the extension
+says, and keeps that mapping until every context of the share group has finished the work it issued before the pin
+ended, whenever the guest gives the memory back. A pin the host cannot make, for any reason, records
+GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with the
+flags glBufferData gives (BufferStorageState)."""
+params = ["u32 buffer", "u64 memory", "u64 offset", "u64 bytes", "u32 usage"]
 
 [[command]]
 name = "StoreData"

@@ -176,7 +176,7 @@ OpenGlBackend::OpenGlBackend(DriverLog &lines) : OpenGlBackend(heap_, lines)
 }
 
 OpenGlBackend::OpenGlBackend(BlockSource &blocks, DriverLog &lines)
-    : heap_(), context_(), gl_(), buffer_bindings_(blocks, gl_, store_book_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), errors_(), pending_(gl_, errors_), store_book_(blocks), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_, store_book_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, store_book_, guest_, lines),
+    : heap_(), context_(), gl_(), buffer_bindings_(blocks, gl_, store_book_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), pins_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), errors_(), pending_(gl_, errors_), store_book_(blocks), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_, store_book_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, store_book_, guest_, lines),
       textures_(gl_, memories_, images_, pending_, texture_targets_), framebuffers_(blocks, gl_, pending_), guest_(), region_(guest_, lines), published_(guest_),
       resolved_(0u), ran_(0u), submitted_(0u), fenced_at_(0u), drained_at_(0u), drain_fence_(nullptr),
       current_(false), fence_owed_(false), poll_failure_logged_(false), lines_(lines)
@@ -210,7 +210,8 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
     }
     if (group != nullptr) privates_.join(group->reserved_buffers());
     if (group != nullptr) vram_guard_.join(group->vram_books());
-    if (group != nullptr) store_book_.join(group->buffer_stores());
+    if (group != nullptr) pins_ = group->pinned_pages().join(progress_) ? &group->pinned_pages() : nullptr;
+    if (group != nullptr) store_book_.join(group->buffer_stores(), pins_);
     shared_fences_ = group != nullptr ? &group->fences() : nullptr;
     loans_.join(shared_fences_);
     resolved_ = static_cast<uint32_t>(load_real_gl(gl_, resolve_through, &context_));
@@ -285,6 +286,7 @@ bool OpenGlBackend::drain(TeardownBudget &budget)
     drained_at_ = submitted_;
     static_cast<void>(progress_.settle());
     memories_.reclaim(import_);
+    if (pins_ != nullptr) pins_->reclaim();
     return true;
 }
 
@@ -338,6 +340,7 @@ void OpenGlBackend::shut_down()
     natives_.give_back();
     wake_.unbind();
     context_.close();
+    part_pins();
     pending_.restart();
     gl_ = glproto::RealGl{};
     resolved_ = 0u;
@@ -365,8 +368,18 @@ void OpenGlBackend::leave_group()
     privates_.part();
     store_book_.part();
     memories_.part();
+    part_pins();
     void *fence = nullptr;
     while (fences_.take_any(fence)) static_cast<void>(lets_go_of(fence));
+}
+
+// The group's pins wait on this context's work no longer: it is finished and its context closed, or it will never be
+// waited for. The last member gives every pin's pages back, once no context of the group is left to read them.
+void OpenGlBackend::part_pins()
+{
+    AV_SCOPE("OpenGlBackend::part_pins");
+    if (pins_ != nullptr) pins_->part(progress_);
+    pins_ = nullptr;
 }
 
 void OpenGlBackend::let_go_of_thread()
@@ -400,6 +413,7 @@ bool OpenGlBackend::dispatch(uint32_t command_id, WireReader &payload, WireWrite
     }
     current_ = true;
     submitted_++;
+    progress_.owe();
     if (slices_.knows(command_id)) return slices_.run(command_id, payload, reply, arena);
     const WireReader peek = payload;
     if (command_id == glproto::kCmd_glReadPixels && client_reads_.run(gl_, peek, reply, arena)) {
@@ -446,6 +460,7 @@ bool OpenGlBackend::poll()
     }
     static_cast<void>(progress_.settle());
     memories_.reclaim(import_);
+    if (pins_ != nullptr) pins_->reclaim();
     const bool unwatched = progress_.polled();
     if (unwatched) wake_.retry_later();
     else wake_.settled();
@@ -479,6 +494,7 @@ void OpenGlBackend::end_batch()
             deferral_.paid();
         }
         memories_.reclaim(import_);
+        if (pins_ != nullptr) pins_->reclaim();
         pack_.sweep();
     }
     current_ = false;
@@ -515,25 +531,42 @@ bool OpenGlBackend::adopt(SourceMemory &memory, const BlobRole &role, uint64_t &
     return true;
 }
 
-bool OpenGlBackend::lend(const SourceMemory &memory, uint64_t &handle)
+bool OpenGlBackend::lend(SourceMemory &memory, uint64_t &handle)
 {
     AV_SCOPE("OpenGlBackend::lend");
     handle = 0u;
-    OwnedFd lent;
-    if (!memory.share(lent)) return false;
-    uint32_t   name = 0u;
-    const bool imported = import_.imports_memory() && import_.import_memory(lent.fd(), memory.size(), name);
-    if (!imported) {
+    uint32_t name = 0u;
+    if (!lend_memory_object(memory, name) && !lend_pages(memory, name)) {
         LogLine(lines_).text("no memory object over ").number(memory.size()).text(" lent bytes").write();
-        return false;
-    }
-    if (memories_.add(name, memory.size()) != Status::ok) {
-        import_.delete_memory(name);
-        LogLine(lines_).text("no room to track the memory object over ").number(memory.size()).text(" lent bytes").write();
         return false;
     }
     handle = name;
     return true;
+}
+
+bool OpenGlBackend::lend_memory_object(SourceMemory &memory, uint32_t &name)
+{
+    AV_SCOPE("OpenGlBackend::lend_memory_object");
+    OwnedFd lent;
+    if (!memory.share(lent)) return false;
+    if (!import_.imports_memory() || !import_.import_memory(lent.fd(), memory.size(), name)) return false;
+    if (memories_.add_lent(name, memory) != Status::ok) {
+        import_.delete_memory(name);
+        LogLine(lines_).text("no room to track the memory object over ").number(memory.size()).text(" lent bytes").write();
+        return false;
+    }
+    return true;
+}
+
+// A pin reads the lent pages through the executor's mapping (AMD_pinned_memory), so a GL that takes no memory object of
+// them still pins them, under a memory object name kept only for its name.
+bool OpenGlBackend::lend_pages(SourceMemory &memory, uint32_t &name)
+{
+    AV_SCOPE("OpenGlBackend::lend_pages");
+    if (!import_.pins_pages() || memory.pointer() == nullptr || !import_.reserve_memory(name)) return false;
+    if (memories_.add_pages(name, memory) == Status::ok) return true;
+    import_.delete_memory(name);
+    return false;
 }
 
 void OpenGlBackend::record_error(uint32_t error)

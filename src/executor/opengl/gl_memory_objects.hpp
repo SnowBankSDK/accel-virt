@@ -12,6 +12,7 @@ class BlockSource;
 class GlHostImport;
 class GlMemoryGroup;
 class SliceProgress;
+class SourceMemory;
 
 class GlMemoryObjects {
 public:
@@ -26,6 +27,9 @@ public:
     void                 part();
     [[nodiscard]] Status add(uint32_t name, uint64_t size);
     [[nodiscard]] Status add_image_only(uint32_t name, uint64_t size);
+    [[nodiscard]] Status add_lent(uint32_t name, SourceMemory &pages);
+    [[nodiscard]] Status add_pages(uint32_t name, SourceMemory &pages);
+    [[nodiscard]] Status take_pages(uint32_t name, uint64_t offset, uint64_t bytes, SourceMemory *&pages);
     [[nodiscard]] Status admit(uint32_t buffer, uint32_t name, uint64_t offset, uint64_t bytes);
     [[nodiscard]] Status place(uint32_t buffer, uint32_t name, uint64_t offset, uint64_t bytes);
     void                 leave(uint32_t buffer);
@@ -48,6 +52,7 @@ public:
 
 private:
     struct Memory {
+        SourceMemory *pages_;
         uint64_t size_;
         uint64_t mark_;
         uint32_t placed_;
@@ -92,7 +97,7 @@ private:
     uint32_t       retiring_;
 
     void                 bump(Memory &memory);
-    [[nodiscard]] Status insert(uint32_t name, uint64_t size, bool backed);
+    [[nodiscard]] Status insert(uint32_t name, uint64_t size, bool backed, SourceMemory *pages);
 };
 
 }

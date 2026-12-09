@@ -1,4 +1,5 @@
 #include "executor/eventfd_wake.hpp"
+#include "executor/monotonic_clock.hpp"
 #include "executor/opengl/gl_batch_progress.hpp"
 #include "executor/shim/gl_native_fences.hpp"
 #include "executor/slice_progress.hpp"
@@ -142,3 +143,40 @@ TEST(gl_batch_progress, release_and_forget_call_everything_reached_and_differ_in
   CHECK_EQ(deleted, 2u);
   CHECK_EQ(forgotten.reached(), forgotten.marked());
   CHECK(forgotten.invariants_hold()); }
+
+TEST(gl_batch_progress, covers_a_moment_once_a_fence_made_after_it_is_reached_or_once_nothing_is_owed)
+{ Rig rig;
+  GlBatchProgress    progress(rig.gl, rig.natives, rig.wake);
+  av::MonotonicClock clock;
+  CHECK(progress.covers(clock.now_nanoseconds()));
+  progress.owe();
+  const std::uint64_t first = clock.now_nanoseconds();
+  CHECK(!progress.covers(first));
+  progress.fence();
+  CHECK(!progress.covers(first));
+  CHECK(!progress.covers(clock.now_nanoseconds()));
+  signalled_through = 1u;
+  CHECK(!progress.settle());
+  CHECK(progress.covers(first));
+  progress.owe();
+  const std::uint64_t second = clock.now_nanoseconds();
+  CHECK(!progress.covers(second));
+  CHECK(progress.covers(first));
+  progress.fence();
+  progress.owe();
+  signalled_through = 2u;
+  CHECK(!progress.settle());
+  CHECK(progress.covers(second));
+  const std::uint64_t third = clock.now_nanoseconds();
+  CHECK(!progress.covers(third));
+  refuse_sync = true;
+  progress.fence();
+  CHECK(!progress.covers(third));
+  progress.forget();
+  CHECK(progress.covers(third));
+  progress.owe();
+  const std::uint64_t fourth = clock.now_nanoseconds();
+  CHECK(!progress.covers(fourth));
+  progress.release();
+  CHECK(progress.covers(fourth));
+  CHECK(progress.invariants_hold()); }

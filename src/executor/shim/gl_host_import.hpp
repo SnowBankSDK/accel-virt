@@ -31,6 +31,7 @@ public:
     bool places_buffers() const;
     void learn_lent(bool taken);
     bool places_lent_buffers() const;
+    bool pins_pages() const;
 
     [[nodiscard]] bool import_memory(int fd, uint64_t size, uint32_t &name);
     [[nodiscard]] bool import_dedicated_memory(int fd, uint64_t size, uint32_t &name);
@@ -70,6 +71,7 @@ private:
     bool buffers_;
     bool fences_;
     bool lent_;
+    bool pins_;
 };
 
 }

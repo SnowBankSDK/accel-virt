@@ -27,15 +27,16 @@ uint32_t PinnedBuffers::bound() const
     return bound_;
 }
 
-// The pages under a pin, lent to the host for the bound buffer's store and filed with the share group, whose buffer it
-// is: whichever context lets go of the buffer, or the refusal of its store, gives them back.
+// The pages under a pin, lent to the host for the bound buffer's store. A buffer already pinned can be pinned again: its
+// old pages go back once the host takes the new pin (AMD_pinned_memory re-specifies the store).
 Status PinnedBuffers::lend(const void *address, uint64_t bytes, HostAllocation *&lent, uint64_t &offset)
 {
     AV_SCOPE("PinnedBuffers::lend");
     lent = nullptr;
     offset = 0u;
     if (bound_ == 0u) return Status::invalid_state;
-    if (pinned(bound_)) return Status::conflict;
+    const Status room = spare();
+    if (room != Status::ok) return room;
     const uintptr_t at = reinterpret_cast<uintptr_t>(address);
     const uintptr_t first = at & ~uintptr_t{page_bytes - 1u};
     const uintptr_t end = (at + bytes + page_bytes - 1u) & ~uintptr_t{page_bytes - 1u};
@@ -44,19 +45,39 @@ Status PinnedBuffers::lend(const void *address, uint64_t bytes, HostAllocation *
         channel_.adopt_memory(reinterpret_cast<void *>(first), end - first,
                               HostMemoryRequest(HostMemoryRequest::Kind::readback, 0u), this, adopted);
     if (lent_status != Status::ok) return lent_status;
-    const Status kept = keep(bound_, *adopted);
-    if (kept != Status::ok) {
-        static_cast<void>(channel_.close_memory(*adopted));
-        return kept;
-    }
     lent = adopted;
     offset = at - first;
     return Status::ok;
 }
 
+Status PinnedBuffers::spare()
+{
+    AV_SCOPE("PinnedBuffers::spare");
+    const ThreadLockHold hold(groups_.lock());
+    return groups_.spare_pin();
+}
+
+// The host took the pin: its pages are the share group's, whose buffer it is, and whichever context lets go of the
+// buffer, or replaces its store, gives them back. Pages that cannot be filed go back at once.
+Status PinnedBuffers::pin(uint32_t buffer, HostAllocation &lent)
+{
+    AV_SCOPE("PinnedBuffers::pin");
+    const Status kept = keep(buffer, lent);
+    if (kept != Status::ok) retire(lent);
+    return kept;
+}
+
+// A pin the host refused has no effect (AMD_pinned_memory), so its pages go back.
+void PinnedBuffers::decline(HostAllocation &lent)
+{
+    AV_SCOPE("PinnedBuffers::decline");
+    retire(lent);
+}
+
 bool PinnedBuffers::pinned(uint32_t buffer) const
 {
     AV_SCOPE("PinnedBuffers::pinned");
+    if (!groups_.holds_pins()) return false;
     const ThreadLockHold hold(groups_.lock());
     return groups_.pinned(group_, buffer);
 }

@@ -1,20 +1,22 @@
 #include "executor/opengl/gl_store_book.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "executor/opengl/gl_pinned_pages.hpp"
 
 namespace av {
 
 GlStoreBook::GlStoreBook(BlockSource &blocks)
-    : own_(blocks), stores_(&own_), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u), open_(false),
-      spare_(false)
+    : own_(blocks), stores_(&own_), pins_(nullptr), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u),
+      open_(false), spare_(false)
 {
     AV_SCOPE("GlStoreBook::GlStoreBook");
     own_.enter();
 }
 
-void GlStoreBook::join(GlBufferStores &group)
+void GlStoreBook::join(GlBufferStores &group, GlPinnedPages *pins)
 {
     AV_SCOPE("GlStoreBook::join");
+    pins_ = pins;
     if (stores_ == &group) return;
     leave();
     stores_ = &group;
@@ -26,6 +28,7 @@ void GlStoreBook::part()
     AV_SCOPE("GlStoreBook::part");
     leave();
     stores_ = &own_;
+    pins_ = nullptr;
     own_.enter();
 }
 
@@ -62,7 +65,8 @@ void GlStoreBook::settle(uint32_t verdict)
     open_ = false;
     made_ = verdict == 0u ? buffer_ : 0u;
     if (verdict != 0u) return note_refusal();
-    stores_->keep(buffer_, store_);
+    const GlBufferStores::Kind replaced = stores_->keep(buffer_, store_);
+    if (replaced == GlBufferStores::Kind::pinned && pins_ != nullptr) pins_->end(1, &buffer_);
     if (refused_.count() != 0u) static_cast<void>(refused_.erase(buffer_));
 }
 
@@ -113,11 +117,27 @@ bool GlStoreBook::made(uint32_t &buffer) const
     return made_ != 0u;
 }
 
+// A pin a context makes outside a share group has nothing to keep its pages, so none is made there.
+Status GlStoreBook::room_for_pin()
+{
+    AV_SCOPE("GlStoreBook::room_for_pin");
+    return pins_ != nullptr ? pins_->room() : Status::not_supported;
+}
+
+// After the pin's call: the reference on its pages is kept when the GL took the pin, and given back otherwise.
+void GlStoreBook::keep_pin(SourceMemory &pages)
+{
+    AV_SCOPE("GlStoreBook::keep_pin");
+    if (made_ != 0u) pins_->pin(made_, pages);
+    else pins_->give_back(pages);
+}
+
 void GlStoreBook::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("GlStoreBook::forget");
     if (buffers == nullptr) return;
     stores_->forget(count, buffers);
+    if (pins_ != nullptr) pins_->end(count, buffers);
     for (int32_t at = 0; at < count; at++) {
         static_cast<void>(refused_.erase(buffers[at]));
         if (buffers[at] == made_) made_ = 0u;

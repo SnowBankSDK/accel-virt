@@ -4,6 +4,7 @@
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/guest_gl_context.hpp"
 #include "icd/opengl/mapped_buffers.hpp"
+#include "icd/opengl/pinned_buffers.hpp"
 #include "proto/generated/glmem/glmem_dispatch_client.h"
 
 namespace av::glicd {
@@ -13,7 +14,8 @@ namespace av::glicd {
 StoreReplacement::StoreReplacement(GlContextTable &contexts, GuestGlContext &context, uint32_t buffer, intptr_t size,
                                    bool with_data)
     : contexts_(contexts), context_(context), wire_(*context.wire()), buffer_(buffer), size_(size), with_data_(with_data),
-      elsewhere_(contexts.held_elsewhere(context, buffer)), doubted_(false), judged_(false), refills_(false)
+      elsewhere_(contexts.held_elsewhere(context, buffer)), pinned_(context.pinned().pinned(buffer)), doubted_(false),
+      judged_(false), refills_(false)
 {
     AV_SCOPE("StoreReplacement::StoreReplacement");
 }
@@ -35,11 +37,11 @@ void StoreReplacement::refills()
 }
 
 // Before the call is sent. The host is asked only when a refusal it alone can see (a name that is no buffer, immutable
-// storage, unknown flag bits, no memory) would leave state here wrong.
+// storage, unknown flag bits, no memory) would leave state here wrong: pinned pages given back too early among them.
 void StoreReplacement::open()
 {
     AV_SCOPE("StoreReplacement::open");
-    judged_ = doubted_ || elsewhere_ || context_.mappings().holds(buffer_);
+    judged_ = doubted_ || elsewhere_ || pinned_ || context_.mappings().holds(buffer_);
     if (judged_) static_cast<void>(glmemproto::av_glmem_MarkGlErrors(wire_));
 }
 
@@ -62,8 +64,8 @@ void StoreReplacement::keep_flags(uint32_t buffer, uint32_t flags)
 }
 
 // The host took the store: the mappings and storage flags of the old one end here and in every context of the share
-// group that holds them (GL 4.6 6.2, 5.1.3). A store that makes immutable storage also ends what every context knows
-// of the storage.
+// group that holds them (GL 4.6 6.2, 5.1.3), and the pages of a pin it replaces go back. A store that makes immutable
+// storage also ends what every context knows of the storage.
 void StoreReplacement::took()
 {
     AV_SCOPE("StoreReplacement::took");
@@ -72,6 +74,7 @@ void StoreReplacement::took()
     else
         context_.mappings().replace(buffer_, size_, with_data_);
     if (elsewhere_ || !refills_) contexts_.end_elsewhere(context_, 1, &buffer_);
+    if (pinned_) context_.pinned().give_back(buffer_);
 }
 
 // An unanswered verdict leaves everything as it was: a call not known to be taken has changed nothing the ICD holds.

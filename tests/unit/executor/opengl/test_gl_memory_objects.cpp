@@ -5,7 +5,9 @@
 #include "executor/shim/gl_dma_buf_images.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/slice_progress.hpp"
+#include "executor/source_memory.hpp"
 #include "harness/executor/gl_dma_buf_images_probe.hpp"
+#include "harness/executor/lent_pages.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
 
@@ -573,3 +575,45 @@ TEST(gl_memory_objects, memories_added_on_one_thread_while_another_member_looks_
   CHECK_EQ(pthread_join(looker, nullptr), 0);
   CHECK_EQ(maker.count(), most_names);
   CHECK(maker.invariants_hold()); }
+
+TEST(gl_memory_objects, lent_pages_are_taken_with_a_reference_by_any_member_of_the_group_until_the_memory_retires)
+{ MockPlatform platform;
+  ScriptedProgress  progress;
+  GlMemoryGroup     group;
+  GlMemoryObjects   maker(platform, progress);
+  GlMemoryObjects   user(platform, progress);
+  GlMemoryObjects   outsider(platform, progress);
+  av::LentPages     lent;
+  CHECK(maker.join(group));
+  CHECK(user.join(group));
+  av::SourceMemory &pages = lent.take(1u);
+  av::SourceMemory &imported = lent.take(2u);
+  lent.give_back(1u);
+  lent.give_back(2u);
+  CHECK_STATUS(maker.add_pages(7u, pages), Status::ok);
+  CHECK_STATUS(maker.add_lent(8u, imported), Status::ok);
+  CHECK_STATUS(maker.add(9u, 0x4000u), Status::ok);
+  CHECK_STATUS(maker.add_pages(7u, imported), Status::invalid_parameter);
+  CHECK(!user.backed(7u));
+  CHECK(user.backed(8u));
+  av::SourceMemory *taken = nullptr;
+  CHECK_STATUS(user.take_pages(7u, 0x100u, 0x800u, taken), Status::ok);
+  CHECK(taken == &pages);
+  CHECK_EQ(pages.references(), 2u);
+  CHECK_STATUS(user.take_pages(8u, 0u, av::LentPages::piece_bytes, taken), Status::ok);
+  CHECK(taken == &imported);
+  CHECK_EQ(imported.references(), 2u);
+  CHECK_STATUS(user.take_pages(9u, 0u, 0x100u, taken), Status::invalid_parameter);
+  CHECK(taken == nullptr);
+  CHECK_STATUS(user.take_pages(10u, 0u, 0x100u, taken), Status::invalid_parameter);
+  CHECK_STATUS(user.take_pages(7u, av::LentPages::piece_bytes - 0x100u, 0x200u, taken), Status::invalid_parameter);
+  CHECK_STATUS(user.take_pages(7u, 0u, 0u, taken), Status::invalid_parameter);
+  CHECK_STATUS(outsider.take_pages(7u, 0u, 0x100u, taken), Status::invalid_parameter);
+  maker.retire(7u);
+  CHECK_STATUS(user.take_pages(7u, 0u, 0x100u, taken), Status::invalid_parameter);
+  CHECK(taken == nullptr);
+  CHECK_EQ(pages.references(), 2u);
+  CHECK(maker.invariants_hold());
+  av::SourceMemory *const held[] = {&pages, &pages, &imported, &imported};
+  for (av::SourceMemory *const memory : held) memory->owner()->release(*memory);
+  CHECK_EQ(lent.unmapped(), 2u); }

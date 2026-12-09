@@ -1,6 +1,7 @@
 #ifndef AV_GL_BATCH_PROGRESS_HPP
 #define AV_GL_BATCH_PROGRESS_HPP
 
+#include "executor/monotonic_clock.hpp"
 #include "executor/slice_progress.hpp"
 #include "proto/generated/opengl/gl_real_dispatch.h"
 
@@ -19,6 +20,7 @@ public:
     GlBatchProgress(const GlBatchProgress &) = delete;
     GlBatchProgress &operator=(const GlBatchProgress &) = delete;
 
+    void owe();
     void fence();
     bool settle();
     void release();
@@ -31,6 +33,7 @@ public:
     uint64_t marked() const;
     bool     pending() const;
     bool     polled() const;
+    bool     covers(uint64_t moment) const;
 
     bool invariants_hold() const;
 
@@ -40,9 +43,11 @@ private:
         int      fd_;
         bool     watched_;
         uint64_t mark_;
+        uint64_t made_at_;
     };
 
     bool glsync_fences() const;
+    void finished();
     bool signalled(const Pending &row) const;
     void drop(Pending &row);
 
@@ -54,6 +59,9 @@ private:
     uint32_t               count_;
     uint64_t               marked_;
     uint64_t               reached_;
+    MonotonicClock         clock_;
+    uint64_t               passed_;
+    bool                   owed_;
 };
 
 }

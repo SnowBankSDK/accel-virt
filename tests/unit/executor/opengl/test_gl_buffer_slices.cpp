@@ -6,10 +6,12 @@
 #include "executor/opengl/gl_error_queue.hpp"
 #include "executor/opengl/gl_upload_ring.hpp"
 #include "executor/opengl/gl_memory_objects.hpp"
+#include "executor/opengl/gl_pinned_pages.hpp"
 #include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/opengl/gl_store_book.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/shim/gl_native_fences.hpp"
+#include "harness/executor/lent_pages.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "harness/platform/mock_platform.hpp"
@@ -98,6 +100,9 @@ struct Rig {
     GlBatchProgress        progress{gl, natives, wake};
     av::GuestBytes         guest;
     GlMemoryObjects        memories{platform, progress};
+    av::LentPages          lent;
+    av::GlBufferStores     stores{platform};
+    av::GlPinnedPages      pins{platform};
     av::GlStoreBook        book{platform};
     av::GlBufferBindings   bindings{platform, gl, book};
     av::GlPrivateBuffers   privates{gl};
@@ -617,7 +622,7 @@ TEST(gl_buffer_slices, the_application_s_sub_data_into_storage_made_without_dyna
   CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);
   CHECK_EQ(rig.word.count(invalid_value_kind), 0u); }
 
-TEST(gl_buffer_slices, the_application_s_sub_data_into_a_slice_or_pinned_pages_is_copied_in_as_its_flags_allow)
+TEST(gl_buffer_slices, the_application_s_sub_data_into_a_slice_is_copied_in_as_its_flags_allow_and_a_pin_takes_it_itself)
 { Rig rig;
   with_ring(rig);
   recorded(rig, 3u, Kind::slice, 0x0102u);
@@ -631,17 +636,19 @@ TEST(gl_buffer_slices, the_application_s_sub_data_into_a_slice_or_pinned_pages_i
   CHECK(!rig.slices.on_named_buffer_sub_data(4u, 0, sizeof data, data));
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
   CHECK_EQ(ring_calls.copies, 1u);
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 56, sizeof data, data));
+  CHECK(rig.slices.on_named_buffer_sub_data(5u, 56, sizeof data, data));
+  CHECK_EQ(ring_calls.copies, 1u);
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 56, sizeof data, data));
   CHECK_EQ(ring_calls.copies, 2u);
-  CHECK_EQ(ring_calls.copy_into, 5u);
+  CHECK_EQ(ring_calls.copy_into, 3u);
   CHECK_EQ(ring_calls.copy_at, 56);
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 57, sizeof data, data));
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, -1, sizeof data, data));
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 0, -1, data));
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 65, 0, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 57, sizeof data, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, -1, sizeof data, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 0, -1, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 65, 0, data));
   CHECK_EQ(rig.word.count(invalid_value_kind), 4u);
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 64, 0, data));
-  CHECK(!rig.slices.on_named_buffer_sub_data(5u, 0, sizeof data, nullptr));
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 64, 0, data));
+  CHECK(!rig.slices.on_named_buffer_sub_data(3u, 0, sizeof data, nullptr));
   CHECK_EQ(ring_calls.copies, 2u);
   CHECK_EQ(rig.word.count(invalid_value_kind), 4u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
@@ -665,25 +672,29 @@ TEST(gl_buffer_slices, the_icd_s_own_bytes_are_written_whatever_flags_the_applic
   CHECK(rig.slices.on_WriteBuffer(4u, 0u, data, sizeof data));
   CHECK_EQ(in_place.calls, 2u);
   CHECK_EQ(in_place.buffer, 4u);
+  CHECK(rig.slices.on_WriteBuffer(6u, 0u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 3u);
+  CHECK_EQ(in_place.buffer, 6u);
   CHECK_EQ(ring_calls.copies, 0u);
-  const GLuint copied[] = {5u, 6u, 7u, 8u};
-  for (std::uint32_t at = 0u; at < 4u; at++) {
+  const GLuint copied[] = {5u, 7u, 8u};
+  for (std::uint32_t at = 0u; at < 3u; at++) {
       CHECK(rig.slices.on_WriteBuffer(copied[at], 0u, data, sizeof data));
       CHECK_EQ(ring_calls.copies, at + 1u);
       CHECK_EQ(ring_calls.copy_into, copied[at]);
   }
-  CHECK_EQ(in_place.calls, 2u);
+  CHECK_EQ(in_place.calls, 3u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
   rig.gl.glNamedBufferSubData = nullptr;
   CHECK(rig.slices.on_WriteBuffer(3u, 0u, data, sizeof data));
   CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
-  CHECK_EQ(in_place.calls, 2u);
+  CHECK_EQ(in_place.calls, 3u);
   rig.slices.release(); }
 
 namespace av {
 
 struct GlHostImportProbe {
     static void place_buffers(GlHostImport &import) { import.buffers_ = true; }
+    static void pin_pages(GlHostImport &import, bool pins) { import.pins_ = pins; }
 };
 
 }
@@ -935,18 +946,80 @@ void counted_dynamic(GLuint buffer, GLenum pname, GLint *value)
 
 }
 
-TEST(gl_buffer_slices, a_pin_makes_the_buffer_and_is_answered_as_storage_glBufferData_makes)
+namespace {
+
+constexpr GLenum pinned_target = 0x9160u;
+constexpr GLenum static_draw = 0x88E4u;
+
+struct PinCall {
+    std::uint32_t calls = 0u;
+    GLenum        target = 0u;
+    GLuint        bound = 0u;
+    GLsizeiptr    size = 0;
+    const void   *data = nullptr;
+    GLenum        usage = 0u;
+};
+
+PinCall       pin_call;
+GLuint        pinned_bound = 0u;
+std::uint32_t error_on_pin = 0u;
+
+void bind_pinned(GLenum target, GLuint buffer)
+{
+    if (target == pinned_target) pinned_bound = buffer;
+    else if (buffer != 0u) known_buffer = buffer;
+}
+
+void pin_data(GLenum target, GLsizeiptr size, const void *data, GLenum usage)
+{
+    pin_call.calls++;
+    pin_call.target = target;
+    pin_call.bound = pinned_bound;
+    pin_call.size = size;
+    pin_call.data = data;
+    pin_call.usage = usage;
+    driver_error = error_on_pin;
+}
+
+// A context of a share group whose GL has AMD_pinned_memory, with the lent piece 1 imported as memory 7 and given back
+// by the guest, so that only the session's reference holds it.
+av::SourceMemory &pinning(Rig &rig)
+{
+    rig.book.join(rig.stores, &rig.pins);
+    CHECK(rig.pins.join(rig.progress));
+    av::GlHostImportProbe::pin_pages(rig.import, true);
+    rig.gl.glIsBuffer = known_as_buffer;
+    rig.gl.glBindBuffer = bind_pinned;
+    rig.gl.glBufferData = pin_data;
+    rig.gl.glGetNamedBufferParameteriv = counted_dynamic;
+    known_buffer = 0u;
+    pin_call = PinCall{};
+    pinned_bound = 0u;
+    error_on_pin = 0u;
+    av::SourceMemory &pages = rig.lent.take(1u);
+    rig.lent.give_back(1u);
+    CHECK_EQ(rig.memories.add_pages(7u, pages), av::Status::ok);
+    return pages;
+}
+
+}
+
+TEST(gl_buffer_slices, a_pin_is_the_host_gl_s_own_pin_of_its_mapping_of_the_pages_and_is_answered_as_glBufferData_storage)
 { Rig rig;
-  rig.gl.glIsBuffer = known_as_buffer;
-  rig.gl.glBindBuffer = [](GLenum, GLuint buffer) { if (buffer != 0u) known_buffer = buffer; };
-  rig.gl.glGetNamedBufferParameteriv = counted_dynamic;
-  known_buffer = 0u;
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x100u, 0x800u));
+  av::SourceMemory &pages = pinning(rig);
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x100u, 0x800u, static_draw));
   CHECK_EQ(known_buffer, 3u);
-  CHECK_EQ(stored_buffer, 3u);
-  CHECK_EQ(stored_size, 0x800);
-  CHECK_EQ(stored_offset, 0x100u);
+  CHECK_EQ(pin_call.calls, 1u);
+  CHECK_EQ(pin_call.target, pinned_target);
+  CHECK_EQ(pin_call.bound, 3u);
+  CHECK_EQ(pin_call.size, 0x800);
+  CHECK(pin_call.data == pages.pointer() + 0x100u);
+  CHECK_EQ(pin_call.usage, static_draw);
+  CHECK_EQ(pinned_bound, 0u);
+  CHECK_EQ(stored, 0u);
+  CHECK_EQ(rig.memories.placed(), 0u);
+  CHECK_EQ(rig.pins.pinned(), 1u);
+  CHECK_EQ(pages.references(), 2u);
   storage_queries = 0u;
   const Answer answer = storage_of(rig.slices, 3u);
   CHECK_EQ(answer.state, 4u);
@@ -955,38 +1028,91 @@ TEST(gl_buffer_slices, a_pin_makes_the_buffer_and_is_answered_as_storage_glBuffe
   CHECK_EQ(answer.refused, 0u);
   CHECK_EQ(storage_queries, 0u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  rig.memories.retire(7u);
+  pages.owner()->release(pages);
+  rig.pins.reclaim();
+  CHECK_EQ(rig.lent.unmapped(), 0u);
+  recorded(rig, 3u, Kind::data, 0x0103u);
+  CHECK_EQ(rig.pins.pinned(), 0u);
+  rig.pins.reclaim();
+  CHECK_EQ(rig.lent.unmapped(), 1u);
+  CHECK(rig.pins.invariants_hold());
   CHECK(rig.book.invariants_hold()); }
 
-TEST(gl_buffer_slices, a_pin_the_gl_cannot_make_is_an_invalid_operation_and_leaves_the_buffer_as_it_was)
+TEST(gl_buffer_slices, pinning_a_buffer_again_or_deleting_it_gives_its_pages_back)
 { Rig rig;
-  rig.gl.glIsBuffer = is_buffer;
-  rig.gl.glBindBuffer = bind_any;
-  rig.gl.glGetNamedBufferParameteriv = held_as_dynamic;
+  av::SourceMemory &pages = pinning(rig);
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u, static_draw));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x800u, 0x800u, static_draw));
+  CHECK_EQ(pin_call.calls, 2u);
+  CHECK_EQ(rig.pins.pinned(), 1u);
+  CHECK_EQ(rig.pins.ending(), 1u);
+  CHECK_EQ(pages.references(), 3u);
+  rig.pins.reclaim();
+  CHECK_EQ(pages.references(), 2u);
+  const GLuint gone[] = {3u};
+  CHECK(!rig.slices.on_delete_buffers(1, gone));
+  CHECK_EQ(rig.pins.pinned(), 0u);
+  rig.pins.reclaim();
+  CHECK_EQ(pages.references(), 1u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  CHECK(rig.pins.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_pin_the_host_cannot_make_is_an_invalid_operation_that_leaves_the_buffer_and_the_pages_as_they_were)
+{ Rig rig;
+  av::SourceMemory &pages = pinning(rig);
   rig.gl.glCreateBuffers = make_private;
   rig.gl.glDeleteBuffers = delete_private;
-  CHECK_EQ(rig.memories.add(7u, 0x4000u), av::Status::ok);
-  CHECK(rig.slices.on_PinBuffer(3u, 0x1'0000'0007ull, 0u, 0x800u));
-  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0u));
-  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x8000'0000'0000'0000ull));
-  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x3800u, 0x1000u));
+  CHECK_EQ(rig.memories.add(8u, 0x4000u), av::Status::ok);
+  recorded(rig, 3u, Kind::storage, 0x0042u);
+  known_buffer = 3u;
+  CHECK(rig.slices.on_PinBuffer(3u, 0x1'0000'0007ull, 0u, 0x800u, static_draw));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0u, static_draw));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x8000'0000'0000'0000ull, static_draw));
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0x3800u, 0x1000u, static_draw));
+  CHECK(rig.slices.on_PinBuffer(3u, 8u, 0u, 0x800u, static_draw));
+  CHECK(rig.slices.on_PinBuffer(3u, 9u, 0u, 0x800u, static_draw));
   GLuint scratch = 0u;
   CHECK(rig.privates.make(scratch));
-  CHECK(rig.slices.on_PinBuffer(scratch, 7u, 0u, 0x800u));
-  CHECK_EQ(stored, 0u);
-  error_on_store = 0x0505u;
-  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u));
-  CHECK_EQ(stored, 1u);
-  CHECK_EQ(rig.word.count(invalid_operation_kind), 6u);
-  CHECK_EQ(rig.word.count(invalid_value_kind), 0u);
+  CHECK(rig.slices.on_PinBuffer(scratch, 7u, 0u, 0x800u, static_draw));
+  rig.gl.glIsBuffer = [](GLuint) -> GLboolean { return 0u; };
+  CHECK(rig.slices.on_PinBuffer(4u, 7u, 0u, 0x800u, static_draw));
+  rig.gl.glIsBuffer = known_as_buffer;
+  known_buffer = 3u;
+  av::GlHostImportProbe::pin_pages(rig.import, false);
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u, static_draw));
+  av::GlHostImportProbe::pin_pages(rig.import, true);
+  CHECK_EQ(pin_call.calls, 0u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 9u);
+  CHECK_EQ(pages.references(), 1u);
+  error_on_pin = 0x0505u;
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u, static_draw));
+  CHECK_EQ(pin_call.calls, 1u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 10u);
   CHECK_EQ(rig.word.count(5u), 0u);
-  CHECK_EQ(rig.memories.placed(), 0u);
+  CHECK_EQ(pages.references(), 1u);
+  CHECK_EQ(rig.pins.pinned(), 0u);
   const Answer answer = storage_of(rig.slices, 3u);
   CHECK_EQ(answer.state, 2u);
+  CHECK_EQ(answer.flags, 0x0042u);
   CHECK_EQ(answer.refused, 1u);
-  rig.gl.glIsBuffer = [](GLuint) -> GLboolean { return 0u; };
-  CHECK(rig.slices.on_PinBuffer(4u, 7u, 0u, 0x800u));
-  CHECK_EQ(stored, 1u);
-  CHECK_EQ(rig.word.count(invalid_operation_kind), 7u);
+  rig.memories.retire(7u);
+  error_on_pin = 0u;
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u, static_draw));
+  CHECK_EQ(pin_call.calls, 1u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 11u);
+  CHECK_EQ(rig.word.count(invalid_value_kind), 0u);
+  CHECK(rig.pins.invariants_hold());
+  CHECK(rig.book.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_context_outside_a_share_group_has_nothing_to_keep_pinned_pages_and_pins_nothing)
+{ Rig rig;
+  av::SourceMemory &pages = pinning(rig);
+  rig.book.part();
+  CHECK(rig.slices.on_PinBuffer(3u, 7u, 0u, 0x800u, static_draw));
+  CHECK_EQ(pin_call.calls, 0u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  CHECK_EQ(pages.references(), 1u);
   CHECK(rig.book.invariants_hold()); }
 
 TEST(gl_buffer_slices, a_store_s_data_goes_into_the_store_the_gl_took_and_a_refused_store_s_goes_nowhere)

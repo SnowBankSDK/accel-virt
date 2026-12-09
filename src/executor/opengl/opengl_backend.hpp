@@ -46,6 +46,7 @@ class SharedPayload;
 
 class GlDisplay;
 class GlMemoryGroup;
+class GlPinnedPages;
 class SourceMemory;
 class ByteLedger;
 
@@ -99,13 +100,16 @@ public:
     uint64_t ran() const;
 
 private:
-    [[nodiscard]] bool lend(const SourceMemory &memory, uint64_t &handle);
+    [[nodiscard]] bool lend(SourceMemory &memory, uint64_t &handle);
+    [[nodiscard]] bool lend_memory_object(SourceMemory &memory, uint32_t &name);
+    [[nodiscard]] bool lend_pages(SourceMemory &memory, uint32_t &name);
     [[nodiscard]] bool import_memory(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name);
     [[nodiscard]] bool import_image_only(int fd, uint64_t bytes, const SharedImageShape &shape, uint32_t &name);
     void install_hooks();
     void retire_passed_fence();
     [[nodiscard]] bool lets_go_of(void *fence);
     void leave_group();
+    void part_pins();
     void destroy_made(uint32_t kind, uint32_t name);
     bool granted_fixed_function();
     [[nodiscard]] bool dispatch(uint32_t command_id, WireReader &payload, WireWriter &reply, WireArena &arena);
@@ -126,6 +130,7 @@ private:
     GlFenceDeferral deferral_;
     GlClientReads   client_reads_;
     GlSharedFences *shared_fences_;
+    GlPinnedPages  *pins_;
     GlFenceLoans    loans_;
     GlBatchProgress progress_;
     GlErrorWord     errors_;

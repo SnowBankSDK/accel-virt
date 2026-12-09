@@ -185,8 +185,10 @@ static bool decode_PinBuffer(ServerDispatch& s, ::av::WireReader& r, ::av::WireW
     if (!r.read_pod(offset)) return false;
     uint64_t bytes{};
     if (!r.read_pod(bytes)) return false;
+    uint32_t usage{};
+    if (!r.read_pod(usage)) return false;
     if (r.remaining() != 0u) return false;
-    if (!s.on_PinBuffer(buffer, memory, offset, bytes)) return false;
+    if (!s.on_PinBuffer(buffer, memory, offset, bytes, usage)) return false;
     return true;
 }
 

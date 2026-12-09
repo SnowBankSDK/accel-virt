@@ -606,3 +606,22 @@ TEST(slice_groups_invariants, pins_that_break_a_rule_are_noticed_wherever_they_c
   CHECK(!shapeless.groups_.invariants_hold());
   SliceGroupsProbe::corrupt_pins(shapeless.groups_, 0u);
   CHECK(shapeless.groups_.invariants_hold()); }
+
+TEST(slice_groups_pins, whether_any_pin_is_held_is_known_without_the_lock_and_room_for_one_is_made_ahead)
+{ Rig rig;
+  const std::uint32_t group = rig.groups_.mint();
+  CHECK(!rig.groups_.holds_pins());
+  rig.platform_.fail_allocation_at(1u);
+  CHECK_STATUS(rig.groups_.spare_pin(), Status::no_memory);
+  CHECK_STATUS(rig.groups_.spare_pin(), Status::ok);
+  CHECK_STATUS(rig.groups_.insert_pin(group, 1u, SliceGroups::Pin{pinner(0u), lent_pages(0u)}), Status::ok);
+  CHECK(rig.groups_.holds_pins());
+  CHECK_STATUS(rig.groups_.insert_pin(group, 2u, SliceGroups::Pin{pinner(1u), lent_pages(1u)}), Status::ok);
+  SliceGroups::Pin taken{nullptr, nullptr};
+  CHECK(rig.groups_.take_pin(group, 1u, taken));
+  CHECK(rig.groups_.holds_pins());
+  CHECK(!rig.groups_.take_pin(group, 1u, taken));
+  CHECK(rig.groups_.holds_pins());
+  rig.groups_.drop_pins(pinner(1u));
+  CHECK(!rig.groups_.holds_pins());
+  CHECK(rig.groups_.invariants_hold()); }

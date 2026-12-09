@@ -163,13 +163,14 @@ bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint
     return r.remaining() == 0u;
 }
 
-bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes) {
+bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t usage) {
     AV_SCOPE("av_glmem_PinBuffer");
     ::av::WireWriter b = t.request_writer();
     b.write_pod<uint32_t>(buffer);
     b.write_pod<uint64_t>(memory);
     b.write_pod<uint64_t>(offset);
     b.write_pod<uint64_t>(bytes);
+    b.write_pod<uint32_t>(usage);
     return t.send_async(kCmd_PinBuffer, b) == ::av::TransportResult::ok;
 }
 

@@ -6,6 +6,8 @@
 #include "executor/vram_ledger.hpp"
 #include "harness/executor/generous_budget.hpp"
 #include "harness/executor/payload_of.hpp"
+#include "harness/executor/lent_pages.hpp"
+#include "executor/opengl/gl_pinned_pages.hpp"
 #include "core/log/driver_log.hpp"
 #include "device/abi/av_executor.h"
 #include "executor/executor_log.hpp"
@@ -1270,6 +1272,181 @@ TEST(opengl_backend_software, the_data_after_a_store_the_gl_refuses_is_dropped_a
   CHECK(store_data(backend, 0u, written));
   CHECK(!stored_bytes_of(backend, late, written));
   CHECK_EQ(OpenGlBackendProbe::errors(backend, invalid_operation_kind), 2u);
+  backend.shut_down(); }
+
+namespace {
+
+constexpr unsigned      pin_static_draw = 0x88E4u;
+constexpr std::uint32_t pin_invalid_operation_kind = 2u;
+constexpr std::uint8_t  pinned_bytes[16] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u};
+constexpr std::uint8_t  later_bytes[16] = {9u, 9u, 9u, 9u, 8u, 8u, 8u, 8u, 7u, 7u, 7u, 7u, 6u, 6u, 6u, 6u};
+
+bool pin(OpenGlBackend &backend, unsigned buffer, std::uint64_t memory, std::uint64_t offset)
+{
+    return Command(av::glmemproto::kCmd_PinBuffer)
+        .pod32(buffer)
+        .pod64(memory)
+        .pod64(offset)
+        .pod64(sizeof pinned_bytes)
+        .pod32(pin_static_draw)
+        .run(backend);
+}
+
+bool delete_buffer(OpenGlBackend &backend, unsigned buffer)
+{
+    return Command(av::glproto::kCmd_glDeleteBuffers).varint(1u).pod8(1u).varint(sizeof(unsigned)).pod32(buffer).run(backend);
+}
+
+// A session's import of a lent piece: the session holds the only reference once the guest's allocation is gone.
+av::SourceMemory &imported(av::LentPages &lent, OpenGlBackend &backend, std::uint64_t piece, std::uint64_t &handle)
+{
+    av::SourceMemory &pages = lent.take(piece);
+    lent.give_back(piece);
+    CHECK(backend.adopt(pages, av::BlobRole(av::BlobRole::Kind::plain, 0u), handle));
+    std::memcpy(pages.pointer() + 0x100u, pinned_bytes, sizeof pinned_bytes);
+    return pages;
+}
+
+// The session's retirement of the import: what ContextSession::retire_blob does when the guest gives the memory back.
+void retired(OpenGlBackend &backend, av::SourceMemory &pages, std::uint64_t handle)
+{
+    backend.abandon(pages, handle);
+    pages.owner()->release(pages);
+}
+
+// Before the GL reads pinned pages the guest gave back: were they unmapped, the read would fault, so a lifetime that
+// lets them go too early fails here instead.
+bool still_mapped(const av::LentPages &lent, std::uint32_t unmapped)
+{
+    CHECK_EQ(lent.unmapped(), unmapped);
+    return lent.unmapped() == unmapped;
+}
+
+}
+
+TEST(opengl_backend_software, a_pin_is_the_host_gl_s_own_pin_of_the_lent_pages_and_a_glBufferData_through_any_target_re_specifies_it)
+{ if (skipped()) return;
+  constexpr unsigned array_buffer = 0x8892u;
+  av::LentPages      lent;
+  av::GlMemoryGroup  group;
+  OpenGlBackend      backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(OpenGlBackendProbe::import(backend).pins_pages());
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, backend, 1u, handle);
+  const unsigned    buffer = make_buffer_of(backend);
+  CHECK(pin(backend, buffer, handle, 0x100u));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, pin_invalid_operation_kind), 0u);
+  CHECK_EQ(group.pinned_pages().pinned(), 1u);
+  CHECK(stored_bytes_of(backend, buffer, pinned_bytes));
+  std::memcpy(pages.pointer() + 0x100u, later_bytes, sizeof later_bytes);
+  CHECK(stored_bytes_of(backend, buffer, later_bytes));
+  StoreState told = store_state_in(backend, buffer);
+  CHECK_EQ(told.state, 4u);
+  CHECK_EQ(told.size, sizeof pinned_bytes);
+  CHECK(Command(av::glproto::kCmd_glBindBuffer).varint(array_buffer).varint(buffer).run(backend));
+  CHECK(Command(av::glproto::kCmd_glBufferData).varint(array_buffer).varint(16u).pod8(0u).varint(pin_static_draw).run(backend));
+  CHECK(store_data(backend, 0u, pinned_bytes));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, pin_invalid_operation_kind), 0u);
+  CHECK_EQ(group.pinned_pages().pinned(), 0u);
+  CHECK_EQ(store_state_in(backend, buffer).state, 1u);
+  CHECK(stored_bytes_of(backend, buffer, pinned_bytes));
+  CHECK_EQ(std::memcmp(pages.pointer() + 0x100u, later_bytes, sizeof later_bytes), 0);
+  CHECK(pin(backend, buffer, handle, 0x100u));
+  CHECK(stored_bytes_of(backend, buffer, later_bytes));
+  CHECK(pin(backend, buffer, handle, 0x100u));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, pin_invalid_operation_kind), 0u);
+  CHECK_EQ(group.pinned_pages().pinned(), 1u);
+  backend.end_batch();
+  CHECK(backend.drain(av::GenerousBudget().budget()));
+  CHECK_EQ(group.pinned_pages().ending(), 0u);
+  CHECK_EQ(pages.references(), 2u);
+  retired(backend, pages, handle);
+  if (still_mapped(lent, 0u)) CHECK(stored_bytes_of(backend, buffer, later_bytes));
+  backend.shut_down();
+  CHECK_EQ(lent.unmapped(), 1u); }
+
+TEST(opengl_backend_software, the_pages_under_a_pin_stay_mapped_after_the_guest_gives_them_back_until_the_last_batch_that_read_them_is_done)
+{ if (skipped()) return;
+  av::LentPages     lent;
+  av::GlMemoryGroup group;
+  OpenGlBackend     backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr, &group));
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, backend, 1u, handle);
+  const unsigned    buffer = make_buffer_of(backend);
+  const unsigned    copy = make_buffer_of(backend);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(copy).varint(16u).pod8(0u).varint(pin_static_draw).run(backend));
+  CHECK(pin(backend, buffer, handle, 0x100u));
+  retired(backend, pages, handle);
+  if (still_mapped(lent, 0u)) {
+      CHECK(Command(av::glproto::kCmd_glCopyNamedBufferSubData).varint(buffer).varint(copy).varint(0u).varint(0u).varint(16u).run(backend));
+      CHECK(stored_bytes_of(backend, copy, pinned_bytes));
+  }
+  CHECK(delete_buffer(backend, buffer));
+  CHECK_EQ(group.pinned_pages().ending(), 1u);
+  CHECK(backend.poll() || true);
+  CHECK_EQ(lent.unmapped(), 0u);
+  backend.end_batch();
+  CHECK_EQ(lent.unmapped(), 0u);
+  CHECK(backend.drain(av::GenerousBudget().budget()));
+  CHECK_EQ(lent.unmapped(), 1u);
+  CHECK_EQ(group.pinned_pages().ending(), 0u);
+  CHECK(group.pinned_pages().invariants_hold());
+  backend.shut_down(); }
+
+TEST(opengl_backend_software, a_pin_another_context_of_the_share_group_ends_gives_its_pages_back_only_once_every_context_finished_its_work)
+{ if (skipped()) return;
+  av::LentPages     lent;
+  av::GlMemoryGroup group;
+  OpenGlBackend     maker(executor_log.opengl());
+  OpenGlBackend     sharer(executor_log.opengl());
+  CHECK(maker.initialize(software().display(), nullptr, nullptr, &group));
+  CHECK(sharer.initialize(software().display(), nullptr, &maker, &group));
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, maker, 1u, handle);
+  const unsigned    buffer = make_buffer_of(maker);
+  CHECK(pin(maker, buffer, handle, 0x100u));
+  retired(maker, pages, handle);
+  const unsigned copy = make_buffer_of(sharer);
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(copy).varint(16u).pod8(0u).varint(pin_static_draw).run(sharer));
+  if (still_mapped(lent, 0u))
+      CHECK(Command(av::glproto::kCmd_glCopyNamedBufferSubData).varint(buffer).varint(copy).varint(0u).varint(0u).varint(16u).run(sharer));
+  CHECK(delete_buffer(sharer, buffer));
+  maker.end_batch();
+  CHECK(maker.drain(av::GenerousBudget().budget()));
+  CHECK_EQ(lent.unmapped(), 0u);
+  sharer.end_batch();
+  CHECK(sharer.drain(av::GenerousBudget().budget()));
+  CHECK_EQ(lent.unmapped(), 1u);
+  CHECK(stored_bytes_of(sharer, copy, pinned_bytes));
+  std::uint64_t     second = 0u;
+  av::SourceMemory &more = imported(lent, sharer, 2u, second);
+  const unsigned    kept = make_buffer_of(sharer);
+  CHECK(pin(sharer, kept, second, 0x100u));
+  retired(sharer, more, second);
+  sharer.shut_down();
+  if (still_mapped(lent, 1u)) CHECK(stored_bytes_of(maker, kept, pinned_bytes));
+  maker.shut_down();
+  CHECK_EQ(lent.unmapped(), 2u);
+  CHECK(group.pinned_pages().invariants_hold()); }
+
+TEST(opengl_backend_software, a_pin_of_memory_the_context_was_not_lent_or_past_its_end_is_refused_and_keeps_no_pages)
+{ if (skipped()) return;
+  av::LentPages     lent;
+  av::GlMemoryGroup group;
+  OpenGlBackend     backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr, &group));
+  std::uint64_t     handle = 0u;
+  av::SourceMemory &pages = imported(lent, backend, 1u, handle);
+  const unsigned    buffer = make_buffer_of(backend);
+  CHECK(pin(backend, buffer, handle + 1u, 0x100u));
+  CHECK(pin(backend, buffer, handle, 0x4000u - 8u));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, pin_invalid_operation_kind), 2u);
+  CHECK_EQ(pages.references(), 1u);
+  CHECK_EQ(group.pinned_pages().pinned(), 0u);
+  retired(backend, pages, handle);
+  CHECK_EQ(lent.unmapped(), 1u);
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)

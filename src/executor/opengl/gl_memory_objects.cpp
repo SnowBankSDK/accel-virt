@@ -4,6 +4,7 @@
 #include "executor/opengl/gl_memory_group.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/slice_progress.hpp"
+#include "executor/source_memory.hpp"
 
 namespace av {
 
@@ -213,22 +214,53 @@ bool GlMemoryObjects::backed(uint32_t name)
 Status GlMemoryObjects::add(uint32_t name, uint64_t size)
 {
     AV_SCOPE("GlMemoryObjects::add");
-    return insert(name, size, true);
+    return insert(name, size, true, nullptr);
 }
 
 Status GlMemoryObjects::add_image_only(uint32_t name, uint64_t size)
 {
     AV_SCOPE("GlMemoryObjects::add_image_only");
-    return insert(name, size, false);
+    return insert(name, size, false, nullptr);
 }
 
-Status GlMemoryObjects::insert(uint32_t name, uint64_t size, bool backed)
+// Memory the guest lent, imported as a memory object: its pages can be pinned as well.
+Status GlMemoryObjects::add_lent(uint32_t name, SourceMemory &pages)
+{
+    AV_SCOPE("GlMemoryObjects::add_lent");
+    return insert(name, pages.size(), true, &pages);
+}
+
+// Memory the guest lent that the GL takes no memory object of: only its pages can be pinned, under a name kept for it.
+Status GlMemoryObjects::add_pages(uint32_t name, SourceMemory &pages)
+{
+    AV_SCOPE("GlMemoryObjects::add_pages");
+    return insert(name, pages.size(), false, &pages);
+}
+
+Status GlMemoryObjects::insert(uint32_t name, uint64_t size, bool backed, SourceMemory *pages)
 {
     AV_SCOPE("GlMemoryObjects::insert");
     Hold hold(group_);
     if (name == 0u || size == 0u || memories_.find(name) != nullptr) return Status::invalid_parameter;
     uint32_t slot = 0u;
-    return memories_.insert(name, Memory{size, 0u, 0u, 0u, false, backed}, slot);
+    return memories_.insert(name, Memory{pages, size, 0u, 0u, 0u, false, backed}, slot);
+}
+
+// The pages a pin reads, with a reference the caller now holds. Until its session retires the memory, that session's
+// own reference keeps it, so the reference is taken under the lock that retirement takes.
+Status GlMemoryObjects::take_pages(uint32_t name, uint64_t offset, uint64_t bytes, SourceMemory *&pages)
+{
+    AV_SCOPE("GlMemoryObjects::take_pages");
+    Hold hold(group_);
+    pages = nullptr;
+    GlMemoryObjects *const table = holder_of(name);
+    const Memory *const    memory = table != nullptr ? table->memories_.find(name) : nullptr;
+    if (memory == nullptr || memory->retired_ || memory->pages_ == nullptr || memory->pages_->owner() == nullptr)
+        return Status::invalid_parameter;
+    if (memory->pages_->at(offset, bytes) == nullptr || bytes == 0u) return Status::invalid_parameter;
+    memory->pages_->acquire();
+    pages = memory->pages_;
+    return Status::ok;
 }
 
 Status GlMemoryObjects::admit_here(uint32_t buffer, uint32_t name, uint64_t offset, uint64_t bytes)

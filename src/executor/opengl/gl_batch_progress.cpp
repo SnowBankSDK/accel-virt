@@ -19,7 +19,8 @@ constexpr uint32_t gl_wait_failed = 0x911Du;
 }
 
 GlBatchProgress::GlBatchProgress(const glproto::RealGl &gl, const GlNativeFences &natives, EventfdWake &wake)
-    : gl_(gl), natives_(natives), wake_(wake), pending_{}, first_(0u), count_(0u), marked_(0u), reached_(0u)
+    : gl_(gl), natives_(natives), wake_(wake), pending_{}, first_(0u), count_(0u), marked_(0u), reached_(0u), clock_(),
+      passed_(0u), owed_(false)
 {
     AV_SCOPE("GlBatchProgress::GlBatchProgress");
 }
@@ -41,7 +42,7 @@ void GlBatchProgress::drop(Pending &row)
     AV_SCOPE("GlBatchProgress::drop");
     if (row.sync_ != nullptr && gl_.glDeleteSync != nullptr) gl_.glDeleteSync(static_cast<GLsync>(row.sync_));
     if (row.fd_ >= 0) close(row.fd_);
-    row = Pending{nullptr, -1, false, 0u};
+    row = Pending{nullptr, -1, false, 0u, 0u};
 }
 
 bool GlBatchProgress::signalled(const Pending &row) const
@@ -55,11 +56,21 @@ bool GlBatchProgress::signalled(const Pending &row) const
     return waited != gl_timeout_expired && waited != gl_wait_failed;
 }
 
+// The context issued GL work no fence covers yet.
+void GlBatchProgress::owe()
+{
+    AV_SCOPE("GlBatchProgress::owe");
+    __atomic_store_n(&owed_, true, __ATOMIC_RELEASE);
+}
+
+// The time is read before the fence is made, so the fence covers every call issued before it. Nothing is owed once the
+// new mark is published.
 void GlBatchProgress::fence()
 {
     AV_SCOPE("GlBatchProgress::fence");
     if (!fences()) return;
-    Pending made = {nullptr, natives_.make(), false, marked_ + 1u};
+    const uint64_t made_at = clock_.now_nanoseconds();
+    Pending        made = {nullptr, natives_.make(), false, marked_ + 1u, made_at};
     if (made.fd_ >= 0) {
         made.watched_ = wake_.watch_descriptor(made.fd_);
     } else {
@@ -79,6 +90,7 @@ void GlBatchProgress::fence()
         count_++;
     }
     __atomic_store_n(&marked_, made.mark_, __ATOMIC_RELEASE);
+    __atomic_store_n(&owed_, false, __ATOMIC_RELEASE);
 }
 
 bool GlBatchProgress::settle()
@@ -87,6 +99,7 @@ bool GlBatchProgress::settle()
     while (count_ != 0u) {
         Pending &oldest = pending_[first_];
         if (!signalled(oldest)) break;
+        __atomic_store_n(&passed_, oldest.made_at_, __ATOMIC_RELEASE);
         __atomic_store_n(&reached_, oldest.mark_, __ATOMIC_RELEASE);
         drop(oldest);
         first_ = (first_ + 1u) % most_pending;
@@ -111,7 +124,7 @@ void GlBatchProgress::release()
         first_ = (first_ + 1u) % most_pending;
         count_--;
     }
-    __atomic_store_n(&reached_, __atomic_load_n(&marked_, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    finished();
 }
 
 void GlBatchProgress::forget()
@@ -120,11 +133,20 @@ void GlBatchProgress::forget()
     while (count_ != 0u) {
         Pending &oldest = pending_[first_];
         if (oldest.fd_ >= 0) close(oldest.fd_);
-        oldest = Pending{nullptr, -1, false, 0u};
+        oldest = Pending{nullptr, -1, false, 0u, 0u};
         first_ = (first_ + 1u) % most_pending;
         count_--;
     }
+    finished();
+}
+
+// The context's work is done (release) or no longer waited for (forget): its fences stand reached and nothing is owed.
+void GlBatchProgress::finished()
+{
+    AV_SCOPE("GlBatchProgress::finished");
+    __atomic_store_n(&passed_, clock_.now_nanoseconds(), __ATOMIC_RELEASE);
     __atomic_store_n(&reached_, __atomic_load_n(&marked_, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    __atomic_store_n(&owed_, false, __ATOMIC_RELEASE);
 }
 
 uint64_t GlBatchProgress::next() const
@@ -143,6 +165,18 @@ uint64_t GlBatchProgress::marked() const
 {
     AV_SCOPE("GlBatchProgress::marked");
     return __atomic_load_n(&marked_, __ATOMIC_ACQUIRE);
+}
+
+// Every GL call the context issued before `moment` has finished: a fence made after it was reached, or nothing is owed
+// and every fence made was reached. Another context's thread asks, so each state is read as its writer published it,
+// the reached mark before the made one: equal, they show every fence made by the later read reached.
+bool GlBatchProgress::covers(uint64_t moment) const
+{
+    AV_SCOPE("GlBatchProgress::covers");
+    if (__atomic_load_n(&passed_, __ATOMIC_ACQUIRE) > moment) return true;
+    if (__atomic_load_n(&owed_, __ATOMIC_ACQUIRE)) return false;
+    const uint64_t reached_then = reached();
+    return reached_then == marked();
 }
 
 bool GlBatchProgress::pending() const

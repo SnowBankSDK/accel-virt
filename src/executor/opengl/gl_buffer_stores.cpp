@@ -44,16 +44,19 @@ Status GlBufferStores::room()
     return spared ? Status::ok : Status::no_memory;
 }
 
-// A call that found room keeps its row in it, and a new row takes the room again for the next call.
-void GlBufferStores::keep(uint32_t buffer, const Store &store)
+// A call that found room keeps its row in it, and a new row takes the room again for the next call. The kind of the store
+// it replaced is answered, since a pin's pages are given up with it.
+GlBufferStores::Kind GlBufferStores::keep(uint32_t buffer, const Store &store)
 {
     AV_SCOPE("GlBufferStores::keep");
     lock_.acquire();
     Store *const held = stores_.find(buffer);
+    const Kind   replaced = held != nullptr ? held->kind_ : Kind::none;
     uint32_t     slot = 0u;
     if (held != nullptr) *held = store;
     else if (stores_.insert(buffer, store, slot) == Status::ok) spare_locked();
     lock_.release();
+    return replaced;
 }
 
 // Each member's next call fits in what this reserves, so a member that found room before another's row took it still

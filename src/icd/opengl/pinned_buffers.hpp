@@ -28,6 +28,9 @@ public:
     void     bind(uint32_t buffer);
     uint32_t bound() const;
     [[nodiscard]] Status lend(const void *address, uint64_t bytes, HostAllocation *&lent, uint64_t &offset);
+    [[nodiscard]] Status pin(uint32_t buffer, HostAllocation &lent);
+    void                 decline(HostAllocation &lent);
+    bool                 pinned(uint32_t buffer) const;
     void                 give_back(uint32_t buffer);
     void                 forget(int32_t count, const uint32_t *buffers);
     void                 reclaim();
@@ -37,7 +40,7 @@ public:
 private:
     static constexpr uint64_t page_bytes = 4096u;
 
-    bool                 pinned(uint32_t buffer) const;
+    [[nodiscard]] Status spare();
     [[nodiscard]] Status keep(uint32_t buffer, HostAllocation &lent);
     void                 retire(HostAllocation &lent);
 

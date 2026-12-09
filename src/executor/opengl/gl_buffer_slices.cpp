@@ -9,6 +9,7 @@
 #include "executor/opengl/gl_private_buffers.hpp"
 #include "executor/opengl/gl_store_book.hpp"
 #include "executor/shim/gl_host_import.hpp"
+#include "executor/source_memory.hpp"
 #include "proto/generated/glmem/glmem_command_names.h"
 
 namespace av {
@@ -20,18 +21,20 @@ constexpr uint32_t gl_invalid_value = 0x0501u;
 constexpr uint32_t gl_invalid_operation = 0x0502u;
 constexpr uint32_t gl_out_of_memory = 0x0505u;
 constexpr GLenum   gl_copy_write_buffer = 0x8F37u;
+constexpr GLenum   gl_external_virtual_memory_buffer = 0x9160u;
 constexpr GLenum   gl_buffer_immutable_storage = 0x821Fu;
 constexpr GLenum   gl_buffer_storage_flags = 0x8220u;
 constexpr GLenum   gl_buffer_size = 0x8764u;
 constexpr uint32_t mutable_storage = 1u, immutable_storage = 2u;
 constexpr uint32_t dynamic_storage = 0x0100u;
 
-// The GL's own store, which takes sub-data: glBufferData's, or a glBufferStorage the host made dynamic. A memory object's
-// pages, a slice's or a pin's, take bytes only by a copy.
+// The GL's own store, which takes sub-data: glBufferData's, a glBufferStorage the host made dynamic, or a pin the GL made
+// over the pages (AMD_pinned_memory). A memory object's pages, a slice's, take bytes only by a copy.
 bool takes_sub_data(GlBufferStores::Kind kind)
 {
     AV_SCOPE("takes_sub_data");
-    return kind == GlBufferStores::Kind::data || kind == GlBufferStores::Kind::storage;
+    return kind == GlBufferStores::Kind::data || kind == GlBufferStores::Kind::storage ||
+           kind == GlBufferStores::Kind::pinned;
 }
 
 // A slice is glBufferStorage's store to the application.
@@ -324,15 +327,46 @@ void GlBufferSlices::held_by_gl(uint32_t buffer, uint32_t &state, uint32_t &flag
 
 // AMD_pinned_memory: a pin the GL cannot make raises INVALID_OPERATION, whatever kept it from taking the pages, and
 // leaves the buffer as it was.
-bool GlBufferSlices::on_PinBuffer(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes)
+bool GlBufferSlices::on_PinBuffer(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t usage)
 {
     AV_SCOPE("GlBufferSlices::on_PinBuffer");
-    const bool pinnable = memory <= UINT32_MAX && bytes != 0u && bytes <= static_cast<uint64_t>(INT64_MAX) &&
-                          !buffers_.holds(buffer) && object_ready(buffer);
-    const GlBufferStores::Store pinned{GlBufferStores::Kind::pinned, GlBufferStores::data_flags, bytes};
-    if (!pinnable || made(buffer, pinned, static_cast<uint32_t>(memory), offset) != 0u)
+    const bool named = memory <= UINT32_MAX && bytes != 0u && bytes <= static_cast<uint64_t>(INT64_MAX);
+    if (!named || pin(buffer, static_cast<uint32_t>(memory), offset, bytes, usage) != 0u)
         errors_.record(gl_invalid_operation);
     return true;
+}
+
+// The host's own AMD_pinned_memory makes the pin, so the GL re-specifies the buffer at its next store call as the
+// extension says. The pages stay referenced from before the GL reads them until the share group is done with them.
+uint32_t GlBufferSlices::pin(uint32_t buffer, uint32_t memory, uint64_t offset, uint64_t bytes, uint32_t usage)
+{
+    AV_SCOPE("GlBufferSlices::pin");
+    SourceMemory *pages = nullptr;
+    if (!import_.pins_pages() || buffers_.holds(buffer) || book_.room_for_pin() != Status::ok ||
+        !object_ready(buffer) || memories_.take_pages(memory, offset, bytes, pages) != Status::ok)
+        return gl_invalid_operation;
+    const GlBufferStores::Store pinned{GlBufferStores::Kind::pinned, GlBufferStores::data_flags, bytes};
+    uint32_t                    error = gl_out_of_memory;
+    if (book_.open(buffer, pinned) == Status::ok) {
+        error = pin_pages(buffer, pages->at(offset, bytes), bytes, usage);
+        book_.settle(error);
+    }
+    book_.keep_pin(*pages);
+    return error;
+}
+
+// The guest never binds the pinned target on the host (the ICD keeps that binding), so it is left unbound.
+uint32_t GlBufferSlices::pin_pages(uint32_t buffer, const uint8_t *pages, uint64_t bytes, uint32_t usage)
+{
+    AV_SCOPE("GlBufferSlices::pin_pages");
+    if (gl_.glBindBuffer == nullptr || gl_.glBufferData == nullptr) return gl_invalid_operation;
+    errors_.collect();
+    gl_.glBindBuffer(gl_external_virtual_memory_buffer, buffer);
+    gl_.glBufferData(gl_external_virtual_memory_buffer, static_cast<GLsizeiptr>(bytes), pages, usage);
+    gl_.glBindBuffer(gl_external_virtual_memory_buffer, 0u);
+    const uint32_t error = errors_.take();
+    errors_.collect();
+    return error;
 }
 
 bool GlBufferSlices::on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset)

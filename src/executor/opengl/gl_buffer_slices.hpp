@@ -44,7 +44,7 @@ public:
     bool on_ErrorsSinceMark(uint32_t &error) override;
     bool on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size,
                                uint32_t &refused) override;
-    bool on_PinBuffer(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes) override;
+    bool on_PinBuffer(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t usage) override;
 
     bool on_buffer_storage_mem(GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset);
     bool on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset);
@@ -59,6 +59,8 @@ private:
     void     held_by_gl(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size);
     uint32_t store(uint32_t buffer, uint64_t bytes, uint32_t memory, uint64_t offset);
     uint32_t made(uint32_t buffer, const GlBufferStores::Store &kept, uint32_t memory, uint64_t offset);
+    uint32_t pin(uint32_t buffer, uint32_t memory, uint64_t offset, uint64_t bytes, uint32_t usage);
+    uint32_t pin_pages(uint32_t buffer, const uint8_t *pages, uint64_t bytes, uint32_t usage);
     bool     store_of(uint32_t buffer, GlBufferStores::Store &kept);
     void     write_own(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
     void     write_in_place(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);

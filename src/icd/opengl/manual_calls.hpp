@@ -210,7 +210,7 @@ private:
     uint32_t        sliced_buffer(GuestGlContext &context, uint32_t target);
     void            host_writes_bound(GuestGlContext &context, uint32_t target);
     uint32_t        replaced_on(GuestGlContext &context, uint32_t target);
-    void            pin_storage(GuestGlContext &context, intptr_t size, const void *data);
+    void            pin_storage(GuestGlContext &context, intptr_t size, const void *data, uint32_t usage);
     void            wrote_bound(GuestGlContext &context, ClientTransport &wire, uint32_t target, intptr_t offset,
                                 intptr_t size, const void *data);
 

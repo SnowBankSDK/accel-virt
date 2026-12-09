@@ -1,5 +1,8 @@
 #include "executor/opengl/gl_buffer_stores.hpp"
+#include "executor/opengl/gl_pinned_pages.hpp"
 #include "executor/opengl/gl_store_book.hpp"
+#include "executor/source_memory.hpp"
+#include "harness/executor/lent_pages.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/failing_blocks.hpp"
 
@@ -38,8 +41,8 @@ void made(GlStoreBook &book, std::uint32_t buffer, const GlBufferStores::Store &
 
 struct SharedRig {
     SharedRig() : blocks(), group(blocks), one(blocks), other(blocks)
-    { one.join(group);
-      other.join(group); }
+    { one.join(group, nullptr);
+      other.join(group, nullptr); }
 
     av::FailingBlocks blocks;
     GlBufferStores    group;
@@ -103,7 +106,7 @@ TEST(gl_store_book, a_call_there_is_no_room_to_record_is_refused_before_it_runs)
   av::FailingBlocks group_blocks;
   GlBufferStores    group(group_blocks);
   group_blocks.fail_from(group_blocks.requests() + 1u);
-  book.join(group);
+  book.join(group, nullptr);
   CHECK_EQ(book.open(3u, first), av::Status::no_memory);
   CHECK(!book.pending());
   book.settle(invalid_operation);
@@ -119,12 +122,12 @@ TEST(gl_store_book, joining_a_group_leaves_what_the_context_recorded_alone_and_p
   CHECK(answer(book, 3u).recorded);
   CHECK(answer(book, 4u).refused);
   CHECK_EQ(book.open(5u, first), av::Status::ok);
-  book.join(group);
+  book.join(group, nullptr);
   CHECK(!book.pending());
   CHECK(!answer(book, 3u).recorded);
   CHECK(!answer(book, 4u).refused);
   made(book, 6u, second, 0u);
-  book.join(group);
+  book.join(group, nullptr);
   CHECK(answer(book, 6u).recorded);
   CHECK(book.invariants_hold());
   book.part();
@@ -215,3 +218,77 @@ TEST(gl_store_book, room_for_a_refusal_is_kept_ahead_and_a_call_is_refused_only_
   CHECK(!answer(book, 10u).refused);
   CHECK(answer(book, 11u).refused);
   CHECK(book.invariants_hold()); }
+
+namespace {
+
+const GlBufferStores::Store pinned{Kind::pinned, 0x0103u, 0x800u};
+const GlBufferStores::Store refilled{Kind::data, 0x0103u, 64u};
+
+struct PinRig {
+    PinRig() : blocks(), lent(), group(blocks), pins(blocks), one(blocks), other(blocks)
+    { one.join(group, &pins);
+      other.join(group, &pins); }
+
+    void pin(GlStoreBook &book, std::uint32_t buffer, std::uint64_t piece, std::uint32_t verdict)
+    {
+        CHECK_EQ(book.room_for_pin(), av::Status::ok);
+        av::SourceMemory &pages = lent.take(piece);
+        lent.give_back(piece);
+        made(book, buffer, pinned, verdict);
+        book.keep_pin(pages);
+    }
+
+    av::FailingBlocks  blocks;
+    av::LentPages      lent;
+    GlBufferStores     group;
+    av::GlPinnedPages  pins;
+    GlStoreBook        one;
+    GlStoreBook        other;
+};
+
+}
+
+TEST(gl_store_book, a_store_any_context_of_the_group_makes_over_a_pin_ends_it_and_a_refused_one_leaves_it)
+{ PinRig rig;
+  rig.pin(rig.one, 3u, 1u, 0u);
+  CHECK_EQ(rig.pins.pinned(), 1u);
+  CHECK_EQ(answer(rig.other, 3u).store.kind_, Kind::pinned);
+  made(rig.other, 3u, second, invalid_operation);
+  CHECK_EQ(rig.pins.pinned(), 1u);
+  rig.pins.reclaim();
+  CHECK_EQ(rig.lent.unmapped(), 0u);
+  made(rig.other, 3u, refilled, 0u);
+  CHECK_EQ(rig.pins.pinned(), 0u);
+  CHECK_EQ(rig.pins.ending(), 1u);
+  rig.pins.reclaim();
+  CHECK_EQ(rig.lent.unmapped(), 1u);
+  made(rig.other, 3u, refilled, 0u);
+  CHECK_EQ(rig.pins.ending(), 0u);
+  CHECK(rig.pins.invariants_hold());
+  CHECK(rig.one.invariants_hold()); }
+
+TEST(gl_store_book, a_pin_the_gl_refused_gives_its_pages_back_and_deleting_a_pinned_buffer_ends_its_pin)
+{ PinRig rig;
+  rig.pin(rig.one, 3u, 1u, invalid_operation);
+  CHECK_EQ(rig.lent.unmapped(), 1u);
+  CHECK_EQ(rig.pins.pinned(), 0u);
+  rig.pin(rig.one, 4u, 2u, 0u);
+  const std::uint32_t gone[] = {4u};
+  rig.other.forget(1, gone);
+  CHECK_EQ(rig.pins.pinned(), 0u);
+  rig.pins.reclaim();
+  CHECK_EQ(rig.lent.unmapped(), 2u);
+  rig.other.forget(1, nullptr);
+  CHECK(rig.pins.invariants_hold()); }
+
+TEST(gl_store_book, a_context_outside_a_share_group_has_no_room_for_a_pin)
+{ PinRig rig;
+  rig.one.part();
+  CHECK_EQ(rig.one.room_for_pin(), av::Status::not_supported);
+  const std::uint32_t gone[] = {4u};
+  rig.one.forget(1, gone);
+  made(rig.one, 4u, refilled, 0u);
+  GlStoreBook alone(rig.blocks);
+  CHECK_EQ(alone.room_for_pin(), av::Status::not_supported);
+  CHECK_EQ(rig.other.room_for_pin(), av::Status::ok);
+  CHECK(rig.one.invariants_hold()); }

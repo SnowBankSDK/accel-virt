@@ -56,11 +56,14 @@ namespace av::glmemproto {
 // raise no error the guest's glGetError reads.
 [[nodiscard]] bool av_glmem_BufferStorageState(::av::ClientTransport& t, uint32_t buffer, uint32_t* state, uint32_t* flags, uint64_t* size, uint32_t* refused);
 // The buffer `buffer` of the context, a name glGenBuffers gave (the call makes it a buffer object, as binding it does), from
-// now on is `bytes` at `offset` of the memory object `memory`, the application's own pages the guest lent (IMPORT_BLOB): the
-// glBufferData of GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD (AMD_pinned_memory). A pin the host cannot make, for any reason,
-// records GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with
-// the flags glBufferData gives (BufferStorageState).
-[[nodiscard]] bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes);
+// now on is `bytes` at `offset` of the memory `memory`, the application's own pages the guest lent (IMPORT_BLOB): the
+// glBufferData of GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD with `usage` (AMD_pinned_memory). The host makes it with its own GL's
+// AMD_pinned_memory over its mapping of those pages, so a later store call on the buffer re-specifies it as the extension
+// says, and keeps that mapping until every context of the share group has finished the work it issued before the pin
+// ended, whenever the guest gives the memory back. A pin the host cannot make, for any reason, records
+// GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with the
+// flags glBufferData gives (BufferStorageState).
+[[nodiscard]] bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes, uint32_t usage);
 // `data` at `offset` of the store the last store call before this one made (glBufferData, glBufferStorage or a named
 // form, sent without the data the guest cuts into these pieces): the host writes it into that call's buffer, whatever storage
 // flags the application gave and whatever pages hold the store, when its GL took the call, and drops it when the host or its

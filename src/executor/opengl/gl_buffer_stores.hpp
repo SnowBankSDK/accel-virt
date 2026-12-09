@@ -22,7 +22,8 @@ class BlockSource;
 class GlBufferStores {
 public:
     // A slice is a glBufferStorage the ICD placed over a memory object's pages, which keeps the application's flags.
-    enum class Kind : uint32_t { data = 1u, storage = 2u, memory = 3u, pinned = 4u, slice = 5u };
+    // None is no store: what a store replaces on a buffer that had none.
+    enum class Kind : uint32_t { none = 0u, data = 1u, storage = 2u, memory = 3u, pinned = 4u, slice = 5u };
     // GL 4.6 Table 6.3: the flags glBufferData's storage has, which a pin's has too (AMD_pinned_memory).
     enum : uint32_t { data_flags = 0x0103u };
 
@@ -40,7 +41,7 @@ public:
     void leave();
 
     [[nodiscard]] Status room();
-    void                 keep(uint32_t buffer, const Store &store);
+    Kind                 keep(uint32_t buffer, const Store &store);
     bool                 find(uint32_t buffer, Store &store);
     void                 forget(int32_t count, const uint32_t *buffers);
     uint32_t             count();

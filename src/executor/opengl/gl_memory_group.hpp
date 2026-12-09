@@ -4,6 +4,7 @@
 #include "device/shim/posix_lock.hpp"
 #include "executor/budgeted_heap.hpp"
 #include "executor/opengl/gl_buffer_stores.hpp"
+#include "executor/opengl/gl_pinned_pages.hpp"
 #include "executor/opengl/gl_reserved_buffers.hpp"
 #include "executor/opengl/gl_shared_fences.hpp"
 #include "executor/opengl/gl_vram_books.hpp"
@@ -16,7 +17,7 @@ class GlMemoryObjects;
 
 class GlMemoryGroup {
 public:
-    static constexpr uint32_t most_members = 64u;
+    static constexpr uint32_t most_members = GlPinnedPages::most_members;
 
     GlMemoryGroup();
     GlMemoryGroup(const GlMemoryGroup &) = delete;
@@ -32,6 +33,7 @@ public:
     GlReservedBuffers &reserved_buffers();
     GlVramBooks       &vram_books();
     GlBufferStores    &buffer_stores();
+    GlPinnedPages     &pinned_pages();
     uint32_t         members() const;
     GlMemoryObjects *at(uint32_t index) const;
 
@@ -44,6 +46,7 @@ private:
     BudgetedHeap      heap_;
     GlVramBooks       vram_;
     GlBufferStores    stores_;
+    GlPinnedPages     pins_;
 };
 
 }

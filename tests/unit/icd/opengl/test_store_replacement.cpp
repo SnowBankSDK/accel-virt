@@ -6,6 +6,7 @@
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/guest_gl_context.hpp"
 #include "icd/opengl/mapped_buffers.hpp"
+#include "icd/opengl/pinned_buffers.hpp"
 #include "icd/opengl/store_replacement.hpp"
 #include "proto/client/client_blob_arena.hpp"
 #include "proto/client/client_transport.hpp"
@@ -223,4 +224,27 @@ TEST(store_replacement, a_data_store_leaves_mutable_storage_known_and_one_that_m
   CHECK_EQ(group.commands(), mark);
   CHECK(!group.keeps(*group.owner, 5u));
   CHECK(!group.keeps(*group.sharer, 5u));
+  CHECK(group.table.invariants_hold()); }
+
+TEST(store_replacement, a_store_over_a_pin_is_judged_and_gives_the_pinned_pages_back_only_once_taken)
+{ Group group;
+  alignas(4096) static std::uint8_t pages[4096];
+  group.owner->pinned().bind(5u);
+  group.rig.host().blob_import(0u, 0x0000700000000300ull);
+  av::HostAllocation *lent = nullptr;
+  std::uint64_t       offset = 0u;
+  CHECK_STATUS(group.owner->pinned().lend(pages, 64u, lent, offset), Status::ok);
+  CHECK_STATUS(group.owner->pinned().pin(5u, *lent), Status::ok);
+  std::uint32_t mark = group.commands();
+  { StoreReplacement here(group.table, *group.owner, 5u, 16, false);
+    here.open();
+    group.rig.host().gl_errors_since_mark(out_of_memory);
+    CHECK(!here.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  CHECK_EQ(group.owner->pinned().held(), 1u);
+  { StoreReplacement here(group.table, *group.owner, 5u, 16, false);
+    here.open();
+    group.rig.host().gl_errors_since_mark(0u);
+    CHECK(here.taken()); }
+  CHECK_EQ(group.owner->pinned().held(), 0u);
   CHECK(group.table.invariants_hold()); }

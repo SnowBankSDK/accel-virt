@@ -718,6 +718,7 @@ struct PinSharing {
         av::HostAllocation *lent = nullptr;
         std::uint64_t       offset = 0u;
         CHECK_STATUS(context->pinned().lend(pinned_pages, 64u, lent, offset), Status::ok);
+        CHECK_STATUS(context->pinned().pin(buffer, *lent), Status::ok);
     }
 };
 
