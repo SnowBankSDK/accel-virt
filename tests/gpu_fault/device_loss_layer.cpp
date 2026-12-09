@@ -12,6 +12,8 @@ namespace {
 constexpr std::uint32_t max_instances = 64u;
 constexpr std::uint32_t max_devices = 256u;
 constexpr std::uint32_t max_submits = 64u;
+constexpr std::uint32_t max_buffers = 4096u;
+constexpr std::uint32_t max_pending_pools = 256u;
 
 void *key_of(const void *handle)
 {
@@ -46,14 +48,28 @@ struct Device {
     PFN_vkQueueBindSparse       bind_sparse;
     PFN_vkQueuePresentKHR       present;
     PFN_vkAcquireNextImageKHR   acquire;
+    PFN_vkAllocateCommandBuffers allocate_buffers;
+    PFN_vkResetCommandPool      reset_pool;
+    PFN_vkDestroyCommandPool    destroy_pool;
     bool                        lost;
     bool                        held;
+    bool                        stalled;
     std::uint64_t               submits;
+    std::uint64_t               pending_resets;
+};
+
+struct BufferPool {
+    VkCommandBuffer buffer;
+    VkCommandPool   pool;
 };
 
 class Registry {
 public:
-    Registry() : mutex_(PTHREAD_MUTEX_INITIALIZER), released_(PTHREAD_COND_INITIALIZER), instances_{}, devices_{} {}
+    Registry()
+        : mutex_(PTHREAD_MUTEX_INITIALIZER), released_(PTHREAD_COND_INITIALIZER), instances_{}, devices_{}, buffers_{},
+          next_buffer_(0u), pending_{}
+    {
+    }
 
     void add(const Instance &instance)
     {
@@ -170,7 +186,94 @@ public:
         pthread_mutex_unlock(&mutex_);
     }
 
+    // A stalled device answers as if it had finished nothing submitted since: what is submitted meanwhile counts as
+    // pending, and a reset of a command pool holding it counts against whoever made it
+    void stall(const void *key, bool stalled)
+    {
+        pthread_mutex_lock(&mutex_);
+        for (Device &slot : devices_)
+            if (key != nullptr && slot.key == key) {
+                slot.stalled = stalled;
+                if (stalled) slot.pending_resets = 0u;
+            }
+        for (VkCommandPool &pool : pending_) pool = VK_NULL_HANDLE;
+        pthread_cond_broadcast(&released_);
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    void wait_while_stalled(const void *key)
+    {
+        pthread_mutex_lock(&mutex_);
+        while (stalled_locked(key)) pthread_cond_wait(&released_, &mutex_);
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    void note_buffers(VkCommandPool pool, std::uint32_t count, const VkCommandBuffer *buffers)
+    {
+        pthread_mutex_lock(&mutex_);
+        for (std::uint32_t index = 0u; index < count; index++)
+            buffers_[next_buffer_++ % max_buffers] = BufferPool{buffers[index], pool};
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    void mark_pending(VkCommandBuffer buffer)
+    {
+        pthread_mutex_lock(&mutex_);
+        VkCommandPool pool = VK_NULL_HANDLE;
+        for (const BufferPool &known : buffers_)
+            if (buffer != VK_NULL_HANDLE && known.buffer == buffer) pool = known.pool;
+        if (pool != VK_NULL_HANDLE && !pending_locked(pool))
+            for (VkCommandPool &slot : pending_)
+                if (slot == VK_NULL_HANDLE) {
+                    slot = pool;
+                    break;
+                }
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    void count_reset(const void *key, VkCommandPool pool)
+    {
+        pthread_mutex_lock(&mutex_);
+        for (Device &slot : devices_)
+            if (key != nullptr && slot.key == key && slot.stalled && pending_locked(pool)) slot.pending_resets++;
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    void forget(VkCommandPool pool)
+    {
+        pthread_mutex_lock(&mutex_);
+        for (BufferPool &known : buffers_)
+            if (known.pool == pool) known = BufferPool{VK_NULL_HANDLE, VK_NULL_HANDLE};
+        for (VkCommandPool &slot : pending_)
+            if (slot == pool) slot = VK_NULL_HANDLE;
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    std::uint64_t pending_resets(const void *key)
+    {
+        pthread_mutex_lock(&mutex_);
+        std::uint64_t counted = 0u;
+        for (const Device &slot : devices_)
+            if (key != nullptr && slot.key == key) counted = slot.pending_resets;
+        pthread_mutex_unlock(&mutex_);
+        return counted;
+    }
+
 private:
+    bool stalled_locked(const void *key) const
+    {
+        for (const Device &slot : devices_)
+            if (key != nullptr && slot.key == key && slot.stalled) return true;
+        return false;
+    }
+
+    bool pending_locked(VkCommandPool pool) const
+    {
+        for (const VkCommandPool slot : pending_)
+            if (pool != VK_NULL_HANDLE && slot == pool) return true;
+        return false;
+    }
+
     bool held_locked(const void *key) const
     {
         for (const Device &slot : devices_)
@@ -182,6 +285,9 @@ private:
     pthread_cond_t  released_;
     Instance        instances_[max_instances];
     Device          devices_[max_devices];
+    BufferPool      buffers_[max_buffers];
+    std::uint32_t   next_buffer_;
+    VkCommandPool   pending_[max_pending_pools];
 };
 
 Registry registry;
@@ -219,11 +325,43 @@ VKAPI_ATTR std::uint64_t VKAPI_CALL submit_count(VkDevice device)
     return registry.submits(key_of(device));
 }
 
+VKAPI_ATTR void VKAPI_CALL stall_device(VkDevice device)
+{
+    registry.stall(key_of(device), true);
+}
+
+VKAPI_ATTR void VKAPI_CALL resume_device(VkDevice device)
+{
+    registry.stall(key_of(device), false);
+}
+
+VKAPI_ATTR std::uint64_t VKAPI_CALL pending_resets(VkDevice device)
+{
+    return registry.pending_resets(key_of(device));
+}
+
+void mark_submitted(const Device &device, uint32_t count, const VkSubmitInfo *submits)
+{
+    if (!device.stalled) return;
+    for (uint32_t index = 0u; index < count; index++)
+        for (uint32_t buffer = 0u; buffer < submits[index].commandBufferCount; buffer++)
+            registry.mark_pending(submits[index].pCommandBuffers[buffer]);
+}
+
+void mark_submitted(const Device &device, uint32_t count, const VkSubmitInfo2 *submits)
+{
+    if (!device.stalled) return;
+    for (uint32_t index = 0u; index < count; index++)
+        for (uint32_t buffer = 0u; buffer < submits[index].commandBufferInfoCount; buffer++)
+            registry.mark_pending(submits[index].pCommandBufferInfos[buffer].commandBuffer);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
 {
     registry.count_submit(key_of(queue));
     registry.wait_while_held(key_of(queue));
     const Device device = device_of(queue);
+    mark_submitted(device, count, submits);
     if (!device.lost) return device.submit(queue, count, submits, fence);
     if (count > max_submits) return VK_ERROR_DEVICE_LOST;
     VkSubmitInfo empty[max_submits];
@@ -256,6 +394,7 @@ VKAPI_ATTR VkResult VKAPI_CALL queue_submit2(VkQueue queue, uint32_t count, cons
     registry.count_submit(key_of(queue));
     registry.wait_while_held(key_of(queue));
     const Device device = device_of(queue);
+    mark_submitted(device, count, submits);
     if (!device.lost) return device.submit2(queue, count, submits, fence);
     return submit2_lost(device.submit2, queue, count, submits, fence);
 }
@@ -266,6 +405,7 @@ VKAPI_ATTR VkResult VKAPI_CALL queue_submit2_khr(VkQueue queue, uint32_t count, 
     registry.count_submit(key_of(queue));
     registry.wait_while_held(key_of(queue));
     const Device device = device_of(queue);
+    mark_submitted(device, count, submits);
     if (!device.lost) return device.submit2_khr(queue, count, submits, fence);
     return submit2_lost(device.submit2_khr, queue, count, submits, fence);
 }
@@ -292,16 +432,29 @@ VKAPI_ATTR VkResult VKAPI_CALL wait_for_fences(VkDevice handle, uint32_t count, 
     return device.lost ? VK_ERROR_DEVICE_LOST : waited;
 }
 
+// A stalled device times out every wait that can time out, and holds the others until it resumes
+bool stalled_past(VkDevice handle, uint64_t timeout, Device &device)
+{
+    device = device_of(handle);
+    if (!device.stalled || device.lost) return false;
+    if (timeout != UINT64_MAX) return true;
+    registry.wait_while_stalled(key_of(handle));
+    device = device_of(handle);
+    return false;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL wait_semaphores(VkDevice handle, const VkSemaphoreWaitInfo *info, uint64_t timeout)
 {
-    const Device   device = device_of(handle);
+    Device device{};
+    if (stalled_past(handle, timeout, device)) return VK_TIMEOUT;
     const VkResult waited = device.wait_semaphores(handle, info, timeout);
     return device.lost ? VK_ERROR_DEVICE_LOST : waited;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL wait_semaphores_khr(VkDevice handle, const VkSemaphoreWaitInfo *info, uint64_t timeout)
 {
-    const Device   device = device_of(handle);
+    Device device{};
+    if (stalled_past(handle, timeout, device)) return VK_TIMEOUT;
     const VkResult waited = device.wait_semaphores_khr(handle, info, timeout);
     return device.lost ? VK_ERROR_DEVICE_LOST : waited;
 }
@@ -321,13 +474,41 @@ VKAPI_ATTR VkResult VKAPI_CALL event_status(VkDevice handle, VkEvent event)
 VKAPI_ATTR VkResult VKAPI_CALL counter_value(VkDevice handle, VkSemaphore semaphore, uint64_t *value)
 {
     const Device device = device_of(handle);
-    return device.lost ? VK_ERROR_DEVICE_LOST : device.counter_value(handle, semaphore, value);
+    if (device.lost) return VK_ERROR_DEVICE_LOST;
+    if (!device.stalled) return device.counter_value(handle, semaphore, value);
+    *value = 0u;
+    return VK_SUCCESS;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL counter_value_khr(VkDevice handle, VkSemaphore semaphore, uint64_t *value)
 {
     const Device device = device_of(handle);
-    return device.lost ? VK_ERROR_DEVICE_LOST : device.counter_value_khr(handle, semaphore, value);
+    if (device.lost) return VK_ERROR_DEVICE_LOST;
+    if (!device.stalled) return device.counter_value_khr(handle, semaphore, value);
+    *value = 0u;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL allocate_buffers(VkDevice handle, const VkCommandBufferAllocateInfo *info,
+                                                VkCommandBuffer *buffers)
+{
+    const Device   device = device_of(handle);
+    const VkResult made = device.allocate_buffers(handle, info, buffers);
+    if (made == VK_SUCCESS) registry.note_buffers(info->commandPool, info->commandBufferCount, buffers);
+    return made;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL reset_pool(VkDevice handle, VkCommandPool pool, VkCommandPoolResetFlags flags)
+{
+    registry.count_reset(key_of(handle), pool);
+    return device_of(handle).reset_pool(handle, pool, flags);
+}
+
+VKAPI_ATTR void VKAPI_CALL destroy_pool(VkDevice handle, VkCommandPool pool, const VkAllocationCallbacks *allocator)
+{
+    registry.count_reset(key_of(handle), pool);
+    registry.forget(pool);
+    device_of(handle).destroy_pool(handle, pool, allocator);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL query_results(VkDevice handle, VkQueryPool pool, uint32_t first, uint32_t count,
@@ -395,12 +576,18 @@ PFN_vkVoidFunction device_proc(VkDevice handle, const char *name)
         {"vkQueuePresentKHR", reinterpret_cast<PFN_vkVoidFunction>(&queue_present)},
         {"vkAcquireNextImageKHR", reinterpret_cast<PFN_vkVoidFunction>(&acquire_next_image)},
         {"vkDestroyDevice", reinterpret_cast<PFN_vkVoidFunction>(&destroy_device)},
+        {"vkAllocateCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&allocate_buffers)},
+        {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&reset_pool)},
+        {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&destroy_pool)},
     };
     if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&get_device_proc_addr);
     if (std::strcmp(name, "vkAvLoseDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&lose_device);
     if (std::strcmp(name, "vkAvHoldSubmitsAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&hold_submits);
     if (std::strcmp(name, "vkAvReleaseSubmitsAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&release_submits);
     if (std::strcmp(name, "vkAvSubmitCountAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&submit_count);
+    if (std::strcmp(name, "vkAvStallDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&stall_device);
+    if (std::strcmp(name, "vkAvResumeDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&resume_device);
+    if (std::strcmp(name, "vkAvPendingResetsAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&pending_resets);
     Device device{};
     if (handle == VK_NULL_HANDLE || !registry.device(key_of(handle), device)) return nullptr;
     const PFN_vkVoidFunction next = device.next(handle, name);
@@ -460,8 +647,13 @@ VKAPI_ATTR VkResult VKAPI_CALL create_device(VkPhysicalDevice physical, const Vk
     kept.bind_sparse = device_entry<PFN_vkQueueBindSparse>(next_device, device, "vkQueueBindSparse");
     kept.present = device_entry<PFN_vkQueuePresentKHR>(next_device, device, "vkQueuePresentKHR");
     kept.acquire = device_entry<PFN_vkAcquireNextImageKHR>(next_device, device, "vkAcquireNextImageKHR");
+    kept.allocate_buffers = device_entry<PFN_vkAllocateCommandBuffers>(next_device, device, "vkAllocateCommandBuffers");
+    kept.reset_pool = device_entry<PFN_vkResetCommandPool>(next_device, device, "vkResetCommandPool");
+    kept.destroy_pool = device_entry<PFN_vkDestroyCommandPool>(next_device, device, "vkDestroyCommandPool");
     kept.lost = false;
     kept.held = false;
+    kept.stalled = false;
+    kept.pending_resets = 0u;
     registry.add(kept);
     return VK_SUCCESS;
 }

@@ -188,6 +188,28 @@ private:
     SubmitCount count_;
 };
 
+class DeviceStall {
+public:
+    explicit DeviceStall(av::D3d11HostDevice &device)
+        : device_(device.vulkan().table().device()),
+          stall_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvStallDeviceAV"))),
+          resume_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvResumeDeviceAV"))),
+          resets_(reinterpret_cast<SubmitCount>(vkGetDeviceProcAddr(device_, "vkAvPendingResetsAV")))
+    {
+    }
+
+    bool          loaded() const { return stall_ != nullptr && resume_ != nullptr && resets_ != nullptr; }
+    void          stall() const { stall_(device_); }
+    void          resume() const { resume_(device_); }
+    std::uint64_t pending_resets() const { return resets_(device_); }
+
+private:
+    VkDevice    device_;
+    SubmitGate  stall_;
+    SubmitGate  resume_;
+    SubmitCount resets_;
+};
+
 class LateRelease {
 public:
     LateRelease(const SubmitHold &hold, std::uint32_t seconds) : hold_(hold), seconds_(seconds), done_(false)
@@ -696,6 +718,61 @@ TEST(d3d_device_loss_device, a_submission_dxvk_saw_fail_is_a_lost_device_and_its
     CHECK(idle.lost());
     drawing.shut_down();
     idle.shut_down();
+    CHECK(device->renew(1000u));
+    CHECK(!device->lost());
+}
+
+// A device that does not answer within DXVK's submission timeout is declared lost, but it may still be running what
+// was submitted: its command buffers stay alive until it has finished them, and a wait on a resource it uses returns.
+TEST(d3d_device_loss_device, a_device_that_times_out_keeps_the_command_buffers_it_may_still_run_and_its_map_returns)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    const DeviceStall stalled(*device);
+    if (!stalled.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    device->lock(nullptr);
+    const D3D11_TEXTURE2D_DESC drawn = {size, size, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0u, 0u};
+    const D3D11_TEXTURE2D_DESC read = {size, size, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, {1u, 0u},
+                                       D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u};
+    ID3D11Texture2D *target = nullptr, *first = nullptr, *second = nullptr;
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&drawn, nullptr, &target)));
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&read, nullptr, &first)));
+    CHECK(SUCCEEDED(device->device()->CreateTexture2D(&read, nullptr, &second)));
+    device->context()->Flush();
+    device->unlock();
+
+    Watchdog  dog;
+    dog.seconds = 20u;
+    pthread_t watcher;
+    CHECK_EQ(pthread_create(&watcher, nullptr, &watch, &dog), 0);
+    stalled.stall();
+    device->lock(nullptr);
+    device->context()->CopyResource(first, target);
+    device->context()->Flush();
+    device->context()->CopyResource(second, target);
+    device->context()->Flush();
+    // The second list is finished after the first, so once its copy may be mapped the first was handled too
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(device->context()->Map(second, 0u, D3D11_MAP_READ, 0u, &mapped))) device->context()->Unmap(second, 0u);
+    if (SUCCEEDED(device->context()->Map(first, 0u, D3D11_MAP_READ, 0u, &mapped))) device->context()->Unmap(first, 0u);
+    device->unlock();
+    dog.done.store(true);
+    pthread_join(watcher, nullptr);
+    CHECK(device->lost());
+    CHECK_EQ(stalled.pending_resets(), 0u);
+    stalled.resume();
+
+    device->lock(nullptr);
+    second->Release();
+    first->Release();
+    target->Release();
+    device->unlock();
     CHECK(device->renew(1000u));
     CHECK(!device->lost());
 }
