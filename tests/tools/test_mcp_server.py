@@ -1,6 +1,7 @@
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
@@ -123,6 +124,74 @@ class BuildLimitsTest(unittest.TestCase):
         wrapped = limits.wrap(["true"])
         self.assertFalse(any(part.startswith(("CPUQuota", "MemoryHigh")) for part in wrapped))
         self.assertEqual(limits.environment()["CMAKE_BUILD_PARALLEL_LEVEL"], str(mcp_server.os.cpu_count()))
+
+
+
+class Journal:
+    def __init__(self, lines):
+        self.text = "".join(line + "\n" for line in lines)
+        self.commands = []
+
+    def __call__(self, command, **options):
+        self.commands.append(command)
+        return subprocess.CompletedProcess(command, 0, self.text, "")
+
+
+class KernelLogTest(unittest.TestCase):
+    STAMP = "2026-12-09T09:44:50+01:00 Accel-Cachy kernel: "
+
+    def events(self, lines):
+        journal = Journal([self.STAMP + line for line in lines])
+        found = mcp_server.KernelLog(run=journal).gpu_events(since="1 hour ago")
+        self.assertEqual(journal.commands[0][:3], ["journalctl", "-k", "--no-pager"])
+        self.assertEqual(found["count"], len(found["events"]))
+        return [event[len(self.STAMP):] for event in found["events"]]
+
+    def test_nvidia_resource_manager_assertions_and_checks_are_events(self):
+        failures = [
+            "NVRM: GPU0 nvCheckOkFailedNoLog: Check failed: Out of memory [NV_ERR_NO_MEMORY] (0x00000051) returned "
+            "from _memdescAllocInternal(pMemDesc) @ mem_desc.c:1196",
+            "NVRM: GPU0 nvAssertOkFailedNoLog: Assertion failed: Out of memory [NV_ERR_NO_MEMORY] (0x00000051) "
+            "returned from kchangrpInit(pGpu, pKernelChannelGroup, pVAS, gfid, bFixedTsgID, requestedTsgID, "
+            "bGspOwned) @ kernel_channel_group_api.c:285",
+        ]
+        self.assertEqual(self.events(failures), failures)
+
+    def test_a_gpu_lost_from_the_bus_or_failing_to_initialize_is_an_event(self):
+        lost = [
+            "NVRM: GPU 0000:01:00.0: GPU has fallen off the bus.",
+            "NVRM: The NVIDIA GPU 0000:01:00.0 (PCI ID: 10de:2482) has fallen off the bus and is not responding",
+            "NVRM: GPU has fallen",
+            "NVRM: RmInitAdapter failed! (0x26:0x56:1474)",
+        ]
+        self.assertEqual(self.events(lost), lost)
+
+    def test_a_host_oom_kill_is_an_event(self):
+        kill = [
+            "kswapd0 invoked oom-killer: gfp_mask=0xcc0(GFP_KERNEL), order=0, oom_score_adj=0",
+            "Out of memory: Killed process 3057221 (clangd.main) total-vm:5140668kB, anon-rss:0kB, file-rss:2228kB, "
+            "shmem-rss:0kB, UID:1000 pgtables:7488kB oom_score_adj:200",
+        ]
+        self.assertEqual(self.events(kill), kill)
+
+    def test_the_driver_s_ordinary_lines_and_the_oom_report_s_detail_are_not_events(self):
+        quiet = [
+            "NVRM: loading NVIDIA UNIX Open Kernel Module for x86_64  620.21  Release Build",
+            "NVRM: GPU0 kchangrpInit_IMPL:  Fault method buffer allocation failed for group ID 0x0000001c with "
+            "status 0x00000051",
+            " oom_kill_process+0x18f/0x1f0",
+            "BTRFS critical (device nvme0n1p2): assertion failed: refs > 0, in fs/btrfs/ctree.c:1234",
+            "nvidia-modeset: Loading NVIDIA UNIX Open Kernel Mode Setting Driver for x86_64  620.21",
+        ]
+        self.assertEqual(self.events(quiet), [])
+
+    def test_faults_found_before_stay_events(self):
+        faults = [
+            "NVRM: Xid (PCI:0000:01:00): 109, pid=4242, name=qemu, channel 0x0000001c",
+            "amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:3 pasid:32771)",
+            "i915 0000:00:02.0: [drm] GPU HANG: ecode 12:1:85dffffb",
+        ]
+        self.assertEqual(self.events(faults), faults)
 
 
 if __name__ == "__main__":

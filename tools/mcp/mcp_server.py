@@ -11,9 +11,13 @@ PROTOCOL = "2025-06-18"
 LOG_LINES = 80
 MAX_LOG_LINES = 2000
 MAX_WAIT_SECONDS = 55
+# NVIDIA reports a failed allocation or invariant inside its resource manager as an NVRM assertion or check, with
+# no Xid, and a run that exhausts the host's memory ends in an OOM kill: both stop a run like a GPU fault.
 GPU_EVENTS = re.compile(
     r"amdgpu.*(fault|timeout|reset|hang)|i915.*(hang|reset|fault)|xe .*(hang|reset|timedout)"
-    r"|NVRM: Xid|gpu hang|fence expiration|GPU reset", re.I)
+    r"|NVRM: Xid|gpu hang|fence expiration|GPU reset"
+    r"|NVRM:.*(Assertion failed|Check failed)|fallen off the bus|GPU has fallen|RmInitAdapter failed"
+    r"|Out of memory: Killed process|invoked oom-killer", re.I)
 
 
 class ToolError(Exception):
@@ -158,11 +162,14 @@ class Jobs:
 
 
 class KernelLog:
+    def __init__(self, run=subprocess.run):
+        self.run = run
+
     def gpu_events(self, since="1 hour ago", host=None):
         command = ["journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", since]
         if host:
             command = ["ssh", "-o", "BatchMode=yes", host, " ".join(f"'{part}'" for part in command)]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        result = self.run(command, capture_output=True, text=True, timeout=60)
         if result.returncode != 0 and not result.stdout:
             raise ToolError(f"journalctl failed: {result.stderr.strip()}")
         events = [line for line in result.stdout.splitlines() if GPU_EVENTS.search(line)]
@@ -186,8 +193,9 @@ class JobTools:
             tool("wait_job", "Waits up to 55 seconds for a job to end and returns its status and log tail. Call it "
                  "again while the job is still running.", {**identity, "seconds": {"type": "integer"}}, ["job"]),
             tool("cancel_job", "Stops a running job and everything it started.", identity, ["job"]),
-            tool("gpu_kernel_events", "Host GPU faults, ring resets, hangs and Xid errors from the kernel log. Run it "
-                 "after any GPU work: one event means stop and treat it as a driver bug.",
+            tool("gpu_kernel_events", "Host GPU faults, ring resets, hangs, Xid errors, NVIDIA resource manager "
+                 "assertion and check failures, a GPU lost from the bus and host OOM kills, from the kernel log. Run "
+                 "it after any GPU work: one event means stop and treat it as a driver bug.",
                  {"since": {"type": "string", "description": "journalctl --since, default '1 hour ago'"},
                   "host": {"type": "string", "description": "ssh target of a remote test host"}}),
         ]
