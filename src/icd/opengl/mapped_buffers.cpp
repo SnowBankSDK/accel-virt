@@ -165,7 +165,8 @@ void MappedBuffers::await_flags(uint32_t buffer, uint32_t flags)
 
 // The ICD makes immutable storage with the flags the application gave and dynamic storage besides (it writes a map back
 // through sub-data). Storage the host holds with other flags, mutable storage or no buffer at all means the GL refused
-// the call (GL 4.6 2.3.1), and nothing is kept: the host judges what follows.
+// the call (GL 4.6 2.3.1), and nothing is kept: neither the flags nor the size and blank start the shadows took from the
+// call, since the store they describe was never made.
 void MappedBuffers::hear_verdict(ClientTransport &wire, uint32_t buffer)
 {
     AV_SCOPE("MappedBuffers::hear_verdict");
@@ -179,6 +180,7 @@ void MappedBuffers::hear_verdict(ClientTransport &wire, uint32_t buffer)
         kept != nullptr && flags == (*kept | dynamic_storage))
         return;
     end(buffer);
+    shadows_.forget(buffer);
 }
 
 bool MappedBuffers::refuses_subdata(ClientTransport &wire, uint32_t buffer)

@@ -839,6 +839,24 @@ TEST(mapped_buffers, flags_of_storage_not_waited_on_hold_once_the_host_holds_the
   CHECK(!rig.mappings.holds(7u));
   CHECK(rig.mappings.invariants_hold()); }
 
+TEST(mapped_buffers, a_store_the_host_refused_leaves_no_size_or_blank_start_once_its_verdict_is_heard)
+{ Rig rig;
+  rig.mappings.replace(5u, 64, false);
+  rig.mappings.await_flags(5u, write);
+  rig.mappings.replace(6u, 64, false);
+  rig.mappings.await_flags(6u, write);
+  std::uint64_t size = 0u;
+  CHECK(rig.shadows.size_of(5u, size) && rig.shadows.fresh(5u));
+  rig.host().gl_storage_state(MappedBuffers::mutable_storage, 0x0103u);
+  CHECK(!rig.mappings.refuses_subdata(rig.wire(), 5u));
+  CHECK(!rig.shadows.size_of(5u, size));
+  CHECK(!rig.shadows.fresh(5u));
+  rig.host().gl_storage_state(MappedBuffers::immutable_storage, write | 0x0100u);
+  CHECK(rig.mappings.refuses_subdata(rig.wire(), 6u));
+  CHECK(rig.shadows.size_of(6u, size) && size == 64u && rig.shadows.fresh(6u));
+  CHECK(rig.shadows.invariants_hold());
+  CHECK(rig.mappings.invariants_hold()); }
+
 TEST(mapped_buffers, flags_of_storage_not_waited_on_are_not_kept_without_memory_to_note_that)
 { Rig rig;
   std::uint32_t failed = 0u;
