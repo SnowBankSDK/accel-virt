@@ -26,7 +26,7 @@ GlHostImport::GlHostImport()
       gen_semaphores_(nullptr), import_semaphore_fd_(nullptr), delete_semaphores_(nullptr),
       get_integerv_(nullptr), unsigned_bytes_(nullptr), unsigned_bytes_at_(nullptr), devices_{}, device_count_(0u),
       extensions_(), errors_(), context_(nullptr), images_(nullptr),
-      memory_(false), buffers_(false), fences_(false)
+      memory_(false), buffers_(false), fences_(false), lent_(false)
 {
     AV_SCOPE("GlHostImport::GlHostImport");
 }
@@ -78,6 +78,7 @@ void GlHostImport::give_back()
     memory_ = false;
     buffers_ = false;
     fences_ = false;
+    lent_ = false;
 }
 
 // EXT_external_objects names the driver and the devices of the context; an OPAQUE_FD payload is valid here only
@@ -146,6 +147,19 @@ bool GlHostImport::places_buffers() const
 {
     AV_SCOPE("GlHostImport::places_buffers");
     return buffers_;
+}
+
+// Whether the memory a guest lends this GPU becomes a memory object here: the display's answer (GlLentMemoryProbe).
+void GlHostImport::learn_lent(bool taken)
+{
+    AV_SCOPE("GlHostImport::learn_lent");
+    lent_ = taken;
+}
+
+bool GlHostImport::places_lent_buffers() const
+{
+    AV_SCOPE("GlHostImport::places_lent_buffers");
+    return buffers_ && lent_;
 }
 
 bool GlHostImport::import_memory(int fd, uint64_t size, uint32_t &name)

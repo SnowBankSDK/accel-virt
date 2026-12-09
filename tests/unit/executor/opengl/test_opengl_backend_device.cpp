@@ -48,6 +48,13 @@ struct OpenGlBackendProbe {
     }
     static void install_hooks(OpenGlBackend &backend) { backend.install_hooks(); }
     static void made_current(OpenGlBackend &backend) { backend.current_ = true; }
+    static bool places_buffers(OpenGlBackend &backend) { return backend.import_.places_buffers(); }
+    static bool offers_slices(OpenGlBackend &backend)
+    {
+        std::uint32_t supported = 0u;
+        CHECK(backend.slices_.on_QueryBufferSlicesGL(supported));
+        return supported == 1u;
+    }
 };
 
 }
@@ -892,4 +899,27 @@ TEST(opengl_backend_device, shutting_down_deletes_every_sync_it_holds)
       CHECK_EQ(deletes, 2u);
       CHECK(backend.fence_for(3u) == nullptr);
       CHECK(backend.fence_for(4u) == nullptr);
+  } }
+
+// A guest offered buffer slices lends the host blocks of its memory to place them in; a GL that takes no such block
+// as a memory object would refuse every one, so the offer follows the driver's answer for a block of the source.
+TEST(opengl_backend_device, buffer_slices_are_offered_only_where_the_gl_takes_the_memory_a_guest_lends)
+{ Displays displays;
+  for (std::uint32_t index = 0u; index < displays.count(); index++) {
+      SourceAllocation allocation(displays.source(index), 16u * page);
+      if (!allocation.made()) {
+          std::fprintf(stderr, "display %u has no memory source: nothing judged\n", index);
+          continue;
+      }
+      OpenGlBackend backend(displays.log());
+      CHECK(backend.initialize(displays.at(index), nullptr, nullptr));
+      static_cast<void>(OpenGlBackendProbe::gl(backend));
+      const bool taken = av::HostGlAnswers().takes_memory_object(allocation.descriptor(), allocation.memory().size());
+      const bool offered = OpenGlBackendProbe::offers_slices(backend);
+      CHECK_EQ(displays.at(index)->takes_lent_memory(), taken);
+      CHECK(taken || !offered);
+      if (taken && OpenGlBackendProbe::places_buffers(backend)) CHECK(offered);
+      std::fprintf(stderr, "display %u %s a lent block as a memory object: buffer slices %s\n", index,
+                   taken ? "takes" : "refuses", offered ? "offered" : "not offered");
+      backend.shut_down();
   } }

@@ -29,6 +29,8 @@ public:
     void give_back();
     bool imports_memory() const;
     bool places_buffers() const;
+    void learn_lent(bool taken);
+    bool places_lent_buffers() const;
 
     [[nodiscard]] bool import_memory(int fd, uint64_t size, uint32_t &name);
     [[nodiscard]] bool import_dedicated_memory(int fd, uint64_t size, uint32_t &name);
@@ -67,6 +69,7 @@ private:
     bool memory_;
     bool buffers_;
     bool fences_;
+    bool lent_;
 };
 
 }

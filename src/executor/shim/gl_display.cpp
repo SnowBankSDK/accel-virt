@@ -4,7 +4,10 @@
 #include "executor/egl_entry_gate.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/opengl/gl_context_attributes.hpp"
+#include "executor/opengl/gl_lent_memory_probe.hpp"
 #include "executor/shim/egl_extensions.hpp"
+#include "executor/shim/gl_context.hpp"
+#include "executor/shim/gl_host_import.hpp"
 #include "proto/context/device_uuid.hpp"
 
 #include <dlfcn.h>
@@ -28,7 +31,7 @@ using GetUnsignedBytev = void (*)(unsigned, unsigned char *);
 
 }
 
-GlDisplay::GlDisplay() : display_(nullptr), gate_(nullptr), textures_()
+GlDisplay::GlDisplay() : display_(nullptr), gate_(nullptr), textures_(), lent_(false)
 {
     AV_SCOPE("GlDisplay::GlDisplay");
 }
@@ -105,6 +108,7 @@ void GlDisplay::close()
     if (hold.held()) (void)eglTerminate(display_);
     display_ = nullptr;
     textures_.forget();
+    lent_ = false;
 }
 
 void *GlDisplay::create_context(const GlContextAttributes &attributes, void *share) const
@@ -134,6 +138,27 @@ const GlTextureModifiers &GlDisplay::texture_modifiers() const
 {
     AV_SCOPE("GlDisplay::texture_modifiers");
     return textures_;
+}
+
+// Asked once, on a context of its own: a context of a session asks nothing and offers the guest buffer slices only
+// where a lent block becomes a memory object here.
+void GlDisplay::learn_lent_memory(MemoryExporter &exporter, uint32_t types)
+{
+    AV_SCOPE("GlDisplay::learn_lent_memory");
+    lent_ = false;
+    GlContext context;
+    if (!context.open(*this, GlContextAttributes(nullptr), nullptr)) return;
+    GlHostImport import;
+    import.configure(context);
+    lent_ = GlLentMemoryProbe(exporter, types).taken_by(import);
+    import.give_back();
+    context.let_go();
+}
+
+bool GlDisplay::takes_lent_memory() const
+{
+    AV_SCOPE("GlDisplay::takes_lent_memory");
+    return lent_;
 }
 
 bool GlDisplay::make_current(void *context) const
