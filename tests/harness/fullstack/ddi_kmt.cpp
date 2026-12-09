@@ -741,10 +741,15 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
     const Status enabled = answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_enable}));
     if (enabled != Status::ok) return enabled;
     const std::uint32_t before = fences_.vertical_blanks();
-    const std::uint64_t entered_ns = now_ns();
+    // The guest's clock stands still while it waits, so the time spent here handing deadlines to the host's threads
+    // cannot move the blank it wakes at.
+    std::uint64_t paused_ns = now_ns();
     for (std::uint64_t waited = 0u; fences_.vertical_blanks() == before && waited < blank_patience;) {
         std::uint64_t deadline = 0u;
         if (!host_.next_deadline(deadline)) break;
+        const std::uint64_t resumed_ns = now_ns();
+        started_ns_ += resumed_ns - paused_ns;
+        paused_ns = resumed_ns;
         const std::uint64_t now = guest_ns();
         const std::uint64_t step = deadline > now ? (deadline - now + ns_per_tick - 1u) / ns_per_tick : 0u;
         platform_.advance_time(step);
@@ -754,10 +759,10 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
         if (!host_.wait_for_deadline_after(reached, clock_patience_ms)) break;
         pump_.deliver();
     }
-    started_ns_ += now_ns() - entered_ns;
     platform_.set_irql(Irql::passive);
     const Status disabled =
         answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
+    started_ns_ += now_ns() - paused_ns;
     if (fences_.vertical_blanks() == before) {
         last_code_ = timed_out;
         return Status::not_found;
