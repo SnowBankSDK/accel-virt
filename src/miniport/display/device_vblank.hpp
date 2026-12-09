@@ -9,6 +9,7 @@
 #include "miniport/driver/interrupt_notification.hpp"
 #include "core/platform/platform.hpp"
 #include "core/support/status.hpp"
+#include "proto/pages/vblank_record.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +20,7 @@ class DisplayMode;
 class DisplaySources;
 class DxgkrnlInterface;
 class FlipView;
+class VblankCountRecord;
 class VirtioGpuDevice;
 struct DeviceVblankProbe;
 
@@ -41,6 +43,7 @@ public:
     void                 tick(uint64_t now, bool latching);
     uint32_t             scan_line(const DisplayMode &mode, uint64_t now) const;
     uint32_t             reported() const;
+    [[nodiscard]] Status count(VblankCountRecord &record);
     uint32_t             enabled_count() const;
 
     bool invariants_hold() const;
@@ -67,6 +70,8 @@ private:
     uint32_t              reported_;
     uint32_t              enables_;
     uint32_t              reported_frame_ = 0u;
+    VblankRecord          last_reported_;
+    uint64_t              armed_ = 0u;
 
     friend struct DeviceVblankProbe;
 };

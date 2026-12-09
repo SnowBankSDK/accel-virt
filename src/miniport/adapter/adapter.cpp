@@ -35,6 +35,7 @@
 #include "proto/escape/clock_origin_record.hpp"
 #include "proto/escape/wake_event_record.hpp"
 #include "proto/escape/tail_publish_record.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 #include "miniport/ddi/dxgkarg_native_fence_records.hpp"
 #include "miniport/ddi/dxgkddi_feature_interface_record.hpp"
 #include "miniport/ddi/entry_points.hpp"
@@ -724,12 +725,32 @@ int32_t Adapter::escape(const DxgkargEscapeRecord *escape)
     if (magic == WakeEventRecord::magic) return wake_event(*escape);
     if (magic == ClockOriginRecord::magic) return clock_origin(*escape);
     if (magic == PagesReadRecord::magic) return pages_read(*escape);
+    if (magic == VblankCountRecord::magic) return vblank_count(*escape);
     if (magic == NextPointRecord::magic || magic == NextPointRecord::withdraw_magic ||
         magic == NextPointRecord::pages_magic)
         return next_point(*escape);
     if (magic != TraceEscapeRecord::magic) return NtStatus(Status::not_supported).value();
     const Status answered = TraceEscape(platform_, *this).answer(bytes, escape->PrivateDriverDataSize);
     return NtStatus(answered == Status::malformed ? Status::invalid_parameter : answered).value();
+}
+
+int32_t Adapter::vblank_count(const DxgkargEscapeRecord &escape)
+{
+    AV_SCOPE("Adapter::vblank_count");
+    auto *const       bytes = static_cast<uint8_t *>(escape.pPrivateDriverData);
+    VblankCountRecord record;
+    if (record.decode(bytes, escape.PrivateDriverDataSize) != Status::ok)
+        return NtStatus(Status::invalid_parameter).value();
+    // The DPC moves the reported blank under this lock, and the private data may be paged, so the counts are taken
+    // under it and written back after it.
+    Status counted = Status::ok;
+    {
+        SpinLockGuard serialized(dpc_lock_);
+        counted = vsync_.count(record);
+    }
+    if (counted != Status::ok) return NtStatus(counted).value();
+    static_cast<void>(record.encode(bytes, VblankCountRecord::encoded_size));
+    return NtStatus(Status::ok).value();
 }
 
 int32_t Adapter::pages_read(const DxgkargEscapeRecord &escape)

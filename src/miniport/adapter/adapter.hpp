@@ -315,6 +315,7 @@ private:
     int32_t          clock_origin(const DxgkargEscapeRecord &escape);
     int32_t          next_point(const DxgkargEscapeRecord &escape);
     int32_t          pages_read(const DxgkargEscapeRecord &escape);
+    int32_t          vblank_count(const DxgkargEscapeRecord &escape);
     int32_t          publish_own_tail(const DxgkargEscapeRecord &escape);
     [[nodiscard]] Status submit_av(const DxgkargSubmitCommandVirtualRecord &request, uint64_t &awaited);
     [[nodiscard]] Status submit_follow(const Context &context, const FollowRecord &follow, uint32_t fence,

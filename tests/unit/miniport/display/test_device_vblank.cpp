@@ -16,6 +16,7 @@
 #include "harness/dxgkrnl/fake_dxgkrnl_adapter.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 #include "proto/pages/clock_page_header.hpp"
 #include "proto/pages/vblank_record.hpp"
 
@@ -139,6 +140,41 @@ TEST(device_vblank_enable, each_blank_is_reported_once_while_asked_and_not_befor
   fixture.blank(5u);
   fixture.tick(300u);
   CHECK_EQ(fixture.dxgkrnl().interrupts(), 1u);
+  CHECK(fixture.vsync().invariants_hold()); }
+
+TEST(device_vblank_count, answers_the_newest_blank_the_last_one_reported_and_the_sequence_reporting_was_armed_at)
+{ Fixture fixture;
+  av::VblankCountRecord count;
+  CHECK_STATUS(fixture.vsync().count(count), Status::invalid_state);
+  CHECK_STATUS(fixture.vsync().initialize(), Status::ok);
+  CHECK_STATUS(fixture.vsync().count(count), Status::malformed);
+  fixture.take_page();
+  fixture.blank(3u);
+  CHECK_STATUS(fixture.vsync().enable(), Status::ok);
+  fixture.blank(4u);
+  fixture.tick(100u);
+  fixture.blank(9u);
+  fixture.tick(200u);
+  fixture.vsync().disable();
+  fixture.blank(10u);
+  fixture.tick(300u);
+  fixture.blank(11u);
+  fixture.platform().set_irql(Irql::dispatch);
+  CHECK_STATUS(fixture.vsync().count(count), Status::ok);
+  fixture.platform().set_irql(Irql::passive);
+  CHECK_EQ(count.newest(), 11u);
+  CHECK_EQ(count.newest_ns(), 11u * 16666666u);
+  CHECK_EQ(count.reported(), 9u);
+  CHECK_EQ(count.reported_ns(), 9u * 16666666u);
+  CHECK_EQ(count.armed(), 3u);
+  CHECK_STATUS(fixture.vsync().enable(), Status::ok);
+  CHECK_STATUS(fixture.vsync().count(count), Status::ok);
+  CHECK_EQ(count.armed(), 11u);
+  CHECK_EQ(count.reported(), 9u);
+  fixture.blank(12u);
+  fixture.tick(400u);
+  CHECK_STATUS(fixture.vsync().count(count), Status::ok);
+  CHECK_EQ(count.reported(), 12u);
   CHECK(fixture.vsync().invariants_hold()); }
 
 TEST(device_vblank_tick, a_tick_that_comes_late_reports_every_blank_it_missed_up_to_the_catch_up_limit)

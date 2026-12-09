@@ -47,6 +47,7 @@
 #include "proto/resources/host_blob_id.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/escape/pages_read_record.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 #include "proto/escape/trace_escape_record.hpp"
 #include "miniport/ddi/dxgkarg_get_root_page_table_size_record.hpp"
 #include "miniport/ddi/dxgkarg_get_scan_line_record.hpp"
@@ -3766,6 +3767,46 @@ TEST(adapter_escape, is_passive_only)
   static_cast<void>(fixture.adapter().escape(nullptr));
   fixture.platform().set_irql(Irql::passive);
   CHECK(fixture.platform().claim(Violation::irql_ceiling)); }
+
+TEST(adapter_escape, the_blank_count_answers_the_newest_blank_the_last_reported_and_where_reporting_was_armed)
+{ Fixture fixture;
+  std::uint8_t data[av::VblankCountRecord::encoded_size] = {};
+  DxgkargEscapeRecord escape = {};
+  escape.pPrivateDriverData = data;
+  escape.PrivateDriverDataSize = sizeof data;
+  CHECK_STATUS(av::VblankCountRecord().encode(data, sizeof data), av::Status::ok);
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_device_state);
+  CHECK_EQ(fixture.start(), success);
+  fixture.blank();
+  fixture.blank();
+  CHECK_EQ(nt(fixture.adapter().control_interrupt(interrupt_crtc_vsync, 1u)), success);
+  fixture.blank();
+  fixture.blank();
+  CHECK_EQ(nt(fixture.adapter().control_interrupt(interrupt_crtc_vsync, 0u)), success);
+  fixture.clock().blank();
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), success);
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+  av::VblankCountRecord answer;
+  CHECK_STATUS(answer.read_answer(data, sizeof data), av::Status::ok);
+  CHECK_EQ(answer.newest(), 5u);
+  CHECK_EQ(answer.newest_ns(), 5u * 16666666u);
+  CHECK_EQ(answer.reported(), 4u);
+  CHECK_EQ(answer.reported_ns(), 4u * 16666666u);
+  CHECK_EQ(answer.armed(), 2u);
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+  CHECK_STATUS(av::VblankCountRecord().encode(data, sizeof data), av::Status::ok);
+  escape.PrivateDriverDataSize = sizeof data - 1u;
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+  escape.PrivateDriverDataSize = sizeof data;
+  CHECK_EQ(nt(fixture.adapter().stop_device()), success);
+  CHECK_EQ(fixture.start(), success);
+  fixture.blank();
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), success);
+  CHECK_STATUS(answer.read_answer(data, sizeof data), av::Status::ok);
+  CHECK_EQ(answer.newest(), 6u);
+  CHECK_EQ(answer.reported(), 0u);
+  CHECK_EQ(answer.reported_ns(), 0u);
+  CHECK_EQ(answer.armed(), 0u); }
 
 
 namespace {

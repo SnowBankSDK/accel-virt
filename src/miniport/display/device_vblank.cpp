@@ -5,6 +5,7 @@
 #include "miniport/display/flip_view.hpp"
 #include "core/trace/function_scope.hpp"
 #include "miniport/virtio/virtio_gpu_device.hpp"
+#include "proto/escape/vblank_count_record.hpp"
 #include "proto/pages/vblank_record.hpp"
 #include "proto/virtio_gpu/gpu_response_reader.hpp"
 #include "proto/virtio_gpu/av_request_writer.hpp"
@@ -52,6 +53,8 @@ Status DeviceVblank::attach(VirtioGpuDevice &device)
     if (decoded != Status::ok) return decoded;
     if (!response.ok()) return Status::not_supported;
     platform_.store_atomic(sequence_, 0u);
+    platform_.store_atomic(armed_, 0u);
+    last_reported_ = VblankRecord();
     phase_.forget();
     ask();
     return Status::ok;
@@ -65,6 +68,7 @@ Status DeviceVblank::enable()
     VblankRecord blank;
     if (page_.read(target, blank) == Status::ok && blank.sequence() > platform_.load_atomic(sequence_))
         platform_.store_atomic(sequence_, blank.sequence());
+    platform_.store_atomic(armed_, platform_.load_atomic(sequence_));
     enables_++;
     reporting_ = true;
     ask();
@@ -130,6 +134,7 @@ void DeviceVblank::tick(uint64_t now, bool latching)
         const uint32_t before = reported_frame_;
         reported_frame_ = frame != 0u ? frame : newest;
         sources_.note_reported(shown, blank.sequence(), blank.vblank_ns());
+        last_reported_ = blank;
         const uint64_t passed = seen == 0u ? 1u : blank.sequence() - seen;
         const uint64_t owed = passed < catch_up_most ? passed : catch_up_most;
         const FlipView earlier = owed > 1u && before != 0u ? sources_.shown(target, before) : shown;
@@ -178,6 +183,17 @@ uint32_t DeviceVblank::reported() const
 {
     AV_SCOPE("DeviceVblank::reported");
     return reported_;
+}
+
+Status DeviceVblank::count(VblankCountRecord &record)
+{
+    AV_SCOPE("DeviceVblank::count");
+    platform_.require_irql_at_most(Irql::dispatch, "DeviceVblank::count");
+    VblankRecord newest;
+    const Status read = page_.read(target, newest);
+    if (read != Status::ok) return read;
+    record = record.answered(newest, last_reported_, platform_.load_atomic(armed_));
+    return Status::ok;
 }
 
 uint32_t DeviceVblank::enabled_count() const
