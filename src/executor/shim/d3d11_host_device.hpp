@@ -13,6 +13,7 @@
 #include "proto/context/device_uuid.hpp"
 #include "executor/shim/d3d11_frame_pool.hpp"
 #include "executor/shim/dxvk_vulkan_device.hpp"
+#include "executor/shim/executor_context_work.hpp"
 #include "executor/shim/exportable_images.hpp"
 #include "executor/shim/host_image_export.hpp"
 #include "executor/shim/host_format_converter.hpp"
@@ -75,6 +76,8 @@ public:
     void lock(ID3DDeviceContextState *state);
     void select(ID3DDeviceContextState *state);
     void unlock();
+    void begin_own_work();
+    void end_own_work();
     ID3DDeviceContextState *make_state(uint32_t &feature_level);
     void                    forget_state(ID3DDeviceContextState *state);
     [[nodiscard]] bool      show(uint32_t domain, uint64_t id, ID3D11Texture2D *presented);
@@ -126,6 +129,8 @@ private:
     [[nodiscard]] bool make();
     void               unmake();
     bool               present() const override;
+    void               acquire();
+    void               end_own_lock();
     void               enter() override;
     void               leave() override;
     bool               inside() const override;
@@ -157,6 +162,8 @@ private:
     CompositorDevice *compositor_;
     ID3D11DeviceContext4   *context_;
     ID3DDeviceContextState *active_;
+    ExecutorContextWork     own_work_;
+    bool                    own_lock_;
     uint32_t                feature_level_;
     D3d11Capabilities       capabilities_;
     HostShares             *shares_;

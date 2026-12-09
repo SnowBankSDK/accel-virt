@@ -27,7 +27,7 @@ namespace av {
 
 
 D3d11HostDevice::D3d11HostDevice(DriverLog &lines)
-    : runtime_(nullptr), uuid_(), tenant_heap_(), renewal_(tenant_heap_, lines), device_(nullptr), device12_(nullptr), compositor_(nullptr), context_(nullptr), active_(nullptr), feature_level_(0u), capabilities_(), shares_(nullptr), vulkan_(*this), slices_(nullptr), exports_(vulkan_), composer_(), images_(vulkan_, lines), copies_(), converter_(), frames_(*this), staging_(nullptr), read_(nullptr), read_mapped_(false), lock_(), owner_(0u), waiting_(0u), taken_(0u), skipped_for_memory_(0u), lines_(lines), clock_(), carry_heap_(), carried_(carry_heap_)
+    : runtime_(nullptr), uuid_(), tenant_heap_(), renewal_(tenant_heap_, lines), device_(nullptr), device12_(nullptr), compositor_(nullptr), context_(nullptr), active_(nullptr), own_work_(), own_lock_(false), feature_level_(0u), capabilities_(), shares_(nullptr), vulkan_(*this), slices_(nullptr), exports_(vulkan_), composer_(), images_(vulkan_, lines), copies_(), converter_(), frames_(*this), staging_(nullptr), read_(nullptr), read_mapped_(false), lock_(), owner_(0u), waiting_(0u), taken_(0u), skipped_for_memory_(0u), lines_(lines), clock_(), carry_heap_(), carried_(carry_heap_)
 {
     AV_SCOPE("D3d11HostDevice::D3d11HostDevice");
 }
@@ -313,7 +313,11 @@ StagedFrame *D3d11HostDevice::stage_frame(ID3D11Texture2D *source, uint32_t subr
                                           uint32_t height, uint32_t format)
 {
     AV_SCOPE("D3d11HostDevice::stage_frame");
-    return device_ != nullptr ? frames_.stage(source, subresource, width, height, format) : nullptr;
+    if (device_ == nullptr) return nullptr;
+    own_work_.begin(context_);
+    StagedFrame *const staged = frames_.stage(source, subresource, width, height, format);
+    own_work_.end();
+    return staged;
 }
 
 void D3d11HostDevice::retire_shares()
@@ -533,28 +537,63 @@ bool D3d11HostDevice::lose()
 }
 
 
+// A lock that selects no guest's state is taken for the executor's own work.
 void D3d11HostDevice::lock(ID3DDeviceContextState *state)
 {
     AV_SCOPE("D3d11HostDevice::lock");
+    acquire();
+    select(state);
+    if (state != nullptr) return;
+    own_work_.begin(context_);
+    own_lock_ = true;
+}
+
+void D3d11HostDevice::acquire()
+{
+    AV_SCOPE("D3d11HostDevice::acquire");
     __atomic_fetch_add(&waiting_, 1u, __ATOMIC_ACQ_REL);
     lock_.acquire();
     __atomic_fetch_sub(&waiting_, 1u, __ATOMIC_ACQ_REL);
     __atomic_fetch_add(&taken_, uint64_t{1}, __ATOMIC_RELEASE);
     __atomic_store_n(&owner_, current_owner(), __ATOMIC_RELAXED);
-    select(state);
 }
 
+// A guest's state chosen ends the executor's own work: the predicate it lifted goes back into the state it came from,
+// before that state is swapped out.
 void D3d11HostDevice::select(ID3DDeviceContextState *state)
 {
     AV_SCOPE("D3d11HostDevice::select");
-    if (state == nullptr || state == active_) return;
+    if (state == nullptr) return;
+    end_own_lock();
+    if (state == active_) return;
     context_->SwapDeviceContextState(state, nullptr);
     active_ = state;
+}
+
+void D3d11HostDevice::end_own_lock()
+{
+    AV_SCOPE("D3d11HostDevice::end_own_lock");
+    if (!own_lock_) return;
+    own_lock_ = false;
+    own_work_.end();
+}
+
+void D3d11HostDevice::begin_own_work()
+{
+    AV_SCOPE("D3d11HostDevice::begin_own_work");
+    own_work_.begin(context_);
+}
+
+void D3d11HostDevice::end_own_work()
+{
+    AV_SCOPE("D3d11HostDevice::end_own_work");
+    own_work_.end();
 }
 
 void D3d11HostDevice::unlock()
 {
     AV_SCOPE("D3d11HostDevice::unlock");
+    end_own_lock();
     const uint64_t mine = __atomic_load_n(&taken_, __ATOMIC_ACQUIRE);
     __atomic_store_n(&owner_, uint64_t{0}, __ATOMIC_RELAXED);
     lock_.release();
@@ -564,10 +603,11 @@ void D3d11HostDevice::unlock()
         __builtin_ia32_pause();
 }
 
+// The gate only flushes and submits: nothing it does is predicated.
 void D3d11HostDevice::enter()
 {
     AV_SCOPE("D3d11HostDevice::enter");
-    lock(nullptr);
+    acquire();
 }
 
 void D3d11HostDevice::leave()
@@ -618,6 +658,7 @@ void D3d11HostDevice::forget_state(ID3DDeviceContextState *state)
         ID3DDeviceContextState *blank = nullptr;
         if (SUCCEEDED(device_->CreateDeviceContextState(0u, &wanted, 1u, D3D11_SDK_VERSION,
                                                         __uuidof(ID3D11Device1), &chosen, &blank))) {
+            end_own_lock();
             context_->SwapDeviceContextState(blank, nullptr);
             blank->Release();
         }
@@ -638,7 +679,9 @@ bool D3d11HostDevice::show(uint32_t domain, uint64_t id, ID3D11Texture2D *presen
     if (device_ == nullptr || context_ == nullptr || presented == nullptr) return false;
     ID3D11Texture2D *const copy = made_shown(domain, id, presented);
     if (copy == nullptr) return false;
+    own_work_.begin(context_);
     context_->CopyResource(copy, presented);
+    own_work_.end();
     copy->Release();
     return true;
 }

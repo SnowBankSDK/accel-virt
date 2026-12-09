@@ -2422,7 +2422,9 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
         hresult = static_cast<uint32_t>(made);
         return true;
     }
+    device11_->begin_own_work();
     device11_->context()->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, found, subresource, &staged);
+    device11_->end_own_work();
     await_gpu_unlocked();
     if (device11_->lost()) {
         staging->Release();
