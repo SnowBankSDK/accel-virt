@@ -606,6 +606,95 @@ TEST(d3d12_session_device, a_pipeline_made_from_the_blob_another_session_kept_dr
     }
 }
 
+// The host APIs opened while one lives run under the Khronos validation layer, which writes its errors to a file.
+class ValidationLog {
+public:
+    ValidationLog()
+    {
+        const int made = mkstemp(path_);
+        if (made >= 0) close(made);
+        setenv("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation", 1);
+        setenv("VK_KHRONOS_VALIDATION_DEBUG_ACTION", "VK_DBG_LAYER_ACTION_LOG_MSG", 1);
+        setenv("VK_KHRONOS_VALIDATION_REPORT_FLAGS", "error", 1);
+        setenv("VK_KHRONOS_VALIDATION_LOG_FILENAME", path_, 1);
+    }
+    ~ValidationLog()
+    {
+        unsetenv("VK_INSTANCE_LAYERS");
+        unsetenv("VK_KHRONOS_VALIDATION_DEBUG_ACTION");
+        unsetenv("VK_KHRONOS_VALIDATION_REPORT_FLAGS");
+        unsetenv("VK_KHRONOS_VALIDATION_LOG_FILENAME");
+        unlink(path_);
+    }
+    ValidationLog(const ValidationLog &) = delete;
+    ValidationLog &operator=(const ValidationLog &) = delete;
+
+    // Whether the layer was loaded into this process, which it is only where it is installed.
+    bool loaded() const { return holds("/proc/self/maps", "VkLayer_khronos_validation") != 0u; }
+
+    // The errors the layer wrote naming vuid.
+    std::uint32_t errors(const char *vuid) const { return holds(path_, vuid); }
+
+private:
+    std::uint32_t holds(const char *path, const char *text) const
+    {
+        std::FILE *const file = std::fopen(path, "rb");
+        if (file == nullptr) return 0u;
+        std::vector<char> read;
+        char chunk[4096];
+        for (std::size_t got; (got = std::fread(chunk, 1u, sizeof(chunk), file)) != 0u;) read.insert(read.end(), chunk, chunk + got);
+        std::fclose(file);
+        read.push_back('\0');
+        std::uint32_t found = 0u;
+        for (const char *at = std::strstr(read.data(), text); at != nullptr; at = std::strstr(at + 1, text)) found++;
+        return found;
+    }
+
+    char path_[32] = "/tmp/av-validation-XXXXXX";
+};
+
+// A heap over guest memory imports a dma-buf and a native heap exports one. The buffer vkd3d-proton binds to all of a
+// heap's memory must name the handle type the memory came or leaves by (VUID-VkBindBufferMemoryInfo-memory-02985 and
+// -02726), and named none: a driver may lay out or place such a buffer differently from one over memory it allocated.
+TEST(d3d12_session_device, the_buffer_over_a_heap_imported_from_or_exported_as_a_dma_buf_names_that_handle_type)
+{
+    const ValidationLog validation;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    if (!validation.loaded()) {
+        std::fprintf(stderr, "the Khronos validation layer is not installed: nothing judged\n");
+        return;
+    }
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12, nullptr, nullptr, source));
+    {
+        av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+        CHECK(imports(*device12, wire));
+    }
+    if (device12->exports_heaps()) {
+        D3D12_HEAP_DESC desc = {};
+        desc.SizeInBytes = heap_bytes;
+        desc.Properties.Type = D3D12_HEAP_TYPE_CUSTOM;
+        desc.Properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK;
+        desc.Properties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+        desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+        av::OwnedFd descriptor;
+        ID3D12Heap *const exported = device12->create_exported_heap(desc, descriptor);
+        CHECK(exported != nullptr);
+        if (exported != nullptr) exported->Release();
+    }
+    backend.shut_down();
+    CHECK_EQ(validation.errors("memory-02985"), 0u);
+    CHECK_EQ(validation.errors("memory-02726"), 0u);
+    CHECK_EQ(validation.errors("VUID-VkBufferCreateInfo-pNext-00920"), 0u);
+}
+
 TEST(d3d12_session_device, native_upload_and_readback_heaps_are_host_memory_the_guest_maps_and_a_triangle_drawn_from_them_reads_back)
 {
     av::ExecutorLogRig rig;
