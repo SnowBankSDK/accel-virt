@@ -5,6 +5,7 @@
 #include "executor/shim/gl_dma_buf_images.hpp"
 #include "executor/shim/gl_host_import.hpp"
 #include "executor/slice_progress.hpp"
+#include "harness/executor/gl_dma_buf_images_probe.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
 
@@ -12,24 +13,6 @@
 #include <cstdint>
 #include <pthread.h>
 #include <time.h>
-
-namespace av {
-struct GlDmaBufImagesProbe {
-    static void install(GlDmaBufImages &images, void *(*create)(void *, void *, unsigned, void *, const int *),
-                        unsigned (*destroy)(void *, void *), void (*target)(unsigned, void *, const int *))
-    {
-        images.create_image_ = create;
-        images.destroy_image_ = destroy;
-        images.target_storage_ = target;
-        images.display_ = &images;
-    }
-    static void uninstall(GlDmaBufImages &images)
-    {
-        images.display_ = nullptr;
-        images.images_.clear();
-    }
-};
-}
 
 using av::GlDmaBufImages;
 using av::GlDmaBufImagesProbe;
@@ -469,6 +452,17 @@ unsigned fake_image_destroy(void *, void *)
 
 void fake_image_target(unsigned, void *, const int *) {}
 
+// A display that takes LINEAR rows of every format for a 2D texture, as Mesa's do.
+unsigned fake_image_rows(void *, int, int most, std::uint64_t *modifiers, unsigned *external, int *count)
+{
+    *count = most > 0 ? 1 : 0;
+    if (most > 0) {
+        modifiers[0] = 0u;
+        external[0] = 0u;
+    }
+    return 1u;
+}
+
 struct Adding {
     GlMemoryObjects   *memories;
     std::atomic<bool>  done;
@@ -512,8 +506,8 @@ TEST(gl_memory_objects, a_memory_reclaimed_by_another_session_forgets_its_image_
   GlHostImport   user_import;
   maker_import.attach(maker_images);
   user_import.attach(user_images);
-  GlDmaBufImagesProbe::install(maker_images, fake_image_create, fake_image_destroy, fake_image_target);
-  GlDmaBufImagesProbe::install(user_images, fake_image_create, fake_image_destroy, fake_image_target);
+  CHECK(GlDmaBufImagesProbe(maker_images).install(fake_image_create, fake_image_destroy, fake_image_target, fake_image_rows));
+  CHECK(GlDmaBufImagesProbe(user_images).install(fake_image_create, fake_image_destroy, fake_image_target, fake_image_rows));
   CHECK(maker_images.import(7u, 3, av::SharedImageShape(16u, 16u, 28u, 64u)));
   CHECK(user_images.import(7u, 3, av::SharedImageShape(16u, 16u, 28u, 64u)));
   images_destroyed = 0u;
@@ -532,8 +526,8 @@ TEST(gl_memory_objects, a_memory_reclaimed_by_another_session_forgets_its_image_
   CHECK_EQ(images_destroyed, 1u);
   user.part();
   maker.part();
-  GlDmaBufImagesProbe::uninstall(maker_images);
-  GlDmaBufImagesProbe::uninstall(user_images); }
+  GlDmaBufImagesProbe(maker_images).uninstall();
+  GlDmaBufImagesProbe(user_images).uninstall(); }
 
 namespace {
 

@@ -1,32 +1,12 @@
 #include "executor/sharing/shared_image_shape.hpp"
 #include "executor/shim/gl_dma_buf_images.hpp"
+#include "harness/executor/gl_dma_buf_images_probe.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <unistd.h>
-
-namespace av {
-struct GlDmaBufImagesProbe {
-    static bool install(GlDmaBufImages &images, void *(*create)(void *, void *, unsigned, void *, const int *),
-                        unsigned (*destroy)(void *, void *), void (*target)(unsigned, void *, const int *),
-                        unsigned (*query)(void *, int, int, uint64_t *, unsigned *, int *))
-    {
-        images.create_image_ = create;
-        images.destroy_image_ = destroy;
-        images.target_storage_ = target;
-        images.query_modifiers_ = query;
-        images.display_ = &images;
-        return images.learn_rows();
-    }
-    static void uninstall(GlDmaBufImages &images)
-    {
-        images.display_ = nullptr;
-        images.images_.clear();
-    }
-};
-}
 
 using av::GlDmaBufImages;
 using av::GlDmaBufImagesProbe;
@@ -112,7 +92,7 @@ constexpr unsigned gl_rgb565 = 0x8D62u;
 TEST(gl_dma_buf_images, the_srgb_formats_import_as_the_unorm_format_of_the_same_channel_order)
 { MockPlatform platform;
   GlDmaBufImages images(platform);
-  CHECK(GlDmaBufImagesProbe::install(images, &fake_create, &fake_destroy, &fake_target, &lists_rows));
+  CHECK(GlDmaBufImagesProbe(images).install(&fake_create, &fake_destroy, &fake_target, &lists_rows));
   CHECK(images.import(1u, 3, SharedImageShape(16u, 16u, 28u, 64u)));
   CHECK_EQ(static_cast<unsigned>(last_fourcc), abgr8888);
   CHECK(images.import(2u, 3, SharedImageShape(16u, 16u, 29u, 64u)));
@@ -123,12 +103,12 @@ TEST(gl_dma_buf_images, the_srgb_formats_import_as_the_unorm_format_of_the_same_
   CHECK_EQ(static_cast<unsigned>(last_fourcc), argb8888);
   CHECK(!images.import(5u, 3, SharedImageShape(16u, 16u, 2u, 64u)));
   images.give_back();
-  GlDmaBufImagesProbe::uninstall(images); }
+  GlDmaBufImagesProbe(images).uninstall(); }
 
 TEST(gl_dma_buf_images, an_image_covers_a_texture_of_its_size_in_rgba8_or_srgb8_alpha8_and_in_no_other_format)
 { MockPlatform platform;
   GlDmaBufImages images(platform);
-  CHECK(GlDmaBufImagesProbe::install(images, &fake_create, &fake_destroy, &fake_target, &lists_rows));
+  CHECK(GlDmaBufImagesProbe(images).install(&fake_create, &fake_destroy, &fake_target, &lists_rows));
   CHECK(images.import(1u, 3, SharedImageShape(16u, 8u, 28u, 64u)));
   CHECK(images.covers(1u, 16u, 8u, gl_rgba8));
   CHECK(images.covers(1u, 16u, 8u, gl_srgb8_alpha8));
@@ -139,12 +119,12 @@ TEST(gl_dma_buf_images, an_image_covers_a_texture_of_its_size_in_rgba8_or_srgb8_
   const unsigned before = destroyed;
   images.forget(1u);
   CHECK_EQ(destroyed, before + 1u);
-  GlDmaBufImagesProbe::uninstall(images); }
+  GlDmaBufImagesProbe(images).uninstall(); }
 
 TEST(gl_dma_buf_images, a_format_whose_linear_rows_the_driver_takes_only_as_an_external_texture_is_not_imported)
 { MockPlatform platform;
   GlDmaBufImages images(platform);
-  CHECK(GlDmaBufImagesProbe::install(images, &fake_create, &fake_destroy, &fake_target, &lists_argb_rows_only));
+  CHECK(GlDmaBufImagesProbe(images).install(&fake_create, &fake_destroy, &fake_target, &lists_argb_rows_only));
   const unsigned before = created;
   CHECK(!images.import(1u, 3, SharedImageShape(16u, 16u, 28u, 64u)));
   CHECK(!images.import(2u, 3, SharedImageShape(16u, 16u, 29u, 64u)));
@@ -157,7 +137,7 @@ TEST(gl_dma_buf_images, a_format_whose_linear_rows_the_driver_takes_only_as_an_e
   CHECK_EQ(images.count(), 2u);
   images.give_back();
   CHECK_EQ(images.count(), 0u);
-  GlDmaBufImagesProbe::uninstall(images); }
+  GlDmaBufImagesProbe(images).uninstall(); }
 
 TEST(gl_dma_buf_images, a_driver_that_takes_linear_rows_in_no_format_as_a_2d_texture_imports_no_image)
 { MockPlatform platform;
@@ -165,11 +145,11 @@ TEST(gl_dma_buf_images, a_driver_that_takes_linear_rows_in_no_format_as_a_2d_tex
       &lists_rows_as_external_only, &lists_no_rows, &answers_nothing};
   for (const auto answer : answers) {
       GlDmaBufImages images(platform);
-      CHECK(!GlDmaBufImagesProbe::install(images, &fake_create, &fake_destroy, &fake_target, answer));
+      CHECK(!GlDmaBufImagesProbe(images).install(&fake_create, &fake_destroy, &fake_target, answer));
       const unsigned before = created;
       CHECK(!images.import(1u, 3, SharedImageShape(16u, 16u, 28u, 64u)));
       CHECK(!images.import(2u, 3, SharedImageShape(16u, 16u, 87u, 64u)));
       CHECK_EQ(created, before);
       CHECK_EQ(images.count(), 0u);
-      GlDmaBufImagesProbe::uninstall(images);
+      GlDmaBufImagesProbe(images).uninstall();
   } }
