@@ -311,64 +311,41 @@ TEST(mapped_buffers, forget_and_release_give_up_ranges_without_writing)
   rig.mappings.order_persistent(rig.wire());
   CHECK_EQ(rig.commands() - before, 1u); }
 
-TEST(mapped_buffers, a_new_store_ends_a_mapping_of_mutable_storage_unwritten_and_leaves_immutable_storage_alone)
+TEST(mapped_buffers, what_a_new_store_depends_on_is_a_map_or_storage_flags_and_once_taken_it_ends_both_unwritten)
 { Rig rig;
-  constexpr std::int64_t immutable = 1, mutable_store = 0;
-  auto *const kept = static_cast<std::uint8_t *>(rig.map(1u, 8, 0, 8, write | persistent | coherent, no_error));
-  auto *const asked = static_cast<std::uint8_t *>(rig.map(2u, 8, 0, 8, read | write, no_error));
   auto *const ended = static_cast<std::uint8_t *>(rig.map(3u, 8, 0, 8, write, no_error));
-  auto *const unanswered = static_cast<std::uint8_t *>(rig.map(4u, 8, 0, 8, write, no_error));
-  CHECK(kept != nullptr && asked != nullptr && ended != nullptr && unanswered != nullptr);
-  if (kept == nullptr || asked == nullptr || ended == nullptr || unanswered == nullptr) return;
+  auto *const other = static_cast<std::uint8_t *>(rig.map(4u, 8, 0, 8, write, no_error));
+  CHECK(ended != nullptr && other != nullptr);
+  if (ended == nullptr || other == nullptr) return;
   rig.mappings.keep_flags(1u, write | persistent | coherent);
   std::memset(ended, 0x5A, 8u);
-  std::uint64_t known = 0u;
-  std::uint32_t mark = rig.commands();
-  CHECK(!rig.mappings.respecify(rig.wire(), 1u, 16, false, false));
+  CHECK(rig.mappings.holds(1u));
+  CHECK(rig.mappings.holds(3u));
+  CHECK(!rig.mappings.holds(5u));
+  CHECK(!rig.mappings.holds(0u));
+  const std::uint32_t mark = rig.commands();
+  std::uint64_t       known = 0u;
+  rig.mappings.replace(3u, 16, false);
   CHECK_EQ(rig.commands(), mark);
-  CHECK(rig.mappings.pointer_of(1u) == kept);
-  CHECK(rig.shadows.size_of(1u, known));
-  CHECK_EQ(known, 8u);
-  CHECK(!rig.shadows.fresh(1u));
-  rig.size(immutable);
-  CHECK(!rig.mappings.respecify(rig.wire(), 2u, 16, false, false));
-  CHECK_EQ(rig.commands() - mark, 1u);
-  CHECK_EQ(rig.id(mark), ids::kCmd_glGetNamedBufferParameteri64v);
-  CHECK(rig.mappings.pointer_of(2u) == asked);
-  CHECK(rig.shadows.size_of(2u, known));
-  CHECK_EQ(known, 8u);
-  mark = rig.commands();
-  rig.size(mutable_store);
-  CHECK(rig.mappings.respecify(rig.wire(), 3u, 16, false, false));
-  CHECK_EQ(rig.commands() - mark, 1u);
-  CHECK_EQ(rig.id(mark), ids::kCmd_glGetNamedBufferParameteri64v);
   CHECK(rig.mappings.pointer_of(3u) == nullptr);
+  CHECK(!rig.mappings.holds(3u));
+  CHECK(!rig.mappings.holds_for_sharer(3u));
   CHECK(rig.shadows.size_of(3u, known));
   CHECK_EQ(known, 16u);
   CHECK(rig.shadows.fresh(3u));
-  CHECK_EQ(rig.mappings.held(), 3u);
-  CHECK(rig.mappings.invariants_hold());
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 3u), invalid_operation);
-  CHECK_EQ(rig.commands() - mark, 1u);
-  CHECK(rig.mappings.respecify(rig.wire(), 5u, 32, true, false));
-  CHECK_EQ(rig.commands() - mark, 1u);
-  CHECK(rig.shadows.size_of(5u, known));
+  CHECK_EQ(rig.commands(), mark);
+  rig.mappings.replace(1u, 32, true);
+  std::int64_t value = 0;
+  CHECK(!rig.mappings.map_state(1u, MappedBuffers::gl_buffer_storage_flags, value));
+  CHECK(!rig.mappings.holds(1u));
+  CHECK(rig.shadows.size_of(1u, known));
   CHECK_EQ(known, 32u);
-  CHECK(!rig.shadows.fresh(5u));
-  mark = rig.commands();
-  rig.size(immutable);
-  CHECK(!rig.mappings.respecify(rig.wire(), 6u, 16, false, true));
-  CHECK_EQ(rig.commands() - mark, 1u);
-  CHECK(!rig.shadows.size_of(6u, known));
-  rig.size(mutable_store);
-  CHECK(rig.mappings.respecify(rig.wire(), 7u, 16, false, true));
-  CHECK_EQ(rig.commands() - mark, 2u);
-  CHECK_EQ(rig.id(mark + 1u), ids::kCmd_glGetNamedBufferParameteri64v);
-  CHECK(rig.shadows.fresh(7u));
-  rig.context_rig.kmt().withhold_answer_at(1u);
-  CHECK(!rig.mappings.respecify(rig.wire(), 4u, 16, false, false));
-  CHECK(rig.mappings.pointer_of(4u) == unanswered);
-  CHECK_EQ(rig.mappings.held(), 3u);
+  CHECK(!rig.shadows.fresh(1u));
+  rig.mappings.replace(5u, 8, false);
+  CHECK(rig.shadows.fresh(5u));
+  CHECK(rig.mappings.pointer_of(4u) == other);
+  CHECK_EQ(rig.mappings.held(), 1u);
   CHECK(rig.mappings.invariants_hold()); }
 
 TEST(mapped_buffers, what_a_context_sharing_the_buffers_ends_is_dropped_unwritten_when_this_context_next_uses_its_maps)
@@ -441,7 +418,8 @@ const SettleRow settle_rows[] = {
     {"wrote", [](Rig &rig) { rig.mappings.wrote(9u, 0u, 0u, nullptr); }, 0u},
     {"host_writes", [](Rig &rig) { rig.mappings.host_writes(rig.wire(), 9u); }, 0u},
     {"host_writes_any", [](Rig &rig) { rig.mappings.host_writes_any(rig.wire()); }, 0u},
-    {"respecify", [](Rig &rig) { CHECK(rig.mappings.respecify(rig.wire(), 9u, 8, true, false)); }, 0u},
+    {"holds", [](Rig &rig) { CHECK(!rig.mappings.holds(1u)); }, 0u},
+    {"replace", [](Rig &rig) { rig.mappings.replace(9u, 8, true); }, 0u},
     {"refuses_subdata", [](Rig &rig) { CHECK(!rig.mappings.refuses_subdata(1u)); }, 0u},
     {"flush_persistent", [](Rig &rig) { rig.mappings.flush_persistent(rig.wire()); }, 0u},
     {"order_persistent", [](Rig &rig) { rig.mappings.order_persistent(rig.wire()); }, 0u},

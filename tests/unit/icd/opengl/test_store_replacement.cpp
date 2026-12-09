@@ -1,0 +1,178 @@
+#include "harness/framework/test_registry.hpp"
+#include "harness/icd/gl_context_rig.hpp"
+#include "harness/icd/recording_thread_lock.hpp"
+#include "icd/opengl/buffer_mapping.hpp"
+#include "icd/opengl/buffer_pieces.hpp"
+#include "icd/opengl/buffer_shadows.hpp"
+#include "icd/opengl/gl_context_table.hpp"
+#include "icd/opengl/guest_gl_context.hpp"
+#include "icd/opengl/mapped_buffers.hpp"
+#include "icd/opengl/store_replacement.hpp"
+#include "proto/client/client_blob_arena.hpp"
+#include "proto/client/client_transport.hpp"
+#include "proto/generated/glmem/glmem_protocol_ids.h"
+
+#include <cstdint>
+
+using av::GlContextOptions;
+using av::GlContextRig;
+using av::RecordingThreadLock;
+using av::Status;
+using av::glicd::GlContextTable;
+using av::glicd::GuestGlContext;
+using av::glicd::MappedBuffers;
+using av::glicd::StoreReplacement;
+
+namespace {
+
+constexpr std::uint32_t write = av::glicd::BufferMapping::map_write;
+constexpr std::uint32_t invalid_operation = 0x0502u, out_of_memory = 0x0505u;
+
+struct Group {
+    GlContextRig        rig;
+    RecordingThreadLock lock{rig.trace(), 'T'};
+    RecordingThreadLock slice_lock{rig.trace(), 'L'};
+    GlContextTable      table{rig.platform(), rig.connection(), lock, rig.send_lock(), slice_lock, rig.lines(),
+                              rig.extensions(), rig.handles()};
+    std::uint64_t       owner_handle = 0u;
+    std::uint64_t       sharer_handle = 0u;
+    GuestGlContext     *owner = nullptr;
+    GuestGlContext     *sharer = nullptr;
+
+    Group()
+    {
+        CHECK_STATUS(table.create(1, GlContextOptions(), owner_handle), Status::ok);
+        CHECK_STATUS(table.create(1, GlContextOptions(), sharer_handle), Status::ok);
+        CHECK_STATUS(table.join(sharer_handle, owner_handle), Status::ok);
+        rig.host().gl_make("renderer", "4.6");
+        rig.host().gl_slices(0u);
+        owner = table.resolve(owner_handle);
+        sharer = table.resolve(sharer_handle);
+        CHECK_STATUS(owner->make(), Status::ok);
+    }
+    std::uint32_t commands()
+    {
+        owner->flush();
+        return rig.kmt().commands();
+    }
+    std::uint32_t id(std::uint32_t index) { return rig.kmt().command_id(index); }
+    bool          keeps(GuestGlContext &context, std::uint32_t buffer)
+    {
+        std::int64_t value = 0;
+        return context.mappings().map_state(buffer, MappedBuffers::gl_buffer_storage_flags, value);
+    }
+};
+
+}
+
+TEST(store_replacement, a_store_nothing_here_or_in_the_group_depends_on_is_taken_without_asking_the_host)
+{ Group group;
+  std::uint64_t handle = 0u;
+  CHECK_STATUS(group.table.create(1, GlContextOptions(), handle), Status::ok);
+  GuestGlContext *const alone = group.table.resolve(handle);
+  group.rig.host().gl_make("renderer", "4.6");
+  group.rig.host().gl_slices(0u);
+  CHECK_STATUS(alone->make(), Status::ok);
+  alone->flush();
+  const std::uint32_t mark = group.rig.kmt().commands();
+  StoreReplacement    store(group.table, *alone, 5u, 16, false);
+  store.flag(0x0001u | 0x0002u | 0x0040u | 0x0080u | 0x0100u | 0x0200u);
+  store.open();
+  CHECK(store.taken());
+  alone->flush();
+  CHECK_EQ(group.rig.kmt().commands(), mark);
+  CHECK(alone->shadows().fresh(5u));
+  std::uint64_t known = 0u;
+  CHECK(alone->shadows().size_of(5u, known));
+  CHECK_EQ(known, 16u);
+  CHECK(group.table.invariants_hold()); }
+
+TEST(store_replacement, a_store_storage_flags_depend_on_asks_the_host_and_changes_nothing_it_refuses)
+{ Group group;
+  group.owner->mappings().keep_flags(5u, write);
+  std::uint32_t mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    group.rig.host().gl_errors_since_mark(invalid_operation);
+    CHECK(!store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  CHECK_EQ(group.id(mark), av::glmemproto::kCmd_MarkGlErrors);
+  CHECK_EQ(group.id(mark + 1u), av::glmemproto::kCmd_ErrorsSinceMark);
+  CHECK(group.keeps(*group.owner, 5u));
+  mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    group.rig.host().gl_errors_since_mark(0u);
+    CHECK(store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  CHECK(!group.keeps(*group.owner, 5u));
+  CHECK(group.owner->mappings().invariants_hold()); }
+
+TEST(store_replacement, an_unanswered_verdict_takes_nothing_even_once_the_context_is_lost)
+{ Group group;
+  group.owner->mappings().keep_flags(5u, write);
+  StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+  store.open();
+  group.rig.kmt().withhold_answer_at(1u);
+  CHECK(!store.taken());
+  CHECK(group.owner->wire() == nullptr);
+  CHECK(!store.taken());
+  CHECK(group.keeps(*group.owner, 5u)); }
+
+TEST(store_replacement, what_another_context_of_the_group_holds_is_judged_and_ended_there_only_once_taken)
+{ Group group;
+  group.sharer->mappings().keep_flags(5u, write);
+  std::uint32_t mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    group.rig.host().gl_errors_since_mark(out_of_memory);
+    CHECK(!store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  CHECK(group.keeps(*group.sharer, 5u));
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
+    store.open();
+    group.rig.host().gl_errors_since_mark(0u);
+    CHECK(store.taken()); }
+  CHECK(!group.keeps(*group.sharer, 5u));
+  CHECK(group.table.invariants_hold()); }
+
+TEST(store_replacement, pieces_after_the_call_or_flags_gl_does_not_define_need_the_hosts_verdict)
+{ Group group;
+  av::ClientTransport   &wire = *group.owner->wire();
+  av::glicd::BufferPieces pieces(wire);
+  const std::size_t     room = wire.room().inline_write() > wire.blobs().room() ? wire.room().inline_write()
+                                                                                 : wire.blobs().room();
+  const std::uint8_t    byte = 0u;
+  std::uint32_t         mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 5u, 16, true);
+    CHECK(!store.cut(pieces, &byte));
+    CHECK(!store.cut(pieces, nullptr));
+    store.open();
+    CHECK(store.taken()); }
+  CHECK_EQ(group.commands(), mark);
+  { StoreReplacement store(group.table, *group.owner, 6u, static_cast<intptr_t>(room) + 1, true);
+    CHECK(store.cut(pieces, &byte));
+    store.open();
+    group.rig.host().gl_errors_since_mark(out_of_memory);
+    CHECK(!store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  mark = group.commands();
+  { StoreReplacement store(group.table, *group.owner, 7u, 16, false);
+    store.flag(write | 0x10000u);
+    store.open();
+    group.rig.host().gl_errors_since_mark(0x0501u);
+    CHECK(!store.taken()); }
+  CHECK_EQ(group.commands() - mark, 2u);
+  CHECK(group.owner->mappings().invariants_hold()); }
+
+TEST(store_replacement, a_store_the_host_already_answered_it_took_ends_the_old_one_without_asking)
+{ Group group;
+  group.owner->mappings().keep_flags(5u, write);
+  group.sharer->mappings().keep_flags(5u, write);
+  const std::uint32_t mark = group.commands();
+  StoreReplacement    store(group.table, *group.owner, 5u, 16, false);
+  store.took();
+  CHECK_EQ(group.commands(), mark);
+  CHECK(!group.keeps(*group.owner, 5u));
+  CHECK(!group.keeps(*group.sharer, 5u));
+  CHECK(group.table.invariants_hold()); }

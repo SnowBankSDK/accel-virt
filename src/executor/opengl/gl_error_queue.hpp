@@ -22,6 +22,8 @@ public:
     uint32_t drain();
     void     record(uint32_t error);
     void     recover();
+    void     mark();
+    uint32_t since_mark();
 
     bool lost() const;
 
@@ -30,6 +32,7 @@ public:
 private:
     const glproto::RealGl &gl_;
     GlErrorWord           &word_;
+    uint64_t               marked_;
     bool                   lost_;
 };
 

@@ -269,26 +269,24 @@ void MappedBuffers::host_writes_any(ClientTransport &wire)
     });
 }
 
-// glBufferData, glBufferStorage and their pinned and memory-object forms give a buffer a new store (GL 4.6 6.2): the
-// shadow of the old one is gone, and a mapping of it ends as though glUnmapBuffer ran first, with nothing the client
-// wrote into it reaching the new store. Immutable storage takes none of them (INVALID_OPERATION), so its shadow and
-// mapping stay; the host is asked only when a mapping here or in a context sharing the buffer depends on it and the
-// ICD did not see the storage made. Answers whether the store is replaced.
-bool MappedBuffers::respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data,
-                              bool held_elsewhere)
+// A call that gives a buffer a new store may be refused, and a refused call has no effect (GL 4.6 2.3.1): whether a
+// mapping here or the flags of immutable storage depend on the call decides whether the ICD waits for the host's verdict.
+bool MappedBuffers::holds(uint32_t buffer)
 {
-    AV_SCOPE("MappedBuffers::respecify");
+    AV_SCOPE("MappedBuffers::holds");
     settle();
-    if (kept_flags_.find(buffer) != nullptr) return false;
-    BufferMapping *const mapping = find(buffer);
-    if (mapping != nullptr || held_elsewhere) {
-        int64_t immutable = -1;
-        glproto::av_glGetNamedBufferParameteri64v(wire, buffer, gl_buffer_immutable_storage, &immutable);
-        if (immutable != 0) return false;
-        if (mapping != nullptr) drop(*mapping);
-    }
+    return buffer != 0u && (find(buffer) != nullptr || kept_flags_.find(buffer) != nullptr);
+}
+
+// glBufferData, glBufferStorage and their pinned and memory-object forms, once the GL takes them, give a buffer a new
+// store (GL 4.6 6.2): the shadow of the old one is gone, a mapping of it ends as though glUnmapBuffer ran first with
+// nothing the client wrote into it reaching the new store, and the flags of the old storage no longer hold.
+void MappedBuffers::replace(uint32_t buffer, int64_t size, bool with_data)
+{
+    AV_SCOPE("MappedBuffers::replace");
+    settle();
+    end(buffer);
     shadows_.respecify(buffer, size, with_data);
-    return true;
 }
 
 void MappedBuffers::forget(int32_t count, const uint32_t *buffers)

@@ -11,7 +11,8 @@ constexpr uint32_t gl_context_lost = 0x0507u;
 
 }
 
-GlErrorQueue::GlErrorQueue(const glproto::RealGl &gl, GlErrorWord &word) : gl_(gl), word_(word), lost_(false)
+GlErrorQueue::GlErrorQueue(const glproto::RealGl &gl, GlErrorWord &word)
+    : gl_(gl), word_(word), marked_(word.word()), lost_(false)
 {
     AV_SCOPE("GlErrorQueue::GlErrorQueue");
 }
@@ -56,6 +57,25 @@ void GlErrorQueue::recover()
 {
     AV_SCOPE("GlErrorQueue::recover");
     lost_ = false;
+}
+
+// The guest asks whether one call of its own was refused without taking the error from the client: the counts it reads
+// move as before, and the call's error is told apart from the ones before it by the counts they had already reached.
+void GlErrorQueue::mark()
+{
+    AV_SCOPE("GlErrorQueue::mark");
+    collect();
+    marked_ = word_.word();
+}
+
+uint32_t GlErrorQueue::since_mark()
+{
+    AV_SCOPE("GlErrorQueue::since_mark");
+    collect();
+    const GlErrorWord marked(marked_);
+    for (uint32_t kind = 0u; kind < GlErrorWord::kinds; kind++)
+        if (word_.count(kind) != marked.count(kind)) return GlErrorWord::first_error + kind;
+    return 0u;
 }
 
 bool GlErrorQueue::lost() const

@@ -1,3 +1,4 @@
+#include "gl_protocol_ids.h"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/gl_icd_rig.hpp"
 #include "icd/opengl/buffer_shadows.hpp"
@@ -8,6 +9,7 @@
 #include "icd/opengl/mapped_buffers.hpp"
 #include "proto/context/gl_context_options.hpp"
 #include "proto/escape/av_context_record.hpp"
+#include "proto/generated/glmem/glmem_protocol_ids.h"
 #include "proto/submission/command_header.hpp"
 
 #include <cstdint>
@@ -340,7 +342,7 @@ TEST(gl_share_lists, a_lost_context_cannot_be_shared_with)
 namespace {
 
 constexpr std::uint32_t map_write = 0x0002u, invalidate_range = 0x0004u, static_draw = 0x88E4u;
-constexpr std::uint32_t invalid_operation = 0x0502u;
+constexpr std::uint32_t invalid_enum = 0x0500u, invalid_operation = 0x0502u, out_of_memory = 0x0505u;
 
 void answer_int64(GlIcdRig &rig, std::int64_t value)
 {
@@ -399,7 +401,7 @@ TEST(gl_share_lists, a_new_store_made_in_one_context_ends_the_map_another_contex
   std::uint8_t *const mapped = pair.map_in_sharer(5u);
   if (mapped == nullptr) return;
   CHECK(pair.switch_to(pair.first) == pair.lender);
-  answer_int64(pair.rig, 0);
+  pair.rig.host().gl_errors_since_mark(0u);
   pair.rig.root().manual().named_buffer_data(5u, 16, nullptr, static_draw);
   CHECK_EQ(pair.lender->take_error(), 0u);
   CHECK(pair.switch_to(pair.second) == pair.sharer);
@@ -428,6 +430,30 @@ TEST(gl_share_lists, a_buffer_deleted_in_one_context_ends_the_map_and_storage_fl
   CHECK_EQ(pair.commands(), mark);
   const std::uint8_t word[4] = {1u, 2u, 3u, 4u};
   pair.rig.root().manual().named_buffer_sub_data(7u, 0, sizeof word, word);
+  CHECK_EQ(pair.sharer->take_error(), 0u);
+  CHECK_EQ(pair.commands() - mark, 1u);
+  CHECK_EQ(pair.sharer->mappings().held(), 0u);
+  CHECK(pair.rig.root().invariants_hold()); }
+
+TEST(gl_share_lists, a_new_store_the_host_refuses_in_one_context_leaves_the_map_another_context_of_the_group_holds)
+{ SharedPair pair;
+  CHECK(pair.lender != nullptr && pair.sharer != nullptr);
+  if (pair.lender == nullptr || pair.sharer == nullptr) return;
+  std::uint8_t *const mapped = pair.map_in_sharer(5u);
+  if (mapped == nullptr) return;
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  pair.rig.host().gl_errors_since_mark(out_of_memory);
+  const std::uint32_t asked = pair.commands();
+  pair.rig.root().manual().named_buffer_data(5u, 16, nullptr, static_draw);
+  CHECK_EQ(pair.commands() - asked, 3u);
+  CHECK_EQ(pair.rig.kmt().command_id(asked), static_cast<std::uint32_t>(av::glmemproto::kCmd_MarkGlErrors));
+  CHECK_EQ(pair.rig.kmt().command_id(asked + 1u), static_cast<std::uint32_t>(av::glproto::kCmd_glNamedBufferData));
+  CHECK_EQ(pair.rig.kmt().command_id(asked + 2u), static_cast<std::uint32_t>(av::glmemproto::kCmd_ErrorsSinceMark));
+  pair.rig.root().manual().named_buffer_data(5u, 16, nullptr, 0x1234u);
+  CHECK_EQ(pair.lender->take_error(), invalid_enum);
+  CHECK(pair.switch_to(pair.second) == pair.sharer);
+  const std::uint32_t mark = pair.commands();
+  CHECK(pair.rig.root().manual().unmap_named_buffer(5u));
   CHECK_EQ(pair.sharer->take_error(), 0u);
   CHECK_EQ(pair.commands() - mark, 1u);
   CHECK_EQ(pair.sharer->mappings().held(), 0u);

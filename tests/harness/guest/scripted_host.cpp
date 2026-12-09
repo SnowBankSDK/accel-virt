@@ -298,6 +298,13 @@ void ScriptedHost::gl_slices(std::uint32_t supported)
     queue(writer);
 }
 
+void ScriptedHost::gl_errors_since_mark(std::uint32_t error)
+{
+    WireWriter writer(answer_, sizeof answer_);
+    writer.write_pod(error);
+    queue(writer);
+}
+
 void ScriptedHost::gl_made(const char *renderer, const char *version)
 {
     gl_make(renderer, version);

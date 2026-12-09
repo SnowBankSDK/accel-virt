@@ -128,12 +128,36 @@ static bool decode_WriteBufferSlice(ServerDispatch& s, ::av::WireReader& r, ::av
     return true;
 }
 
+static bool decode_MarkGlErrors(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
+    AV_SCOPE("server:glmem:MarkGlErrors");
+    (void)s;
+    (void)reply;
+    (void)arena;
+    if (r.remaining() != 0u) return false;
+    if (!s.on_MarkGlErrors()) return false;
+    return true;
+}
+
+static bool decode_ErrorsSinceMark(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
+    AV_SCOPE("server:glmem:ErrorsSinceMark");
+    (void)s;
+    (void)reply;
+    (void)arena;
+    uint32_t error{};
+    if (r.remaining() != 0u) return false;
+    if (!s.on_ErrorsSinceMark(error)) return false;
+    reply.write_pod(error);
+    return true;
+}
+
 bool knows_command(uint32_t cmd_id) {
     switch (cmd_id) {
         case kCmd_QueryBufferSlicesGL:
         case kCmd_PlaceBufferSlice:
         case kCmd_ForgetBufferSlice:
         case kCmd_WriteBufferSlice:
+        case kCmd_MarkGlErrors:
+        case kCmd_ErrorsSinceMark:
             return true;
         default: return false;
     }
@@ -146,6 +170,8 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r,
         case kCmd_PlaceBufferSlice: return decode_PlaceBufferSlice(s, r, reply, arena);
         case kCmd_ForgetBufferSlice: return decode_ForgetBufferSlice(s, r, reply, arena);
         case kCmd_WriteBufferSlice: return decode_WriteBufferSlice(s, r, reply, arena);
+        case kCmd_MarkGlErrors: return decode_MarkGlErrors(s, r, reply, arena);
+        case kCmd_ErrorsSinceMark: return decode_ErrorsSinceMark(s, r, reply, arena);
         default: return false;
     }
 }

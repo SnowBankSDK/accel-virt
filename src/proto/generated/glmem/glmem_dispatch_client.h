@@ -33,5 +33,13 @@ namespace av::glmemproto {
 // the guest maps in place, written by the host GPU after the commands before this one and before the commands after it.
 // An `offset` and size the buffer does not hold record GL_INVALID_VALUE.
 [[nodiscard]] bool av_glmem_WriteBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64_t offset, const void* data, uint64_t data_size);
+// Marks the context's GL errors as they stand before the command after this one: the host first takes every error the
+// GL holds into the counts it publishes (ErrorsSinceMark compares with them). Nothing the guest's glGetError reads changes.
+[[nodiscard]] bool av_glmem_MarkGlErrors(::av::ClientTransport& t);
+// A GL error the commands since MarkGlErrors raised, the lowest when they raised several, 0 when they raised none: the
+// guest asks whether the host refused a call that ends state the guest holds (a buffer's mappings and storage flags when it
+// is given a new store), since a refused call has no effect (GL 4.6 2.3.1). The errors stay in the counts the guest's
+// glGetError reads; without a mark the counts since the context began are compared.
+[[nodiscard]] bool av_glmem_ErrorsSinceMark(::av::ClientTransport& t, uint32_t* error);
 
 }  // namespace av::glmemproto

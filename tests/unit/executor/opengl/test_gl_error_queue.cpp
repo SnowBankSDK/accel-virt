@@ -95,3 +95,27 @@ TEST(gl_error_queue, draining_answers_the_first_error_and_drops_the_rest_without
   CHECK_EQ(queue.drain(), invalid_enum);
   CHECK_EQ(scripted_taken, GlErrorQueue::most_collected);
   CHECK(queue.invariants_hold()); }
+
+TEST(gl_error_queue, since_a_mark_answers_an_error_raised_after_it_and_leaves_every_error_published)
+{ av::glproto::RealGl gl;
+  gl.glGetError = next_error;
+  GlErrorWord word;
+  GlErrorQueue queue(gl, word);
+  script({invalid_value});
+  CHECK_EQ(queue.since_mark(), invalid_value);
+  script({invalid_value});
+  queue.mark();
+  CHECK_EQ(word.count(1u), 2u);
+  script({});
+  CHECK_EQ(queue.since_mark(), 0u);
+  CHECK_EQ(scripted_taken, 0u);
+  script({invalid_value});
+  CHECK_EQ(queue.since_mark(), invalid_value);
+  CHECK_EQ(word.count(1u), 3u);
+  queue.mark();
+  script({invalid_value, invalid_enum});
+  CHECK_EQ(queue.since_mark(), invalid_enum);
+  CHECK_EQ(word.count(0u), 1u);
+  CHECK_EQ(word.count(1u), 4u);
+  CHECK_EQ(queue.take(), 0u);
+  CHECK(queue.invariants_hold()); }

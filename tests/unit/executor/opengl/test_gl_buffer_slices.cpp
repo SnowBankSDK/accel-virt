@@ -602,3 +602,18 @@ TEST(gl_buffer_slices, slices_are_offered_only_where_the_gl_takes_the_memory_the
   CHECK(!rig.import.places_lent_buffers());
   CHECK(rig.slices.on_QueryBufferSlicesGL(supported));
   CHECK_EQ(supported, 0u); }
+
+TEST(gl_buffer_slices, the_errors_since_a_mark_answer_only_what_the_driver_raised_after_it_and_stay_published)
+{ Rig rig;
+  driver_error = invalid_operation;
+  CHECK(rig.slices.on_MarkGlErrors());
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 1u);
+  std::uint32_t error = 1u;
+  CHECK(rig.slices.on_ErrorsSinceMark(error));
+  CHECK_EQ(error, 0u);
+  driver_error = invalid_operation;
+  CHECK(rig.slices.on_ErrorsSinceMark(error));
+  CHECK_EQ(error, invalid_operation);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 2u);
+  CHECK_EQ(rig.word.count(invalid_value_kind), 0u);
+  CHECK(rig.memories.invariants_hold()); }

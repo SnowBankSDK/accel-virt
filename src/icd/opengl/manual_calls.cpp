@@ -23,6 +23,7 @@
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/guest_gl_context.hpp"
 #include "icd/opengl/sliced_buffers.hpp"
+#include "icd/opengl/store_replacement.hpp"
 
 #include "gl_dispatch_client.h"
 
@@ -40,6 +41,29 @@ bool shader_writable(uint32_t target)
 {
     AV_SCOPE("shader_writable");
     return target == 0x8C8Eu || target == 0x90D2u || target == 0x92C0u;
+}
+
+// GL 4.6 6.2: what glBufferData and its named forms refuse without the host's knowing, a negative size and a usage
+// other than the nine of STREAM_, STATIC_ and DYNAMIC_ with DRAW, READ and COPY.
+uint32_t data_refusal(intptr_t size, uint32_t usage)
+{
+    AV_SCOPE("data_refusal");
+    constexpr uint32_t stream_draw = 0x88E0u, dynamic_copy = 0x88EAu, unused_column = 3u;
+    if (size < 0) return ManualCalls::gl_invalid_value;
+    const bool known = usage >= stream_draw && usage <= dynamic_copy && ((usage - stream_draw) & 3u) != unused_column;
+    return known ? 0u : ManualCalls::gl_invalid_enum;
+}
+
+// GL 4.6 6.2: what glBufferStorage and its named forms refuse without the host's knowing, no size, a persistent map
+// that neither reads nor writes and a coherent map that is not persistent.
+uint32_t storage_refusal(intptr_t size, uint32_t flags)
+{
+    AV_SCOPE("storage_refusal");
+    constexpr uint32_t read = 0x0001u, write = 0x0002u, persistent = 0x0040u, coherent = 0x0080u;
+    if (size <= 0) return ManualCalls::gl_invalid_value;
+    if ((flags & persistent) != 0u && (flags & (read | write)) == 0u) return ManualCalls::gl_invalid_value;
+    if ((flags & coherent) != 0u && (flags & persistent) == 0u) return ManualCalls::gl_invalid_value;
+    return 0u;
 }
 
 uint32_t access_bits(uint32_t access)
@@ -657,13 +681,15 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     const uint32_t  buffer = context.pinned().bound();
     if (context.pinned().pin(data, static_cast<uint64_t>(size), lent, offset) != Status::ok)
         return context.record(gl_invalid_operation);
-    replace_store(context, buffer, size, true);
+    StoreReplacement store(contexts_, context, buffer, size, true);
+    store.open();
     ClientTransport &wire = *context.wire();
     uint32_t previous = 0u;
     static_cast<void>(bound_to(context, copy_write_buffer, previous));
     glproto::av_glBindBuffer(wire, copy_write_buffer, buffer);
     glproto::av_glBufferStorageMemEXT(wire, copy_write_buffer, size, static_cast<uint32_t>(lent->handle()), offset);
     glproto::av_glBindBuffer(wire, copy_write_buffer, previous);
+    store.taken();
 }
 
 void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, uint32_t usage)
@@ -671,13 +697,15 @@ void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, 
     AV_SCOPE("ManualCalls::buffer_data");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (size < 0) return context->record(gl_invalid_value);
+    const uint32_t refused = data_refusal(size, usage);
+    if (refused != 0u) return context->record(refused);
     if (target == PinnedBuffers::target) return pin_storage(*context, size, data);
-    respecify_bound(*context, target, size, data != nullptr);
-    BufferPieces pieces(*context->wire());
-    const bool   cut = pieces.cuts_write(size, data);
+    StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, data != nullptr);
+    BufferPieces     pieces(*context->wire());
+    const bool       cut = store.cut(pieces, data);
+    store.open();
     glproto::av_glBufferData(*context->wire(), target, size, cut ? nullptr : data, usage);
-    if (cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (store.taken() && cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *data, uint32_t flags)
@@ -685,15 +713,19 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
     AV_SCOPE("ManualCalls::buffer_storage");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (size < 0) return context->record(gl_invalid_value);
-    respecify_bound(*context, target, size, data != nullptr);
-    uint32_t buffer = 0u;
+    const uint32_t refused = storage_refusal(size, flags);
+    if (refused != 0u) return context->record(refused);
+    StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, data != nullptr);
+    uint32_t         buffer = 0u;
     if (context->slices().offers(size, flags) && bound_to(*context, target, buffer) &&
         context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
-        return;
+        return store.took();
     BufferPieces pieces(*context->wire());
-    const bool   cut = pieces.cuts_write(size, data);
+    const bool   cut = store.cut(pieces, data);
+    store.flag(flags);
+    store.open();
     glproto::av_glBufferStorage(*context->wire(), target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
+    if (!store.taken()) return;
     if (bound_to(*context, target, buffer)) context->mappings().keep_flags(buffer, flags);
     if (cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
@@ -703,12 +735,15 @@ void ManualCalls::named_buffer_data(uint32_t buffer, intptr_t size, const void *
     AV_SCOPE("ManualCalls::named_buffer_data");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (size < 0) return context->record(gl_invalid_value);
-    replace_store(*context, buffer, size, data != nullptr);
-    BufferPieces pieces(*context->wire());
-    const bool   cut = pieces.cuts_write(size, data);
+    const uint32_t refused = data_refusal(size, usage);
+    if (refused != 0u) return context->record(refused);
+    StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
+    BufferPieces     pieces(*context->wire());
+    const bool       cut = store.cut(pieces, data);
+    store.open();
     glproto::av_glNamedBufferData(*context->wire(), buffer, size, cut ? nullptr : data, usage);
-    if (cut) pieces.write_named(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (store.taken() && cut)
+        pieces.write_named(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const void *data, uint32_t flags)
@@ -716,14 +751,18 @@ void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const voi
     AV_SCOPE("ManualCalls::named_buffer_storage");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (size < 0) return context->record(gl_invalid_value);
-    replace_store(*context, buffer, size, data != nullptr);
+    const uint32_t refused = storage_refusal(size, flags);
+    if (refused != 0u) return context->record(refused);
+    StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
     if (context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
-        return;
+        return store.took();
     BufferPieces pieces(*context->wire());
-    const bool   cut = pieces.cuts_write(size, data);
+    const bool   cut = store.cut(pieces, data);
+    store.flag(flags);
+    store.open();
     glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data,
                                      flags | gl_dynamic_storage_bit);
+    if (!store.taken()) return;
     context->mappings().keep_flags(buffer, flags);
     if (cut) pieces.write_named(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
@@ -733,12 +772,15 @@ void ManualCalls::named_buffer_data_ext(uint32_t buffer, intptr_t size, const vo
     AV_SCOPE("ManualCalls::named_buffer_data_ext");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (size < 0) return context->record(gl_invalid_value);
-    replace_store(*context, buffer, size, data != nullptr);
-    BufferPieces pieces(*context->wire());
-    const bool   cut = pieces.cuts_write(size, data);
+    const uint32_t refused = data_refusal(size, usage);
+    if (refused != 0u) return context->record(refused);
+    StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
+    BufferPieces     pieces(*context->wire());
+    const bool       cut = store.cut(pieces, data);
+    store.open();
     glproto::av_glNamedBufferDataEXT(*context->wire(), buffer, size, cut ? nullptr : data, usage);
-    if (cut) pieces.write_named_ext(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (store.taken() && cut)
+        pieces.write_named_ext(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const void *data, uint32_t flags)
@@ -746,14 +788,18 @@ void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const
     AV_SCOPE("ManualCalls::named_buffer_storage_ext");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    if (size < 0) return context->record(gl_invalid_value);
-    replace_store(*context, buffer, size, data != nullptr);
+    const uint32_t refused = storage_refusal(size, flags);
+    if (refused != 0u) return context->record(refused);
+    StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
     if (context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
-        return;
+        return store.took();
     BufferPieces pieces(*context->wire());
-    const bool   cut = pieces.cuts_write(size, data);
+    const bool   cut = store.cut(pieces, data);
+    store.flag(flags);
+    store.open();
     glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data,
                                         flags | gl_dynamic_storage_bit);
+    if (!store.taken()) return;
     context->mappings().keep_flags(buffer, flags);
     if (cut) pieces.write_named_ext(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
@@ -1516,9 +1562,12 @@ void ManualCalls::buffer_storage_mem(uint32_t target, intptr_t size, uint32_t me
     GuestGlContext *context = nullptr;
     uint32_t        made = 0u;
     if (!substituted(SharedObjectKind::memory, memory, context, made)) return;
+    if (size <= 0) return context->record(gl_invalid_value);
     context->shadows().distrust();
-    respecify_bound(*context, target, size, true);
+    StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, true);
+    store.open();
     glproto::av_glBufferStorageMemEXT(*context->wire(), target, size, made, offset);
+    store.taken();
 }
 
 void ManualCalls::texture_storage_mem_2d(uint32_t texture, int32_t levels, uint32_t format, int32_t width,
@@ -1538,9 +1587,12 @@ void ManualCalls::named_buffer_storage_mem(uint32_t buffer, intptr_t size, uint3
     GuestGlContext *context = nullptr;
     uint32_t        made = 0u;
     if (!substituted(SharedObjectKind::memory, memory, context, made)) return;
+    if (size <= 0) return context->record(gl_invalid_value);
     context->shadows().distrust();
-    replace_store(*context, buffer, size, true);
+    StoreReplacement store(contexts_, *context, buffer, size, true);
+    store.open();
     glproto::av_glNamedBufferStorageMemEXT(*context->wire(), buffer, size, made, offset);
+    store.taken();
 }
 
 void ManualCalls::tex_storage_mem_1d(uint32_t target, int32_t levels, uint32_t format, int32_t width, uint32_t memory, uint64_t offset)
@@ -1719,22 +1771,14 @@ void ManualCalls::host_writes_bound(GuestGlContext &context, uint32_t target)
         context.mappings().host_writes(*context.wire(), buffer);
 }
 
-void ManualCalls::respecify_bound(GuestGlContext &context, uint32_t target, intptr_t size, bool with_data)
+// The buffer a store call on a target replaces. One the ICD cannot name may hold any shadow, so none is kept.
+uint32_t ManualCalls::replaced_on(GuestGlContext &context, uint32_t target)
 {
-    AV_SCOPE("ManualCalls::respecify_bound");
+    AV_SCOPE("ManualCalls::replaced_on");
     const uint32_t buffer = context.arrays().bound_buffer(target);
-    if (buffer == ClientArrayState::unknown)
-        context.shadows().forget_all();
-    else
-        replace_store(context, buffer, size, with_data);
-}
-
-void ManualCalls::replace_store(GuestGlContext &context, uint32_t buffer, intptr_t size, bool with_data)
-{
-    AV_SCOPE("ManualCalls::replace_store");
-    const bool elsewhere = contexts_.held_elsewhere(context, buffer);
-    if (context.mappings().respecify(*context.wire(), buffer, size, with_data, elsewhere) && elsewhere)
-        contexts_.end_elsewhere(context, 1, &buffer);
+    if (buffer != ClientArrayState::unknown) return buffer;
+    context.shadows().forget_all();
+    return 0u;
 }
 
 void ManualCalls::wrote_bound(GuestGlContext &context, uint32_t target, intptr_t offset, intptr_t size,

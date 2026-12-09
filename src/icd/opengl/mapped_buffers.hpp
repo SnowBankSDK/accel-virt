@@ -37,7 +37,6 @@ public:
         gl_buffer_size = 0x8764u, gl_read_only = 0x88B8u, gl_write_only = 0x88B9u, gl_read_write = 0x88BAu,
         gl_buffer_access = 0x88BBu, gl_buffer_mapped = 0x88BCu, gl_buffer_access_flags = 0x911Fu,
         gl_buffer_map_length = 0x9120u, gl_buffer_map_offset = 0x9121u, gl_buffer_storage_flags = 0x8220u,
-        gl_buffer_immutable_storage = 0x821Fu,
     };
 
     MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, ThreadLock &group_lock,
@@ -57,7 +56,8 @@ public:
     void     wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes);
     void     host_writes(ClientTransport &wire, uint32_t buffer);
     void     host_writes_any(ClientTransport &wire);
-    bool     respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data, bool held_elsewhere);
+    bool     holds(uint32_t buffer);
+    void     replace(uint32_t buffer, int64_t size, bool with_data);
     bool     refuses_subdata(uint32_t buffer);
     void     flush_persistent(ClientTransport &wire);
     void     order_persistent(ClientTransport &wire);

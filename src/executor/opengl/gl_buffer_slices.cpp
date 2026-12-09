@@ -155,6 +155,20 @@ bool GlBufferSlices::on_WriteBufferSlice(uint32_t buffer, uint64_t offset, const
     return true;
 }
 
+bool GlBufferSlices::on_MarkGlErrors()
+{
+    AV_SCOPE("GlBufferSlices::on_MarkGlErrors");
+    errors_.mark();
+    return true;
+}
+
+bool GlBufferSlices::on_ErrorsSinceMark(uint32_t &error)
+{
+    AV_SCOPE("GlBufferSlices::on_ErrorsSinceMark");
+    error = errors_.since_mark();
+    return true;
+}
+
 bool GlBufferSlices::on_named_buffer_storage_mem(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset)
 {
     AV_SCOPE("GlBufferSlices::on_named_buffer_storage_mem");

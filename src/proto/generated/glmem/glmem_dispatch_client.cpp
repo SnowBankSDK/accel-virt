@@ -122,4 +122,22 @@ bool av_glmem_WriteBufferSlice(::av::ClientTransport& t, uint32_t buffer, uint64
     return t.send_async(kCmd_WriteBufferSlice, b) == ::av::TransportResult::ok;
 }
 
+bool av_glmem_MarkGlErrors(::av::ClientTransport& t) {
+    AV_SCOPE("av_glmem_MarkGlErrors");
+    ::av::WireWriter b = t.request_writer();
+    return t.send_async(kCmd_MarkGlErrors, b) == ::av::TransportResult::ok;
+}
+
+bool av_glmem_ErrorsSinceMark(::av::ClientTransport& t, uint32_t* error) {
+    AV_SCOPE("av_glmem_ErrorsSinceMark");
+    ::av::WireWriter b = t.request_writer();
+    const ::av::SyncCallScope call{t};
+    ::av::WireReader r{nullptr, 0u};
+    if (t.send_sync(kCmd_ErrorsSinceMark, b, r) != ::av::TransportResult::ok) return false;
+    { uint32_t value{};
+      if (!r.read_pod(value)) return false;
+      if (error != nullptr) *error = value; }
+    return r.remaining() == 0u;
+}
+
 }  // namespace av::glmemproto
