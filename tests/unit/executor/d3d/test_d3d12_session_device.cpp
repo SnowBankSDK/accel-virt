@@ -23,6 +23,7 @@
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/sharing/host_shares.hpp"
 #include "executor/sharing/session_shares.hpp"
+#include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d12_answers.hpp"
 #include "harness/executor/d3d_loopback.hpp"
@@ -1489,6 +1490,37 @@ bool shown_everywhere(av::D3d11HostDevice &device11, std::uint32_t expected)
     return true;
 }
 
+// Whether the host's Direct3D 12 device exports a fence, the timeline a present hands DXVK: vkd3d-proton shares a
+// fence only where the Vulkan driver exports timeline semaphores.
+bool exports_fences(av::D3d12HostDevice &device12)
+{
+    ID3D12Fence *fence = nullptr;
+    if (FAILED(device12.device()->CreateFence(0u, D3D12_FENCE_FLAG_SHARED, __uuidof(ID3D12Fence),
+                                              reinterpret_cast<void **>(&fence))))
+        return false;
+    av::SharedPayload timeline;
+    const bool exported = device12.export_fence(fence, timeline);
+    fence->Release();
+    return exported;
+}
+
+// Without a fence to export no present can be shown: the present is refused and removes the device.
+bool shows_presents(av::D3d12HostDevice &device12, av::D3dLoopback &wire)
+{
+    if (exports_fences(device12)) return true;
+    std::fprintf(stderr, "the host's Direct3D 12 device exports no fence: a present is judged to remove the device\n");
+    CHECK(av_d3d12_ClearRenderTargetView12(wire, list, DescriptorRef{shown_rtv, 0u}, Float4{{1.0f, 0.0f, 0.0f, 1.0f}}, 0u,
+                                           nullptr));
+    CHECK(av_d3d12_CloseCommandList12(wire, list));
+    const std::uint32_t lists[1] = {list};
+    CHECK(av_d3d12_ExecuteCommandLists12(wire, queue, 1u, lists));
+    CHECK(av_d3d12_PresentResource12(wire, queue, shown, 1u));
+    std::uint32_t removed = 0u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, driver_internal_error);
+    return false;
+}
+
 using ShowMisuse = void (*)(av::D3dLoopback &);
 
 const ShowMisuse show_misuses[] = {
@@ -1520,6 +1552,12 @@ TEST(d3d12_session_device, a_shared_buffer_drawn_on_d3d12_is_what_d3d11_reads_un
         return;
     }
     make_shown(wire);
+    if (!shows_presents(*device12, wire)) {
+        backend.shut_down();
+        shares->release(1u, shown_key);
+        device11->retire_shares();
+        return;
+    }
     present_cleared(wire, Float4{{1.0f, 0.0f, 0.0f, 1.0f}}, 1u);
     CHECK(shown_everywhere(*device11, opaque_red));
     present_cleared(wire, Float4{{0.0f, 1.0f, 0.0f, 1.0f}}, 2u);
@@ -1555,6 +1593,13 @@ TEST(d3d12_session_device, a_buffer_a_blt_read_is_staged_at_each_present_in_its_
         return;
     }
     make_shown(wire);
+    if (!shows_presents(*device12, wire)) {
+        backend.shut_down();
+        surfaces.release(0u);
+        shares->release(1u, shown_key);
+        device11->retire_shares();
+        return;
+    }
     present_cleared(wire, Float4{{1.0f, 0.0f, 0.0f, 1.0f}}, 1u);
     std::uint32_t removed = 1u;
     CHECK(av_d3d12_Finish12(wire, &removed));
