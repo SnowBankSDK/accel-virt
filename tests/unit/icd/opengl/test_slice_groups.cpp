@@ -43,7 +43,13 @@ struct SliceGroupsProbe {
         std::uint32_t slot = 0u;
         static_cast<void>(groups.members_.insert(key, member, slot));
     }
+    static void plant_pin(SliceGroups &groups, std::uint64_t key, const SliceGroups::Pin &pin)
+    {
+        std::uint32_t slot = 0u;
+        static_cast<void>(groups.pins_.insert(key, pin, slot));
+    }
     static void corrupt_rows(SliceGroups &groups, std::uint32_t count) { KeyedSlotsProbe::corrupt_count(groups.rows_, count); }
+    static void corrupt_pins(SliceGroups &groups, std::uint32_t count) { KeyedSlotsProbe::corrupt_count(groups.pins_, count); }
     static void corrupt_parents(SliceGroups &groups, std::uint32_t count)
     {
         KeyedSlotsProbe::corrupt_count(groups.parents_, count);
@@ -63,6 +69,15 @@ namespace {
 char tokens_of_owners[8];
 
 SlicedBuffers *owner(std::uint32_t index) { return reinterpret_cast<SlicedBuffers *>(&tokens_of_owners[index]); }
+
+char tokens_of_pins[8];
+
+av::glicd::PinnedBuffers *pinner(std::uint32_t index)
+{
+    return reinterpret_cast<av::glicd::PinnedBuffers *>(&tokens_of_owners[index]);
+}
+
+av::HostAllocation *lent_pages(std::uint32_t index) { return reinterpret_cast<av::HostAllocation *>(&tokens_of_pins[index]); }
 
 SliceGroups::Row row_of(std::uint32_t owner_index, std::uint64_t size = 4096u)
 {
@@ -506,3 +521,88 @@ TEST(slice_groups_invariants, a_table_that_lost_its_shape_is_noticed)
   SliceGroupsProbe::corrupt_members(members.groups_, 99u);
   CHECK(!members.groups_.invariants_hold());
   SliceGroupsProbe::corrupt_members(members.groups_, 0u); }
+
+TEST(slice_groups_pins, a_pin_is_filed_under_the_root_of_its_group_and_taken_once_from_any_member)
+{ Rig rig;
+  const std::uint32_t first = rig.groups_.mint();
+  const std::uint32_t second = rig.groups_.mint();
+  const std::uint32_t apart = rig.groups_.mint();
+  CHECK_STATUS(rig.groups_.join(second, first), Status::ok);
+  const SliceGroups::Pin pin{pinner(0u), lent_pages(0u)};
+  CHECK_STATUS(rig.groups_.insert_pin(second, 7u, pin), Status::ok);
+  CHECK(rig.groups_.pinned(first, 7u));
+  CHECK(rig.groups_.pinned(second, 7u));
+  CHECK(!rig.groups_.pinned(apart, 7u));
+  CHECK(!rig.groups_.pinned(first, 8u));
+  CHECK(!rig.groups_.pinned(first, 0u));
+  CHECK_STATUS(rig.groups_.insert_pin(first, 7u, SliceGroups::Pin{pinner(1u), lent_pages(1u)}), Status::conflict);
+  CHECK_STATUS(rig.groups_.insert_pin(first, 0u, pin), Status::conflict);
+  CHECK_STATUS(rig.groups_.insert_pin(apart, 7u, SliceGroups::Pin{pinner(1u), lent_pages(1u)}), Status::ok);
+  CHECK(rig.groups_.invariants_hold());
+  SliceGroups::Pin taken = {nullptr, nullptr};
+  CHECK(!rig.groups_.take_pin(first, 0u, taken));
+  CHECK(!rig.groups_.take_pin(first, 8u, taken));
+  CHECK(rig.groups_.take_pin(first, 7u, taken));
+  CHECK(taken.owner_ == pinner(0u));
+  CHECK(taken.lent_ == lent_pages(0u));
+  CHECK(!rig.groups_.take_pin(second, 7u, taken));
+  CHECK(!rig.groups_.pinned(second, 7u));
+  CHECK(rig.groups_.pinned(apart, 7u));
+  CHECK_EQ(rig.groups_.count(), 0u);
+  CHECK(rig.groups_.invariants_hold()); }
+
+TEST(slice_groups_pins, are_counted_and_dropped_by_the_context_that_lent_them_and_no_other)
+{ Rig rig;
+  const std::uint32_t group = rig.groups_.mint();
+  CHECK_EQ(rig.groups_.pins_of(pinner(0u)), 0u);
+  CHECK_STATUS(rig.groups_.insert_pin(group, 1u, SliceGroups::Pin{pinner(0u), lent_pages(0u)}), Status::ok);
+  CHECK_STATUS(rig.groups_.insert_pin(group, 2u, SliceGroups::Pin{pinner(0u), lent_pages(1u)}), Status::ok);
+  CHECK_STATUS(rig.groups_.insert_pin(group, 3u, SliceGroups::Pin{pinner(1u), lent_pages(2u)}), Status::ok);
+  CHECK_EQ(rig.groups_.pins_of(pinner(0u)), 2u);
+  CHECK_EQ(rig.groups_.pins_of(pinner(1u)), 1u);
+  rig.groups_.drop_pins(pinner(0u));
+  CHECK_EQ(rig.groups_.pins_of(pinner(0u)), 0u);
+  CHECK_EQ(rig.groups_.pins_of(pinner(1u)), 1u);
+  CHECK(!rig.groups_.pinned(group, 1u));
+  CHECK(!rig.groups_.pinned(group, 2u));
+  CHECK(rig.groups_.pinned(group, 3u));
+  CHECK(rig.groups_.invariants_hold()); }
+
+TEST(slice_groups_pins, a_group_holding_a_pin_cannot_join_another_and_keeps_it_when_joined)
+{ Rig rig;
+  const std::uint32_t target = rig.groups_.mint();
+  const std::uint32_t pinned = rig.groups_.mint();
+  CHECK_STATUS(rig.groups_.insert_pin(pinned, 5u, SliceGroups::Pin{pinner(0u), lent_pages(0u)}), Status::ok);
+  CHECK_STATUS(rig.groups_.admit_join(pinned), Status::invalid_state);
+  CHECK_STATUS(rig.groups_.join(pinned, target), Status::invalid_state);
+  CHECK(!rig.groups_.same(pinned, target));
+  CHECK_STATUS(rig.groups_.admit_join(target), Status::ok);
+  CHECK_STATUS(rig.groups_.join(target, pinned), Status::ok);
+  CHECK(rig.groups_.pinned(target, 5u));
+  CHECK(rig.groups_.invariants_hold()); }
+
+TEST(slice_groups_pins, a_failed_allocation_files_no_pin)
+{ Rig rig;
+  const std::uint32_t group = rig.groups_.mint();
+  rig.platform_.fail_allocation_at(1u);
+  CHECK_STATUS(rig.groups_.insert_pin(group, 4u, SliceGroups::Pin{pinner(0u), lent_pages(0u)}), Status::no_memory);
+  CHECK(!rig.groups_.pinned(group, 4u));
+  CHECK_EQ(rig.groups_.pins_of(pinner(0u)), 0u);
+  CHECK(rig.groups_.invariants_hold()); }
+
+TEST(slice_groups_invariants, pins_that_break_a_rule_are_noticed_wherever_they_come_in_the_walk)
+{ Rig ownerless;
+  SliceGroupsProbe::plant_pin(ownerless.groups_, 1u, SliceGroups::Pin{nullptr, lent_pages(0u)});
+  CHECK(!ownerless.groups_.invariants_hold());
+  Rig pageless;
+  SliceGroupsProbe::plant_pin(pageless.groups_, 1u, SliceGroups::Pin{pinner(0u), lent_pages(0u)});
+  SliceGroupsProbe::plant_pin(pageless.groups_, 2u, SliceGroups::Pin{pinner(0u), nullptr});
+  CHECK(!pageless.groups_.invariants_hold());
+  Rig unnamed;
+  SliceGroupsProbe::plant_pin(unnamed.groups_, std::uint64_t{1u} << 32u, SliceGroups::Pin{pinner(0u), lent_pages(0u)});
+  CHECK(!unnamed.groups_.invariants_hold());
+  Rig shapeless;
+  SliceGroupsProbe::corrupt_pins(shapeless.groups_, 99u);
+  CHECK(!shapeless.groups_.invariants_hold());
+  SliceGroupsProbe::corrupt_pins(shapeless.groups_, 0u);
+  CHECK(shapeless.groups_.invariants_hold()); }

@@ -88,6 +88,7 @@ public:
     uint32_t             slices_owned() const;
     uint32_t             slices_pinned() const;
     uint32_t             slices_busy() const;
+    uint32_t             pins_held() const;
     uint32_t             slices_deferred() const;
     void                 slices_reclaim();
     ClientTransport     *wire();

@@ -140,17 +140,19 @@ bool GlContextTable::shares_live(const GuestGlContext &context) const
     return shared;
 }
 
+// Pages a context lent, for slices or under pinned buffers, belong to buffers its whole share group uses: the context
+// stays, retired, until the group lets go of them.
 bool GlContextTable::retires(const GuestGlContext &context) const
 {
     AV_SCOPE("GlContextTable::retires");
-    return context.slices_busy() != 0u && shares_live(context);
+    return context.slices_busy() + context.pins_held() != 0u && shares_live(context);
 }
 
 bool GlContextTable::reapable(GuestGlContext &context) const
 {
     AV_SCOPE("GlContextTable::reapable");
     context.slices_reclaim();
-    const uint32_t held = context.slices_owned() + context.slices_deferred();
+    const uint32_t held = context.slices_owned() + context.slices_deferred() + context.pins_held();
     return context.slices_pinned() == 0u && (held == 0u || !shares_live(context));
 }
 

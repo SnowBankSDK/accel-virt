@@ -5,6 +5,7 @@
 #include "icd/opengl/buffer_mapping.hpp"
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/mapped_buffers.hpp"
+#include "icd/opengl/pinned_buffers.hpp"
 #include "icd/opengl/sliced_buffers.hpp"
 
 #include <cstring>
@@ -691,4 +692,56 @@ TEST(gl_context_table, a_store_that_cannot_be_ended_in_a_sharer_for_want_of_memo
   std::int64_t value = 0;
   CHECK(!table.resolve(second)->mappings().map_state(wire, 5u, av::glicd::MappedBuffers::gl_buffer_storage_flags, value));
   CHECK_EQ(fixture.rig.log().holding("stays mapped in a context sharing it"), 1u);
+  CHECK(table.invariants_hold()); }
+
+namespace {
+
+alignas(4096) std::uint8_t pinned_pages[4096];
+
+struct PinSharing {
+    Table         fixture;
+    std::uint64_t owner = 0u;
+    std::uint64_t sharer = 0u;
+    std::uint32_t buffer = 6u;
+
+    PinSharing()
+    {
+        CHECK_STATUS(fixture.table.create(1, GlContextOptions(), owner), Status::ok);
+        CHECK_STATUS(fixture.table.create(1, GlContextOptions(), sharer), Status::ok);
+        CHECK_STATUS(fixture.table.join(sharer, owner), Status::ok);
+        fixture.rig.host().gl_make("renderer", "4.6");
+        fixture.rig.host().gl_slices(1u);
+        GuestGlContext *const context = fixture.table.resolve(owner);
+        CHECK_STATUS(context->make(), Status::ok);
+        context->pinned().bind(buffer);
+        fixture.rig.host().blob_import(0u, 0x0000700000000200ull);
+        av::HostAllocation *lent = nullptr;
+        std::uint64_t       offset = 0u;
+        CHECK_STATUS(context->pinned().lend(pinned_pages, 64u, lent, offset), Status::ok);
+    }
+};
+
+}
+
+TEST(gl_context_table, a_destroyed_context_whose_pages_a_pinned_buffer_of_its_group_holds_is_retired_until_a_sharer_deletes_it)
+{ PinSharing sharing;
+  GlContextTable &table = sharing.fixture.table;
+  CHECK_EQ(table.resolve(sharing.owner)->pins_held(), 1u);
+  CHECK_STATUS(table.destroy(sharing.owner), Status::ok);
+  CHECK_EQ(table.retired(), 1u);
+  CHECK_EQ(table.live(), 1u);
+  table.reap();
+  CHECK_EQ(table.retired(), 1u);
+  table.resolve(sharing.sharer)->pinned().forget(1, &sharing.buffer);
+  table.reap();
+  CHECK_EQ(table.retired(), 0u);
+  CHECK(table.invariants_hold()); }
+
+TEST(gl_context_table, a_context_whose_pinned_buffers_no_other_context_can_use_is_destroyed_at_once)
+{ PinSharing sharing;
+  GlContextTable &table = sharing.fixture.table;
+  CHECK_STATUS(table.destroy(sharing.sharer), Status::ok);
+  CHECK_STATUS(table.destroy(sharing.owner), Status::ok);
+  CHECK_EQ(table.retired(), 0u);
+  CHECK_EQ(table.live(), 0u);
   CHECK(table.invariants_hold()); }

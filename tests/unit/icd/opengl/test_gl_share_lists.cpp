@@ -1,6 +1,7 @@
 #include "gl_protocol_ids.h"
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/gl_icd_rig.hpp"
+#include "icd/common/host_channel.hpp"
 #include "icd/opengl/buffer_shadows.hpp"
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/gl_icd_root.hpp"
@@ -489,4 +490,32 @@ TEST(gl_share_lists, the_storage_a_context_knows_ends_when_another_context_makes
   CHECK_EQ(pair.sharer->take_error(), invalid_operation);
   CHECK_EQ(pair.commands() - mark, 1u);
   CHECK_EQ(pair.rig.kmt().command_id(mark), static_cast<std::uint32_t>(av::glmemproto::kCmd_BufferStorageState));
+  CHECK(pair.rig.root().invariants_hold()); }
+
+TEST(gl_share_lists, a_pinned_buffer_deleted_in_another_context_of_the_group_gives_its_pages_back_and_its_name_can_pin_again)
+{ SharedPair pair;
+  CHECK(pair.lender != nullptr && pair.sharer != nullptr);
+  if (pair.lender == nullptr || pair.sharer == nullptr) return;
+  constexpr std::uint32_t pinned_target = 0x9160u;
+  alignas(4096) static std::uint8_t pages[2u * 4096u];
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  av::glicd::ManualCalls &calls = pair.rig.root().manual();
+  calls.bind_buffer(pinned_target, 7u);
+  pair.rig.host().blob_import(0u, 0x0000700000000500ull);
+  pair.rig.host().gl_errors_since_mark(0u);
+  calls.buffer_data(pinned_target, 64, pages, static_draw);
+  CHECK_EQ(pair.lender->take_error(), 0u);
+  CHECK_EQ(pair.lender->channel().memories(), 1u);
+  CHECK(pair.switch_to(pair.second) == pair.sharer);
+  const std::uint32_t deleted[] = {7u};
+  calls.delete_buffers(1, deleted);
+  CHECK(pair.switch_to(pair.first) == pair.lender);
+  pair.rig.host().nop();
+  pair.lender->pinned().reclaim();
+  CHECK_EQ(pair.lender->channel().memories(), 0u);
+  pair.rig.host().blob_import(0u, 0x0000700000000600ull);
+  pair.rig.host().gl_errors_since_mark(0u);
+  calls.buffer_data(pinned_target, 64, pages + 4096u, static_draw);
+  CHECK_EQ(pair.lender->take_error(), 0u);
+  CHECK_EQ(pair.lender->channel().memories(), 1u);
   CHECK(pair.rig.root().invariants_hold()); }

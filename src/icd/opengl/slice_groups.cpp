@@ -10,8 +10,8 @@ constexpr uint32_t group_shift = 32u;
 }
 
 SliceGroups::SliceGroups(BlockSource &memory, ThreadLock &lock)
-    : lock_(lock), rows_(memory, Pool::paged), parents_(memory, Pool::paged), members_(memory, Pool::paged), next_(1u),
-      next_member_(1u)
+    : lock_(lock), rows_(memory, Pool::paged), parents_(memory, Pool::paged), members_(memory, Pool::paged),
+      pins_(memory, Pool::paged), next_(1u), next_member_(1u)
 {
     AV_SCOPE("SliceGroups::SliceGroups");
 }
@@ -58,6 +58,9 @@ bool SliceGroups::placed_under(uint32_t root) const
     AV_SCOPE("SliceGroups::placed_under");
     bool placed = false;
     rows_.for_each([&placed, root](uint64_t key, const Row &) {
+        placed = placed || static_cast<uint32_t>(key >> group_shift) == root;
+    });
+    pins_.for_each([&placed, root](uint64_t key, const Pin &) {
         placed = placed || static_cast<uint32_t>(key >> group_shift) == root;
     });
     return placed;
@@ -164,6 +167,42 @@ uint32_t SliceGroups::owned_by(const SlicedBuffers *owner) const
     return owned;
 }
 
+// A pin is the group's, as its buffer is (GL 4.6 5.1.3): any context of the group that lets go of the buffer gives the
+// pages back, through the context that lent them.
+Status SliceGroups::insert_pin(uint32_t group, uint32_t buffer, const Pin &pin)
+{
+    AV_SCOPE("SliceGroups::insert_pin");
+    if (buffer == 0u || pins_.find(key_of(group, buffer)) != nullptr) return Status::conflict;
+    uint32_t slot = 0u;
+    return pins_.insert(key_of(group, buffer), pin, slot);
+}
+
+bool SliceGroups::pinned(uint32_t group, uint32_t buffer) const
+{
+    AV_SCOPE("SliceGroups::pinned");
+    return buffer != 0u && pins_.find(key_of(group, buffer)) != nullptr;
+}
+
+bool SliceGroups::take_pin(uint32_t group, uint32_t buffer, Pin &pin)
+{
+    AV_SCOPE("SliceGroups::take_pin");
+    return buffer != 0u && pins_.take(key_of(group, buffer), pin);
+}
+
+void SliceGroups::drop_pins(const PinnedBuffers *owner)
+{
+    AV_SCOPE("SliceGroups::drop_pins");
+    static_cast<void>(pins_.erase_if([owner](uint64_t, const Pin &pin) { return pin.owner_ == owner; }));
+}
+
+uint32_t SliceGroups::pins_of(const PinnedBuffers *owner) const
+{
+    AV_SCOPE("SliceGroups::pins_of");
+    uint32_t pins = 0u;
+    pins_.for_each([&pins, owner](uint64_t, const Pin &pin) { pins += pin.owner_ == owner ? 1u : 0u; });
+    return pins;
+}
+
 uint32_t SliceGroups::count() const
 {
     AV_SCOPE("SliceGroups::count");
@@ -185,7 +224,11 @@ bool SliceGroups::invariants_hold() const
     members_.for_each([this, &sound](uint64_t key, const Member &found) {
         sound = sound && found.member_ != nullptr && key == found.id_ && key < next_member_;
     });
-    return sound && rows_.invariants_hold() && parents_.invariants_hold() && members_.invariants_hold();
+    pins_.for_each([&sound](uint64_t key, const Pin &pin) {
+        sound = sound && static_cast<uint32_t>(key) != 0u && pin.owner_ != nullptr && pin.lent_ != nullptr;
+    });
+    return sound && rows_.invariants_hold() && parents_.invariants_hold() && members_.invariants_hold() &&
+           pins_.invariants_hold();
 }
 
 }

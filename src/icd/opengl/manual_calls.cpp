@@ -715,8 +715,7 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     store.open();
     static_cast<void>(glmemproto::av_glmem_PinBuffer(*context.wire(), buffer, lent->handle(), offset,
                                                      static_cast<uint64_t>(size)));
-    if (!store.taken()) return context.pinned().give_back(*lent);
-    context.pinned().keep(buffer, *lent);
+    if (!store.taken()) return context.pinned().give_back(buffer);
     context.mappings().keep_mutable(buffer);
 }
 

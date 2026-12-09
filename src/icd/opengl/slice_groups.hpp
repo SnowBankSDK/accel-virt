@@ -9,11 +9,13 @@
 
 namespace av {
 class BlockSource;
+class HostAllocation;
 class ThreadLock;
 }
 
 namespace av::glicd {
 
+class PinnedBuffers;
 class SlicedBuffers;
 
 class SliceGroups {
@@ -33,6 +35,11 @@ public:
         SlicedBuffers *member_;
         uint32_t       group_;
         uint64_t       id_;
+    };
+
+    struct Pin {
+        PinnedBuffers  *owner_;
+        HostAllocation *lent_;
     };
 
     SliceGroups(BlockSource &memory, ThreadLock &lock);
@@ -56,6 +63,11 @@ public:
     const SlicedBuffers *member_of(uint64_t id) const;
     const Member        *next_member(uint32_t group, uint32_t &cursor) const;
     uint32_t             owned_by(const SlicedBuffers *owner) const;
+    [[nodiscard]] Status insert_pin(uint32_t group, uint32_t buffer, const Pin &pin);
+    bool                 pinned(uint32_t group, uint32_t buffer) const;
+    bool                 take_pin(uint32_t group, uint32_t buffer, Pin &pin);
+    void                 drop_pins(const PinnedBuffers *owner);
+    uint32_t             pins_of(const PinnedBuffers *owner) const;
     uint32_t             count() const;
 
     bool invariants_hold() const;
@@ -69,6 +81,7 @@ private:
     KeyedSlots<uint64_t, Row>      rows_;
     KeyedSlots<uint32_t, uint32_t> parents_;
     KeyedSlots<uint64_t, Member>   members_;
+    KeyedSlots<uint64_t, Pin>      pins_;
     uint32_t                       next_;
     uint64_t                       next_member_;
 

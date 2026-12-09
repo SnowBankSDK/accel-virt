@@ -42,7 +42,7 @@ GuestGlContext::GuestGlContext(icd::IcdConnection &connection, BlockSource &memo
     : memory_(memory), lines_(lines), policy_(extensions),
       pixel_format_(pixel_format),
       options_(options), state_(State::created), owner_(0u), current_dc_(nullptr), been_current_(false), error_(no_error), share_target_(0u), link_(connection), loss_(lines), loss_reported_(false),
-      channel_(memory, lines, icd::ChannelShape(SubApi::opengl, ring_order, reply_bytes, staging_bytes, batch_bytes, arena_bytes), send_lock), reported_(), arrays_(memory), vertex_(memory), locations_(memory), queries_(), profile_(), pacing_(), frames_(), timeline_(channel_, send_lock), extensions_(memory), framebuffers_(memory, lines), shadows_(memory), staging_(), slices_(memory, channel_, timeline_, groups, groups.mint(), lines, this), mappings_(memory, shadows_, slices_, groups.lock(), lines), externals_(handles, memory, lines), pinned_(memory, channel_),
+      channel_(memory, lines, icd::ChannelShape(SubApi::opengl, ring_order, reply_bytes, staging_bytes, batch_bytes, arena_bytes), send_lock), reported_(), arrays_(memory), vertex_(memory), locations_(memory), queries_(), profile_(), pacing_(), frames_(), timeline_(channel_, send_lock), extensions_(memory), framebuffers_(memory, lines), shadows_(memory), staging_(), slices_(memory, channel_, timeline_, groups, groups.mint(), lines, this), mappings_(memory, shadows_, slices_, groups.lock(), lines), externals_(handles, memory, lines), pinned_(channel_, groups, slices_.group()),
       strings_{},
       debug_((options.flags() & debug_context_flag) != 0u), delivery_(debug_), luid_(0u)
 {
@@ -380,6 +380,12 @@ uint32_t GuestGlContext::slices_busy() const
     return slices_.busy();
 }
 
+uint32_t GuestGlContext::pins_held() const
+{
+    AV_SCOPE("GuestGlContext::pins_held");
+    return pinned_.held();
+}
+
 uint32_t GuestGlContext::slices_deferred() const
 {
     AV_SCOPE("GuestGlContext::slices_deferred");
@@ -619,6 +625,7 @@ void GuestGlContext::teardown()
     framebuffers_.release(nullptr);
     mappings_.release();
     slices_.release();
+    pinned_.release();
     shadows_.forget_all();
     if (state_ == State::made)
         staging_.release(channel_.transport());
