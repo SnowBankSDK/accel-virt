@@ -109,7 +109,7 @@ D3d9LentCopies::Copier *D3d9LentCopies::copier_for(IDirect3DDevice9 *device)
     uint32_t slot = 0u;
     static_cast<void>(copier_of_.insert(key, made, slot));
     if (made->vulkan_.connect(device) && made->vulkan_.table().imports_dma_bufs() &&
-        made->done_.make_exportable(made->vulkan_.table()))
+        made->done_.make(made->vulkan_.table()))
         return made;
     close(*made);
     made->refused_ = true;

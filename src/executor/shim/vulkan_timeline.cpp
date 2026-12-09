@@ -18,14 +18,28 @@ VulkanTimeline::~VulkanTimeline()
     release();
 }
 
+bool VulkanTimeline::make(const VulkanDeviceTable &table)
+{
+    AV_SCOPE("VulkanTimeline::make");
+    return create(table, nullptr);
+}
+
+// Drivers that cannot export a timeline (lavapipe among them) refuse this one, so only a timeline that another device
+// or process imports is made exportable.
 bool VulkanTimeline::make_exportable(const VulkanDeviceTable &table)
 {
     AV_SCOPE("VulkanTimeline::make_exportable");
-    if (made()) return false;
     const VkExportSemaphoreCreateInfo exported = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr,
                                                   VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT};
-    const VkSemaphoreTypeCreateInfo   typed = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, &exported,
-                                               VK_SEMAPHORE_TYPE_TIMELINE, 0u};
+    return create(table, &exported);
+}
+
+bool VulkanTimeline::create(const VulkanDeviceTable &table, const void *chain)
+{
+    AV_SCOPE("VulkanTimeline::create");
+    if (made()) return false;
+    const VkSemaphoreTypeCreateInfo typed = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, chain,
+                                             VK_SEMAPHORE_TYPE_TIMELINE, 0u};
     if (!table.create_semaphore(&typed, semaphore_)) return false;
     table_ = &table;
     return true;
@@ -34,11 +48,7 @@ bool VulkanTimeline::make_exportable(const VulkanDeviceTable &table)
 bool VulkanTimeline::import_payload(const VulkanDeviceTable &table, const SharedPayload &payload)
 {
     AV_SCOPE("VulkanTimeline::import_payload");
-    if (!payload.held()) return false;
-    const VkSemaphoreTypeCreateInfo typed = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, nullptr,
-                                             VK_SEMAPHORE_TYPE_TIMELINE, 0u};
-    if (made() || !table.create_semaphore(&typed, semaphore_)) return false;
-    table_ = &table;
+    if (!payload.held() || !create(table, nullptr)) return false;
     if (!table.import_semaphore_payload(semaphore_, payload)) {
         release();
         return false;

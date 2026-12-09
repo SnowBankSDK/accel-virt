@@ -16,6 +16,7 @@ public:
     VulkanTimeline(const VulkanTimeline &) = delete;
     VulkanTimeline &operator=(const VulkanTimeline &) = delete;
 
+    [[nodiscard]] bool make(const VulkanDeviceTable &table);
     [[nodiscard]] bool make_exportable(const VulkanDeviceTable &table);
     [[nodiscard]] bool import_payload(const VulkanDeviceTable &table, const SharedPayload &payload);
     [[nodiscard]] bool export_payload(SharedPayload &payload) const;
@@ -26,6 +27,8 @@ public:
     VkSemaphore semaphore() const;
 
 private:
+    [[nodiscard]] bool create(const VulkanDeviceTable &table, const void *chain);
+
     const VulkanDeviceTable *table_;
     VkSemaphore              semaphore_;
 };

@@ -78,7 +78,7 @@ bool QueueWork::mark_idle(uint64_t &ticket)
     AV_SCOPE("QueueWork::mark_idle");
     ticket = 0u;
     if (queue_ == nullptr) return true;
-    if (!marker_.made() && !marker_.make_exportable(*table_)) return false;
+    if (!marker_.made() && !marker_.make(*table_)) return false;
     if (!signal(marker_, ticket_ + 1u)) return false;
     ticket = ++ticket_;
     return true;
