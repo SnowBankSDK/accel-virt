@@ -281,8 +281,6 @@ public:
         const IndirectArgument groups_only[1] = {{argument_dispatch, 0u, 0u, 0u}};
         command_bytes_ = sizeof(Groups);
         CHECK(av_d3d12_CreateCommandSignature12(wire_, signature, 0u, command_bytes_, 1u, groups_only));
-        const std::uint64_t predicate = 0u;
-        std::memcpy(wire_.memory(upload_memory_, predicate_at), &predicate, sizeof(predicate));
         CHECK_EQ(wire_.refused(), 0u);
     }
 
@@ -295,7 +293,7 @@ public:
 
     // Each group of a dispatch without state writes the next 64 words from base, so a dispatch of x groups writes
     // regions 0 to x - 1.
-    void dispatch_without_state(std::uint32_t base, std::uint32_t max_commands, bool counted, Predicate predicate)
+    void dispatch_without_state(std::uint32_t base, std::uint32_t max_commands, bool counted)
     {
         CHECK(av_d3d12_ResetCommandAllocator12(wire_, allocator));
         CHECK(av_d3d12_ResetCommandList12(wire_, list, allocator, 0u));
@@ -303,15 +301,12 @@ public:
         CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
         CHECK(av_d3d12_SetRootConstants12(wire_, list, 1u, 0u, 0u, 1u, &base));
         CHECK(av_d3d12_SetRootView12(wire_, list, 1u, 1u, view_unordered_access, written_address));
-        if (predicate != Predicate::unset)
-            CHECK(av_d3d12_SetPredication12(wire_, list, upload, predicate_at,
-                                            predicate == Predicate::passes ? predication_op_not_equal_zero
-                                                                           : predication_op_equal_zero));
-        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, counted ? upload : 0u,
-                                          counted ? counts_at : 0u));
-        if (predicate != Predicate::unset) CHECK(av_d3d12_SetPredication12(wire_, list, 0u, 0u, 0u));
+        execute_indirect(max_commands, counted);
         read_written();
     }
+
+    // The predicate the list sets around each ExecuteIndirect after this.
+    void predicate(Predicate predicate) { predicate_ = predicate; }
 
     // Dispatch index writes base_of(k) into region k, or region 0 when the list sets the view.
     void dispatch_command(std::uint32_t index, std::uint32_t k, Groups groups)
@@ -334,8 +329,7 @@ public:
         CHECK(av_d3d12_SetRootSignature12(wire_, list, 1u, root));
         CHECK(av_d3d12_SetPipelineState12(wire_, list, pipeline));
         if (!root_views_) CHECK(av_d3d12_SetRootView12(wire_, list, 1u, 1u, view_unordered_access, written_address));
-        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, counted ? upload : 0u,
-                                          counted ? counts_at : 0u));
+        execute_indirect(max_commands, counted);
         read_written();
     }
 
@@ -364,6 +358,19 @@ public:
     }
 
 private:
+    // ExecuteIndirect of signature, inside the predicate this rig sets: a predicate of 0 that passes when not equal to
+    // zero runs nothing, one that passes when equal runs everything.
+    void execute_indirect(std::uint32_t max_commands, bool counted)
+    {
+        if (predicate_ != Predicate::unset)
+            CHECK(av_d3d12_SetPredication12(wire_, list, upload, predicate_at,
+                                            predicate_ == Predicate::passes ? predication_op_not_equal_zero
+                                                                            : predication_op_equal_zero));
+        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, counted ? upload : 0u,
+                                          counted ? counts_at : 0u));
+        if (predicate_ != Predicate::unset) CHECK(av_d3d12_SetPredication12(wire_, list, 0u, 0u, 0u));
+    }
+
     void make_fill(bool root_views)
     {
         open();
@@ -429,6 +436,8 @@ private:
                                      upload_memory_, 0u));
         CHECK(av_d3d12_CreatePlacedResource12(wire_, upload, upload_heap, 0u, buffer_of(heap_bytes), state_generic_read,
                                                ClearValue{}, upload_address));
+        const std::uint64_t predicate = 0u;
+        std::memcpy(wire_.memory(upload_memory_, predicate_at), &predicate, sizeof(predicate));
     }
 
     void make_geometry()
@@ -555,8 +564,7 @@ public:
         CHECK(av_d3d12_SetVertexBuffers12(wire_, list, 0u, 1u, &binding));
         CHECK(av_d3d12_SetIndexBuffer12(wire_, list, upload_address + indices_at, 6u * regions * 2u, format_r16_uint));
         CHECK(av_d3d12_SetTopology12(wire_, list, 4u));
-        CHECK(av_d3d12_ExecuteIndirect12(wire_, list, signature, max_commands, upload, arguments_at, counted ? upload : 0u,
-                                          counted ? counts_at : 0u));
+        execute_indirect(max_commands, counted);
         if (after_view_ != no_root_view) {
             CHECK(av_d3d12_SetRootView12(wire_, list, 0u, 0u, 0u, after_view_));
             CHECK(av_d3d12_DrawIndexedInstanced12(wire_, list, 6u, 1u, 6u * (regions - 1u), 0, 0u));
@@ -599,6 +607,7 @@ private:
     std::uint32_t    command_bytes_ = 0u;
     std::uint64_t    after_view_ = no_root_view;
     bool             root_views_ = false;
+    Predicate        predicate_ = Predicate::unset;
 };
 
 template <typename Judge>
@@ -936,6 +945,39 @@ TEST(d3d12_indirect_state_device, a_dispatch_of_more_than_65535_groups_in_any_di
     });
 }
 
+// Without conditional rendering the emulation of device generated commands ran nothing under any predicate.
+TEST(d3d12_indirect_state_device, a_predicate_skips_or_runs_every_draw_that_sets_its_own_root_constants)
+{
+    on_each_gpu_and_predication([](Rig &rig) {
+        rig.make(parameter_constants, {argument_constant, 0u, 0u, 4u}, 16u + 20u);
+        for (std::uint32_t k = 0u; k < regions; k++) {
+            float constants[4];
+            constants_of(k, constants);
+            rig.command(k, constants, sizeof(constants));
+        }
+        rig.predicate(Predicate::fails);
+        rig.execute(regions, false, no_root_view);
+        judge_regions(rig, 0u);
+        rig.predicate(Predicate::passes);
+        rig.execute(regions, false, no_root_view);
+        judge_regions(rig, regions);
+    });
+}
+
+TEST(d3d12_indirect_state_device, a_predicate_skips_or_runs_every_dispatch_that_sets_its_own_root_views)
+{
+    on_each_gpu_and_predication([](Rig &rig) {
+        rig.make_dispatches(true);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.dispatch_command(k, k, one_group);
+        rig.predicate(Predicate::fails);
+        rig.dispatch(regions, false);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.judge_unwritten(k, base_of(k));
+        rig.predicate(Predicate::passes);
+        rig.dispatch(regions, false);
+        for (std::uint32_t k = 0u; k < regions; k++) rig.judge_written(k, base_of(k));
+    });
+}
+
 // A signature of group counts alone sets no state, so vkd3d-proton dispatches it without device generated commands
 // or its emulation: every way it takes bounds the counts the same way.
 TEST(d3d12_indirect_state_device, a_dispatch_without_state_of_more_than_65535_groups_in_any_dimension_dispatches_nothing)
@@ -949,7 +991,7 @@ TEST(d3d12_indirect_state_device, a_dispatch_without_state_of_more_than_65535_gr
         rig.count(4u);
         for (const bool counted : {false, true}) {
             const std::uint32_t base = base_of(counted ? 1u : 0u);
-            rig.dispatch_without_state(base, 4u, counted, Predicate::unset);
+            rig.dispatch_without_state(base, 4u, counted);
             rig.judge_written(0u, base);
             rig.judge_written(1u, base + 3u * fill_threads);
             rig.judge_unwritten(2u, base + 6u * fill_threads);
@@ -965,7 +1007,7 @@ TEST(d3d12_indirect_state_device, a_count_buffer_limits_the_dispatches_without_s
         rig.groups_command(1u, Groups{2u, 1u, 1u});
         rig.groups_command(2u, Groups{regions, 1u, 1u});
         rig.count(2u);
-        rig.dispatch_without_state(base_of(0u), regions, true, Predicate::unset);
+        rig.dispatch_without_state(base_of(0u), regions, true);
         rig.judge_written(0u, base_of(0u));
         rig.judge_written(1u, base_of(0u) + 3u * fill_threads);
         rig.judge_unwritten(2u, base_of(0u) + 6u * fill_threads);
@@ -981,9 +1023,11 @@ TEST(d3d12_indirect_state_device, a_predicate_skips_or_runs_every_dispatch_witho
         rig.groups_command(0u, one_group);
         rig.groups_command(1u, Groups{2u, 1u, 1u});
         rig.groups_command(2u, Groups{regions, most_groups + 1u, 1u});
-        rig.dispatch_without_state(base_of(0u), regions, false, Predicate::fails);
+        rig.predicate(Predicate::fails);
+        rig.dispatch_without_state(base_of(0u), regions, false);
         for (std::uint32_t k = 0u; k < regions; k++) rig.judge_unwritten(k, base_of(0u) + 3u * fill_threads * k);
-        rig.dispatch_without_state(base_of(0u), regions, false, Predicate::passes);
+        rig.predicate(Predicate::passes);
+        rig.dispatch_without_state(base_of(0u), regions, false);
         rig.judge_written(0u, base_of(0u));
         rig.judge_written(1u, base_of(0u) + 3u * fill_threads);
         rig.judge_unwritten(2u, base_of(0u) + 6u * fill_threads);
