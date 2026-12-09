@@ -30,7 +30,7 @@ bool pump_main_loop(MockHost &host, Done done, std::uint32_t patience_ms = 5000u
 template <typename Device>
 bool settle_device(MockHost &host, Device &device)
 {
-    return pump_main_loop(host, [&device] { return device.outstanding() == 0u; });
+    return pump_main_loop(host, [&device] { return device.outstanding() == 0u && device.reaping() == 0u; });
 }
 
 }
