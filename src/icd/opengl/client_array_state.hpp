@@ -49,7 +49,7 @@ public:
                         uint64_t &row_bytes, uint64_t &stride) const;
 
     void     bind_buffer(uint32_t target, uint32_t buffer);
-    bool     tracks(uint32_t target) const;
+    uint32_t binding_query(uint32_t target) const;
     void     push_client(uint32_t mask);
     void     pop_client();
     void     limit_client_depth(int32_t reported);
@@ -80,7 +80,7 @@ public:
 private:
     static constexpr uint32_t units = 32u;
     static constexpr uint32_t texture_targets = 11u;
-    static constexpr uint32_t buffer_targets = 13u;
+    static constexpr uint32_t buffer_targets = 14u;
     static constexpr uint32_t texture0 = 0x84C0u;
 
     struct Pushed {

@@ -1190,8 +1190,13 @@ TEST(manual_calls, a_maps_state_is_answered_by_the_guest)
   gen::Wrap_glBindBuffer(array_buffer, 0u);
   gen::Wrap_glGetBufferParameteriv(array_buffer, map_length, &value);
   CHECK_EQ(current.error(), gl_invalid_operation);
+  const std::uint32_t before_unknown = current.sent();
+  const std::int32_t  host_answer = 0;
+  host.gl_bytes(reinterpret_cast<const std::uint8_t *>(&host_answer), sizeof host_answer);
   gen::Wrap_glGetBufferParameteriv(0x1234u, map_length, &value);
-  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent_since(before_unknown), ids::kCmd_glGetBufferParameteriv);
+  CHECK_EQ(current.argument_since(before_unknown, 0u), 0x1234u);
   const std::uint32_t before_zero = current.sent();
   const std::int32_t  host_zero = 0;
   host.gl_bytes(reinterpret_cast<const std::uint8_t *>(&host_zero), sizeof host_zero);
@@ -1199,17 +1204,94 @@ TEST(manual_calls, a_maps_state_is_answered_by_the_guest)
   CHECK_EQ(current.sent() - before_zero, 1u);
   CHECK_EQ(current.sent_since(before_zero), ids::kCmd_glGetNamedBufferParameteriv); }
 
-TEST(manual_calls, map_refusals_are_recorded)
+TEST(manual_calls, a_target_the_icd_does_not_keep_is_judged_by_the_host_and_raises_nothing_here)
 { Current current;
+  av::ScriptedHost &host = current.rig().host();
+  for (int asked = 0; asked < 5; asked++) host.gl_integer(0);
   CHECK(gen::Wrap_glMapBuffer(0x1234u, gl_read_write) == nullptr);
-  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK(gen::Wrap_glMapBufferRange(0x1234u, 0, 1, 1u) == nullptr);
   CHECK(!gen::Wrap_glUnmapBuffer(0x1234u));
   gen::Wrap_glFlushMappedBufferRange(0x1234u, 0, 1);
   void *pointer = reinterpret_cast<void *>(0x1u);
   gen::Wrap_glGetBufferPointerv(0x1234u, gl_buffer_map_pointer, &pointer);
   CHECK(pointer == reinterpret_cast<void *>(0x1u));
-  CHECK_EQ(current.error(), gl_invalid_enum);
-  CHECK_EQ(current.sent(), 0u);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent(), 5u);
+  for (std::uint32_t asked = 0u; asked < 5u; asked++) {
+    CHECK_EQ(current.sent_since(asked), ids::kCmd_glGetBufferParameteriv);
+    CHECK_EQ(current.argument_since(asked, 0u), 0x1234u);
+  }
+  host.gl_integer(0);
+  GLint mapped = 7;
+  gen::Wrap_glGetBufferParameteriv(0x1234u, 0x88BCu, &mapped);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent(), 6u);
+  CHECK_EQ(current.sent_since(5u), ids::kCmd_glGetBufferParameteriv);
+  CHECK_EQ(current.argument_since(5u, 1u), 0x88BCu);
+  CHECK(current.context().mappings().invariants_hold()); }
+
+TEST(manual_calls, a_map_through_the_parameter_buffer_target_is_of_the_buffer_bound_there)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  constexpr GLenum   parameter_buffer = 0x80EEu;
+  const std::uint8_t data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  gen::Wrap_glBindBuffer(parameter_buffer, 7u);
+  answer_size(host, sizeof data);
+  host.gl_bytes(data, sizeof data);
+  auto *const mapped = static_cast<std::uint8_t *>(gen::Wrap_glMapBuffer(parameter_buffer, gl_read_write));
+  CHECK(mapped != nullptr);
+  CHECK(mapped != nullptr && std::memcmp(mapped, data, sizeof data) == 0);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent_since(1u), ids::kCmd_glGetNamedBufferParameteri64v);
+  CHECK_EQ(current.argument_since(1u, 0u), 7u);
+  void *pointer = nullptr;
+  gen::Wrap_glGetBufferPointerv(parameter_buffer, gl_buffer_map_pointer, &pointer);
+  CHECK(pointer == mapped);
+  CHECK(gen::Wrap_glUnmapBuffer(parameter_buffer) == 1u);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.context().mappings().held(), 0u); }
+
+TEST(manual_calls, a_binding_the_icd_lost_track_of_is_asked_of_the_host_once_and_kept)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  constexpr GLenum   transform_feedback = 0x8E22u, feedback_buffer = 0x8C8Eu, feedback_binding = 0x8C8Fu;
+  const std::uint8_t data[8] = {9, 8, 7, 6, 5, 4, 3, 2};
+  gen::Wrap_glBindBuffer(feedback_buffer, 9u);
+  gen::Wrap_glBindTransformFeedback(transform_feedback, 3u);
+  CHECK_EQ(current.context().arrays().bound_buffer(feedback_buffer), av::glicd::ClientArrayState::unknown);
+  host.gl_integer(9);
+  answer_size(host, sizeof data);
+  host.gl_bytes(data, sizeof data);
+  auto *const mapped = static_cast<std::uint8_t *>(gen::Wrap_glMapBuffer(feedback_buffer, gl_read_write));
+  CHECK(mapped != nullptr && std::memcmp(mapped, data, sizeof data) == 0);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent_since(2u), ids::kCmd_glGetIntegerv);
+  CHECK_EQ(current.argument_since(2u, 0u), feedback_binding);
+  CHECK_EQ(current.sent_since(3u), ids::kCmd_glGetNamedBufferParameteri64v);
+  CHECK_EQ(current.argument_since(3u, 0u), 9u);
+  CHECK_EQ(current.context().arrays().bound_buffer(feedback_buffer), 9u);
+  CHECK(gen::Wrap_glUnmapBuffer(feedback_buffer) == 1u);
+  CHECK_EQ(current.context().take_error(), 0u);
+  for (std::uint32_t at = 4u; at < current.sent(); at++) CHECK(current.sent_since(at) != ids::kCmd_glGetIntegerv); }
+
+TEST(manual_calls, a_binding_asked_of_a_host_that_never_answers_maps_nothing_and_sends_nothing_more)
+{ Current current;
+  constexpr GLenum feedback_buffer = 0x8C8Eu;
+  gen::Wrap_glBindBuffer(feedback_buffer, 9u);
+  gen::Wrap_glBindTransformFeedback(0x8E22u, 3u);
+  current.rig().kmt().withhold_answer_at(1u);
+  CHECK(gen::Wrap_glMapBuffer(feedback_buffer, gl_read_write) == nullptr);
+  const std::uint32_t sent = current.sent();
+  CHECK_EQ(current.sent_since(sent - 1u), ids::kCmd_glGetIntegerv);
+  CHECK_EQ(current.context().arrays().bound_buffer(feedback_buffer), av::glicd::ClientArrayState::unknown);
+  CHECK_EQ(current.context().mappings().held(), 0u);
+  CHECK(gen::Wrap_glMapBuffer(feedback_buffer, gl_read_write) == nullptr);
+  CHECK_EQ(current.sent(), sent); }
+
+TEST(manual_calls, map_refusals_are_recorded)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  void *pointer = reinterpret_cast<void *>(0x1u);
   gen::Wrap_glBindBuffer(array_buffer, 7u);
   CHECK(gen::Wrap_glMapBuffer(array_buffer, 0x1234u) == nullptr);
   CHECK_EQ(current.error(), gl_invalid_enum);
@@ -1238,10 +1320,11 @@ TEST(manual_calls, map_refusals_are_recorded)
   CHECK_EQ(current.error(), gl_invalid_operation);
   CHECK_EQ(current.sent(), 2u);
   const GLuint several[] = {7u};
+  host.gl_integer(0);
   gen::Wrap_glBindBuffersBase(0x8A11u, 0u, 1, several);
   CHECK(!gen::Wrap_glUnmapBuffer(0x8A11u));
   CHECK_EQ(current.error(), gl_invalid_operation);
-  CHECK_EQ(current.sent(), 3u);
+  CHECK_EQ(current.sent(), 4u);
   CHECK_EQ(current.sent_since(2u), ids::kCmd_glBindBuffersBase); }
 
 TEST(manual_calls, the_ext_direct_state_calls_are_refused_without_a_host_call)
@@ -1945,14 +2028,16 @@ TEST(manual_calls, every_map_access_enum_and_refusal_reaches_the_mapping)
   CHECK_EQ(current.sent(), 5u);
   CHECK_EQ(current.sent_since(3u), ids::kCmd_glGetNamedBufferParameteri64v);
   CHECK_EQ(current.sent_since(4u), ids::kCmd_glGetNamedBufferSubData);
+  host.gl_integer(0);
   CHECK(gen::Wrap_glMapBufferRange(0x1234u, 0, 4, 1u) == nullptr);
-  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK_EQ(current.context().take_error(), 0u);
+  CHECK_EQ(current.sent_since(5u), ids::kCmd_glGetBufferParameteriv);
   CHECK(gen::Wrap_glMapNamedBufferRange(9u, 0, 4, 0u) == nullptr);
   CHECK_EQ(current.error(), gl_invalid_operation);
   gen::Wrap_glBindBuffer(array_buffer, 10u);
   CHECK(!gen::Wrap_glUnmapBuffer(array_buffer));
   CHECK_EQ(current.error(), gl_invalid_operation);
-  CHECK_EQ(current.sent(), 6u);
+  CHECK_EQ(current.sent(), 7u);
   CHECK_EQ(current.context().mappings().held(), 2u); }
 
 TEST(manual_calls, the_generated_entries_hooks_follow_the_current_context)
@@ -2505,9 +2590,14 @@ TEST(manual_calls, buffer_sub_data_goes_into_the_copy_of_the_buffer_bound_or_nam
   const GLuint     several[] = {3u};
   const GLintptr   offsets[] = {0};
   const GLsizeiptr sizes[] = {16};
+  const std::uint8_t later[4] = {5u, 6u, 7u, 8u};
   gen::Wrap_glBindBuffersRange(uniform, 0u, 1, several, offsets, sizes);
-  gen::Wrap_glBufferSubData(uniform, 0, sizeof data, data);
-  CHECK_EQ(shadows.held(), 0u); }
+  current.rig().host().gl_integer(5);
+  const std::uint32_t before = current.sent();
+  gen::Wrap_glBufferSubData(uniform, 0, sizeof later, later);
+  CHECK_EQ(current.sent_since(before), ids::kCmd_glGetIntegerv);
+  CHECK(std::memcmp(shadows.covering(5u, 0u, 4u), later, sizeof later) == 0);
+  CHECK_EQ(shadows.covering(3u, 0u, 1u)[0], 0u); }
 
 TEST(manual_calls, a_binding_a_shader_writes_through_ends_the_copies)
 { constexpr GLenum storage = 0x90D2u, atomic = 0x92C0u, feedback = 0x8C8Eu, uniform = 0x8A11u;
@@ -2916,6 +3006,22 @@ TEST(manual_calls_slices, invalidating_a_sliced_buffer_is_answered_here_and_any_
   CHECK_EQ(current.error(), gl_invalid_value);
   CHECK_EQ(current.sent(), before); }
 
+TEST(manual_calls_slices, a_write_whose_binding_the_host_never_answers_sends_nothing_after_the_question)
+{ SlicedCurrent current;
+  ManualCalls  &calls = current.calls();
+  const std::uint32_t deleted[] = {3u};
+  const std::uint8_t  data[4] = {1u, 2u, 3u, 4u};
+  calls.bind_buffer(transform_feedback_buffer, 9u);
+  calls.delete_transform_feedbacks(1, deleted);
+  const std::uint32_t before = current.sent();
+  current.rig().kmt().withhold_answer_at(1u);
+  calls.buffer_sub_data(transform_feedback_buffer, 0, sizeof data, data);
+  CHECK_EQ(current.sent(), before + 1u);
+  CHECK_EQ(current.id(before), ids::kCmd_glGetIntegerv);
+  CHECK_EQ(current.context().arrays().bound_buffer(transform_feedback_buffer),
+           av::glicd::ClientArrayState::unknown);
+  CHECK_EQ(current.error(), 0x0505u); }
+
 TEST(manual_calls_slices, deleting_transform_feedbacks_forgets_what_was_bound_to_their_target)
 { SlicedCurrent current;
   ManualCalls  &calls = current.calls();
@@ -3067,9 +3173,9 @@ TEST(manual_calls_slices, a_sliced_buffer_is_cleared_in_place_and_any_other_is_l
   CHECK(!calls.clear_bound_buffer(array_buffer, gl_r8, gl_red, gl_unsigned_byte, &fill));
   CHECK(!calls.clear_bound_buffer_range(array_buffer, gl_r8, 0, 4, gl_red, gl_unsigned_byte, &fill));
   CHECK(!calls.clear_bound_buffer(0x1234u, gl_r8, gl_red, gl_unsigned_byte, &fill));
-  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK_EQ(current.context().take_error(), 0u);
   CHECK(!calls.clear_bound_buffer_range(0x1234u, gl_r8, 0, 4, gl_red, gl_unsigned_byte, &fill));
-  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK_EQ(current.context().take_error(), 0u);
   CHECK_EQ(current.sent(), before + 1u); }
 
 TEST(manual_calls, the_pinned_buffer_target_binds_a_name_here_and_pins_the_memory_a_data_call_gives)
@@ -3219,7 +3325,7 @@ TEST(manual_calls_slices, a_slice_is_placed_by_storage_calls_and_a_plain_storage
   calls.bind_buffer(0x1234u, 11u);
   calls.buffer_storage(0x1234u, 4096, nullptr, storage_flags);
   CHECK(!current.context().slices().holds(11u));
-  CHECK_EQ(current.error(), gl_invalid_enum);
+  CHECK_EQ(current.context().take_error(), 0u);
   CHECK(current.context().invariants_hold()); }
 
 TEST(manual_calls, vertex_buffer_offsets_cross_as_eight_byte_elements)

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 namespace av {
+class ClientTransport;
 class Kmt;
 }
 
@@ -200,6 +201,7 @@ private:
     bool            substituted(uint32_t kind, uint32_t name, GuestGlContext *&context, uint32_t &made);
     void            record(uint32_t error);
     bool            bound_to(GuestGlContext &context, uint32_t target, uint32_t &buffer);
+    void            host_judges(GuestGlContext &context, uint32_t target);
     void           *map_name(GuestGlContext &context, uint32_t buffer, int64_t offset, int64_t length,
                              uint32_t access);
     bool            unmap_name(GuestGlContext &context, uint32_t buffer);
@@ -208,8 +210,8 @@ private:
     void            host_writes_bound(GuestGlContext &context, uint32_t target);
     uint32_t        replaced_on(GuestGlContext &context, uint32_t target);
     void            pin_storage(GuestGlContext &context, intptr_t size, const void *data);
-    void            wrote_bound(GuestGlContext &context, uint32_t target, intptr_t offset, intptr_t size,
-                                const void *data);
+    void            wrote_bound(GuestGlContext &context, ClientTransport &wire, uint32_t target, intptr_t offset,
+                                intptr_t size, const void *data);
 
     CurrentContexts &currents_;
     GlContextTable  &contexts_;

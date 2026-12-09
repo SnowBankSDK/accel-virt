@@ -87,8 +87,12 @@ void *ManualCalls::map_buffer(uint32_t target, uint32_t access)
 {
     AV_SCOPE("ManualCalls::map_buffer");
     GuestGlContext *const context = sending();
-    uint32_t              buffer = 0u;
-    if (context == nullptr || !bound_to(*context, target, buffer)) return nullptr;
+    if (context == nullptr) return nullptr;
+    uint32_t buffer = 0u;
+    if (!bound_to(*context, target, buffer)) {
+        host_judges(*context, target);
+        return nullptr;
+    }
     const uint32_t bits = access_bits(access);
     if (bits == 0u) {
         context->record(gl_invalid_enum);
@@ -101,8 +105,12 @@ void *ManualCalls::map_buffer_range(uint32_t target, intptr_t offset, intptr_t l
 {
     AV_SCOPE("ManualCalls::map_buffer_range");
     GuestGlContext *const context = sending();
-    uint32_t              buffer = 0u;
-    if (context == nullptr || !bound_to(*context, target, buffer)) return nullptr;
+    if (context == nullptr) return nullptr;
+    uint32_t buffer = 0u;
+    if (!bound_to(*context, target, buffer)) {
+        host_judges(*context, target);
+        return nullptr;
+    }
     if (length < 0) {
         context->record(gl_invalid_value);
         return nullptr;
@@ -139,8 +147,11 @@ bool ManualCalls::unmap_buffer(uint32_t target)
 {
     AV_SCOPE("ManualCalls::unmap_buffer");
     GuestGlContext *const context = sending();
-    uint32_t              buffer = 0u;
-    return context != nullptr && bound_to(*context, target, buffer) && unmap_name(*context, buffer);
+    if (context == nullptr) return false;
+    uint32_t buffer = 0u;
+    if (bound_to(*context, target, buffer)) return unmap_name(*context, buffer);
+    host_judges(*context, target);
+    return false;
 }
 
 bool ManualCalls::unmap_named_buffer(uint32_t buffer)
@@ -154,8 +165,10 @@ void ManualCalls::flush_mapped_range(uint32_t target, intptr_t offset, intptr_t 
 {
     AV_SCOPE("ManualCalls::flush_mapped_range");
     GuestGlContext *const context = sending();
-    uint32_t              buffer = 0u;
-    if (context != nullptr && bound_to(*context, target, buffer)) flush_name(*context, buffer, offset, length);
+    if (context == nullptr) return;
+    uint32_t buffer = 0u;
+    if (!bound_to(*context, target, buffer)) return host_judges(*context, target);
+    flush_name(*context, buffer, offset, length);
 }
 
 void ManualCalls::flush_mapped_named_range(uint32_t buffer, intptr_t offset, intptr_t length)
@@ -176,16 +189,17 @@ void ManualCalls::buffer_sub_data(uint32_t target, intptr_t offset, intptr_t siz
     AV_SCOPE("ManualCalls::buffer_sub_data");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    const uint32_t sliced = sliced_buffer(*context, target);
+    ClientTransport &wire = *context->wire();
+    const uint32_t   sliced = sliced_buffer(*context, target);
     if (sliced != 0u) return context->write_sliced(sliced, offset, size, data);
     uint32_t bound = 0u;
     if (bound_to(*context, target, bound) && context->mappings().refuses_subdata(bound))
         return context->record(gl_invalid_operation);
-    wrote_bound(*context, target, offset, size, data);
-    BufferPieces pieces(*context->wire());
+    wrote_bound(*context, wire, target, offset, size, data);
+    BufferPieces pieces(wire);
     if (pieces.cuts_write(size, data))
         return pieces.write(target, offset, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
-    glproto::av_glBufferSubData(*context->wire(), target, offset, size, data);
+    glproto::av_glBufferSubData(wire, target, offset, size, data);
 }
 
 void ManualCalls::named_buffer_sub_data(uint32_t buffer, intptr_t offset, intptr_t size, const void *data)
@@ -223,13 +237,14 @@ void ManualCalls::get_buffer_sub_data(uint32_t target, intptr_t offset, intptr_t
     AV_SCOPE("ManualCalls::get_buffer_sub_data");
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
-    const uint32_t sliced = sliced_buffer(*context, target);
+    ClientTransport &wire = *context->wire();
+    const uint32_t   sliced = sliced_buffer(*context, target);
     if (sliced != 0u) return context->read_sliced(sliced, offset, size, data);
-    context->mappings().flush_persistent(*context->wire());
-    BufferPieces pieces(*context->wire());
+    context->mappings().flush_persistent(wire);
+    BufferPieces pieces(wire);
     if (pieces.cuts_read(size, data))
         return pieces.read(target, offset, static_cast<size_t>(size), static_cast<uint8_t *>(data));
-    glproto::av_glGetBufferSubData(*context->wire(), target, offset, size, data);
+    glproto::av_glGetBufferSubData(wire, target, offset, size, data);
 }
 
 void ManualCalls::get_named_buffer_sub_data(uint32_t buffer, intptr_t offset, intptr_t size, void *data)
@@ -512,7 +527,7 @@ void ManualCalls::buffer_pointer(uint32_t target, uint32_t pname, void **params)
     if (context == nullptr || params == nullptr) return;
     if (pname != gl_buffer_map_pointer) return context->record(gl_invalid_enum);
     uint32_t buffer = 0u;
-    if (!bound_to(*context, target, buffer)) return;
+    if (!bound_to(*context, target, buffer)) return host_judges(*context, target);
     if (buffer == 0u) return context->record(gl_invalid_operation);
     *params = context->mappings().pointer_of(buffer);
 }
@@ -533,7 +548,7 @@ bool ManualCalls::buffer_map_state(uint32_t target, uint32_t pname, int64_t &val
     int64_t               unmapped = 0;
     if (context == nullptr || !context->mappings().map_state(0u, pname, unmapped)) return false;
     uint32_t buffer = 0u;
-    if (!bound_to(*context, target, buffer)) return true;
+    if (!bound_to(*context, target, buffer)) return false;
     if (buffer == 0u) {
         context->record(gl_invalid_operation);
         return true;
@@ -715,16 +730,17 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
     if (context == nullptr) return;
     const uint32_t refused = storage_refusal(size, flags);
     if (refused != 0u) return context->record(refused);
+    ClientTransport &wire = *context->wire();
     StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, data != nullptr);
     uint32_t         buffer = 0u;
     if (context->slices().offers(size, flags) && bound_to(*context, target, buffer) &&
-        context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
+        context->slices().place(wire, buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return store.took();
-    BufferPieces pieces(*context->wire());
+    BufferPieces pieces(wire);
     const bool   cut = store.cut(pieces, data);
     store.flag(flags);
     store.open();
-    glproto::av_glBufferStorage(*context->wire(), target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
+    glproto::av_glBufferStorage(wire, target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
     if (!store.taken()) return;
     if (bound_to(*context, target, buffer)) context->mappings().keep_flags(buffer, flags);
     if (cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
@@ -1716,16 +1732,36 @@ void ManualCalls::record(uint32_t error)
     if (context != nullptr) context->record(error);
 }
 
+// GL 4.6 6.1: the buffer bound to a target the ICD keeps, asked of the host where the ICD lost track of it (a transform
+// feedback object bound, a client attribute stack too deep to save). A target it does not keep is the host's to judge:
+// nothing is answered here and no error is raised that the host would not raise.
 bool ManualCalls::bound_to(GuestGlContext &context, uint32_t target, uint32_t &buffer)
 {
     AV_SCOPE("ManualCalls::bound_to");
-    if (!context.arrays().tracks(target)) {
-        context.record(gl_invalid_enum);
-        return false;
-    }
-    const uint32_t bound = context.arrays().bound_buffer(target);
-    buffer = bound == ClientArrayState::unknown ? 0u : bound;
+    const uint32_t query = context.arrays().binding_query(target);
+    if (query == 0u) return false;
+    buffer = context.arrays().bound_buffer(target);
+    if (buffer != ClientArrayState::unknown) return true;
+    ClientTransport *const wire = context.wire();
+    if (wire == nullptr) return false;
+    int32_t bound = 0;
+    glproto::av_glGetIntegerv(*wire, query, &bound);
+    if (context.wire() == nullptr) return false;
+    buffer = static_cast<uint32_t>(bound);
+    context.arrays().bind_buffer(target, buffer);
     return true;
+}
+
+// A target call on a target the ICD does not keep: the host's GL raises for it what the call would (GL 4.6 6.3, 6.7),
+// INVALID_ENUM for a target it does not know either and INVALID_OPERATION for one with no buffer bound. No buffer is
+// mapped, since the ICD cannot name the one bound there.
+void ManualCalls::host_judges(GuestGlContext &context, uint32_t target)
+{
+    AV_SCOPE("ManualCalls::host_judges");
+    constexpr uint32_t     gl_buffer_size = 0x8764u;
+    ClientTransport *const wire = context.wire();
+    int32_t                size = 0;
+    if (wire != nullptr) glproto::av_glGetBufferParameteriv(*wire, target, gl_buffer_size, &size);
 }
 
 void *ManualCalls::map_name(GuestGlContext &context, uint32_t buffer, int64_t offset, int64_t length,
@@ -1781,13 +1817,13 @@ uint32_t ManualCalls::replaced_on(GuestGlContext &context, uint32_t target)
     return 0u;
 }
 
-void ManualCalls::wrote_bound(GuestGlContext &context, uint32_t target, intptr_t offset, intptr_t size,
-                              const void *data)
+void ManualCalls::wrote_bound(GuestGlContext &context, ClientTransport &wire, uint32_t target, intptr_t offset,
+                              intptr_t size, const void *data)
 {
     AV_SCOPE("ManualCalls::wrote_bound");
     const uint32_t buffer = context.arrays().bound_buffer(target);
     if (buffer == ClientArrayState::unknown)
-        context.mappings().host_writes_any(*context.wire());
+        context.mappings().host_writes_any(wire);
     else if (offset >= 0 && size >= 0)
         context.mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
 }

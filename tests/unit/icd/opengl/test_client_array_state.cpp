@@ -109,7 +109,7 @@ TEST(client_array_state, buffers_are_kept_per_target_and_unbound_when_deleted)
   CHECK_EQ(state.bound_buffer(ClientArrayState::array_buffer), 6u);
   CHECK_EQ(state.bound_buffer(0x8A11u), 9u);
   state.bind_buffer(0x0DE1u, 3u);
-  CHECK_EQ(state.bound_buffer(0x0DE1u), 0u);
+  CHECK_EQ(state.bound_buffer(0x0DE1u), ClientArrayState::unknown);
   const std::uint32_t deleted[] = {0u, 4u, 12u};
   state.delete_buffers(3, deleted);
   CHECK(!state.pixel_buffer_bound(true));
@@ -120,15 +120,22 @@ TEST(client_array_state, buffers_are_kept_per_target_and_unbound_when_deleted)
   CHECK_EQ(state.bound_buffer(ClientArrayState::array_buffer), 6u);
   CHECK(state.invariants_hold()); }
 
-TEST(client_array_state, every_buffer_target_is_kept)
+TEST(client_array_state, every_buffer_target_of_table_6_1_is_kept_and_names_the_query_answering_its_binding)
 { constexpr std::uint32_t targets[] = {0x8892u, 0x88EBu, 0x88ECu, 0x9192u, 0x8A11u, 0x8C2Au, 0x8C8Eu,
-                                       0x8F36u, 0x8F37u, 0x8F3Fu, 0x90D2u, 0x90EEu, 0x92C0u};
+                                       0x8F36u, 0x8F37u, 0x8F3Fu, 0x90D2u, 0x90EEu, 0x92C0u, 0x80EEu};
+  constexpr std::uint32_t queries[] = {0x8894u, 0x88EDu, 0x88EFu, 0x9193u, 0x8A28u, 0x8C2Au, 0x8C8Fu,
+                                       0x8F36u, 0x8F37u, 0x8F43u, 0x90D3u, 0x90EFu, 0x92C1u, 0x80EFu};
   av::MockPlatform platform;
   ClientArrayState state(platform);
   std::uint32_t    buffer = 20u;
   for (const std::uint32_t target : targets) state.bind_buffer(target, buffer++);
   buffer = 20u;
   for (const std::uint32_t target : targets) CHECK_EQ(state.bound_buffer(target), buffer++);
+  for (std::size_t row = 0u; row < sizeof targets / sizeof targets[0]; row++)
+    CHECK_EQ(state.binding_query(targets[row]), queries[row]);
+  CHECK_EQ(state.binding_query(ClientArrayState::element_array_buffer), 0x8895u);
+  CHECK_EQ(state.binding_query(0x9160u), 0u);
+  CHECK_EQ(state.binding_query(0x1234u), 0u);
   CHECK(state.invariants_hold()); }
 
 TEST(client_array_state, a_buffer_binding_the_host_may_have_moved_is_forgotten_and_a_later_bind_is_known_again)
@@ -146,8 +153,8 @@ TEST(client_array_state, a_buffer_binding_the_host_may_have_moved_is_forgotten_a
   state.forget_buffer(0x0DE1u);
   CHECK_EQ(state.bound_buffer(ClientArrayState::pixel_pack_buffer), ClientArrayState::unknown);
   CHECK_EQ(state.bound_buffer(ClientArrayState::array_buffer), 7u);
-  CHECK(!state.tracks(0x0DE1u));
-  CHECK_EQ(state.bound_buffer(0x0DE1u), 0u);
+  CHECK_EQ(state.binding_query(0x0DE1u), 0u);
+  CHECK_EQ(state.bound_buffer(0x0DE1u), ClientArrayState::unknown);
   const std::uint32_t deleted[] = {5u};
   state.delete_buffers(1, deleted);
   CHECK_EQ(state.bound_buffer(0x8A11u), ClientArrayState::unknown);
@@ -160,12 +167,12 @@ TEST(client_array_state, every_target_with_a_row_is_tracked_and_the_element_buff
   ClientArrayState state(platform);
   CHECK_EQ(state.bound_buffer(ClientArrayState::array_buffer), 0u);
   state.bind_buffer(0x8F37u, 4u);
-  CHECK(state.tracks(0x8F37u));
+  CHECK(state.binding_query(0x8F37u) != 0u);
   CHECK_EQ(state.bound_buffer(0x8F37u), 4u);
-  CHECK(!state.tracks(0x0DE1u));
+  CHECK_EQ(state.binding_query(0x0DE1u), 0u);
   state.bind_buffer(0x0DE1u, 9u);
-  CHECK_EQ(state.bound_buffer(0x0DE1u), 0u);
-  CHECK(state.tracks(ClientArrayState::element_array_buffer));
+  CHECK_EQ(state.bound_buffer(0x0DE1u), ClientArrayState::unknown);
+  CHECK(state.binding_query(ClientArrayState::element_array_buffer) != 0u);
   state.bind_buffer(ClientArrayState::element_array_buffer, 5u);
   CHECK_EQ(state.bound_buffer(ClientArrayState::element_array_buffer), 5u);
   CHECK_STATUS(state.bind_vertex_array(2u), av::Status::ok);

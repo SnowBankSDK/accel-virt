@@ -11,6 +11,7 @@ enum : uint32_t {
     gl_unpack_alignment = 0x0CF5u, gl_pack_row_length = 0x0D02u, gl_pack_skip_rows = 0x0D03u,
     gl_pack_skip_pixels = 0x0D04u, gl_pack_alignment = 0x0D05u, gl_pack_skip_images = 0x806Bu,
     gl_pack_image_height = 0x806Cu, gl_unpack_skip_images = 0x806Du, gl_unpack_image_height = 0x806Eu,
+    gl_element_array_buffer_binding = 0x8895u,
 };
 
 constexpr uint32_t buffer_targets_kept[] = {
@@ -18,8 +19,18 @@ constexpr uint32_t buffer_targets_kept[] = {
     0x9192u ,         0x8A11u ,           0x8C2Au ,
     0x8C8Eu , 0x8F36u ,    0x8F37u ,
     0x8F3Fu , 0x90D2u ,    0x90EEu ,
-    0x92C0u ,
+    0x92C0u ,         0x80EEu ,
 };
+
+// The *_BINDING name GetIntegerv answers each kept target's binding with, row for row.
+constexpr uint32_t buffer_binding_queries[] = {
+    0x8894u ,         0x88EDu ,        0x88EFu ,
+    0x9193u ,         0x8A28u ,           0x8C2Au ,
+    0x8C8Fu , 0x8F36u ,    0x8F37u ,
+    0x8F43u , 0x90D3u ,    0x90EFu ,
+    0x92C1u ,         0x80EFu ,
+};
+static_assert(sizeof buffer_binding_queries == sizeof buffer_targets_kept);
 
 constexpr uint32_t texture_targets_kept[] = {
     0x0DE0u ,       0x0DE1u ,       0x806Fu ,         0x8C18u ,
@@ -109,10 +120,13 @@ void ClientArrayState::bind_buffer(uint32_t target, uint32_t buffer)
     if (slot != buffer_targets) buffers_[slot] = buffer;
 }
 
-bool ClientArrayState::tracks(uint32_t target) const
+// Every target of GL 4.6 Table 6.1 is kept; 0 names a target that is not, whose binding only the host knows.
+uint32_t ClientArrayState::binding_query(uint32_t target) const
 {
-    AV_SCOPE("ClientArrayState::tracks");
-    return target == element_array_buffer || buffer_slot(target) != buffer_targets;
+    AV_SCOPE("ClientArrayState::binding_query");
+    if (target == element_array_buffer) return gl_element_array_buffer_binding;
+    const uint32_t slot = buffer_slot(target);
+    return slot == buffer_targets ? 0u : buffer_binding_queries[slot];
 }
 
 void ClientArrayState::push_client(uint32_t mask)
@@ -231,7 +245,7 @@ uint32_t ClientArrayState::bound_buffer(uint32_t target) const
         return elements == nullptr ? unknown : *elements;
     }
     const uint32_t slot = buffer_slot(target);
-    return slot == buffer_targets ? 0u : buffers_[slot];
+    return slot == buffer_targets ? unknown : buffers_[slot];
 }
 
 bool ClientArrayState::pixel_buffer_bound(bool packing) const
