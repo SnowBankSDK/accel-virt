@@ -8,6 +8,7 @@
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
 #include "harness/executor/executor_log_rig.hpp"
+#include "harness/executor/host_gl_answers.hpp"
 #include "harness/executor/root_under_test.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/d3d/resource_misc.hpp"
@@ -97,7 +98,20 @@ public:
           attach_(reinterpret_cast<PFNGLFRAMEBUFFERTEXTURE2DPROC>(eglGetProcAddress("glFramebufferTexture2D"))),
           status_(reinterpret_cast<PFNGLCHECKFRAMEBUFFERSTATUSPROC>(eglGetProcAddress("glCheckFramebufferStatus"))),
           read_pixels_(reinterpret_cast<PFNGLREADPIXELSPROC>(eglGetProcAddress("glReadPixels"))),
-          error_(reinterpret_cast<PFNGLGETERRORPROC>(eglGetProcAddress("glGetError")))
+          error_(reinterpret_cast<PFNGLGETERRORPROC>(eglGetProcAddress("glGetError"))),
+          texture_image_(reinterpret_cast<PFNGLTEXIMAGE2DPROC>(eglGetProcAddress("glTexImage2D"))),
+          create_shader_(reinterpret_cast<PFNGLCREATESHADERPROC>(eglGetProcAddress("glCreateShader"))),
+          source_(reinterpret_cast<PFNGLSHADERSOURCEPROC>(eglGetProcAddress("glShaderSource"))),
+          compile_(reinterpret_cast<PFNGLCOMPILESHADERPROC>(eglGetProcAddress("glCompileShader"))),
+          delete_shader_(reinterpret_cast<PFNGLDELETESHADERPROC>(eglGetProcAddress("glDeleteShader"))),
+          create_program_(reinterpret_cast<PFNGLCREATEPROGRAMPROC>(eglGetProcAddress("glCreateProgram"))),
+          attach_shader_(reinterpret_cast<PFNGLATTACHSHADERPROC>(eglGetProcAddress("glAttachShader"))),
+          link_(reinterpret_cast<PFNGLLINKPROGRAMPROC>(eglGetProcAddress("glLinkProgram"))),
+          program_value_(reinterpret_cast<PFNGLGETPROGRAMIVPROC>(eglGetProcAddress("glGetProgramiv"))),
+          use_(reinterpret_cast<PFNGLUSEPROGRAMPROC>(eglGetProcAddress("glUseProgram"))),
+          delete_program_(reinterpret_cast<PFNGLDELETEPROGRAMPROC>(eglGetProcAddress("glDeleteProgram"))),
+          viewport_(reinterpret_cast<PFNGLVIEWPORTPROC>(eglGetProcAddress("glViewport"))),
+          draw_(reinterpret_cast<PFNGLDRAWARRAYSPROC>(eglGetProcAddress("glDrawArrays"))), program_(0u)
     {
         const char *const extensions = eglQueryString(display_, EGL_EXTENSIONS);
         if (extensions == nullptr || std::strstr(extensions, "EGL_EXT_image_dma_buf_import") == nullptr ||
@@ -114,6 +128,7 @@ public:
     ~EglConsumer()
     {
         if (context_ == EGL_NO_CONTEXT) return;
+        if (program_ != 0u) delete_program_(program_);
         eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglDestroyContext(display_, context_);
     }
@@ -157,26 +172,83 @@ public:
             std::fprintf(stderr, "eglCreateImageKHR refused the export: 0x%x\n", eglGetError());
             return false;
         }
-        GLuint texture = 0u, framebuffer = 0u;
+        // EGL_EXT_image_dma_buf_import_modifiers: a format and modifier the driver lists as external only bind to
+        // GL_TEXTURE_EXTERNAL_OES alone, which no framebuffer takes, so the image is drawn texel for texel into a
+        // texture one does. NVIDIA 620 lists LINEAR so and refuses it for GL_TEXTURE_2D (GL_INVALID_OPERATION).
+        const bool   external = av::HostGlAnswers().external_only(image.fourcc, image.modifier);
+        const GLenum bound = external ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
+        GLuint       texture = 0u, copy = 0u, framebuffer = 0u;
         gen_textures_(1, &texture);
-        bind_texture_(GL_TEXTURE_2D, texture);
-        target_(GL_TEXTURE_2D, made);
+        bind_texture_(bound, texture);
+        target_(bound, made);
+        if (external) {
+            gen_textures_(1, &copy);
+            bind_texture_(GL_TEXTURE_2D, copy);
+            texture_image_(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(image.width),
+                           static_cast<GLsizei>(image.height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        }
         gen_framebuffers_(1, &framebuffer);
         bind_framebuffer_(GL_FRAMEBUFFER, framebuffer);
-        attach_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-        const bool complete = status_(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        attach_(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, external ? copy : texture, 0);
+        const bool complete = status_(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+                              (!external || drew(texture, image.width, image.height));
         if (complete)
             read_pixels_(0, 0, static_cast<GLsizei>(image.width), static_cast<GLsizei>(image.height), GL_RGBA,
                          GL_UNSIGNED_BYTE, pixels);
         const bool read = complete && error_() == GL_NO_ERROR;
         bind_framebuffer_(GL_FRAMEBUFFER, 0u);
         delete_framebuffers_(1, &framebuffer);
+        if (copy != 0u) delete_textures_(1, &copy);
         delete_textures_(1, &texture);
         destroy_image_(display_, made);
         return read;
     }
 
 private:
+    bool drew(GLuint external, std::uint32_t across, std::uint32_t down)
+    {
+        if (program_ == 0u) program_ = linked();
+        if (program_ == 0u) return false;
+        use_(program_);
+        viewport_(0, 0, static_cast<GLsizei>(across), static_cast<GLsizei>(down));
+        bind_texture_(GL_TEXTURE_EXTERNAL_OES, external);
+        draw_(GL_TRIANGLES, 0, 3);
+        use_(0u);
+        return error_() == GL_NO_ERROR;
+    }
+
+    GLuint linked()
+    {
+        const char *const sources[] = {
+            "#version 300 es\n"
+            "void main() {\n"
+            "    vec2 at = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+            "    gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);\n"
+            "}\n",
+            "#version 300 es\n"
+            "#extension GL_OES_EGL_image_external_essl3 : require\n"
+            "precision highp float;\n"
+            "uniform samplerExternalOES image;\n"
+            "out vec4 colour;\n"
+            "void main() { colour = texelFetch(image, ivec2(gl_FragCoord.xy), 0); }\n",
+        };
+        const GLenum kinds[] = {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER};
+        const GLuint program = create_program_();
+        for (std::uint32_t at = 0u; at < 2u; at++) {
+            const GLuint shader = create_shader_(kinds[at]);
+            source_(shader, 1, &sources[at], nullptr);
+            compile_(shader);
+            attach_shader_(program, shader);
+            delete_shader_(shader);
+        }
+        link_(program);
+        GLint done = GL_FALSE;
+        program_value_(program, GL_LINK_STATUS, &done);
+        if (done == GL_TRUE) return program;
+        delete_program_(program);
+        return 0u;
+    }
+
     EGLDisplay                          display_;
     EGLContext                          context_;
     PFNEGLCREATEIMAGEKHRPROC            create_image_;
@@ -195,6 +267,20 @@ private:
     PFNGLCHECKFRAMEBUFFERSTATUSPROC     status_;
     PFNGLREADPIXELSPROC                 read_pixels_;
     PFNGLGETERRORPROC                   error_;
+    PFNGLTEXIMAGE2DPROC                 texture_image_;
+    PFNGLCREATESHADERPROC               create_shader_;
+    PFNGLSHADERSOURCEPROC               source_;
+    PFNGLCOMPILESHADERPROC              compile_;
+    PFNGLDELETESHADERPROC               delete_shader_;
+    PFNGLCREATEPROGRAMPROC              create_program_;
+    PFNGLATTACHSHADERPROC               attach_shader_;
+    PFNGLLINKPROGRAMPROC                link_;
+    PFNGLGETPROGRAMIVPROC               program_value_;
+    PFNGLUSEPROGRAMPROC                 use_;
+    PFNGLDELETEPROGRAMPROC              delete_program_;
+    PFNGLVIEWPORTPROC                   viewport_;
+    PFNGLDRAWARRAYSPROC                 draw_;
+    GLuint                              program_;
 };
 
 bool signalled(int fd, int timeout_ms)

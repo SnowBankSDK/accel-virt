@@ -13,8 +13,11 @@ public:
 
     bool takes_memory_object(int fd, std::uint64_t bytes) const;
     bool takes_rows(std::uint32_t fourcc) const;
+    bool external_only(std::uint32_t fourcc, std::uint64_t modifier) const;
 
 private:
+    bool listed(std::uint32_t fourcc, std::uint64_t modifier, bool &external) const;
+
     void (*create_)(int, unsigned *);
     void (*parameter_)(unsigned, unsigned, const int *);
     void (*import_)(unsigned, std::uint64_t, unsigned, int);

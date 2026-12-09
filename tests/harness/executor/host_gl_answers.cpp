@@ -51,15 +51,31 @@ bool HostGlAnswers::takes_memory_object(int fd, std::uint64_t bytes) const
 // and not as external only; NVIDIA 620 lists them for external textures alone.
 bool HostGlAnswers::takes_rows(std::uint32_t fourcc) const
 {
+    bool external = true;
+    return listed(fourcc, drm_format_mod_linear, external) && !external;
+}
+
+// An image of a format and modifier the driver lists as external only binds to GL_TEXTURE_EXTERNAL_OES alone.
+bool HostGlAnswers::external_only(std::uint32_t fourcc, std::uint64_t modifier) const
+{
+    bool external = false;
+    return listed(fourcc, modifier, external) && external;
+}
+
+bool HostGlAnswers::listed(std::uint32_t fourcc, std::uint64_t modifier, bool &external) const
+{
     void *const   display = eglGetCurrentDisplay();
     std::uint64_t modifiers[most_modifiers] = {};
-    unsigned      external[most_modifiers] = {};
-    int           listed = 0;
+    unsigned      only[most_modifiers] = {};
+    int           count = 0;
     if (query_ == nullptr || display == EGL_NO_DISPLAY ||
-        query_(display, static_cast<int>(fourcc), most_modifiers, modifiers, external, &listed) == 0u)
+        query_(display, static_cast<int>(fourcc), most_modifiers, modifiers, only, &count) == 0u)
         return false;
-    for (int at = 0; at < listed && at < most_modifiers; at++)
-        if (modifiers[at] == drm_format_mod_linear) return external[at] == 0u;
+    for (int at = 0; at < count && at < most_modifiers; at++) {
+        if (modifiers[at] != modifier) continue;
+        external = only[at] != 0u;
+        return true;
+    }
     return false;
 }
 
