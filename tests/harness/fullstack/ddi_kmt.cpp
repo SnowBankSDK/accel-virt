@@ -106,7 +106,8 @@ DdiKmt::DdiKmt(MockPlatform &platform, const DdiTable &table, FakeDxgkrnlFdo &fd
       allocations_{}, contexts_{}, queues_{}, hardware_queues_{}, doorbells_{},
       fabric_(platform), hardware_scheduling_(false), refuse_tail_publishing_(false), refuse_host_windows_(false), watching_(false), kernel_copy_{},
       next_handle_(first_handle), next_aperture_page_(0u), next_gpu_address_(first_gpu_address), paging_fence_(0u),
-      next_chunk_address_(chunk_ram_address), last_code_(0u), started_ns_(now_ns()), guest_origin_(0u)
+      next_chunk_address_(chunk_ram_address), last_code_(0u), started_ns_(now_ns()), guest_origin_(0u),
+      blank_waits_(0u), repeated_blank_wait_(0u), skipped_blank_wait_(0u)
 {
     host_.add_guest_ram(chunk_ram_address, chunk_ram_bytes);
     platform_.back_pages_with(&lend_chunk_ram, this);
@@ -746,8 +747,10 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
         started_ns_ += now_ns() - paused_ns;
         return enabled;
     }
-    const std::uint32_t before = fences_.vertical_blanks();
-    for (std::uint64_t waited = 0u; fences_.vertical_blanks() == before && waited < blank_patience;) {
+    blank_waits_++;
+    const std::uint32_t pulses = blank_waits_ == repeated_blank_wait_ ? 0u : blank_waits_ == skipped_blank_wait_ ? 2u : 1u;
+    const std::uint32_t woken = fences_.vertical_blanks() + pulses;
+    for (std::uint64_t waited = 0u; fences_.vertical_blanks() < woken && waited < blank_patience;) {
         std::uint64_t deadline = 0u;
         if (!next_host_deadline(deadline)) break;
         const std::uint64_t resumed_ns = now_ns();
@@ -766,12 +769,16 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
     const Status disabled =
         answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_disable_no_phase}));
     started_ns_ += now_ns() - paused_ns;
-    if (fences_.vertical_blanks() == before) {
+    if (fences_.vertical_blanks() < woken) {
         last_code_ = timed_out;
         return Status::not_found;
     }
     return disabled;
 }
+
+void DdiKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait; }
+
+void DdiKmt::skip_blank_at(std::uint32_t wait) { skipped_blank_wait_ = wait; }
 
 Status DdiKmt::escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
                       std::uint32_t size)

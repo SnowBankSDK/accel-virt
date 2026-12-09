@@ -892,10 +892,12 @@ Status MockKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t dev
     const Object *const object = find(Kind::device, device);
     if (find(Kind::adapter, adapter) == nullptr || object == nullptr || object->owner != adapter || source != 0u)
         return misuse();
+    const std::uint32_t waits = calls_[static_cast<unsigned>(Call::wait_for_vertical_blank)];
+    if (waits == repeated_blank_wait_) return succeed();
     const std::uint64_t now = ticks_ + read_ticks_;
     ticks_ += blank_boundaries_ && blank_period_ != 0u ? blank_period_ - now % blank_period_ : blank_period_;
-    if (slip_nth_ != 0u && calls_[static_cast<unsigned>(Call::wait_for_vertical_blank)] % slip_nth_ == 0u)
-        ticks_ += slip_ticks_;
+    if (slip_nth_ != 0u && waits % slip_nth_ == 0u) ticks_ += slip_ticks_;
+    if (waits == skipped_blank_wait_) ticks_ += blank_period_;
     return succeed();
 }
 
@@ -1381,6 +1383,10 @@ void MockKmt::slip_every(std::uint32_t nth, std::uint64_t ticks)
     slip_nth_ = nth;
     slip_ticks_ = ticks;
 }
+
+void MockKmt::repeat_blank_at(std::uint32_t wait) { repeated_blank_wait_ = wait; }
+
+void MockKmt::skip_blank_at(std::uint32_t wait) { skipped_blank_wait_ = wait; }
 
 std::uint32_t MockKmt::last_code() const { return last_code_; }
 

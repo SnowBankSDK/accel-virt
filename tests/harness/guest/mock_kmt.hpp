@@ -244,6 +244,8 @@ public:
     void          set_frequency(std::uint64_t frequency);
     void          reads_clock(ClockReader *reader, std::uint64_t step);
     void          slip_every(std::uint32_t nth, std::uint64_t ticks);
+    void          repeat_blank_at(std::uint32_t wait);
+    void          skip_blank_at(std::uint32_t wait);
     void          answer_waits(const std::uint8_t *answer, std::uint32_t size);
     void          queue_answer(const std::uint8_t *answer, std::uint32_t size);
     void          queue_too_large(std::uint32_t required);
@@ -459,6 +461,8 @@ private:
     std::uint32_t refresh_millihz_ = 0u;
     std::uint32_t slip_nth_;
     std::uint64_t slip_ticks_;
+    std::uint32_t repeated_blank_wait_ = 0u;
+    std::uint32_t skipped_blank_wait_ = 0u;
     std::uint64_t wait_cost_;
     std::uint32_t timeouts_while_consuming_;
     std::uint32_t timeouts_while_beating_;

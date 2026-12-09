@@ -114,6 +114,8 @@ public:
     DoorbellFabric &fabric();
 
     Status   wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t device, std::uint32_t source) override;
+    void     repeat_blank_at(std::uint32_t wait);
+    void     skip_blank_at(std::uint32_t wait);
     Status   scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosition &position) override;
     Status   refresh_millihz(std::uint32_t adapter, std::uint32_t source, std::uint32_t &millihz) override;
     Status   escape(std::uint32_t adapter, std::uint32_t device, std::uint32_t context, std::uint8_t *data,
@@ -247,6 +249,9 @@ private:
     std::uint32_t                last_code_;
     std::uint64_t                started_ns_;
     std::uint64_t                guest_origin_;
+    std::uint32_t                blank_waits_;
+    std::uint32_t                repeated_blank_wait_;
+    std::uint32_t                skipped_blank_wait_;
 };
 
 }
