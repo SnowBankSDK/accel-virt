@@ -53,9 +53,13 @@ void GlErrorQueue::record(uint32_t error)
     word_.record(error);
 }
 
-void GlErrorQueue::recover()
+// A backend serves one session after another in its slot, and each session's guest counts the published errors from
+// zero: none the last session counted may stay in the word the next one reads.
+void GlErrorQueue::restart()
 {
-    AV_SCOPE("GlErrorQueue::recover");
+    AV_SCOPE("GlErrorQueue::restart");
+    word_ = GlErrorWord();
+    marked_ = word_.word();
     lost_ = false;
 }
 

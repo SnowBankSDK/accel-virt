@@ -60,7 +60,8 @@ constexpr std::size_t   pixel_blob_floor = 4096u;
 
 constexpr std::uint32_t slot_new_list = 0u, slot_end_list = 1u, slot_call_list = 2u, slot_gen_lists = 5u,
                         slot_begin = 7u, slot_color_3f = 13u, slot_end = 43u, slot_vertex_2f = 128u,
-                        slot_load_identity = 290u, slot_matrix_mode = 293u, slot_get_integerv = 263u;
+                        slot_hint = 158u, slot_load_identity = 290u, slot_matrix_mode = 293u,
+                        slot_get_integerv = 263u;
 constexpr std::uint32_t slot_tex_image_2d = 183u, slot_clear = 203u, slot_clear_color = 206u,
                         slot_finish = 216u, slot_flush = 217u, slot_read_pixels = 256u, slot_get_error = 261u,
                         slot_get_string = 275u, slot_bind_texture = 307u, slot_gen_textures = 328u;
@@ -1205,5 +1206,43 @@ TEST(fullstack_opengl_icd, a_buffer_reports_and_maps_by_the_storage_the_applicat
     CHECK(gl.make_current(nullptr, nullptr));
     CHECK(gl.delete_context(second));
     CHECK(gl.delete_context(first)); }
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }
+
+TEST(fullstack_opengl_icd, a_process_that_follows_one_whose_host_gl_raised_an_error_reads_none_of_that_error)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  constexpr GLenum invalid_enum = 0x0500u, no_such_hint = 0x7FFFu, nicest = 0x1102u;
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const context = gl.create_context(process.dc());
+    CHECK(context != nullptr);
+    CHECK(gl.make_current(process.dc(), context));
+    gl.gl<void (APIENTRY *)(GLenum, GLenum)>(slot_hint)(no_such_hint, nicest);
+    gl.gl<void (APIENTRY *)()>(slot_finish)();
+    CHECK_EQ(gl.gl<GLenum (APIENTRY *)()>(slot_get_error)(), invalid_enum);
+    CHECK_EQ(gl.gl<GLenum (APIENTRY *)()>(slot_get_error)(), 0u);
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(context)); }
+  CHECK_EQ(rig.device().device().contexts(), 0u);
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const context = gl.create_context(process.dc());
+    CHECK(context != nullptr);
+    CHECK(gl.make_current(process.dc(), context));
+    gl.gl<void (APIENTRY *)()>(slot_finish)();
+    CHECK_EQ(gl.gl<GLenum (APIENTRY *)()>(slot_get_error)(), 0u);
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(context)); }
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }

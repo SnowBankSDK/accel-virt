@@ -525,6 +525,21 @@ TEST(opengl_backend_software, an_error_recorded_by_the_decoder_lands_in_the_publ
   CHECK_EQ(OpenGlBackendProbe::errors(backend, 1u), 2u);
   CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 0u); }
 
+TEST(opengl_backend_software, a_session_in_a_backend_another_session_left_publishes_none_of_the_errors_counted_before_it)
+{ if (skipped()) return;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  backend.record_error(0x0502u);
+  backend.record_error(0x0500u);
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 1u);
+  backend.shut_down();
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 0u), 0u);
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 0u);
+  backend.record_error(0x0502u);
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 2u), 1u);
+  backend.shut_down(); }
+
 TEST(opengl_backend_software, the_guest_is_offered_no_program_binary_format_and_no_shader_binary_format_but_spir_v)
 { if (skipped()) return;
   OpenGlBackend backend(executor_log.opengl());

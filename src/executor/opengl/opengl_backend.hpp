@@ -127,6 +127,7 @@ private:
     GlSharedFences *shared_fences_;
     GlFenceLoans    loans_;
     GlBatchProgress progress_;
+    GlErrorWord     errors_;
     GlErrorQueue    pending_;
     GlStoreBook     store_book_;
     GlTextureTargets texture_targets_;
@@ -139,7 +140,6 @@ private:
     GuestBytes  guest_;
     GuestRegion region_;
     PublishedSlots published_;
-    GlErrorWord  errors_;
     uint32_t    resolved_;
     uint64_t    ran_;
     uint64_t    submitted_;

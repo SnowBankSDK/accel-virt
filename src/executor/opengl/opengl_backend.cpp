@@ -176,8 +176,8 @@ OpenGlBackend::OpenGlBackend(DriverLog &lines) : OpenGlBackend(heap_, lines)
 }
 
 OpenGlBackend::OpenGlBackend(BlockSource &blocks, DriverLog &lines)
-    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), pending_(gl_, errors_), store_book_(blocks), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_, store_book_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, store_book_, guest_, lines),
-      textures_(gl_, memories_, images_, pending_, texture_targets_), framebuffers_(blocks, gl_, pending_), guest_(), region_(guest_, lines), published_(guest_), errors_(),
+    : heap_(), context_(), gl_(), buffer_bindings_(gl_), import_(), buffers_(), privates_(gl_), natives_(), wake_(), pack_(gl_, buffers_, privates_), fences_(blocks), pacer_(), client_reads_(privates_), shared_fences_(nullptr), loans_(gl_), progress_(gl_, natives_, wake_), errors_(), pending_(gl_, errors_), store_book_(blocks), texture_targets_(gl_, pending_), vram_guard_(blocks, gl_, buffer_bindings_, pending_, texture_targets_, store_book_), memories_(blocks, progress_), images_(blocks), slices_(memories_, gl_, buffer_bindings_, import_, progress_, pending_, privates_, store_book_, guest_, lines),
+      textures_(gl_, memories_, images_, pending_, texture_targets_), framebuffers_(blocks, gl_, pending_), guest_(), region_(guest_, lines), published_(guest_),
       resolved_(0u), ran_(0u), submitted_(0u), fenced_at_(0u), drained_at_(0u), drain_fence_(nullptr),
       current_(false), fence_owed_(false), poll_failure_logged_(false), lines_(lines)
 {
@@ -336,7 +336,7 @@ void OpenGlBackend::shut_down()
     natives_.give_back();
     wake_.unbind();
     context_.close();
-    pending_.recover();
+    pending_.restart();
     gl_ = glproto::RealGl{};
     resolved_ = 0u;
     ran_ = 0u;

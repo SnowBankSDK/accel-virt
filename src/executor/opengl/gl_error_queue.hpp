@@ -21,7 +21,7 @@ public:
     uint32_t take();
     uint32_t drain();
     void     record(uint32_t error);
-    void     recover();
+    void     restart();
     void     mark();
     uint32_t since_mark();
 
