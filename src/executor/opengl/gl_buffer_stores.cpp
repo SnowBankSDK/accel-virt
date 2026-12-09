@@ -5,7 +5,7 @@
 namespace av {
 
 GlBufferStores::GlBufferStores(BlockSource &blocks)
-    : lock_(), stores_(blocks, Pool::paged), promised_(0u), members_(0u)
+    : lock_(), stores_(blocks, Pool::paged), members_(0u), room_(false)
 {
     AV_SCOPE("GlBufferStores::GlBufferStores");
 }
@@ -15,6 +15,7 @@ void GlBufferStores::enter()
     AV_SCOPE("GlBufferStores::enter");
     lock_.acquire();
     members_++;
+    __atomic_store_n(&room_, false, __ATOMIC_RELEASE);
     lock_.release();
 }
 
@@ -25,41 +26,43 @@ void GlBufferStores::leave()
     lock_.acquire();
     if (members_ != 0u && --members_ == 0u) {
         stores_.clear();
-        promised_ = 0u;
+        __atomic_store_n(&room_, false, __ATOMIC_RELEASE);
     }
     lock_.release();
 }
 
-// Room for every row promised and not yet kept, so another context's store between a promise and its keep cannot take
-// the room this one was promised.
-Status GlBufferStores::promise()
+// A call asks the lock only when the room kept ahead could not be made: then it tries again, and is refused when it
+// still cannot.
+Status GlBufferStores::room()
 {
-    AV_SCOPE("GlBufferStores::promise");
+    AV_SCOPE("GlBufferStores::room");
+    if (__atomic_load_n(&room_, __ATOMIC_ACQUIRE)) return Status::ok;
     lock_.acquire();
-    const Status reserved = stores_.reserve(stores_.count() + promised_ + 1u);
-    if (reserved == Status::ok) promised_++;
+    spare_locked();
+    const bool spared = __atomic_load_n(&room_, __ATOMIC_RELAXED);
     lock_.release();
-    return reserved;
+    return spared ? Status::ok : Status::no_memory;
 }
 
+// A call that found room keeps its row in it, and a new row takes the room again for the next call.
 void GlBufferStores::keep(uint32_t buffer, const Store &store)
 {
     AV_SCOPE("GlBufferStores::keep");
     lock_.acquire();
-    if (promised_ != 0u) promised_--;
     Store *const held = stores_.find(buffer);
     uint32_t     slot = 0u;
     if (held != nullptr) *held = store;
-    else static_cast<void>(stores_.insert(buffer, store, slot));
+    else if (stores_.insert(buffer, store, slot) == Status::ok) spare_locked();
     lock_.release();
 }
 
-void GlBufferStores::withdraw()
+// Each member's next call fits in what this reserves, so a member that found room before another's row took it still
+// has its own.
+void GlBufferStores::spare_locked()
 {
-    AV_SCOPE("GlBufferStores::withdraw");
-    lock_.acquire();
-    if (promised_ != 0u) promised_--;
-    lock_.release();
+    AV_SCOPE("GlBufferStores::spare_locked");
+    const bool spared = stores_.reserve(stores_.count() + members_) == Status::ok;
+    __atomic_store_n(&room_, spared, __ATOMIC_RELEASE);
 }
 
 bool GlBufferStores::find(uint32_t buffer, Store &store)
@@ -101,7 +104,7 @@ bool GlBufferStores::invariants_hold()
         rows = rows && known && (!as_data || store.flags_ == data_flags) &&
                (store.kind_ != Kind::memory || store.flags_ == 0u);
     });
-    const bool held = rows && stores_.invariants_hold() && (members_ != 0u || (stores_.count() == 0u && promised_ == 0u));
+    const bool held = rows && stores_.invariants_hold() && (members_ != 0u || stores_.count() == 0u);
     lock_.release();
     return held;
 }

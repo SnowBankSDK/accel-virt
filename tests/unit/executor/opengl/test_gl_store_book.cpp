@@ -102,8 +102,8 @@ TEST(gl_store_book, a_call_there_is_no_room_to_record_is_refused_before_it_runs)
   book.drop();
   av::FailingBlocks group_blocks;
   GlBufferStores    group(group_blocks);
-  book.join(group);
   group_blocks.fail_from(group_blocks.requests() + 1u);
+  book.join(group);
   CHECK_EQ(book.open(3u, first), av::Status::no_memory);
   CHECK(!book.pending());
   book.settle(invalid_operation);
@@ -193,3 +193,25 @@ TEST(gl_store_book, the_last_store_call_names_its_buffer_only_when_the_gl_took_i
   made(rig.one, 7u, first, 0u);
   rig.one.part();
   CHECK(!rig.one.made(buffer)); }
+
+TEST(gl_store_book, room_for_a_refusal_is_kept_ahead_and_a_call_is_refused_only_when_it_cannot_be_made)
+{ av::FailingBlocks blocks;
+  GlStoreBook       book(blocks);
+  made(book, 3u, first, 0u);
+  const std::uint32_t asked = blocks.requests();
+  for (std::uint32_t again = 0u; again < 4u; again++) made(book, 3u, again % 2u == 0u ? second : first, 0u);
+  CHECK_EQ(blocks.requests(), asked);
+  for (std::uint32_t buffer = 10u; buffer < 17u; buffer++) made(book, buffer, first, invalid_operation);
+  blocks.fail_from(blocks.requests() + 1u);
+  made(book, 17u, second, invalid_operation);
+  CHECK(answer(book, 17u).refused);
+  CHECK_EQ(book.open(18u, first), av::Status::no_memory);
+  CHECK(!book.pending());
+  CHECK_EQ(book.open(3u, first), av::Status::no_memory);
+  blocks.heal();
+  made(book, 18u, first, invalid_operation);
+  CHECK(answer(book, 18u).refused);
+  made(book, 10u, second, 0u);
+  CHECK(!answer(book, 10u).refused);
+  CHECK(answer(book, 11u).refused);
+  CHECK(book.invariants_hold()); }

@@ -37,6 +37,7 @@ public:
 
 private:
     void leave();
+    void note_refusal();
 
     GlBufferStores                own_;
     GlBufferStores               *stores_;
@@ -45,6 +46,7 @@ private:
     uint32_t                      buffer_;
     uint32_t                      made_;
     bool                          open_;
+    bool                          spare_;
 };
 
 }

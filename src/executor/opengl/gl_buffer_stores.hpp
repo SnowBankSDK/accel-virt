@@ -15,7 +15,10 @@ class BlockSource;
 // shaped (glBufferStorage with the dynamic storage the ICD's own writes need, the pages of a pin or a slice under a
 // memory object), so what a context reads of a buffer, and whether the buffer takes its sub-data, is answered from the
 // store call the GL took: its kind, the flags the application gave and its size (GL 4.6 6.2, EXT_external_objects,
-// AMD_pinned_memory). Each call is promised room for its row before it runs, so a store the GL takes is always recorded.
+// AMD_pinned_memory). Room for one more row per member context is kept ahead, since a context has one store call open
+// at a time (GlStoreBook): a call finds its room without the lock, the room is made again when a member joins or a new
+// row takes it, a call is refused before it runs only when the room cannot be made, and a store the GL takes is always
+// recorded.
 class GlBufferStores {
 public:
     // A slice is a glBufferStorage the ICD placed over a memory object's pages, which keeps the application's flags.
@@ -36,9 +39,8 @@ public:
     void enter();
     void leave();
 
-    [[nodiscard]] Status promise();
+    [[nodiscard]] Status room();
     void                 keep(uint32_t buffer, const Store &store);
-    void                 withdraw();
     bool                 find(uint32_t buffer, Store &store);
     void                 forget(int32_t count, const uint32_t *buffers);
     uint32_t             count();
@@ -48,10 +50,12 @@ public:
 private:
     friend struct GlBufferStoresProbe;
 
+    void spare_locked();
+
     PosixLock                   lock_;
     KeyedSlots<uint32_t, Store> stores_;
-    uint32_t                    promised_;
     uint32_t                    members_;
+    bool                        room_;
 };
 
 }

@@ -5,7 +5,8 @@
 namespace av {
 
 GlStoreBook::GlStoreBook(BlockSource &blocks)
-    : own_(blocks), stores_(&own_), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u), open_(false)
+    : own_(blocks), stores_(&own_), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u), open_(false),
+      spare_(false)
 {
     AV_SCOPE("GlStoreBook::GlStoreBook");
     own_.enter();
@@ -35,18 +36,19 @@ void GlStoreBook::leave()
     drop();
     stores_->leave();
     refused_.clear();
+    spare_ = false;
 }
 
 // Before the driver runs the call: whichever verdict it reaches has room to be recorded, and a call without that room
-// is refused before it runs.
+// is refused before it runs. A refusal's room is kept ahead (note_refusal), so a call makes it only when that failed.
 Status GlStoreBook::open(uint32_t buffer, const GlBufferStores::Store &store)
 {
     AV_SCOPE("GlStoreBook::open");
     drop();
-    const Status room = refused_.reserve(refused_.count() + 1u);
+    if (!spare_) spare_ = refused_.reserve(refused_.count() + 1u) == Status::ok;
+    if (!spare_) return Status::no_memory;
+    const Status room = stores_->room();
     if (room != Status::ok) return room;
-    const Status promised = stores_->promise();
-    if (promised != Status::ok) return promised;
     buffer_ = buffer;
     store_ = store;
     open_ = true;
@@ -58,15 +60,19 @@ void GlStoreBook::settle(uint32_t verdict)
     AV_SCOPE("GlStoreBook::settle");
     if (!open_) return;
     open_ = false;
-    uint32_t slot = 0u;
     made_ = verdict == 0u ? buffer_ : 0u;
-    if (verdict != 0u) {
-        stores_->withdraw();
-        if (refused_.find(buffer_) == nullptr) static_cast<void>(refused_.insert(buffer_, 1u, slot));
-        return;
-    }
+    if (verdict != 0u) return note_refusal();
     stores_->keep(buffer_, store_);
-    static_cast<void>(refused_.erase(buffer_));
+    if (refused_.count() != 0u) static_cast<void>(refused_.erase(buffer_));
+}
+
+void GlStoreBook::note_refusal()
+{
+    AV_SCOPE("GlStoreBook::note_refusal");
+    uint32_t slot = 0u;
+    if (refused_.find(buffer_) != nullptr) return;
+    static_cast<void>(refused_.insert(buffer_, 1u, slot));
+    spare_ = refused_.reserve(refused_.count() + 1u) == Status::ok;
 }
 
 // A call opened and never judged did not reach the driver, so it made nothing and refused nothing.
@@ -74,9 +80,7 @@ void GlStoreBook::drop()
 {
     AV_SCOPE("GlStoreBook::drop");
     made_ = 0u;
-    if (!open_) return;
     open_ = false;
-    stores_->withdraw();
 }
 
 bool GlStoreBook::pending() const
