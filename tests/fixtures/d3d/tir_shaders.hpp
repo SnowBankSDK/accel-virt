@@ -160,3 +160,89 @@ inline constexpr av::d3dproto::SignatureEntry outputs[] = {
 inline constexpr std::uint32_t outputs_count = 1u;
 
 }
+
+namespace tir_varying_vs {
+
+inline constexpr std::uint32_t tokens[] = {
+    0x00010040u, 0x0000002au,
+    0x0300005fu, 0x001010f2u, 0x00000000u,
+    0x0300005fu, 0x00101032u, 0x00000001u,
+    0x04000067u, 0x001020f2u, 0x00000000u, 0x00000001u,
+    0x03000065u, 0x00102012u, 0x00000001u,
+    0x03000065u, 0x00102012u, 0x00000002u,
+    0x03000065u, 0x00102012u, 0x00000003u,
+    0x05000036u, 0x001020f2u, 0x00000000u, 0x00101e46u, 0x00000000u,
+    0x05000036u, 0x00102012u, 0x00000001u, 0x00101006u, 0x00000001u,
+    0x05000036u, 0x00102012u, 0x00000002u, 0x00101006u, 0x00000001u,
+    0x05000036u, 0x00102012u, 0x00000003u, 0x00101556u, 0x00000001u,
+    0x0100003eu,
+};
+
+inline constexpr av::d3dproto::SignatureEntry inputs[] = {
+    {0u, 0u, 15u, 3u, 0u, 0u},
+    {0u, 1u, 3u, 3u, 0u, 0u},
+};
+inline constexpr std::uint32_t inputs_count = 2u;
+
+inline constexpr av::d3dproto::SignatureEntry outputs[] = {
+    {1u, 0u, 15u, 3u, 0u, 0u},
+    {0u, 1u, 1u, 3u, 0u, 0u},
+    {0u, 2u, 1u, 3u, 0u, 0u},
+    {0u, 3u, 1u, 3u, 0u, 0u},
+};
+inline constexpr std::uint32_t outputs_count = 4u;
+
+}
+
+namespace tir_varying_ps {
+
+inline constexpr std::uint32_t tokens[] = {
+    0x00000050u, 0x00000023u,
+    0x03001062u, 0x00101012u, 0x00000001u,
+    0x03002062u, 0x00101012u, 0x00000002u,
+    0x03000862u, 0x00101012u, 0x00000003u,
+    0x03000065u, 0x001020f2u, 0x00000000u,
+    0x05000036u, 0x00102012u, 0x00000000u, 0x00101006u, 0x00000001u,
+    0x05000036u, 0x00102022u, 0x00000000u, 0x00101006u, 0x00000002u,
+    0x05000036u, 0x00102042u, 0x00000000u, 0x00101006u, 0x00000003u,
+    0x05000036u, 0x00102082u, 0x00000000u, 0x00004001u, 0x3f800000u,
+    0x0100003eu,
+};
+
+inline constexpr av::d3dproto::SignatureEntry inputs[] = {
+    {0u, 1u, 1u, 3u, 0u, 0u},
+    {0u, 2u, 1u, 3u, 0u, 0u},
+    {0u, 3u, 1u, 3u, 0u, 0u},
+};
+inline constexpr std::uint32_t inputs_count = 3u;
+
+inline constexpr av::d3dproto::SignatureEntry outputs[] = {
+    {0u, 0u, 15u, 3u, 0u, 0u},
+};
+inline constexpr std::uint32_t outputs_count = 1u;
+
+}
+
+namespace tir_clip_value_ps {
+
+inline constexpr std::uint32_t tokens[] = {
+    0x00000050u, 0x00000017u,
+    0x04001064u, 0x00101032u, 0x00000001u, 0x00000002u,
+    0x03000065u, 0x001020f2u, 0x00000000u,
+    0x05000036u, 0x00102032u, 0x00000000u, 0x00101046u, 0x00000001u,
+    0x08000036u, 0x001020c2u, 0x00000000u, 0x00004002u,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u,
+    0x0100003eu,
+};
+
+inline constexpr av::d3dproto::SignatureEntry inputs[] = {
+    {2u, 1u, 3u, 3u, 0u, 0u},
+};
+inline constexpr std::uint32_t inputs_count = 1u;
+
+inline constexpr av::d3dproto::SignatureEntry outputs[] = {
+    {0u, 0u, 15u, 3u, 0u, 0u},
+};
+inline constexpr std::uint32_t outputs_count = 1u;
+
+}

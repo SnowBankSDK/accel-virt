@@ -37,6 +37,8 @@ constexpr std::uint32_t blend_op_add = 1u;
 constexpr std::uint32_t size = 64u;
 constexpr std::int64_t subpixels = 256;
 constexpr std::uint32_t untouched = 0xffff0000u;
+constexpr float unwritten = -1000.0f;
+constexpr double value_tolerance = 0.05;
 constexpr std::uint32_t max_triangles = 256u;
 constexpr std::uint32_t forced_counts[] = {2u, 4u, 8u, 16u};
 constexpr std::uint32_t multisample_counts[] = {4u, 8u, 16u};
@@ -59,6 +61,11 @@ enum : std::uint32_t {
     blend_or_id,
     blend_xor_id,
     blend_write_id,
+    value_target_id,
+    value_target_view_id,
+    varying_vs_id,
+    varying_ps_id,
+    clip_value_ps_id,
     rasterizer_normal_id,
     rasterizer_forced_base_id,
 };
@@ -297,6 +304,30 @@ Scene perspective()
     return scene;
 }
 
+Scene varyings()
+{
+    Scene scene;
+    const auto at = [](double x, double y, double a, double b, double w) { return Vertex{x, y, a, b, w}; };
+    scene.add(at(4.0, 4.0, 0.0, 7.0, 1.0), at(30.0, 6.5, 20.0, 13.0, 4.0), at(8.25, 28.0, 10.0, 21.0, 2.0));
+    scene.add(at(34.0, 4.0, 5.0, 3.0, 1.0), at(35.0, 5.5, 15.0, 5.0, 1.0), at(60.0, 30.0, 25.0, 4.0, 4.0));
+    scene.add(at(36.5, 36.0, 2.0, 9.0, 2.0), at(60.0, 40.25, 12.0, 8.0, 1.0), at(40.0, 60.0, 30.0, 6.0, 4.0));
+    scene.add(at(10.25, 40.25, 1.0, 11.0, 1.0), at(10.875, 42.375, 2.0, 14.0, 1.5), at(12.125, 40.5, 3.0, 12.0, 1.25));
+    return scene;
+}
+
+// Slivers whose plane turns edge-on within a pixel of them: past its short
+// edge the plane is behind the eye, yet D3D covers samples up to the edge.
+Scene horizon()
+{
+    Scene scene;
+    for (std::uint32_t i = 0u; i < 6u; i++) {
+        const double x = 4.0 + 10.0 * i + double(i) / 64.0;
+        scene.add(Vertex{x, 2.0, 1.0, 1.0, 1.0}, Vertex{x + 7.0, 61.0, 1.0, 1.0, 2.0},
+                  Vertex{x + 3.0 / 32.0 + double(i) / 16.0, 2.0 + double(i) / 8.0, 1.0, 1.0, 8.0});
+    }
+    return scene;
+}
+
 Scene slivers()
 {
     Scene scene;
@@ -330,6 +361,13 @@ public:
         view.format = format_r32_uint;
         view.dimension = view_texture2d;
         CHECK(av_d3d_CreateRenderTargetView(wire_, target_view_id, view));
+        texture.format = format_r32g32b32a32;
+        texture.bind_flags = bind_render_target;
+        CHECK(av_d3d_CreateResource(wire_, value_target_id, texture, 0u, 0u, 0u));
+        view.resource = value_target_id;
+        view.format = format_r32g32b32a32;
+        CHECK(av_d3d_CreateRenderTargetView(wire_, value_target_view_id, view));
+        view.format = format_r32_uint;
         view.resource = uav_texture_id;
         CHECK(av_d3d_CreateUnorderedAccessView(wire_, uav_view_id, view));
 
@@ -359,6 +397,16 @@ public:
         CHECK(av_d3d_CreateShader(wire_, eval_ps_id, 4u, tir_eval_ps::inputs_count, tir_eval_ps::inputs,
                                    tir_eval_ps::outputs_count, tir_eval_ps::outputs, 0u, nullptr, 0u, nullptr, 0u,
                                    nullptr, 0xffffffffu, tir_eval_ps::tokens, sizeof(tir_eval_ps::tokens)));
+        CHECK(av_d3d_CreateShader(wire_, varying_vs_id, 0u, tir_varying_vs::inputs_count, tir_varying_vs::inputs,
+                                   tir_varying_vs::outputs_count, tir_varying_vs::outputs, 0u, nullptr, 0u, nullptr,
+                                   0u, nullptr, 0xffffffffu, tir_varying_vs::tokens, sizeof(tir_varying_vs::tokens)));
+        CHECK(av_d3d_CreateShader(wire_, varying_ps_id, 4u, tir_varying_ps::inputs_count, tir_varying_ps::inputs,
+                                   tir_varying_ps::outputs_count, tir_varying_ps::outputs, 0u, nullptr, 0u, nullptr,
+                                   0u, nullptr, 0xffffffffu, tir_varying_ps::tokens, sizeof(tir_varying_ps::tokens)));
+        CHECK(av_d3d_CreateShader(wire_, clip_value_ps_id, 4u, tir_clip_value_ps::inputs_count,
+                                   tir_clip_value_ps::inputs, tir_clip_value_ps::outputs_count,
+                                   tir_clip_value_ps::outputs, 0u, nullptr, 0u, nullptr, 0u, nullptr, 0xffffffffu,
+                                   tir_clip_value_ps::tokens, sizeof(tir_clip_value_ps::tokens)));
         const InputElement elements[2] = {{0u, 0u, format_r32g32b32a32, 0u, 0u, 0u},
                                           {0u, 16u, format_r32g32, 0u, 0u, 1u}};
         CHECK(av_d3d_CreateInputLayout(wire_, layout_id, 2u, elements));
@@ -395,6 +443,28 @@ public:
         CHECK(av_d3d_SetBlendState(wire_, blend_or_id, Float4{{0.0f, 0.0f, 0.0f, 0.0f}}, 0xffffffffu));
         draw(scene, samples, attribute_vs_id, attribute_layout_id);
         read(target_id, pixels);
+    }
+
+    void draw_values(const Scene &scene, std::uint32_t samples, std::uint32_t vs, std::uint32_t ps, float *values)
+    {
+        const std::uint32_t targets[1] = {value_target_view_id};
+        CHECK(av_d3d_SetRenderTargets(wire_, 1u, targets, 0u, 1u, 0u, nullptr));
+        CHECK(av_d3d_ClearRenderTargetView(wire_, value_target_view_id,
+                                           Float4{{unwritten, unwritten, unwritten, unwritten}}));
+        CHECK(av_d3d_SetShader(wire_, 4u, ps));
+        CHECK(av_d3d_SetBlendState(wire_, blend_write_id, Float4{{0.0f, 0.0f, 0.0f, 0.0f}}, 0xffffffffu));
+        draw(scene, samples, vs);
+        constexpr std::uint64_t half = size * size * 2u * sizeof(float);
+        for (std::uint64_t offset = 0u; offset < 2u * half; offset += half) {
+            std::uint32_t hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
+            std::uint64_t bytes = 0u;
+            CHECK(av_d3d_ReadSubresourceRange(wire_, value_target_id, 0u, offset, &hresult, &row_pitch, &depth_pitch,
+                                              reinterpret_cast<unsigned char *>(values) + offset, half, &bytes));
+            CHECK_EQ(hresult, 0u);
+            CHECK_EQ(row_pitch, size * 4u * std::uint32_t(sizeof(float)));
+            CHECK_EQ(bytes, half);
+        }
+        CHECK_EQ(wire_.refused(), 0u);
     }
 
     void draw_to_uav(const Scene &scene, std::uint32_t samples, std::uint32_t *pixels)
@@ -535,6 +605,85 @@ void on_every_gpu(Judge judge)
 
 std::uint32_t actual[size * size];
 std::uint32_t expected[size * size];
+float values[4u * size * size];
+
+struct Barycentrics {
+    double weight[3];
+
+    Barycentrics(const Triangle &triangle, std::uint32_t px, std::uint32_t py)
+    {
+        const double cx = double(px) + 0.5, cy = double(py) + 0.5;
+        const Vertex &a = triangle.v[0], &b = triangle.v[1], &c = triangle.v[2];
+        const double area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        weight[0] = ((b.x - cx) * (c.y - cy) - (b.y - cy) * (c.x - cx)) / area;
+        weight[1] = ((c.x - cx) * (a.y - cy) - (c.y - cy) * (a.x - cx)) / area;
+        weight[2] = 1.0 - weight[0] - weight[1];
+    }
+
+    bool inside() const { return weight[0] >= 0.0 && weight[1] >= 0.0 && weight[2] >= 0.0; }
+
+    double screen(const Triangle &triangle, double Vertex::*input) const
+    {
+        double sum = 0.0;
+        for (std::uint32_t i = 0u; i < 3u; i++) sum += weight[i] * (triangle.v[i].*input);
+        return sum;
+    }
+
+    double perspective(const Triangle &triangle, double Vertex::*input) const
+    {
+        double sum = 0.0, over_w = 0.0;
+        for (std::uint32_t i = 0u; i < 3u; i++) {
+            sum += weight[i] * (triangle.v[i].*input) / triangle.v[i].w;
+            over_w += weight[i] / triangle.v[i].w;
+        }
+        return sum / over_w;
+    }
+};
+
+void expect_varyings(const Triangle &triangle, const Barycentrics &at, double *want)
+{
+    want[0] = at.perspective(triangle, &Vertex::clip0);
+    want[1] = at.screen(triangle, &Vertex::clip0);
+    want[2] = triangle.v[0].clip1;
+    want[3] = 1.0;
+}
+
+void expect_clip_values(const Triangle &triangle, const Barycentrics &at, double *want)
+{
+    want[0] = at.perspective(triangle, &Vertex::clip0);
+    want[1] = at.perspective(triangle, &Vertex::clip1);
+    want[2] = 0.0;
+    want[3] = 1.0;
+}
+
+// Each pixel holds what the last triangle with a sample of the pattern in it
+// wrote at the pixel center, extrapolated where the center is outside it.
+template <typename Expect>
+std::uint32_t wrong_values(const char *what, const Scene &scene, std::uint32_t samples, Expect expect,
+                           std::uint32_t &outside)
+{
+    std::uint32_t wrong = 0u;
+    for (std::uint32_t py = 0u; py < size; py++) {
+        for (std::uint32_t px = 0u; px < size; px++) {
+            double want[4] = {unwritten, unwritten, unwritten, unwritten};
+            for (std::uint32_t t = 0u; t < scene.count(); t++) {
+                if (ReferenceTriangle(scene.triangle(t), samples).coverage(px, py) == 0u) continue;
+                const Barycentrics at(scene.triangle(t), px, py);
+                expect(scene.triangle(t), at, want);
+                outside += at.inside() ? 0u : 1u;
+            }
+            const float *pixel = &values[4u * (py * size + px)];
+            bool matches = true;
+            for (std::uint32_t i = 0u; i < 4u; i++) matches = matches && std::fabs(pixel[i] - want[i]) <= value_tolerance;
+            if (matches) continue;
+            if (wrong++ < 4u)
+                std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) is (%g, %g, %g, %g), D3D's (%g, %g, %g, %g)\n",
+                             what, samples, px, py, pixel[0], pixel[1], pixel[2], pixel[3], want[0], want[1], want[2],
+                             want[3]);
+        }
+    }
+    return wrong;
+}
 
 }
 
@@ -585,6 +734,18 @@ TEST(d3d_tir_device, a_pixel_with_no_covered_sample_runs_no_pixel_shader)
         std::uint32_t written = 0u;
         for (std::uint32_t i = 0u; i < size * size; i++) written += actual[i] != untouched ? 1u : 0u;
         CHECK(written > 0u);
+    });
+}
+
+TEST(d3d_tir_device, a_triangle_whose_plane_turns_edge_on_beside_it_still_covers_the_forced_pattern)
+{
+    const Scene scene = horizon();
+    on_every_gpu([&](TirRig &rig) {
+        for (std::uint32_t samples : high_counts) {
+            rig.draw_to_target(scene, samples, blend_or_id, 0u, actual);
+            scene.expect(samples, Scene::Combine::logic_or, 0u, expected);
+            CHECK_EQ(mismatches("horizon", samples, actual, expected), 0u);
+        }
     });
 }
 
@@ -648,6 +809,32 @@ TEST(d3d_tir_device, triangles_in_perspective_snap_and_clip_as_d3d_projects_them
             rig.draw_to_target(scene, samples, blend_or_id, 0u, actual);
             scene.expect(samples, Scene::Combine::logic_or, 0u, expected);
             CHECK_EQ(mismatches("perspective", samples, actual, expected), 0u);
+        }
+    });
+}
+
+TEST(d3d_tir_device, every_covered_pixel_gets_its_inputs_interpolated_as_the_pixel_shader_declares_them)
+{
+    const Scene scene = varyings();
+    on_every_gpu([&](TirRig &rig) {
+        for (std::uint32_t samples : high_counts) {
+            rig.draw_values(scene, samples, varying_vs_id, varying_ps_id, values);
+            std::uint32_t outside = 0u;
+            CHECK_EQ(wrong_values("varyings", scene, samples, expect_varyings, outside), 0u);
+            CHECK(outside > 20u);
+        }
+    });
+}
+
+TEST(d3d_tir_device, a_pixel_shader_reads_clip_distances_interpolated_to_the_pixel_center)
+{
+    const Scene scenes[2] = {clipped(), perspective()};
+    on_every_gpu([&](TirRig &rig) {
+        for (const Scene &scene : scenes) {
+            rig.draw_values(scene, 16u, vs_id, clip_value_ps_id, values);
+            std::uint32_t outside = 0u;
+            CHECK_EQ(wrong_values("clip values", scene, 16u, expect_clip_values, outside), 0u);
+            CHECK(outside > 0u);
         }
     });
 }
