@@ -21,26 +21,6 @@
 
 extern "C" const AvExecutorOps *av_executor_ops(void);
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libvulkan\n"
-           "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:libnvidia\n"
-           "leak:nvidia_icd\n"
-           "leak:iris_dri\n"
-           "leak:libdbus-1\n"
-           "leak:libglapi\n"
-           "leak:libz\n"
-           "leak:libvulkan_intel\n"
-           "leak:libLLVM\n"
-           "leak:libgallium\n";
-}
-
 using av::AdapterSearch;
 using av::AvgpuAdapters;
 using av::FullStackRig;

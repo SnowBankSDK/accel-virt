@@ -33,31 +33,6 @@
 #include <pthread.h>
 #include <unistd.h>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:libRusticlOpenCL\n"
-           "leak:rusticl\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libigc\n"
-           "leak:libnvidia-opencl\n"
-           "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:libglapi\n"
-           "leak:libvulkan\n"
-           "leak:libnvidia\n"
-           "leak:nvidia_icd\n"
-           "leak:libvulkan_intel\n"
-           "leak:iris_dri\n"
-           "leak:libdbus-1\n"
-           "leak:libz\n"
-           "leak:libLLVM\n"
-           "leak:libgallium\n"
-           "leak:libav_executor\n";
-}
-
 extern "C" void opencl_icd_gave_up(int);
 extern "C" void opencl_icd_gave_up(int)
 {

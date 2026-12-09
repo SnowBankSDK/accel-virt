@@ -42,17 +42,6 @@ extern "C" const char *av_test_asan_options(void)
     return "protect_shadow_gap=0:detect_leaks=0";
 }
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:libglapi\n"
-           "leak:libz\n"
-           "leak:libLLVM\n"
-           "leak:libdbus-1\n";
-}
-
 namespace av {
 struct OpenGlBackendProbe {
     static const glproto::RealGl &gl(OpenGlBackend &backend)

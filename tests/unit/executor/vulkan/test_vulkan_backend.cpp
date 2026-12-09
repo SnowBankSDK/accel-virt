@@ -33,23 +33,6 @@ using av::WireArena;
 using av::WireReader;
 using av::WireWriter;
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libdbus-1\n"
-           "leak:libOpenCL\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libEGL\n"
-           "leak:libglapi\n"
-           "leak:libvulkan\n"
-           "leak:libnvidia\n"
-           "leak:nvidia_icd\n"
-           "leak:libGLX\n"
-           "leak:iris_dri\n"
-           "leak:libz\n";
-}
-
 namespace {
 std::uint64_t detail = 0u;
 

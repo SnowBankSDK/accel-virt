@@ -14,24 +14,6 @@
 
 extern "C" const AvExecutorOps *av_executor_ops(void);
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:libvulkan\n"
-           "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:libdxvk\n"
-           "leak:libvkd3d\n"
-           "leak:libav_device_loss_layer\n"
-           "leak:libSDL3\n"
-           "leak:libdbus-1\n"
-           "leak:libglapi\n"
-           "leak:libz\n"
-           "leak:libLLVM\n"
-           "leak:libgallium\n";
-}
-
 namespace {
 bool reported(const av::GuestReport &report, const char *line)
 {

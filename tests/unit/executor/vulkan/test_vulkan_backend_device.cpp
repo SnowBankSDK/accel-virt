@@ -40,9 +40,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-extern "C" int __lsan_is_turned_off(void);
-extern "C" int __lsan_is_turned_off(void) { return 1; }
-
 using av::VulkanBackend;
 using av::VulkanBackendProbe;
 using av::WireArena;

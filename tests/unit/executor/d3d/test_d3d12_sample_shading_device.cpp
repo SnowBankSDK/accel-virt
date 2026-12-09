@@ -19,16 +19,6 @@
 #include <unistd.h>
 #include <vector>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libvulkan\n"
-           "leak:libdxvk\n"
-           "leak:libvulkan_radeon\n"
-           "leak:libvkd3d\n"
-           "leak:libz\n";
-}
-
 namespace {
 
 using namespace av::d3d12proto;

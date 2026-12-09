@@ -14,16 +14,6 @@ using av::DriverLog;
 using av::RecordingLog;
 using av::VulkanSubmitTiming;
 
-// The Vulkan drivers and the libraries they load allocate for themselves at load and never free it.
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libvulkan\n"
-           "leak:libnvidia\n"
-           "leak:libGLX\n"
-           "leak:libdbus-1\n";
-}
-
 namespace {
 VkInstance made_instance()
 {

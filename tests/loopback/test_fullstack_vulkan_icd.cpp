@@ -25,27 +25,6 @@
 #include <cstdio>
 #include <cstring>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libOpenCL\n"
-           "leak:intelocl\n"
-           "leak:libigdrcl\n"
-           "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:libglapi\n"
-           "leak:libvulkan\n"
-           "leak:libnvidia\n"
-           "leak:nvidia_icd\n"
-           "leak:libvulkan_intel\n"
-           "leak:iris_dri\n"
-           "leak:libdbus-1\n"
-           "leak:libz\n"
-           "leak:libLLVM\n"
-           "leak:libgallium\n"
-           "leak:libav_executor\n";
-}
-
 using av::DdiKmt;
 using av::ExecutorLibraryFile;
 using av::FullStackRig;

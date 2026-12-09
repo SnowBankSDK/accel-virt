@@ -27,21 +27,6 @@
 #include <poll.h>
 #include <unistd.h>
 
-extern "C" const char *__lsan_default_suppressions(void);
-extern "C" const char *__lsan_default_suppressions(void)
-{
-    return "leak:libvulkan\n"
-           "leak:libdxvk\n"
-           "leak:libvulkan_radeon\n"
-           "leak:libvkd3d\n"
-           "leak:libEGL\n"
-           "leak:libGLX\n"
-           "leak:libdbus-1\n"
-           "leak:libglapi\n"
-           "leak:libgallium\n"
-           "leak:libz\n";
-}
-
 namespace {
 
 using namespace av::d3dproto;
