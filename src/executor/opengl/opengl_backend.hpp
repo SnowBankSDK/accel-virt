@@ -108,6 +108,7 @@ private:
     void leave_group();
     void destroy_made(uint32_t kind, uint32_t name);
     bool granted_fixed_function();
+    [[nodiscard]] bool dispatch(uint32_t command_id, WireReader &payload, WireWriter &reply, WireArena &arena);
     void publish_errors();
 
     BudgetedHeap    heap_;

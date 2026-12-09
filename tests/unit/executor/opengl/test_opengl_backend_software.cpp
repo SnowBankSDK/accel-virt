@@ -11,6 +11,8 @@
 #include "executor/executor_log.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/opengl/opengl_backend.hpp"
+#include "executor/exported_memory.hpp"
+#include "executor/source_memory.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "executor/shim/gl_display.hpp"
 #include "executor/shim/gl_host_import.hpp"
@@ -18,7 +20,9 @@
 #include "harness/icd/recording_log.hpp"
 #include "proto/generated/glmem/glmem_protocol_ids.h"
 #include "proto/generated/opengl/gl_protocol_ids.h"
+#include "proto/submission/blob_role.hpp"
 #include "proto/submission/gl_error_word.hpp"
+#include "proto/submission/published_slot_layout.hpp"
 #include "proto/wire/wire_arena.hpp"
 #include "proto/wire/wire_reader.hpp"
 #include "proto/wire/wire_writer.hpp"
@@ -175,6 +179,15 @@ public:
         std::uint8_t reply[256];
         std::size_t  replied = 0u;
         return run(backend, reply, sizeof reply, replied);
+    }
+
+    bool run_unanswered(OpenGlBackend &backend) const
+    {
+        std::uint8_t   block[4096];
+        av::WireArena  arena(block, sizeof block);
+        av::WireReader payload(bytes_, writer_.offset());
+        av::WireWriter answer(nullptr, 0u);
+        return backend.run(id_, payload, answer, arena);
     }
 
     bool run(OpenGlBackend &backend, std::uint8_t *reply, std::size_t room, std::size_t &replied) const
@@ -574,6 +587,43 @@ TEST(opengl_backend_software, a_guest_client_wait_reaches_the_driver_no_longer_t
   CHECK(backend.initialize(software().display(), nullptr, nullptr));
   CHECK_EQ(OpenGlBackendProbe::gl(backend).av_longest_wait, OpenGlBackend::longest_wait_ns);
   CHECK_EQ(OpenGlBackend::longest_wait_ns, 500000000u);
+  backend.shut_down(); }
+
+namespace {
+
+alignas(4096) std::uint8_t control_segment[av::PublishedSlotLayout::control_bytes];
+
+av::GlErrorWord published_errors()
+{
+    std::uint64_t word = 0u;
+    std::memcpy(&word, control_segment + av::PublishedSlotLayout(sizeof control_segment).error_word(), sizeof word);
+    return av::GlErrorWord(word);
+}
+
+}
+
+TEST(opengl_backend_software, an_error_the_executor_records_is_published_before_the_answer_that_follows_it_leaves)
+{ if (skipped()) return;
+  std::memset(control_segment, 0, sizeof control_segment);
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  av::SourceMemory control(1u, 0x40u, 0u, 1u, av::ExportedMemory(0x99u, -1, control_segment, sizeof control_segment));
+  std::uint64_t handle = 0u;
+  CHECK(backend.adopt(control, av::BlobRole(av::BlobRole::Kind::arena_segment, 0u), handle));
+  CHECK(Command(av::glproto::kCmd_glGenTextures).varint(static_cast<std::uint32_t>(-1)).pod8(1u).varint(4u).run_unanswered(backend));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, 1u), 1u);
+  CHECK(!published_errors().published());
+  std::uint8_t reply[16] = {};
+  std::size_t  replied = 0u;
+  CHECK(Command(av::glproto::kCmd_glGetError).run(backend, reply, sizeof reply, replied));
+  CHECK_EQ(replied, 1u);
+  CHECK_EQ(reply[0], 0u);
+  CHECK(published_errors().published());
+  CHECK_EQ(published_errors().count(1u), 1u);
+  CHECK_EQ(published_errors().count(2u), 0u);
+  backend.end_batch();
+  CHECK_EQ(published_errors().count(1u), 1u);
+  backend.unbind_arena(control);
   backend.shut_down(); }
 
 TEST(opengl_backend_software, a_negative_count_reaches_the_gl_error_state_and_the_context_keeps_decoding)

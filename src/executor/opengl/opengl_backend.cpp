@@ -379,10 +379,19 @@ bool OpenGlBackend::knows(uint32_t command_id) const
     return glproto::knows_command(command_id) || slices_.knows(command_id);
 }
 
-bool OpenGlBackend::run(uint32_t command_id, WireReader &payload, WireWriter &reply,
-                        WireArena &arena)
+// The guest reads the published errors once an answer arrives, and the batch publishes them only after its answer has
+// left: an answer must not leave before the errors recorded ahead of it.
+bool OpenGlBackend::run(uint32_t command_id, WireReader &payload, WireWriter &reply, WireArena &arena)
 {
     AV_SCOPE("OpenGlBackend::run");
+    const bool ran = dispatch(command_id, payload, reply, arena);
+    if (ran && reply.bytes() != nullptr) publish_errors();
+    return ran;
+}
+
+bool OpenGlBackend::dispatch(uint32_t command_id, WireReader &payload, WireWriter &reply, WireArena &arena)
+{
+    AV_SCOPE("OpenGlBackend::dispatch");
     if (!context_.make_current()) {
         lines_.name("the context could not be made current for", glproto::cmd_id_to_string(command_id));
         return false;
