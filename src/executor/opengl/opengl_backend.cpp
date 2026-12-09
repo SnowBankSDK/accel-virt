@@ -412,6 +412,7 @@ bool OpenGlBackend::dispatch(uint32_t command_id, WireReader &payload, WireWrite
         return false;
     }
     current_ = true;
+    if (command_id == glproto::kCmd_glGetError) return answer_errors(reply);
     submitted_++;
     progress_.owe();
     if (slices_.knows(command_id)) return slices_.run(command_id, payload, reply, arena);
@@ -506,6 +507,18 @@ void OpenGlBackend::publish_errors()
     if (gl_.glGetError == nullptr) return;
     pending_.collect();
     static_cast<void>(published_.publish_error_word(errors_.word()));
+}
+
+// The guest's glGetError reads the counts of the context's errors (GlErrorWord), whether the arena publishes them or
+// this answer carries them: an error the executor records never reaches the GL's own flags, and the GL's are taken into
+// the counts after every answered command, so the GL's glGetError alone would lose both.
+bool OpenGlBackend::answer_errors(WireWriter &reply)
+{
+    AV_SCOPE("OpenGlBackend::answer_errors");
+    publish_errors();
+    reply.write_varint(errors_.word());
+    ran_++;
+    return true;
 }
 
 bool OpenGlBackend::lose_device()

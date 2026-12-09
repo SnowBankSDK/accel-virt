@@ -1124,16 +1124,14 @@ TEST(fullstack_opengl_icd, a_map_asking_for_access_the_storage_lacks_is_refused_
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
 
-TEST(fullstack_opengl_icd, a_sub_data_into_storage_made_without_dynamic_storage_is_refused_in_every_context_that_shares_it)
-{ const WidestHostGpu &gpu = widest_gpu();
-  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
-  const ExecutorLibraryFile &library = shared_library();
-  CHECK(library.ops() != nullptr);
-  if (library.ops() == nullptr) return;
-  FullStackRig rig(*library.ops(), gpu.uuid());
-  rig.kmt().let_process_watch();
-  CHECK_EQ(rig.started(), 0);
-  { GlProcess process(rig.kmt());
+namespace {
+
+// Each context of a share group refuses a sub-data into storage made without GL_DYNAMIC_STORAGE_BIT: the one that made
+// the storage by what it holds, a sharer by the host's verdict, which the executor records and the sharer's glGetError
+// reads from the counts the arena publishes or, without an arena, from the host's answer to glGetError.
+void refuses_sub_data_in_every_sharing_context(FullStackRig &rig, const char *arena_shown)
+{
+    GlProcess process(rig.kmt());
     FakeOpengl32 &gl = process.opengl32();
     CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
     CHECK(gl.set_pixel_format(process.dc(), 1));
@@ -1211,10 +1209,42 @@ TEST(fullstack_opengl_icd, a_sub_data_into_storage_made_without_dynamic_storage_
     drop(2, buffers);
     gl.gl<void (APIENTRY *)()>(slot_finish)();
     CHECK_EQ(error(), 0u);
+    char            dump[4096] = {};
+    av::StateWriter writer(dump, sizeof dump);
+    process.root().report(writer);
+    CHECK(std::strstr(writer.dump(), arena_shown) != nullptr);
     CHECK(process.root().invariants_hold());
     CHECK(gl.make_current(nullptr, nullptr));
     CHECK(gl.delete_context(second));
-    CHECK(gl.delete_context(first)); }
+    CHECK(gl.delete_context(first));
+}
+
+}
+
+TEST(fullstack_opengl_icd, a_sub_data_into_storage_made_without_dynamic_storage_is_refused_in_every_context_that_shares_it)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  refuses_sub_data_in_every_sharing_context(rig, " arena=true ");
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }
+
+TEST(fullstack_opengl_icd, without_an_arena_the_host_s_refusal_of_a_sharer_s_sub_data_reaches_its_glGetError)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  rig.kmt().refuse_host_windows();
+  CHECK_EQ(rig.started(), 0);
+  refuses_sub_data_in_every_sharing_context(rig, " arena=false ");
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
 

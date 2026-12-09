@@ -431,10 +431,16 @@ bool GuestGlContext::take_host_error(uint32_t &error)
     AV_SCOPE("GuestGlContext::take_host_error");
     error = no_error;
     if (!channel_.has_arena()) return false;
-    const uint64_t word = channel_.host_errors();
-    if (!reported_.readable(word)) return false;
-    error = reported_.take(word);
+    error = take_counted_error(channel_.host_errors());
     return error != no_error;
+}
+
+// The host keeps one record of the context's errors, its counts of each (GlErrorWord), which the arena publishes and its
+// answer to glGetError carries: whichever brought them, each new error is taken once.
+uint32_t GuestGlContext::take_counted_error(uint64_t counts)
+{
+    AV_SCOPE("GuestGlContext::take_counted_error");
+    return reported_.readable(counts) ? reported_.take(counts) : no_error;
 }
 
 const char *GuestGlContext::string(uint32_t name) const

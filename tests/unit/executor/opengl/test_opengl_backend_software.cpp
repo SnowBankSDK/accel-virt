@@ -618,8 +618,10 @@ TEST(opengl_backend_software, an_error_the_executor_records_is_published_before_
   std::uint8_t reply[16] = {};
   std::size_t  replied = 0u;
   CHECK(Command(av::glproto::kCmd_glGetError).run(backend, reply, sizeof reply, replied));
-  CHECK_EQ(replied, 1u);
-  CHECK_EQ(reply[0], 0u);
+  av::WireReader answer(reply, replied);
+  std::uint64_t  counts = 0u;
+  CHECK(answer.read_varint(counts));
+  CHECK_EQ(counts, published_errors().word());
   CHECK(published_errors().published());
   CHECK_EQ(published_errors().count(1u), 1u);
   CHECK_EQ(published_errors().count(2u), 0u);
@@ -1480,6 +1482,44 @@ TEST(opengl_backend_software, a_context_leaked_once_its_fences_were_reached_hold
   CHECK(group.pinned_pages().invariants_hold());
   kept.shut_down();
   leaked.shut_down(); }
+
+namespace {
+
+av::GlErrorWord error_counts(OpenGlBackend &backend)
+{
+    std::uint8_t reply[16];
+    std::size_t  replied = 0u;
+    CHECK(Command(av::glproto::kCmd_glGetError).run(backend, reply, sizeof reply, replied));
+    av::WireReader answer(reply, replied);
+    std::uint64_t  counts = 0u;
+    CHECK(answer.read_varint(counts));
+    return av::GlErrorWord(counts);
+}
+
+}
+
+// A context without an arena reads its errors only through glGetError's answer, which carries the counts the arena
+// would publish: the executor's own errors and the GL's, which every answered command takes off the GL.
+TEST(opengl_backend_software, glGetError_is_answered_with_the_counts_of_the_executor_s_errors_and_the_gl_s)
+{ if (skipped()) return;
+  constexpr std::uint32_t invalid_enum_kind = 0u, invalid_operation_kind = 2u;
+  constexpr unsigned      not_a_capability = 0xFFFFu;
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  const unsigned buffer = make_buffer_of(backend);
+  CHECK(pin(backend, buffer, 1u, 0u));
+  av::GlErrorWord counts = error_counts(backend);
+  CHECK(counts.published());
+  CHECK_EQ(counts.count(invalid_operation_kind), 1u);
+  CHECK_EQ(counts.count(invalid_enum_kind), 0u);
+  CHECK(Command(av::glproto::kCmd_glEnable).varint(not_a_capability).run(backend));
+  CHECK(Command(av::glproto::kCmd_glIsBuffer).varint(buffer).run(backend));
+  counts = error_counts(backend);
+  CHECK_EQ(counts.count(invalid_enum_kind), 1u);
+  CHECK_EQ(counts.count(invalid_operation_kind), 1u);
+  CHECK(Command(av::glproto::kCmd_glEnable).varint(not_a_capability).run(backend));
+  CHECK_EQ(error_counts(backend).count(invalid_enum_kind), 2u);
+  backend.shut_down(); }
 
 TEST(opengl_backend_software, a_pin_of_memory_the_context_was_not_lent_or_past_its_end_is_refused_and_keeps_no_pages)
 { if (skipped()) return;

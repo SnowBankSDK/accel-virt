@@ -120,6 +120,7 @@ public:
     void        record(uint32_t error);
     uint32_t    take_error();
     bool     take_host_error(uint32_t &error);
+    uint32_t take_counted_error(uint64_t counts);
     bool        robust() const;
     uint32_t    lost_reset_status() const;
     const char *string(uint32_t name) const;

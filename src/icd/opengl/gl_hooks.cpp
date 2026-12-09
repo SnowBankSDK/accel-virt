@@ -524,10 +524,13 @@ uint64_t mint_sync_token() noexcept
     return glicd::gl_icd_binding.bound() ? glicd::gl_icd_binding.root().mint_sync_token() : 0u;
 }
 
+// The host answers with the counts of the current context's errors, which the context takes its next error from.
 GLenum av_glGetError(ClientTransport &av_t)
 {
     AV_SCOPE("av_glGetError");
-    return glicd::GlErrorQuery(av_t).ask();
+    const uint64_t                counts = glicd::GlErrorQuery(av_t).ask();
+    glicd::GuestGlContext *const context = glicd::current_context();
+    return context != nullptr ? context->take_counted_error(counts) : 0u;
 }
 
 }

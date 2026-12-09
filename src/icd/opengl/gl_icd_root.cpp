@@ -620,9 +620,7 @@ uint32_t GlIcdRoot::get_error()
     uint32_t published = 0u;
     if (context->take_host_error(published)) return published;
     if (transport == nullptr) return 0u;
-    const uint32_t asked = glproto::av_glGetError(*transport);
-    if (asked != 0u) return asked;
-    return context->take_host_error(published) ? published : 0u;
+    return glproto::av_glGetError(*transport);
 }
 
 uint32_t GlIcdRoot::reset_status()

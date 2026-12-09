@@ -9,6 +9,7 @@
 #include "proto/context/gl_context_options.hpp"
 #include "proto/escape/av_context_record.hpp"
 #include "proto/submission/fault_code.hpp"
+#include "proto/submission/gl_error_word.hpp"
 
 #include "gl_icd_entries.h"
 #include "gl_protocol_ids.h"
@@ -516,9 +517,33 @@ TEST(gl_icd_root, a_legacy_command_on_a_core_context_is_invalid_operation_withou
   rig.opengl32().gl<NewListFn>(slot_new_list)(1u, 0x1300u );
   CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), gl_invalid_operation);
   CHECK_EQ(rig.kmt().commands(), commands);
-  rig.host().gl_varint(0x0505u);
+  av::GlErrorWord counts;
+  counts.record(0x0505u);
+  rig.host().gl_varint(counts.word());
   CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), 0x0505u);
   CHECK_EQ(sent(rig, av::glproto::kCmd_glGetError), 1u); }
+
+// Without an arena the host's answer to glGetError carries the counts the arena would publish (GlErrorWord), and the
+// context takes from them as from the published ones: each error the host counted once, the lowest first, and none twice.
+TEST(gl_icd_root, without_an_arena_glGetError_takes_each_error_the_host_counted_once)
+{ GlIcdRig rig;
+  rig.load_with_format();
+  CHECK(rig.current_context() != nullptr);
+  av::GlErrorWord counts;
+  counts.record(0x0505u);
+  counts.record(0x0502u);
+  rig.host().gl_varint(counts.word());
+  CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), 0x0502u);
+  rig.host().gl_varint(counts.word());
+  CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), 0x0505u);
+  rig.host().gl_varint(counts.word());
+  CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), 0u);
+  counts.record(0x0502u);
+  rig.host().gl_varint(counts.word());
+  CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), 0x0502u);
+  rig.host().gl_varint(0x0502u);
+  CHECK_EQ(rig.opengl32().gl<GetErrorFn>(slot_get_error)(), 0u);
+  CHECK_EQ(sent(rig, av::glproto::kCmd_glGetError), 5u); }
 
 TEST(gl_icd_root, a_legacy_command_on_a_compatibility_context_reaches_the_host)
 { GlIcdRig rig;

@@ -13,6 +13,7 @@
 #include "proto/escape/av_context_record.hpp"
 #include "proto/generated/opengl/gl_protocol_ids.h"
 #include "proto/submission/command_header.hpp"
+#include "proto/submission/gl_error_word.hpp"
 
 #include "gl_dispatch_client.h"
 
@@ -450,6 +451,21 @@ TEST(guest_gl_context, without_a_blob_arena_the_context_is_made_and_says_so)
   std::uint32_t error = 7u;
   CHECK(!context->take_host_error(error));
   CHECK_EQ(error, 0u);
+  CHECK(context->invariants_hold()); }
+
+TEST(guest_gl_context, the_host_s_counts_of_its_errors_give_each_new_error_once_and_unpublished_counts_give_none)
+{ GlContextRig    rig;
+  Context         context(rig);
+  av::GlErrorWord counts;
+  CHECK_EQ(context->take_counted_error(counts.word()), 0u);
+  counts.record(0x0505u);
+  counts.record(0x0500u);
+  CHECK_EQ(context->take_counted_error(0x0101u), 0u);
+  CHECK_EQ(context->take_counted_error(counts.word()), 0x0500u);
+  CHECK_EQ(context->take_counted_error(counts.word()), 0x0505u);
+  CHECK_EQ(context->take_counted_error(counts.word()), 0u);
+  counts.record(0x0505u);
+  CHECK_EQ(context->take_counted_error(counts.word()), 0x0505u);
   CHECK(context->invariants_hold()); }
 
 TEST(guest_gl_context, a_host_with_no_session_left_is_no_memory_wherever_in_the_make_it_faults)

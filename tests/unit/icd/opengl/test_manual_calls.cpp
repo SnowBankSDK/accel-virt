@@ -6,6 +6,7 @@
 #include "proto/resources/shared_object_record.hpp"
 #include "proto/resources/surface_layout.hpp"
 #include "proto/submission/command_header.hpp"
+#include "proto/submission/gl_error_word.hpp"
 #include "proto/wire/wire_reader.hpp"
 #include "harness/icd/gl_context_rig.hpp"
 #include "harness/icd/gl_icd_rig.hpp"
@@ -1890,11 +1891,13 @@ TEST(manual_calls, a_lost_context_sends_nothing_but_still_answers_what_it_kept)
   CHECK(std::strcmp(reinterpret_cast<const char *>(gen::Wrap_glGetString(0x1F01u)), "host gpu") == 0);
   CHECK_EQ(current.sent(), sent); }
 
-TEST(gl_error_query, asks_the_host_and_answers_no_error_when_the_call_fails)
+TEST(gl_error_query, asks_the_host_for_the_counts_of_the_context_s_errors_and_answers_none_when_the_call_fails)
 { Current current;
   av::ClientTransport &wire = *current.context().wire();
-  current.rig().host().gl_varint(0x0505u);
-  CHECK_EQ(av::glicd::GlErrorQuery(wire).ask(), 0x0505u);
+  av::GlErrorWord      counts;
+  counts.record(0x0505u);
+  current.rig().host().gl_varint(counts.word());
+  CHECK_EQ(av::glicd::GlErrorQuery(wire).ask(), counts.word());
   const std::uint8_t nothing[1] = {0};
   current.rig().kmt().queue_answer(nothing, 0u);
   CHECK_EQ(av::glicd::GlErrorQuery(wire).ask(), 0u);

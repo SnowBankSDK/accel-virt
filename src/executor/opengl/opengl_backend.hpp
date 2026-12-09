@@ -114,6 +114,7 @@ private:
     bool granted_fixed_function();
     [[nodiscard]] bool dispatch(uint32_t command_id, WireReader &payload, WireWriter &reply, WireArena &arena);
     void publish_errors();
+    [[nodiscard]] bool answer_errors(WireWriter &reply);
 
     BudgetedHeap    heap_;
     GlContext   context_;

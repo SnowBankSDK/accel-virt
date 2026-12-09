@@ -15,15 +15,15 @@ GlErrorQuery::GlErrorQuery(ClientTransport &transport) : transport_(transport)
     AV_SCOPE("GlErrorQuery::GlErrorQuery");
 }
 
-uint32_t GlErrorQuery::ask()
+uint64_t GlErrorQuery::ask()
 {
     AV_SCOPE("GlErrorQuery::ask");
     WireWriter          request = transport_.request_writer();
     const SyncCallScope call{transport_};
     WireReader          reply{nullptr, 0u};
     if (transport_.send_sync(glproto::kCmd_glGetError, request, reply) != TransportResult::ok) return 0u;
-    uint64_t error = 0u;
-    return reply.read_varint(error) ? static_cast<uint32_t>(error) : 0u;
+    uint64_t counts = 0u;
+    return reply.read_varint(counts) ? counts : 0u;
 }
 
 }

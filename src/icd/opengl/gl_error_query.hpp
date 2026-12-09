@@ -9,11 +9,13 @@ class ClientTransport;
 
 namespace av::glicd {
 
+// The host answers glGetError with the counts of the context's errors (GlErrorWord), the same counts the arena
+// publishes; a call that cannot be asked answers 0, which counts nothing.
 class GlErrorQuery {
 public:
     explicit GlErrorQuery(ClientTransport &transport);
 
-    uint32_t ask();
+    uint64_t ask();
 
 private:
     ClientTransport &transport_;
