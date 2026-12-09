@@ -737,13 +737,16 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
         return refuse(Status::invalid_parameter);
     const auto control = routine<std::int32_t (*)(void *, DxgkargControlInterrupt2Record)>(
         DdiSlot::DxgkDdiControlInterrupt2);
+    // The guest's clock stands still for the whole wait, so the time spent here bringing the host's threads up to it,
+    // switching the interrupt on and off and handing them deadlines cannot move the blank it wakes at.
+    std::uint64_t paused_ns = now_ns();
     catch_up();
     const Status enabled = answer(control(fdo_.context(), DxgkargControlInterrupt2Record{crtc_vsync, vsync_enable}));
-    if (enabled != Status::ok) return enabled;
+    if (enabled != Status::ok) {
+        started_ns_ += now_ns() - paused_ns;
+        return enabled;
+    }
     const std::uint32_t before = fences_.vertical_blanks();
-    // The guest's clock stands still while it waits, so the time spent here handing deadlines to the host's threads
-    // cannot move the blank it wakes at.
-    std::uint64_t paused_ns = now_ns();
     for (std::uint64_t waited = 0u; fences_.vertical_blanks() == before && waited < blank_patience;) {
         std::uint64_t deadline = 0u;
         if (!next_host_deadline(deadline)) break;
