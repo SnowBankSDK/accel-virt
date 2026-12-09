@@ -656,9 +656,10 @@ void ManualCalls::pin_storage(GuestGlContext &context, intptr_t size, const void
     const uint32_t  buffer = context.pinned().bound();
     if (context.pinned().pin(data, static_cast<uint64_t>(size), lent, offset) != Status::ok)
         return context.record(gl_invalid_operation);
+    ClientTransport &wire = *context.wire();
+    context.mappings().respecify(wire, buffer, size, true);
     uint32_t previous = 0u;
     static_cast<void>(bound_to(context, copy_write_buffer, previous));
-    ClientTransport &wire = *context.wire();
     glproto::av_glBindBuffer(wire, copy_write_buffer, buffer);
     glproto::av_glBufferStorageMemEXT(wire, copy_write_buffer, size, static_cast<uint32_t>(lent->handle()), offset);
     glproto::av_glBindBuffer(wire, copy_write_buffer, previous);
@@ -684,11 +685,11 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     if (size < 0) return context->record(gl_invalid_value);
+    respecify_bound(*context, target, size, data != nullptr);
     uint32_t buffer = 0u;
     if (context->slices().offers(size, flags) && bound_to(*context, target, buffer) &&
         context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return;
-    respecify_bound(*context, target, size, data != nullptr);
     BufferPieces pieces(*context->wire());
     const bool   cut = pieces.cuts_write(size, data);
     glproto::av_glBufferStorage(*context->wire(), target, size, cut ? nullptr : data, flags | gl_dynamic_storage_bit);
@@ -702,7 +703,7 @@ void ManualCalls::named_buffer_data(uint32_t buffer, intptr_t size, const void *
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     if (size < 0) return context->record(gl_invalid_value);
-    context->shadows().respecify(buffer, size, data != nullptr);
+    context->mappings().respecify(*context->wire(), buffer, size, data != nullptr);
     BufferPieces pieces(*context->wire());
     const bool   cut = pieces.cuts_write(size, data);
     glproto::av_glNamedBufferData(*context->wire(), buffer, size, cut ? nullptr : data, usage);
@@ -715,9 +716,9 @@ void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const voi
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     if (size < 0) return context->record(gl_invalid_value);
+    context->mappings().respecify(*context->wire(), buffer, size, data != nullptr);
     if (context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return;
-    context->shadows().respecify(buffer, size, data != nullptr);
     BufferPieces pieces(*context->wire());
     const bool   cut = pieces.cuts_write(size, data);
     glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data,
@@ -732,7 +733,7 @@ void ManualCalls::named_buffer_data_ext(uint32_t buffer, intptr_t size, const vo
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     if (size < 0) return context->record(gl_invalid_value);
-    context->shadows().respecify(buffer, size, data != nullptr);
+    context->mappings().respecify(*context->wire(), buffer, size, data != nullptr);
     BufferPieces pieces(*context->wire());
     const bool   cut = pieces.cuts_write(size, data);
     glproto::av_glNamedBufferDataEXT(*context->wire(), buffer, size, cut ? nullptr : data, usage);
@@ -745,9 +746,9 @@ void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const
     GuestGlContext *const context = sending();
     if (context == nullptr) return;
     if (size < 0) return context->record(gl_invalid_value);
+    context->mappings().respecify(*context->wire(), buffer, size, data != nullptr);
     if (context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return;
-    context->shadows().respecify(buffer, size, data != nullptr);
     BufferPieces pieces(*context->wire());
     const bool   cut = pieces.cuts_write(size, data);
     glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data,
@@ -1515,6 +1516,7 @@ void ManualCalls::buffer_storage_mem(uint32_t target, intptr_t size, uint32_t me
     uint32_t        made = 0u;
     if (!substituted(SharedObjectKind::memory, memory, context, made)) return;
     context->shadows().distrust();
+    respecify_bound(*context, target, size, true);
     glproto::av_glBufferStorageMemEXT(*context->wire(), target, size, made, offset);
 }
 
@@ -1536,6 +1538,7 @@ void ManualCalls::named_buffer_storage_mem(uint32_t buffer, intptr_t size, uint3
     uint32_t        made = 0u;
     if (!substituted(SharedObjectKind::memory, memory, context, made)) return;
     context->shadows().distrust();
+    context->mappings().respecify(*context->wire(), buffer, size, true);
     glproto::av_glNamedBufferStorageMemEXT(*context->wire(), buffer, size, made, offset);
 }
 
@@ -1722,7 +1725,7 @@ void ManualCalls::respecify_bound(GuestGlContext &context, uint32_t target, intp
     if (buffer == ClientArrayState::unknown)
         context.shadows().forget_all();
     else
-        context.shadows().respecify(buffer, size, with_data);
+        context.mappings().respecify(*context.wire(), buffer, size, with_data);
 }
 
 void ManualCalls::wrote_bound(GuestGlContext &context, uint32_t target, intptr_t offset, intptr_t size,

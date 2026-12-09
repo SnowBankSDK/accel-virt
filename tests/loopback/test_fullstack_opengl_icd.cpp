@@ -690,6 +690,73 @@ TEST(fullstack_opengl_icd, a_fence_the_client_sees_signaled_through_get_synciv_s
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
 
+TEST(fullstack_opengl_icd, buffer_data_on_a_mapped_buffer_ends_the_map_and_nothing_written_into_it_reaches_the_new_store)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const context = gl.create_context(process.dc());
+    CHECK(context != nullptr);
+    CHECK(gl.make_current(process.dc(), context));
+    using GenBuffers = void (APIENTRY *)(GLsizei, GLuint *);
+    using DeleteBuffers = void (APIENTRY *)(GLsizei, const GLuint *);
+    using BindBuffer = void (APIENTRY *)(GLenum, GLuint);
+    using BufferData = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLenum);
+    using MapBufferRange = void *(APIENTRY *)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+    using UnmapBuffer = GLboolean (APIENTRY *)(GLenum);
+    using GetBufferSubData = void (APIENTRY *)(GLenum, GLintptr, GLsizeiptr, void *);
+    const auto gen = reinterpret_cast<GenBuffers>(gl.get_proc_address("glGenBuffers"));
+    const auto drop = reinterpret_cast<DeleteBuffers>(gl.get_proc_address("glDeleteBuffers"));
+    const auto bind = reinterpret_cast<BindBuffer>(gl.get_proc_address("glBindBuffer"));
+    const auto data = reinterpret_cast<BufferData>(gl.get_proc_address("glBufferData"));
+    const auto map = reinterpret_cast<MapBufferRange>(gl.get_proc_address("glMapBufferRange"));
+    const auto unmap = reinterpret_cast<UnmapBuffer>(gl.get_proc_address("glUnmapBuffer"));
+    const auto read = reinterpret_cast<GetBufferSubData>(gl.get_proc_address("glGetBufferSubData"));
+    const auto error = gl.gl<GLenum (APIENTRY *)()>(slot_get_error);
+    constexpr GLenum     array_buffer = 0x8892u, static_draw = 0x88E4u, invalid_operation = 0x0502u;
+    constexpr GLbitfield map_read = 0x0001u, map_write = 0x0002u;
+    constexpr GLsizeiptr length = 4096;
+    static std::uint8_t before[length], after[length], back[length];
+    for (GLsizeiptr at = 0; at < length; at++) {
+      before[at] = static_cast<std::uint8_t>(at * 13 + 5);
+      after[at] = static_cast<std::uint8_t>(at * 7 + 101);
+    }
+    GLuint buffer = 0u;
+    gen(1, &buffer);
+    bind(array_buffer, buffer);
+    data(array_buffer, length, before, static_draw);
+    auto *const mapped = static_cast<std::uint8_t *>(map(array_buffer, 0, length, map_read | map_write));
+    CHECK(mapped != nullptr);
+    if (mapped == nullptr) return;
+    CHECK(std::memcmp(mapped, before, static_cast<std::size_t>(length)) == 0);
+    std::memset(mapped, 0x5A, static_cast<std::size_t>(length));
+    data(array_buffer, length, after, static_draw);
+    CHECK_EQ(error(), 0u);
+    CHECK(unmap(array_buffer) == 0u);
+    CHECK_EQ(error(), invalid_operation);
+    std::memset(back, 0, sizeof back);
+    read(array_buffer, 0, length, back);
+    CHECK(std::memcmp(back, after, static_cast<std::size_t>(length)) == 0);
+    auto *const again = static_cast<std::uint8_t *>(map(array_buffer, 0, length, map_read));
+    CHECK(again != nullptr);
+    if (again != nullptr) CHECK(std::memcmp(again, after, static_cast<std::size_t>(length)) == 0);
+    CHECK(unmap(array_buffer) == 1u);
+    drop(1, &buffer);
+    CHECK_EQ(error(), 0u);
+    CHECK(process.root().invariants_hold());
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(context)); }
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }
+
 TEST(fullstack_opengl_icd, buffer_sub_data_past_the_staging_ring_and_a_non_coherent_write_after_a_barrier_reach_the_host_gpu)
 { const WidestHostGpu &gpu = widest_gpu();
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;

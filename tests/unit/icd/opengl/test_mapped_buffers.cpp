@@ -306,6 +306,56 @@ TEST(mapped_buffers, forget_and_release_give_up_ranges_without_writing)
   rig.mappings.order_persistent(rig.wire());
   CHECK_EQ(rig.commands() - before, 1u); }
 
+TEST(mapped_buffers, a_new_store_ends_a_mapping_of_mutable_storage_unwritten_and_leaves_immutable_storage_alone)
+{ Rig rig;
+  constexpr std::int64_t immutable = 1, mutable_store = 0;
+  auto *const kept = static_cast<std::uint8_t *>(rig.map(1u, 8, 0, 8, write | persistent | coherent, no_error));
+  auto *const asked = static_cast<std::uint8_t *>(rig.map(2u, 8, 0, 8, read | write, no_error));
+  auto *const ended = static_cast<std::uint8_t *>(rig.map(3u, 8, 0, 8, write, no_error));
+  auto *const unanswered = static_cast<std::uint8_t *>(rig.map(4u, 8, 0, 8, write, no_error));
+  CHECK(kept != nullptr && asked != nullptr && ended != nullptr && unanswered != nullptr);
+  if (kept == nullptr || asked == nullptr || ended == nullptr || unanswered == nullptr) return;
+  rig.mappings.keep_flags(1u, write | persistent | coherent);
+  std::memset(ended, 0x5A, 8u);
+  std::uint64_t known = 0u;
+  std::uint32_t mark = rig.commands();
+  rig.mappings.respecify(rig.wire(), 1u, 16, false);
+  CHECK_EQ(rig.commands(), mark);
+  CHECK(rig.mappings.pointer_of(1u) == kept);
+  CHECK(rig.shadows.size_of(1u, known));
+  CHECK_EQ(known, 8u);
+  CHECK(!rig.shadows.fresh(1u));
+  rig.size(immutable);
+  rig.mappings.respecify(rig.wire(), 2u, 16, false);
+  CHECK_EQ(rig.commands() - mark, 1u);
+  CHECK_EQ(rig.id(mark), ids::kCmd_glGetNamedBufferParameteri64v);
+  CHECK(rig.mappings.pointer_of(2u) == asked);
+  CHECK(rig.shadows.size_of(2u, known));
+  CHECK_EQ(known, 8u);
+  mark = rig.commands();
+  rig.size(mutable_store);
+  rig.mappings.respecify(rig.wire(), 3u, 16, false);
+  CHECK_EQ(rig.commands() - mark, 1u);
+  CHECK_EQ(rig.id(mark), ids::kCmd_glGetNamedBufferParameteri64v);
+  CHECK(rig.mappings.pointer_of(3u) == nullptr);
+  CHECK(rig.shadows.size_of(3u, known));
+  CHECK_EQ(known, 16u);
+  CHECK(rig.shadows.fresh(3u));
+  CHECK_EQ(rig.mappings.held(), 3u);
+  CHECK(rig.mappings.invariants_hold());
+  CHECK_EQ(rig.mappings.unmap(rig.wire(), 3u), invalid_operation);
+  CHECK_EQ(rig.commands() - mark, 1u);
+  rig.mappings.respecify(rig.wire(), 5u, 32, true);
+  CHECK_EQ(rig.commands() - mark, 1u);
+  CHECK(rig.shadows.size_of(5u, known));
+  CHECK_EQ(known, 32u);
+  CHECK(!rig.shadows.fresh(5u));
+  rig.context_rig.kmt().withhold_answer_at(1u);
+  rig.mappings.respecify(rig.wire(), 4u, 16, false);
+  CHECK(rig.mappings.pointer_of(4u) == unanswered);
+  CHECK_EQ(rig.mappings.held(), 3u);
+  CHECK(rig.mappings.invariants_hold()); }
+
 TEST(mapped_buffers, a_non_coherent_persistent_write_is_sent_at_a_barrier_or_fence_and_not_before_each_reader)
 { Rig rig;
   auto *const plain = static_cast<std::uint8_t *>(rig.map(1u, 4, 0, 4, write | persistent, no_error));

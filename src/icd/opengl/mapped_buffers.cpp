@@ -245,6 +245,24 @@ void MappedBuffers::host_writes_any(ClientTransport &wire)
     });
 }
 
+// glBufferData, glBufferStorage and their pinned and memory-object forms give a buffer a new store (GL 4.6 6.2): the
+// shadow of the old one is gone, and a mapping of it ends as though glUnmapBuffer ran first, with nothing the client
+// wrote into it reaching the new store. Immutable storage takes none of them (INVALID_OPERATION), so its shadow and
+// mapping stay; the host is asked only when a mapping depends on it and the ICD did not see the storage made.
+void MappedBuffers::respecify(ClientTransport &wire, uint32_t buffer, int64_t size, bool with_data)
+{
+    AV_SCOPE("MappedBuffers::respecify");
+    if (kept_flags_.find(buffer) != nullptr) return;
+    BufferMapping *const mapping = find(buffer);
+    if (mapping != nullptr) {
+        int64_t immutable = -1;
+        glproto::av_glGetNamedBufferParameteri64v(wire, buffer, gl_buffer_immutable_storage, &immutable);
+        if (immutable != 0) return;
+        drop(*mapping);
+    }
+    shadows_.respecify(buffer, size, with_data);
+}
+
 void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("MappedBuffers::forget");

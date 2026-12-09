@@ -882,6 +882,132 @@ TEST(manual_calls, a_sync_query_without_a_current_context_sends_nothing)
   bare.calls.get_synciv(reinterpret_cast<void *>(0x9u), 0x9114u, 1, nullptr, values);
   CHECK_EQ(values[0], 5); }
 
+namespace {
+
+constexpr GLenum static_draw = 0x88E4u;
+
+void answer_mutable_storage(av::ScriptedHost &host)
+{
+    constexpr std::int64_t immutable = 0;
+    host.gl_bytes(reinterpret_cast<const std::uint8_t *>(&immutable), sizeof immutable);
+}
+void data_bound(Current &current)
+{
+    current.rig().root().manual().bind_buffer(array_buffer, written_buffer);
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glBufferData(array_buffer, 16, nullptr, static_draw);
+}
+void data_named(Current &current)
+{
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glNamedBufferData(written_buffer, 16, nullptr, static_draw);
+}
+void data_named_ext(Current &current)
+{
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glNamedBufferDataEXT(written_buffer, 16, nullptr, static_draw);
+}
+void storage_bound(Current &current)
+{
+    current.rig().root().manual().bind_buffer(array_buffer, written_buffer);
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glBufferStorage(array_buffer, 16, nullptr, 0x0002u);
+}
+void storage_named(Current &current)
+{
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glNamedBufferStorage(written_buffer, 16, nullptr, 0x0002u);
+}
+void storage_named_ext(Current &current)
+{
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glNamedBufferStorageEXT(written_buffer, 16, nullptr, 0x0002u);
+}
+void pinned_data(Current &current)
+{
+    constexpr GLenum pinned_target = av::glicd::PinnedBuffers::target;
+    alignas(4096) static std::uint8_t pages[4096u];
+    current.rig().root().manual().bind_buffer(pinned_target, written_buffer);
+    current.rig().host().blob_import(0u, 0x0000700000000300ull);
+    answer_mutable_storage(current.rig().host());
+    gen::Wrap_glBufferData(pinned_target, 64, pages, static_draw);
+}
+
+}
+
+TEST(manual_calls, a_call_that_gives_a_mapped_buffer_a_new_store_ends_the_mapping_and_sends_nothing_the_client_wrote)
+{ struct Row {
+      void (*call)(Current &);
+      std::uint32_t command;
+  };
+  const Row rows[] = {{data_bound, ids::kCmd_glBufferData},           {data_named, ids::kCmd_glNamedBufferData},
+                      {data_named_ext, ids::kCmd_glNamedBufferDataEXT}, {storage_bound, ids::kCmd_glBufferStorage},
+                      {storage_named, ids::kCmd_glNamedBufferStorage},
+                      {storage_named_ext, ids::kCmd_glNamedBufferStorageEXT},
+                      {pinned_data, ids::kCmd_glBufferStorageMemEXT}};
+  constexpr GLbitfield read_write = 0x0001u | 0x0002u;
+  constexpr GLenum     gl_buffer_mapped = 0x88BCu;
+  for (const Row &row : rows) {
+    Current current;
+    av::ScriptedHost &host = current.rig().host();
+    answer_size(host, 16);
+    host.gl_bytes(nullptr, 0u);
+    auto *const mapped =
+        static_cast<std::uint8_t *>(gen::Wrap_glMapNamedBufferRange(written_buffer, 0, 16, read_write));
+    CHECK(mapped != nullptr);
+    if (mapped == nullptr) return;
+    std::memset(mapped, 0x5A, 16u);
+    const std::uint32_t mark = current.sent();
+    row.call(current);
+    std::uint32_t asked = 0u, written = 0u, replaced = 0u;
+    for (std::uint32_t at = mark; at < current.sent(); at++) {
+      const std::uint32_t id = current.sent_since(at);
+      asked += id == ids::kCmd_glGetNamedBufferParameteri64v && replaced == 0u ? 1u : 0u;
+      written += id == ids::kCmd_glNamedBufferSubData ? 1u : 0u;
+      replaced += id == row.command ? 1u : 0u;
+    }
+    CHECK_EQ(asked, 1u);
+    CHECK_EQ(written, 0u);
+    CHECK_EQ(replaced, 1u);
+    CHECK_EQ(current.context().mappings().held(), 0u);
+    GLint state = 1;
+    gen::Wrap_glGetNamedBufferParameteriv(written_buffer, gl_buffer_mapped, &state);
+    CHECK_EQ(state, 0);
+    const std::uint32_t unmapped = current.sent();
+    CHECK_EQ(gen::Wrap_glUnmapNamedBuffer(written_buffer), GLboolean{0});
+    CHECK_EQ(current.sent(), unmapped);
+    CHECK_EQ(current.error(), gl_invalid_operation);
+    CHECK(current.context().mappings().invariants_hold());
+  } }
+
+TEST(manual_calls, a_new_store_that_immutable_storage_refuses_leaves_its_mapping_and_what_a_map_reads)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  constexpr GLbitfield read_write = 0x0001u | 0x0002u;
+  std::uint8_t initial[16];
+  for (std::uint32_t at = 0u; at < 16u; at++) initial[at] = static_cast<std::uint8_t>(0x30u + at);
+  gen::Wrap_glNamedBufferStorage(written_buffer, 16, initial, read_write);
+  std::uint32_t mark = current.sent();
+  gen::Wrap_glNamedBufferData(written_buffer, 16, nullptr, static_draw);
+  CHECK_EQ(current.sent() - mark, 1u);
+  CHECK_EQ(current.sent_since(mark), ids::kCmd_glNamedBufferData);
+  host.gl_bytes(initial, 16u);
+  auto *const mapped = static_cast<std::uint8_t *>(gen::Wrap_glMapNamedBufferRange(written_buffer, 0, 16, 0x0002u));
+  CHECK(mapped != nullptr);
+  if (mapped == nullptr) return;
+  CHECK(std::memcmp(mapped, initial, 16u) == 0);
+  mapped[0] = 0x77u;
+  mark = current.sent();
+  gen::Wrap_glNamedBufferData(written_buffer, 16, nullptr, static_draw);
+  gen::Wrap_glNamedBufferStorage(written_buffer, 16, nullptr, read_write);
+  CHECK_EQ(current.sent() - mark, 2u);
+  CHECK_EQ(current.context().mappings().held(), 1u);
+  mark = current.sent();
+  CHECK_EQ(gen::Wrap_glUnmapNamedBuffer(written_buffer), GLboolean{1});
+  CHECK_EQ(current.sent() - mark, 1u);
+  check_written(current, mark, 0u, 1u);
+  CHECK(current.context().mappings().invariants_hold()); }
+
 TEST(manual_calls, a_coherent_persistent_write_reaches_the_host_before_a_command_that_writes_its_buffer)
 { Current current;
   av::ScriptedHost &host = current.rig().host();
@@ -1855,8 +1981,19 @@ TEST(manual_calls, an_import_puts_the_hosts_name_on_the_wire_and_a_delete_releas
   CHECK_EQ(context.take_error(), 0u);
   CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u), av::CommandHeader::open_shared_object_id);
 
+  constexpr std::uint32_t read_write = 0x0001u | 0x0002u;
+  calls.bind_buffer(0x8892u, 3u);
+  answer_size(rig.host(), 16);
+  rig.host().gl_bytes(nullptr, 0u);
+  CHECK(calls.map_named_buffer_range(3u, 0, 16, read_write) != nullptr);
+  answer_size(rig.host(), 16);
+  rig.host().gl_bytes(nullptr, 0u);
+  CHECK(calls.map_named_buffer_range(5u, 0, 16, read_write) != nullptr);
+  CHECK_EQ(context.mappings().held(), 2u);
+  answer_mutable_storage(rig.host());
   calls.buffer_storage_mem(0x8892u, 4096, memory, 0u);
   CHECK_EQ(context.take_error(), 0u);
+  CHECK_EQ(context.mappings().held(), 1u);
   context.flush();
   CHECK_EQ(rig.kmt().command_id(rig.kmt().commands() - 1u),
            static_cast<std::uint32_t>(ids::kCmd_glBufferStorageMemEXT));
@@ -1870,6 +2007,12 @@ TEST(manual_calls, an_import_puts_the_hosts_name_on_the_wire_and_a_delete_releas
     CHECK(body.read_varint(named));
     CHECK_EQ(named, host_name);
     CHECK(named != memory); }
+  answer_mutable_storage(rig.host());
+  calls.named_buffer_storage_mem(5u, 4096, memory, 0u);
+  CHECK_EQ(context.take_error(), 0u);
+  CHECK_EQ(context.mappings().held(), 0u);
+  CHECK(!calls.unmap_named_buffer(5u));
+  CHECK_EQ(context.take_error(), std::uint32_t{ManualCalls::gl_invalid_operation});
 
   rig.host().shared_object(0u, 0u);
   calls.delete_memory_objects(1, &memory);
@@ -2281,7 +2424,11 @@ TEST(manual_calls, new_storage_is_fresh_and_a_deleted_buffer_has_no_copy)
   CHECK(shadows.fresh(4u));
   CHECK(shadows.fresh(5u));
   calls.named_buffer_storage(5u, sizeof data, data, 0u);
-  CHECK(!shadows.fresh(5u));
+  CHECK(shadows.fresh(5u));
+  calls.named_buffer_data(9u, sizeof data, nullptr, stream_draw);
+  CHECK(shadows.fresh(9u));
+  calls.named_buffer_storage(9u, sizeof data, data, 0u);
+  CHECK(!shadows.fresh(9u));
   const GLuint several[] = {6u};
   gen::Wrap_glBindBuffersBase(uniform, 0u, 1, several);
   calls.buffer_data(uniform, sizeof data, nullptr, stream_draw);
