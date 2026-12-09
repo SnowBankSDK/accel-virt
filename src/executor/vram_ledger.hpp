@@ -22,7 +22,7 @@ public:
 
     void learn(uint64_t total);
     void share_host_ram(HostRamLedger *host);
-    void follow(VramBudgetSource *source);
+    VramBudgetSource *follow(VramBudgetSource *source);
     void reserve_vram(uint32_t mib);
 
     uint64_t total() const;

@@ -56,10 +56,14 @@ void VramLedger::recompute()
     __atomic_store_n(&stamp_, 0u, __ATOMIC_RELAXED);
 }
 
-void VramLedger::follow(VramBudgetSource *source)
+// Answers the source followed before, so whoever stops the ledger following can put it back. The cap is the policy's
+// until a new source is read at the next take, and for good with none.
+VramBudgetSource *VramLedger::follow(VramBudgetSource *source)
 {
     AV_SCOPE("VramLedger::follow");
-    __atomic_store_n(&source_, source, __ATOMIC_RELEASE);
+    VramBudgetSource *const before = __atomic_exchange_n(&source_, source, __ATOMIC_ACQ_REL);
+    recompute();
+    return before;
 }
 
 bool VramLedger::take(uint64_t bytes)

@@ -5,25 +5,27 @@
 
 namespace av {
 
-class ByteLedger;
 class HostRamLedger;
+class VramBudgetSource;
+class VramLedger;
 
 class MemorySqueeze {
 public:
     static constexpr std::uint64_t host_budget = 4096u;
 
-    explicit MemorySqueeze(ByteLedger &vram);
-    MemorySqueeze(ByteLedger &vram, HostRamLedger &host);
+    explicit MemorySqueeze(VramLedger &vram);
+    MemorySqueeze(VramLedger &vram, HostRamLedger &host);
     ~MemorySqueeze();
     MemorySqueeze(const MemorySqueeze &) = delete;
     MemorySqueeze &operator=(const MemorySqueeze &) = delete;
 
 private:
-    ByteLedger    &vram_;
-    HostRamLedger *host_;
-    std::uint64_t  kept_budget_;
-    std::uint64_t  squeezed_;
-    bool           taken_;
+    VramLedger       &vram_;
+    HostRamLedger    *host_;
+    VramBudgetSource *followed_;
+    std::uint64_t     kept_budget_;
+    std::uint64_t     squeezed_;
+    bool              taken_;
 };
 
 }

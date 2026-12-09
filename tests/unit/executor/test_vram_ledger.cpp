@@ -227,6 +227,23 @@ TEST(vram_ledger, room_a_reservation_spends_on_an_allocation_counts_as_the_drive
   CHECK_EQ(ledger.free_bytes(), 0u);
   CHECK(ledger.invariants_hold()); }
 
+TEST(vram_ledger, a_ledger_told_to_follow_no_source_caps_at_the_policy_and_is_handed_the_source_it_followed)
+{ VramLedger       ledger;
+  AllocatingSource driver(4 * gib);
+  ledger.learn(16 * gib);
+  CHECK(ledger.follow(&driver) == nullptr);
+  CHECK(ledger.take(gib));
+  CHECK_EQ(ledger.cap(), 4 * gib);
+  CHECK(ledger.follow(nullptr) == &driver);
+  CHECK_EQ(ledger.cap(), 14 * gib);
+  CHECK(ledger.take(8 * gib));
+  CHECK_EQ(driver.reads(), 1u);
+  CHECK(ledger.invariants_hold());
+  CHECK(ledger.follow(&driver) == nullptr);
+  CHECK(ledger.take(1u));
+  CHECK_EQ(driver.reads(), 2u);
+  CHECK_EQ(ledger.cap(), 13 * gib); }
+
 TEST(vram_ledger, reserved_room_past_what_is_used_breaks_the_invariant)
 { VramLedger ledger;
   ledger.learn(16 * gib);

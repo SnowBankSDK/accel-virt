@@ -11,10 +11,12 @@
 namespace av {
 
 class ByteLedger;
+class VramBudgetSource;
+class VramLedger;
 
 class LeaseRig {
 public:
-    LeaseRig(ByteLedger *vram, ByteLedger *host, std::uint64_t room,
+    LeaseRig(VramLedger *vram, ByteLedger *host, std::uint64_t room,
              const std::uint64_t *initial = LeaseRecord::initial_bytes);
     ~LeaseRig();
     LeaseRig(const LeaseRig &) = delete;
@@ -28,7 +30,8 @@ public:
     std::uint64_t room() const;
 
 private:
-    ByteLedger        *vram_;
+    VramLedger        *vram_;
+    VramBudgetSource  *followed_;
     SessionLease       lease_;
     LeaseHostTransport transport_;
     MemoryLease        guest_;

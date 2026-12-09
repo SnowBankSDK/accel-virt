@@ -1,16 +1,20 @@
 #include "harness/executor/lease_rig.hpp"
 
-#include "executor/byte_ledger.hpp"
+#include "executor/vram_ledger.hpp"
 
 namespace av {
 
-LeaseRig::LeaseRig(ByteLedger *vram, ByteLedger *host, std::uint64_t room, const std::uint64_t *initial)
-    : vram_(vram), lease_(), transport_(lease_), guest_(), filler_()
+// The filler takes room nothing allocates, which a driver goes on counting free, so the ledger stops following the
+// driver's budget for the rig's life: the room it leaves is the room the lease gets, wherever the budget moves. It
+// takes what the ledger admits beyond that room, which where the GPU shares the host's RAM the host's ledger bounds too.
+LeaseRig::LeaseRig(VramLedger *vram, ByteLedger *host, std::uint64_t room, const std::uint64_t *initial)
+    : vram_(vram), followed_(vram != nullptr ? vram->follow(nullptr) : nullptr), lease_(), transport_(lease_), guest_(),
+      filler_()
 {
     filler_.bind(vram);
     if (vram != nullptr && vram->cap() != UINT64_MAX) {
-        const std::uint64_t free = vram->free_bytes();
-        if (free > room) static_cast<void>(filler_.take_session(free - room));
+        const std::uint64_t admissible = vram->admissible();
+        if (admissible > room) static_cast<void>(filler_.take_session(admissible - room));
     }
     lease_.bind(vram, host);
     lease_.open(initial);
@@ -21,6 +25,7 @@ LeaseRig::~LeaseRig()
 {
     static_cast<void>(lease_.close());
     static_cast<void>(filler_.close());
+    if (vram_ != nullptr) static_cast<void>(vram_->follow(followed_));
 }
 
 SessionLease &LeaseRig::host() { return lease_; }
