@@ -142,10 +142,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL fake_memory_fd(VkDevice, const VkMemoryGet
   *fd = memfd_create("exported", 0);
   return VK_SUCCESS; }
 
+// Every semaphore payload the driver exports is a new descriptor of one file, as NVIDIA's are of /dev/nvidiactl.
+int payloads = -1;
+
 static VKAPI_ATTR VkResult VKAPI_CALL fake_semaphore_fd(VkDevice, const VkSemaphoreGetFdInfoKHR *, int *fd)
 { driver.exports++;
-  *fd = memfd_create("exported", 0);
+  if (payloads < 0) payloads = memfd_create("payloads", 0);
+  *fd = dup(payloads);
   return VK_SUCCESS; }
+
+static VKAPI_ATTR VkResult VKAPI_CALL fake_create_semaphore(VkDevice, const VkSemaphoreCreateInfo *,
+                                                            const VkAllocationCallbacks *, VkSemaphore *made)
+{ *made = as_handle<VkSemaphore>(0x7000u);
+  return VK_SUCCESS; }
+
+static VKAPI_ATTR void VKAPI_CALL fake_destroy_semaphore(VkDevice, VkSemaphore, const VkAllocationCallbacks *) {}
 
 static VKAPI_ATTR VkResult VKAPI_CALL fake_import_semaphore(VkDevice, const VkImportSemaphoreFdInfoKHR *info)
 { driver.semaphore_imports++;
@@ -156,6 +167,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const cha
 { if (std::strcmp(name, "vkFreeMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkFreeMemory);
   if (std::strcmp(name, "vkGetMemoryFdKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_memory_fd);
   if (std::strcmp(name, "vkGetSemaphoreFdKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_semaphore_fd);
+  if (std::strcmp(name, "vkCreateSemaphore") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_create_semaphore);
+  if (std::strcmp(name, "vkDestroySemaphore") == 0)
+      return reinterpret_cast<PFN_vkVoidFunction>(&fake_destroy_semaphore);
   if (std::strcmp(name, "vkImportSemaphoreFdKHR") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(&fake_import_semaphore);
   if (std::strcmp(name, "vkAllocateMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&vkAllocateMemory);
@@ -249,7 +263,27 @@ TEST(vulkan_share_memory, a_share_exports_or_imports_only_a_handle_of_the_kind_i
   CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
                                      av::SharedImageShape(), memory, made, detail));
   CHECK_EQ(driver.semaphore_imports, 0u);
-  CHECK(rig.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
+  CHECK(rig.backend().import_object(AV_SHARED_MONITORED_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, fenced.fd(), 0u,
                                     av::SharedImageShape(), semaphore, made, detail));
   CHECK_EQ(made, semaphore);
   CHECK_EQ(driver.semaphore_imports, 1u); }
+
+TEST(vulkan_share_memory, a_fence_reaches_the_driver_only_on_the_file_its_own_payloads_are_opened_on)
+{ Rig rig;
+  constexpr std::uint64_t semaphore = 0x6000u;
+  rig.backend().made_through(device);
+  rig.backend().made(HandleKind::semaphore, semaphore);
+  rig.backend().made_through(0u);
+  std::uint64_t made = 0u;
+  std::uint64_t detail = 0u;
+  CHECK(!rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, rig.fd(), 0u,
+                                     av::SharedImageShape(), semaphore, made, detail));
+  CHECK_EQ(made, 0u);
+  CHECK_EQ(driver.semaphore_imports, 0u);
+  const int other = dup(payloads);
+  CHECK(other >= 0);
+  CHECK(rig.backend().import_object(AV_SHARED_NATIVE_FENCE, AV_SHARED_HANDLE_OPAQUE_FD, other, 0u,
+                                    av::SharedImageShape(), semaphore, made, detail));
+  CHECK_EQ(made, semaphore);
+  CHECK_EQ(driver.semaphore_imports, 1u);
+  close(other); }
