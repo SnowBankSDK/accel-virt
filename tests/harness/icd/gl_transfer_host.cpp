@@ -52,6 +52,11 @@ void entry_get_named_buffer_sub_data(GLuint name, GLintptr offset, GLsizeiptr si
 {
     live->get_named_buffer_sub_data(name, offset, size, data);
 }
+void entry_copy_named_buffer_sub_data(GLuint source, GLuint target, GLintptr read_offset, GLintptr write_offset,
+                                      GLsizeiptr size)
+{
+    live->copy_named_buffer_sub_data(source, target, read_offset, write_offset, size);
+}
 void entry_integer(GLenum pname, GLint *value) { live->integer(pname, value); }
 void entry_pixel_store(GLenum pname, GLint value) { live->pixel_store(pname, value); }
 void entry_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void *pixels)
@@ -107,6 +112,7 @@ GlTransferHost::GlTransferHost()
     table_.glGetBufferSubData = entry_get_buffer_sub_data;
     table_.glGetNamedBufferSubData = entry_get_named_buffer_sub_data;
     table_.glGetNamedBufferSubDataEXT = entry_get_named_buffer_sub_data;
+    table_.glCopyNamedBufferSubData = entry_copy_named_buffer_sub_data;
     table_.glGetIntegerv = entry_integer;
     table_.glPixelStorei = entry_pixel_store;
     table_.glReadPixels = entry_read_pixels;
@@ -271,6 +277,17 @@ void GlTransferHost::get_named_buffer_sub_data(GLuint name, GLintptr offset, GLs
     Buffer *const buffer = named(name);
     if (buffer == nullptr || offset < 0 || size < 0 || std::size_t(offset) + std::size_t(size) > buffer->size) return;
     std::memcpy(data, buffer->bytes + offset, static_cast<std::size_t>(size));
+}
+
+void GlTransferHost::copy_named_buffer_sub_data(GLuint source, GLuint target, GLintptr read_offset,
+                                                GLintptr write_offset, GLsizeiptr size)
+{
+    Buffer *const from = named(source);
+    Buffer *const to = named(target);
+    if (from == nullptr || to == nullptr || read_offset < 0 || write_offset < 0 || size < 0) return;
+    if (std::size_t(read_offset) + std::size_t(size) > from->size) return;
+    if (std::size_t(write_offset) + std::size_t(size) > to->size) return;
+    std::memmove(to->bytes + write_offset, from->bytes + read_offset, static_cast<std::size_t>(size));
 }
 
 void GlTransferHost::get_buffer_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, void *data)

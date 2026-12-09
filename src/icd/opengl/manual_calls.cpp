@@ -131,14 +131,14 @@ void ManualCalls::flush_mapped_range(uint32_t target, intptr_t offset, intptr_t 
     AV_SCOPE("ManualCalls::flush_mapped_range");
     GuestGlContext *const context = sending();
     uint32_t              buffer = 0u;
-    if (context != nullptr && bound_to(*context, target, buffer)) mark_name(*context, buffer, offset, length);
+    if (context != nullptr && bound_to(*context, target, buffer)) flush_name(*context, buffer, offset, length);
 }
 
 void ManualCalls::flush_mapped_named_range(uint32_t buffer, intptr_t offset, intptr_t length)
 {
     AV_SCOPE("ManualCalls::flush_mapped_named_range");
     GuestGlContext *const context = sending();
-    if (context != nullptr) mark_name(*context, buffer, offset, length);
+    if (context != nullptr) flush_name(*context, buffer, offset, length);
 }
 
 void ManualCalls::refuse()
@@ -266,14 +266,14 @@ void ManualCalls::host_writes_target(uint32_t target)
 {
     AV_SCOPE("ManualCalls::host_writes_target");
     GuestGlContext *const context = sending();
-    if (context != nullptr) forget_bound(*context, target);
+    if (context != nullptr) host_writes_bound(*context, target);
 }
 
 void ManualCalls::host_writes_buffer(uint32_t buffer)
 {
     AV_SCOPE("ManualCalls::host_writes_buffer");
     GuestGlContext *const context = sending();
-    if (context != nullptr) context->shadows().forget(buffer);
+    if (context != nullptr) context->mappings().host_writes(*context->wire(), buffer);
 }
 
 void ManualCalls::bind_buffer_indexed(uint32_t target, uint32_t buffer)
@@ -1278,7 +1278,7 @@ void ManualCalls::read_pixels(int32_t x, int32_t y, int32_t width, int32_t heigh
     if (context->framebuffers().read_front(x, y, width, height, format, type, pixels)) return;
     const bool sliced = pack_slice_bound();
     const bool offset = !sliced && context->arrays().pixel_buffer_bound(true);
-    if (offset) forget_bound(*context, ClientArrayState::pixel_pack_buffer);
+    if (offset) host_writes_bound(*context, ClientArrayState::pixel_pack_buffer);
     const size_t bytes = offset ? 0u : context->arrays().pixel_bytes(format, type, width, height, 1, true);
     if (sliced && !slice_pack_pixels(pixels, bytes)) return;
     ClientTransport &wire = *context->wire();
@@ -1670,10 +1670,10 @@ bool ManualCalls::unmap_name(GuestGlContext &context, uint32_t buffer)
     return error == MappedBuffers::gl_no_error;
 }
 
-void ManualCalls::mark_name(GuestGlContext &context, uint32_t buffer, intptr_t offset, intptr_t length)
+void ManualCalls::flush_name(GuestGlContext &context, uint32_t buffer, intptr_t offset, intptr_t length)
 {
-    AV_SCOPE("ManualCalls::mark_name");
-    const uint32_t error = context.mappings().mark(buffer, offset, length);
+    AV_SCOPE("ManualCalls::flush_name");
+    const uint32_t error = context.mappings().flush_range(*context.wire(), buffer, offset, length);
     if (error != MappedBuffers::gl_no_error) context.record(error);
 }
 
@@ -1685,14 +1685,14 @@ uint32_t ManualCalls::sliced_buffer(GuestGlContext &context, uint32_t target)
     return context.slices().holds(buffer) ? buffer : 0u;
 }
 
-void ManualCalls::forget_bound(GuestGlContext &context, uint32_t target)
+void ManualCalls::host_writes_bound(GuestGlContext &context, uint32_t target)
 {
-    AV_SCOPE("ManualCalls::forget_bound");
+    AV_SCOPE("ManualCalls::host_writes_bound");
     const uint32_t buffer = context.arrays().bound_buffer(target);
     if (buffer == ClientArrayState::unknown)
-        context.shadows().forget_all();
+        context.mappings().host_writes_any(*context.wire());
     else
-        context.shadows().forget(buffer);
+        context.mappings().host_writes(*context.wire(), buffer);
 }
 
 void ManualCalls::respecify_bound(GuestGlContext &context, uint32_t target, intptr_t size, bool with_data)
@@ -1711,7 +1711,7 @@ void ManualCalls::wrote_bound(GuestGlContext &context, uint32_t target, intptr_t
     AV_SCOPE("ManualCalls::wrote_bound");
     const uint32_t buffer = context.arrays().bound_buffer(target);
     if (buffer == ClientArrayState::unknown)
-        context.shadows().forget_all();
+        context.mappings().host_writes_any(*context.wire());
     else if (offset >= 0 && size >= 0)
         context.mappings().wrote(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(size), data);
 }

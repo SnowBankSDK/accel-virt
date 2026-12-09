@@ -58,6 +58,8 @@ public:
     void named_buffer_sub_data(GLuint name, GLintptr offset, GLsizeiptr size, const void *data);
     void get_buffer_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, void *data);
     void get_named_buffer_sub_data(GLuint name, GLintptr offset, GLsizeiptr size, void *data);
+    void copy_named_buffer_sub_data(GLuint source, GLuint target, GLintptr read_offset, GLintptr write_offset,
+                                    GLsizeiptr size);
     void integer(GLenum pname, GLint *value) const;
     void pixel_store(GLenum pname, GLint value);
     void read_pixels(GLint x, GLint y, GLsizei columns, GLsizei rows, GLenum format, GLenum type, void *pixels);

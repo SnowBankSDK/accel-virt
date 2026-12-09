@@ -37,7 +37,7 @@ uint32_t access_error(uint32_t access)
 }
 
 MappedBuffers::MappedBuffers(BlockSource &memory, BufferShadows &shadows, SlicedBuffers &slices, DriverLog &log)
-    : shadows_(shadows), slices_(slices), kept_flags_(memory, Pool::paged), log_(log), transfer_(shadows), mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
+    : shadows_(shadows), slices_(slices), kept_flags_(memory, Pool::paged), log_(log), transfer_(memory, shadows), mappings_(memory), persistent_writers_(0u), seen_writers_(0u), logged_()
 {
     AV_SCOPE("MappedBuffers::MappedBuffers");
 }
@@ -76,7 +76,10 @@ uint32_t MappedBuffers::map(ClientTransport &wire, uint32_t buffer, int64_t offs
     if (mappings_.stage(BufferMapping(buffer, static_cast<uint64_t>(offset), static_cast<uint64_t>(mapped), access),
                         mapping) != Status::ok)
         return gl_out_of_memory;
-    transfer_.start(wire, *mapping);
+    if (transfer_.start(wire, *mapping) != Status::ok) {
+        mappings_.close(*mapping);
+        return gl_out_of_memory;
+    }
     log_once();
     if (mapping->persistent_writes()) persistent_writers_++;
     if (mapping->writes_readers_see()) seen_writers_++;
@@ -96,16 +99,20 @@ uint32_t MappedBuffers::unmap(ClientTransport &wire, uint32_t buffer)
     return gl_no_error;
 }
 
-uint32_t MappedBuffers::mark(uint32_t buffer, int64_t offset, int64_t length)
+// A flushed range is sent at once: those are the client's writes the server sees in the commands that follow
+// (ARB_buffer_storage), and only those, so no byte between two flushed ranges crosses over what the host holds.
+uint32_t MappedBuffers::flush_range(ClientTransport &wire, uint32_t buffer, int64_t offset, int64_t length)
 {
-    AV_SCOPE("MappedBuffers::mark");
+    AV_SCOPE("MappedBuffers::flush_range");
     if (slices_.holds(buffer)) return slices_.mark(buffer, offset, length);
     BufferMapping *const mapping = find(buffer);
     if (offset < 0 || length < 0) return gl_invalid_value;
     if (mapping == nullptr) return gl_invalid_operation;
-    const Status marked = mapping->mark(static_cast<uint64_t>(offset), static_cast<uint64_t>(length));
-    if (marked == Status::invalid_state) return gl_invalid_operation;
-    return marked == Status::ok ? gl_no_error : gl_invalid_value;
+    const Status flushable = mapping->flushable(static_cast<uint64_t>(offset), static_cast<uint64_t>(length));
+    if (flushable == Status::invalid_state) return gl_invalid_operation;
+    if (flushable != Status::ok) return gl_invalid_value;
+    transfer_.flush(wire, *mapping, static_cast<uint64_t>(offset), static_cast<uint64_t>(length));
+    return gl_no_error;
 }
 
 void *MappedBuffers::pointer_of(uint32_t buffer) const
@@ -198,30 +205,44 @@ void MappedBuffers::order_persistent(ClientTransport &wire)
 void MappedBuffers::refresh_persistent(ClientTransport &wire)
 {
     AV_SCOPE("MappedBuffers::refresh_persistent");
-    constexpr uint32_t wanted = BufferMapping::map_persistent | BufferMapping::map_read;
     mappings_.for_each([this, &wire](BufferMapping &mapping) {
-        if ((mapping.access() & wanted) == wanted) transfer_.refresh(wire, mapping);
+        if ((mapping.access() & BufferMapping::map_persistent) != 0u) transfer_.refresh(wire, mapping);
     });
 }
 
-// A write the ICD sends itself lands in the buffer's shadow and in any mapping of its range. Only a persistent
-// mapping can be live under a sub-data write, and it shows the client what the server wrote; the write-back sends
-// every byte a mapping holds that the shadow does not, so a write kept in the shadow alone was undone by the
-// mapping's stale bytes at the next write-back.
+// A write the ICD sends itself lands in the buffer's shadow and in any mapping of its range, as what the client
+// sees there: only a persistent mapping can be live under a sub-data write, and it shows the client what the server
+// wrote.
 void MappedBuffers::wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes)
 {
     AV_SCOPE("MappedBuffers::wrote");
     shadows_.wrote(buffer, offset, length, bytes);
     BufferMapping *const mapping = find(buffer);
     if (mapping == nullptr || bytes == nullptr) return;
-    const uint64_t start = mapping->offset();
-    const uint64_t end = start + mapping->bytes();
-    const uint64_t before = offset < start ? start - offset : 0u;
-    if (offset >= end || length <= before) return;
-    const uint64_t from = offset + before;
-    const uint64_t copied = length - before < end - from ? length - before : end - from;
-    __builtin_memcpy(mapping->at() + (from - start), static_cast<const uint8_t *>(bytes) + before,
-                     static_cast<size_t>(copied));
+    transfer_.wrote(*mapping, offset, length, static_cast<const uint8_t *>(bytes));
+}
+
+// A command the host runs is about to write the buffer: what the client wrote into its persistent mapping before
+// it reaches the host first, so the command's bytes land over it, and until the mapping is read again its
+// write-backs send only the bytes the client changes.
+void MappedBuffers::host_writes(ClientTransport &wire, uint32_t buffer)
+{
+    AV_SCOPE("MappedBuffers::host_writes");
+    shadows_.forget(buffer);
+    BufferMapping *const mapping = find(buffer);
+    if (mapping == nullptr) return;
+    if (mapping->persistent_writes()) transfer_.write_back(wire, *mapping);
+    mapping->host_wrote();
+}
+
+void MappedBuffers::host_writes_any(ClientTransport &wire)
+{
+    AV_SCOPE("MappedBuffers::host_writes_any");
+    shadows_.forget_all();
+    mappings_.for_each([this, &wire](BufferMapping &mapping) {
+        if (mapping.persistent_writes()) transfer_.write_back(wire, mapping);
+        mapping.host_wrote();
+    });
 }
 
 void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
@@ -238,6 +259,7 @@ void MappedBuffers::forget(int32_t count, const uint32_t *buffers)
 void MappedBuffers::release()
 {
     AV_SCOPE("MappedBuffers::release");
+    mappings_.for_each([this](BufferMapping &mapping) { transfer_.close(mapping); });
     mappings_.close_all();
     persistent_writers_ = 0u;
     seen_writers_ = 0u;
@@ -289,6 +311,7 @@ void MappedBuffers::drop(BufferMapping &mapping)
     AV_SCOPE("MappedBuffers::drop");
     if (mapping.persistent_writes()) persistent_writers_--;
     if (mapping.writes_readers_see()) seen_writers_--;
+    transfer_.close(mapping);
     mappings_.close(mapping);
 }
 

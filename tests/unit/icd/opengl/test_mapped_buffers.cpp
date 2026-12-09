@@ -30,14 +30,6 @@ struct MappedBuffersProbe {
     }
 };
 
-struct BufferMappingProbe {
-    static void set_dirty(BufferMapping &mapping, std::uint64_t from, std::uint64_t to)
-    {
-        mapping.dirty_from_ = from;
-        mapping.dirty_to_ = to;
-    }
-};
-
 }
 
 namespace {
@@ -82,10 +74,13 @@ struct Rig {
         if (!shadows.size_of(buffer, known)) size(bytes);
         const std::uint64_t mapped = static_cast<std::uint64_t>(length == MappedBuffers::whole_buffer ? bytes - offset
                                                                                                         : length);
-        const bool keeps = (access & (explicit_flush | BufferMapping::map_invalidate_range |
-                                      BufferMapping::map_invalidate_buffer)) == 0u &&
-                           !shadows.fresh(buffer) &&
-                           shadows.covering(buffer, static_cast<std::uint64_t>(offset), mapped) == nullptr;
+        const bool diffing_persistent = (access & (persistent | write)) == (persistent | write) &&
+                                        ((access & explicit_flush) == 0u || (access & coherent) != 0u);
+        const bool blank = !diffing_persistent &&
+                           ((access & (explicit_flush | BufferMapping::map_invalidate_range |
+                                       BufferMapping::map_invalidate_buffer)) != 0u ||
+                            shadows.fresh(buffer));
+        const bool keeps = !blank && shadows.covering(buffer, static_cast<std::uint64_t>(offset), mapped) == nullptr;
         if (expected == no_error && ((access & read) != 0u || keeps)) host().gl_bytes(nullptr, 0u);
         void *pointer = reinterpret_cast<void *>(0x1u);
         CHECK_EQ(mappings.map(wire(), buffer, offset, length, access, pointer), expected);
@@ -213,7 +208,7 @@ TEST(mapped_buffers, an_unmap_writes_back_what_was_mapped_and_gives_it_up)
   CHECK_EQ(rig.commands(), before);
   CHECK(rig.mappings.invariants_hold()); }
 
-TEST(mapped_buffers, an_explicit_flush_is_judged_and_marks_the_range)
+TEST(mapped_buffers, an_explicit_flush_is_judged_and_sends_the_range_at_once)
 { Rig rig;
   CHECK(rig.map(2u, 16, 0, 16, write | explicit_flush, no_error) != nullptr);
   CHECK(rig.map(3u, 16, 0, 16, write, no_error) != nullptr);
@@ -227,8 +222,11 @@ TEST(mapped_buffers, an_explicit_flush_is_judged_and_marks_the_range)
       {9u, 0, 1, invalid_operation}, {0u, 0, 1, invalid_operation}, {3u, 0, 1, invalid_operation},
       {2u, 8, 9, invalid_value},  {2u, 17, 0, invalid_value},  {2u, 4, 2, no_error},
   };
-  for (const auto &row : cases) CHECK_EQ(rig.mappings.mark(row.buffer, row.offset, row.length), row.error);
   const std::uint32_t before = rig.commands();
+  for (const auto &row : cases)
+    CHECK_EQ(rig.mappings.flush_range(rig.wire(), row.buffer, row.offset, row.length), row.error);
+  CHECK_EQ(rig.commands() - before, 1u);
+  CHECK_EQ(rig.id(before), ids::kCmd_glNamedBufferSubData);
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 2u), no_error);
   CHECK_EQ(rig.commands() - before, 1u);
   CHECK(rig.mappings.invariants_hold()); }
@@ -250,7 +248,8 @@ TEST(mapped_buffers, only_persistent_writers_are_flushed)
   rig.mappings.flush_persistent(rig.wire());
   CHECK_EQ(rig.commands() - flushed, 1u);
   CHECK_EQ(rig.id(flushed), ids::kCmd_glNamedBufferSubData);
-  CHECK_EQ(rig.mappings.mark(4u, 0, 1), no_error);
+  CHECK_EQ(rig.mappings.flush_range(rig.wire(), 4u, 0, 1), no_error);
+  CHECK_EQ(rig.commands() - flushed, 2u);
   rig.mappings.flush_persistent(rig.wire());
   CHECK_EQ(rig.commands() - flushed, 2u);
   three[1] = 0x32u;
@@ -261,8 +260,8 @@ TEST(mapped_buffers, only_persistent_writers_are_flushed)
   rig.mappings.report(writer);
   CHECK(std::strstr(writer.dump(), "mappings/0 held=4 persistent_writers=2\n") == writer.dump());
   CHECK(std::strstr(writer.dump(),
-                    "mappings/0/mapping/2 buffer=3 offset=0 length=4 access=0x00000000000000C2 dirty_from=0 "
-                    "dirty_to=0") != nullptr);
+                    "mappings/0/mapping/2 buffer=3 offset=0 length=4 access=0x00000000000000C2 seen=true "
+                    "stale=false") != nullptr);
   CHECK(rig.mappings.invariants_hold()); }
 
 TEST(mapped_buffers, sub_data_is_refused_into_immutable_storage_without_dynamic_storage_and_into_a_non_persistent_map)
@@ -369,8 +368,12 @@ TEST(mapped_buffers_invariants, fail_for_a_miscount_or_a_broken_mapping)
   CHECK(!counted.mappings.invariants_hold());
   Rig broken;
   CHECK(broken.map(1u, 4, 0, 4, write, no_error) != nullptr);
-  av::glicd::BufferMappingProbe::set_dirty(av::glicd::MappedBuffersProbe::mapping(broken.mappings, 1u), 0u, 1u);
+  BufferMapping &mapping = av::glicd::MappedBuffersProbe::mapping(broken.mappings, 1u);
+  std::uint8_t *const seen = mapping.seen();
+  mapping.hold_seen(mapping.at());
   CHECK(!broken.mappings.invariants_hold());
+  mapping.hold_seen(seen);
+  CHECK(broken.mappings.invariants_hold());
   Rig empty;
   CHECK(empty.mappings.invariants_hold()); }
 
@@ -477,8 +480,8 @@ TEST(mapped_buffers, a_buffer_the_gpu_shares_with_the_guest_is_mapped_marked_and
   CHECK(pointer != nullptr);
   CHECK(rig.mappings.pointer_of(1u) == pointer);
   CHECK_EQ(rig.mappings.held(), 0u);
-  CHECK_EQ(rig.mappings.mark(1u, 0, 16), no_error);
-  CHECK_EQ(rig.mappings.mark(1u, 120, 16), invalid_value);
+  CHECK_EQ(rig.mappings.flush_range(rig.wire(), 1u, 0, 16), no_error);
+  CHECK_EQ(rig.mappings.flush_range(rig.wire(), 1u, 120, 16), invalid_value);
   CHECK_EQ(rig.mappings.unmap(rig.wire(), 1u), no_error);
   CHECK(rig.mappings.invariants_hold()); }
 
@@ -517,3 +520,85 @@ TEST(mapped_buffers, a_persistent_read_mapping_is_read_again_and_other_mappings_
   CHECK_EQ(rig.commands() - before, 1u);
   CHECK_EQ(rig.id(before), ids::kCmd_glGetNamedBufferSubData);
   CHECK_EQ(rig.mappings.held(), 3u); }
+
+TEST(mapped_buffers, a_command_the_host_runs_into_a_buffer_gets_the_clients_writes_first_and_then_only_changes)
+{ Rig rig;
+  auto *const kept = static_cast<std::uint8_t *>(rig.map(1u, 16, 0, 16, write | persistent | coherent, no_error));
+  auto *const plain = static_cast<std::uint8_t *>(rig.map(2u, 16, 0, 16, write, no_error));
+  CHECK(kept != nullptr && plain != nullptr);
+  if (kept == nullptr || plain == nullptr) return;
+  std::uint8_t zeros[16] = {};
+  rig.shadows.keep(3u, 0u, sizeof zeros, zeros);
+  kept[0] = 0x11u;
+  plain[0] = 0x22u;
+  std::uint32_t before = rig.commands();
+  rig.mappings.host_writes(rig.wire(), 1u);
+  CHECK_EQ(rig.commands() - before, 1u);
+  rig.mappings.host_writes(rig.wire(), 2u);
+  rig.mappings.host_writes(rig.wire(), 3u);
+  rig.mappings.host_writes(rig.wire(), 0u);
+  CHECK_EQ(rig.commands() - before, 1u);
+  CHECK(rig.shadows.covering(3u, 0u, 1u) == nullptr);
+  CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 1u).stale());
+  CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 2u).stale());
+  kept[1] = 0x12u;
+  kept[3] = 0x13u;
+  before = rig.commands();
+  rig.mappings.flush_persistent(rig.wire());
+  CHECK_EQ(rig.commands() - before, 2u);
+  rig.host().gl_bytes(nullptr, 0u);
+  rig.mappings.refresh_persistent(rig.wire());
+  CHECK_EQ(rig.commands() - before, 3u);
+  CHECK_EQ(rig.id(before + 2u), ids::kCmd_glGetNamedBufferSubData);
+  CHECK(!av::glicd::MappedBuffersProbe::mapping(rig.mappings, 1u).stale());
+  CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 2u).stale());
+  rig.mappings.refresh_persistent(rig.wire());
+  CHECK_EQ(rig.commands() - before, 3u);
+  CHECK(rig.mappings.invariants_hold()); }
+
+TEST(mapped_buffers, a_command_the_host_runs_into_a_buffer_no_binding_names_touches_every_map)
+{ Rig rig;
+  auto *const kept = static_cast<std::uint8_t *>(rig.map(1u, 16, 0, 16, write | persistent, no_error));
+  CHECK(rig.map(2u, 16, 0, 16, read | persistent, no_error) != nullptr);
+  CHECK(kept != nullptr);
+  if (kept == nullptr) return;
+  std::uint8_t zeros[16] = {};
+  rig.shadows.keep(3u, 0u, sizeof zeros, zeros);
+  kept[5] = 0x55u;
+  const std::uint32_t before = rig.commands();
+  rig.mappings.host_writes_any(rig.wire());
+  CHECK_EQ(rig.commands() - before, 1u);
+  CHECK_EQ(rig.id(before), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(rig.shadows.held(), 0u);
+  CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 1u).stale());
+  CHECK(av::glicd::MappedBuffersProbe::mapping(rig.mappings, 2u).stale());
+  rig.host().gl_bytes(nullptr, 0u);
+  rig.host().gl_bytes(nullptr, 0u);
+  rig.mappings.refresh_persistent(rig.wire());
+  CHECK_EQ(rig.commands() - before, 3u);
+  CHECK(rig.mappings.invariants_hold()); }
+
+TEST(mapped_buffers, a_map_with_no_memory_for_what_the_client_saw_is_out_of_memory_and_holds_nothing)
+{ Rig          rig;
+  std::uint8_t zeros[16] = {};
+  rig.shadows.sized(5u, sizeof zeros);
+  rig.shadows.keep(5u, 0u, sizeof zeros, zeros);
+  const std::uint32_t before = rig.commands();
+  std::uint32_t       failed = 0u;
+  void               *pointer = nullptr;
+  for (std::uint32_t nth = 1u; nth < 16u; nth++) {
+    rig.context_rig.platform().fail_allocation_at(nth);
+    pointer = reinterpret_cast<void *>(0x1u);
+    const std::uint32_t error = rig.mappings.map(rig.wire(), 5u, 0, 16, write | persistent | coherent, pointer);
+    if (error == no_error) break;
+    CHECK_EQ(error, out_of_memory);
+    CHECK(pointer == nullptr);
+    CHECK_EQ(rig.mappings.held(), 0u);
+    CHECK(rig.mappings.invariants_hold());
+    failed++;
+  }
+  rig.context_rig.platform().fail_allocation_at(0u);
+  CHECK(failed >= 2u);
+  CHECK(pointer != nullptr);
+  CHECK_EQ(rig.commands(), before);
+  CHECK(rig.mappings.invariants_hold()); }

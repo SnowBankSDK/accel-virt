@@ -505,6 +505,110 @@ TEST(fullstack_opengl_icd, a_coherent_persistent_write_and_a_buffer_sub_data_rea
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
 
+TEST(fullstack_opengl_icd, a_host_copy_into_a_persistent_map_and_client_writes_beside_it_all_survive_on_the_host_gpu)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const context = gl.create_context(process.dc());
+    CHECK(context != nullptr);
+    CHECK(gl.make_current(process.dc(), context));
+    using GenBuffers = void (APIENTRY *)(GLsizei, GLuint *);
+    using DeleteBuffers = void (APIENTRY *)(GLsizei, const GLuint *);
+    using BindBuffer = void (APIENTRY *)(GLenum, GLuint);
+    using BufferStorage = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLbitfield);
+    using MapBufferRange = void *(APIENTRY *)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+    using UnmapBuffer = GLboolean (APIENTRY *)(GLenum);
+    using CopyBufferSubData = void (APIENTRY *)(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr);
+    using GetBufferSubData = void (APIENTRY *)(GLenum, GLintptr, GLsizeiptr, void *);
+    using FenceSync = GLsync (APIENTRY *)(GLenum, GLbitfield);
+    using ClientWaitSync = GLenum (APIENTRY *)(GLsync, GLbitfield, GLuint64);
+    using DeleteSync = void (APIENTRY *)(GLsync);
+    const auto gen = reinterpret_cast<GenBuffers>(gl.get_proc_address("glGenBuffers"));
+    const auto drop = reinterpret_cast<DeleteBuffers>(gl.get_proc_address("glDeleteBuffers"));
+    const auto bind = reinterpret_cast<BindBuffer>(gl.get_proc_address("glBindBuffer"));
+    const auto storage = reinterpret_cast<BufferStorage>(gl.get_proc_address("glBufferStorage"));
+    const auto map = reinterpret_cast<MapBufferRange>(gl.get_proc_address("glMapBufferRange"));
+    const auto unmap = reinterpret_cast<UnmapBuffer>(gl.get_proc_address("glUnmapBuffer"));
+    const auto copy = reinterpret_cast<CopyBufferSubData>(gl.get_proc_address("glCopyBufferSubData"));
+    const auto read = reinterpret_cast<GetBufferSubData>(gl.get_proc_address("glGetBufferSubData"));
+    const auto fence = reinterpret_cast<FenceSync>(gl.get_proc_address("glFenceSync"));
+    const auto wait = reinterpret_cast<ClientWaitSync>(gl.get_proc_address("glClientWaitSync"));
+    const auto drop_sync = reinterpret_cast<DeleteSync>(gl.get_proc_address("glDeleteSync"));
+    constexpr GLenum copy_read = 0x8F36u, copy_write = 0x8F37u, array_buffer = 0x8892u;
+    constexpr GLenum sync_gpu_commands_complete = 0x9117u, already_signaled = 0x911Au, condition_satisfied = 0x911Cu;
+    constexpr GLbitfield map_read = 0x0001u, map_write = 0x0002u, persistent = 0x0040u, coherent = 0x0080u,
+                         dynamic = 0x0100u, sync_flush_commands = 0x0001u;
+    constexpr GLsizeiptr length = 4096;
+    constexpr GLintptr   client_first = 0, host_copied = 1024, client_second = 2048, span = 256, copied = 512;
+    constexpr GLbitfield accesses[] = {map_write | persistent | coherent, map_read | map_write | persistent | coherent};
+    static std::uint8_t before[length], source[length], back[length];
+    for (GLsizeiptr at = 0; at < length; at++) {
+      before[at] = static_cast<std::uint8_t>(at * 13 + 5);
+      source[at] = static_cast<std::uint8_t>(at * 7 + 101);
+    }
+    for (const GLbitfield access : accesses) {
+      GLuint buffers[3] = {};
+      gen(3, buffers);
+      bind(array_buffer, buffers[0]);
+      storage(array_buffer, length, before, dynamic | map_read | map_write | persistent | coherent);
+      bind(copy_read, buffers[1]);
+      storage(copy_read, length, source, 0u);
+      bind(copy_write, buffers[2]);
+      storage(copy_write, length, nullptr, 0u);
+      auto *const mapped = static_cast<std::uint8_t *>(map(array_buffer, 0, length, access));
+      CHECK(mapped != nullptr);
+      if (mapped == nullptr) return;
+      std::memset(mapped + client_first, 0x11, span);
+      bind(copy_write, buffers[0]);
+      copy(copy_read, copy_write, host_copied, host_copied, copied);
+      std::memset(mapped + client_second, 0x22, span);
+      bind(copy_read, buffers[0]);
+      bind(copy_write, buffers[2]);
+      copy(copy_read, copy_write, 0, 0, length);
+      std::memset(back, 0, sizeof back);
+      read(copy_write, 0, length, back);
+      std::uint32_t wrong = 0u;
+      for (GLintptr at = 0; at < length; at++) {
+        const std::uint8_t want = at < client_first + span                         ? std::uint8_t{0x11u}
+                                  : at >= host_copied && at < host_copied + copied   ? source[at]
+                                  : at >= client_second && at < client_second + span ? std::uint8_t{0x22u}
+                                                                                     : before[at];
+        wrong += back[at] != want ? 1u : 0u;
+      }
+      CHECK_EQ(wrong, 0u);
+      GLsync const done = fence(sync_gpu_commands_complete, 0u);
+      CHECK(done != nullptr);
+      const GLenum waited = wait(done, sync_flush_commands, 5'000'000'000ull);
+      CHECK(waited == already_signaled || waited == condition_satisfied);
+      drop_sync(done);
+      if ((access & map_read) != 0u)
+        CHECK(std::memcmp(mapped + host_copied, source + host_copied, static_cast<std::size_t>(copied)) == 0);
+      mapped[host_copied] = before[host_copied];
+      copy(copy_read, copy_write, 0, 0, length);
+      read(copy_write, 0, length, back);
+      CHECK_EQ(back[host_copied], before[host_copied]);
+      CHECK_EQ(back[host_copied + 1], source[host_copied + 1]);
+      CHECK_EQ(back[client_second], 0x22u);
+      CHECK_EQ(back[client_first], 0x11u);
+      CHECK(unmap(array_buffer) == 1u);
+      drop(3, buffers);
+      CHECK_EQ(gl.gl<GLenum (APIENTRY *)()>(slot_get_error)(), 0u);
+    }
+    CHECK(process.root().invariants_hold());
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(context)); }
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }
+
 TEST(fullstack_opengl_icd, buffer_sub_data_past_the_staging_ring_and_a_non_coherent_write_after_a_barrier_reach_the_host_gpu)
 { const WidestHostGpu &gpu = widest_gpu();
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;

@@ -569,11 +569,11 @@ TEST(manual_calls, a_target_map_is_the_hosts_bound_buffer_filled_and_written_bac
   CHECK_EQ(current.sent_since(3u), ids::kCmd_glNamedBufferSubData);
   CHECK_EQ(current.argument_since(3u, 0u), 7u);
   CHECK_EQ(current.argument_since(3u, 1u), 0u);
-  CHECK_EQ(current.argument_since(3u, 2u), 8u);
+  CHECK_EQ(current.argument_since(3u, 2u), 1u);
   CHECK_EQ(current.context().mappings().held(), 0u);
   CHECK_EQ(current.error(), 0u); }
 
-TEST(manual_calls, an_explicit_range_writes_back_only_what_was_flushed)
+TEST(manual_calls, an_explicit_range_writes_back_each_flushed_range_and_no_byte_between_them)
 { Current current;
   av::ScriptedHost &host = current.rig().host();
   gen::Wrap_glBindBuffer(array_buffer, 7u);
@@ -583,13 +583,21 @@ TEST(manual_calls, an_explicit_range_writes_back_only_what_was_flushed)
   CHECK(mapped != nullptr);
   CHECK_EQ(mapped[7], 0u);
   CHECK_EQ(current.sent(), 2u);
+  mapped[1] = 0x11u;
+  mapped[2] = 0x12u;
+  mapped[4] = 0x44u;
+  mapped[6] = 0x16u;
   gen::Wrap_glFlushMappedBufferRange(array_buffer, 1, 2);
   gen::Wrap_glFlushMappedNamedBufferRange(7u, 6, 1);
   CHECK(gen::Wrap_glUnmapNamedBuffer(7u) == 1u);
-  CHECK_EQ(current.sent(), 3u);
+  CHECK_EQ(current.sent(), 4u);
+  if (current.sent() != 4u) return;
   CHECK_EQ(current.sent_since(2u), ids::kCmd_glNamedBufferSubData);
   CHECK_EQ(current.argument_since(2u, 1u), 5u);
-  CHECK_EQ(current.argument_since(2u, 2u), 6u);
+  CHECK_EQ(current.argument_since(2u, 2u), 2u);
+  CHECK_EQ(current.sent_since(3u), ids::kCmd_glNamedBufferSubData);
+  CHECK_EQ(current.argument_since(3u, 1u), 10u);
+  CHECK_EQ(current.argument_since(3u, 2u), 1u);
   CHECK_EQ(current.error(), 0u); }
 
 TEST(manual_calls, a_coherent_persistent_write_map_is_sent_before_every_draw)
@@ -678,6 +686,162 @@ TEST(manual_calls, a_coherent_persistent_write_reaches_the_host_before_a_followi
   current.rig().root().manual().flush();
   CHECK_EQ(current.sent_since(11u), ids::kCmd_glNamedBufferSubData);
   CHECK_EQ(current.sent_since(12u), ids::kCmd_glFlush); }
+
+namespace {
+
+constexpr GLuint written_buffer = 3u, copy_source_buffer = 4u;
+constexpr GLenum copy_read_target = 0x8F36u, copy_write_target = 0x8F37u, query_buffer_target = 0x9192u, query_result_pname = 0x8866u;
+constexpr GLenum format_r8 = 0x8229u, format_red = 0x1903u, format_rgba = 0x1908u, type_ubyte = 0x1401u;
+constexpr GLenum storage_target = 0x90D2u, atomic_target = 0x92C0u, feedback_target = 0x8C8Eu;
+
+void copy_into_bound(Current &current)
+{
+    current.rig().root().manual().bind_buffer(copy_write_target, written_buffer);
+    gen::Wrap_glCopyBufferSubData(copy_read_target, copy_write_target, 0, 16, 16);
+}
+void copy_into_named(Current &) { gen::Wrap_glCopyNamedBufferSubData(copy_source_buffer, written_buffer, 0, 16, 16); }
+void clear_bound(Current &current)
+{
+    current.rig().root().manual().bind_buffer(copy_write_target, written_buffer);
+    gen::Wrap_glClearBufferSubData(copy_write_target, format_r8, 16, 16, format_red, type_ubyte, nullptr);
+}
+void clear_named(Current &)
+{
+    gen::Wrap_glClearNamedBufferSubData(written_buffer, format_r8, 16, 16, format_red, type_ubyte, nullptr);
+}
+void clear_whole(Current &) { gen::Wrap_glClearNamedBufferData(written_buffer, format_r8, format_red, type_ubyte, nullptr); }
+void invalidate(Current &) { gen::Wrap_glInvalidateBufferSubData(written_buffer, 16, 16); }
+void query_into_named(Current &) { gen::Wrap_glGetQueryBufferObjectiv(1u, written_buffer, query_result_pname, 16); }
+void query_into_bound(Current &current)
+{
+    current.rig().root().manual().bind_buffer(query_buffer_target, written_buffer);
+    current.rig().host().gl_bytes(nullptr, 0u);
+    gen::Wrap_glGetQueryObjectiv(1u, query_result_pname, nullptr);
+}
+void pixels_into_pack(Current &current)
+{
+    current.rig().root().manual().bind_buffer(pixel_pack_buffer, written_buffer);
+    current.rig().host().gl_bytes(nullptr, 0u);
+    current.rig().root().manual().read_pixels(0, 0, 1, 1, format_rgba, type_ubyte, nullptr);
+}
+void image_into_pack(Current &current)
+{
+    current.rig().root().manual().bind_buffer(pixel_pack_buffer, written_buffer);
+    current.rig().host().gl_bytes(nullptr, 0u);
+    gen::Wrap_glGetTexImage(0x0DE1u, 0, format_rgba, type_ubyte, nullptr);
+}
+void shader_storage_draw(Current &)
+{
+    gen::Wrap_glBindBufferBase(storage_target, 0u, written_buffer);
+    gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
+}
+void atomic_counter_dispatch(Current &)
+{
+    gen::Wrap_glBindBufferRange(atomic_target, 0u, written_buffer, 0, 16);
+    gen::Wrap_glDispatchCompute(1u, 1u, 1u);
+}
+void feedback_draw(Current &)
+{
+    const GLuint names[] = {written_buffer};
+    gen::Wrap_glBindBuffersBase(feedback_target, 0u, 1, names);
+    gen::Wrap_glBeginTransformFeedback(gl_triangles);
+    gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
+}
+void feedback_object_draw(Current &)
+{
+    gen::Wrap_glTransformFeedbackBufferBase(1u, 0u, written_buffer);
+    gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
+}
+void image_dispatch(Current &)
+{
+    gen::Wrap_glBindImageTexture(0u, 1u, 0, 0u, 0, 0x88B9u, 0x8058u);
+    gen::Wrap_glDispatchCompute(1u, 1u, 1u);
+}
+
+void check_written(Current &current, std::uint32_t index, std::uint64_t offset, std::uint64_t size)
+{
+    CHECK(index < current.sent());
+    if (index >= current.sent()) return;
+    CHECK_EQ(current.sent_since(index), ids::kCmd_glNamedBufferSubData);
+    CHECK_EQ(current.argument_since(index, 0u), written_buffer);
+    CHECK_EQ(current.argument_since(index, 1u), offset);
+    CHECK_EQ(current.argument_since(index, 2u), size);
+}
+
+}
+
+TEST(manual_calls, after_any_command_the_host_runs_into_a_persistent_map_only_the_bytes_the_client_changed_go_back)
+{ using HostWrite = void (*)(Current &);
+  constexpr HostWrite writes[] = {copy_into_bound,     copy_into_named,         clear_bound,      clear_named,
+                                  clear_whole,         invalidate,              query_into_named, query_into_bound,
+                                  pixels_into_pack,    image_into_pack,         shader_storage_draw,
+                                  atomic_counter_dispatch, feedback_draw,       feedback_object_draw, image_dispatch};
+  constexpr GLbitfield coherent_write = 0x0002u | 0x0040u | 0x0080u;
+  constexpr std::uint32_t length = 64u;
+  std::uint8_t host_bytes[length];
+  for (std::uint32_t at = 0u; at < length; at++) host_bytes[at] = static_cast<std::uint8_t>(0x90u + at);
+  for (const HostWrite host_write : writes) {
+    Current current;
+    av::ScriptedHost &host = current.rig().host();
+    answer_size(host, length);
+    host.gl_bytes(nullptr, 0u);
+    auto *const mapped =
+        static_cast<std::uint8_t *>(gen::Wrap_glMapNamedBufferRange(written_buffer, 0, length, coherent_write));
+    CHECK(mapped != nullptr);
+    if (mapped == nullptr) return;
+    std::memset(mapped, 0x11, 4u);
+    gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
+    host_write(current);
+    std::memset(mapped + 40, 0x22, 4u);
+    std::uint32_t mark = current.sent();
+    gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
+    CHECK_EQ(current.sent() - mark, 2u);
+    check_written(current, mark, 40u, 4u);
+    CHECK(mark + 1u < current.sent());
+    if (mark + 1u >= current.sent()) continue;
+    CHECK_EQ(current.sent_since(mark + 1u), ids::kCmd_glDrawArrays);
+    mark = current.sent();
+    host.gl_varint(0x911Au);
+    host.gl_bytes(host_bytes, length);
+    CHECK_EQ(gen::Wrap_glClientWaitSync(reinterpret_cast<GLsync>(0x9u), 1u, 1000u), 0x911Au);
+    CHECK_EQ(current.sent() - mark, 2u);
+    if (current.sent() - mark != 2u) continue;
+    CHECK_EQ(current.sent_since(mark), ids::kCmd_glClientWaitSync);
+    CHECK_EQ(current.sent_since(mark + 1u), ids::kCmd_glGetNamedBufferSubData);
+    CHECK_EQ(current.argument_since(mark + 1u, 0u), written_buffer);
+    CHECK_EQ(current.argument_since(mark + 1u, 2u), length);
+    CHECK(std::memcmp(mapped, host_bytes, length) == 0);
+    mapped[16] = 0u;
+    mark = current.sent();
+    gen::Wrap_glDrawArrays(gl_triangles, 0, 3);
+    CHECK_EQ(current.sent() - mark, 2u);
+    check_written(current, mark, 16u, 1u);
+    CHECK(current.context().mappings().invariants_hold());
+  } }
+
+TEST(manual_calls, a_coherent_persistent_write_reaches_the_host_before_a_command_that_writes_its_buffer)
+{ Current current;
+  av::ScriptedHost &host = current.rig().host();
+  answer_size(host, 32u);
+  host.gl_bytes(nullptr, 0u);
+  constexpr GLbitfield coherent_write = 0x0002u | 0x0040u | 0x0080u;
+  auto *const mapped = static_cast<std::uint8_t *>(gen::Wrap_glMapNamedBufferRange(written_buffer, 0, 32, coherent_write));
+  CHECK(mapped != nullptr);
+  if (mapped == nullptr) return;
+  mapped[20] = 0x55u;
+  std::uint32_t mark = current.sent();
+  gen::Wrap_glClearNamedBufferSubData(written_buffer, format_r8, 16, 16, format_red, type_ubyte, nullptr);
+  CHECK_EQ(current.sent() - mark, 2u);
+  if (current.sent() - mark != 2u) return;
+  check_written(current, mark, 20u, 1u);
+  CHECK_EQ(current.sent_since(mark + 1u), ids::kCmd_glClearNamedBufferSubData);
+  mapped[21] = 0x56u;
+  mark = current.sent();
+  gen::Wrap_glInvalidateBufferData(written_buffer);
+  CHECK_EQ(current.sent() - mark, 2u);
+  if (current.sent() - mark != 2u) return;
+  check_written(current, mark, 21u, 1u);
+  CHECK_EQ(current.sent_since(mark + 1u), ids::kCmd_glInvalidateBufferData); }
 
 TEST(manual_calls, a_maps_state_is_answered_by_the_guest)
 { Current current;

@@ -5,13 +5,13 @@
 
 namespace av::glicd {
 
-BufferMapping::BufferMapping() : dirty_from_(0u), dirty_to_(0u)
+BufferMapping::BufferMapping() : seen_(nullptr), stale_(false)
 {
     AV_SCOPE("BufferMapping::BufferMapping");
 }
 
 BufferMapping::BufferMapping(uint32_t buffer, uint64_t offset, uint64_t length, uint32_t access)
-    : StagedMapping(buffer, 0u, offset, length, access), dirty_from_(0u), dirty_to_(0u)
+    : StagedMapping(buffer, 0u, offset, length, access), seen_(nullptr), stale_(false)
 {
     AV_SCOPE("BufferMapping::BufferMapping");
 }
@@ -37,30 +37,55 @@ bool BufferMapping::persistent_writes() const
 bool BufferMapping::writes_readers_see() const
 {
     AV_SCOPE("BufferMapping::writes_readers_see");
-    return persistent_writes() && (flags() & (map_coherent | map_flush_explicit)) != 0u;
+    return persistent_writes() && (flags() & map_coherent) != 0u;
 }
 
-Status BufferMapping::mark(uint64_t offset, uint64_t length)
+// A write-back sends what the client changed unless the client names every range itself: an explicit map's
+// unflushed bytes are undefined, but a coherent store's always reach the server (ARB_buffer_storage).
+bool BufferMapping::diffs() const
 {
-    AV_SCOPE("BufferMapping::mark");
+    AV_SCOPE("BufferMapping::diffs");
+    if ((flags() & map_write) == 0u) return false;
+    return (flags() & map_flush_explicit) == 0u || (flags() & map_coherent) != 0u;
+}
+
+Status BufferMapping::flushable(uint64_t offset, uint64_t length) const
+{
+    AV_SCOPE("BufferMapping::flushable");
     if ((flags() & (map_write | map_flush_explicit)) != (map_write | map_flush_explicit))
         return Status::invalid_state;
     if (offset > bytes() || length > bytes() - offset) return Status::invalid_parameter;
-    if (length == 0u) return Status::ok;
-    const uint64_t end = offset + length;
-    const bool     clean = dirty_from_ == dirty_to_;
-    dirty_from_ = clean || offset < dirty_from_ ? offset : dirty_from_;
-    dirty_to_ = clean || end > dirty_to_ ? end : dirty_to_;
     return Status::ok;
 }
 
-void BufferMapping::take_marked(uint64_t &from, uint64_t &to)
+uint8_t *BufferMapping::seen() const
 {
-    AV_SCOPE("BufferMapping::take_marked");
-    from = dirty_from_;
-    to = dirty_to_;
-    dirty_from_ = 0u;
-    dirty_to_ = 0u;
+    AV_SCOPE("BufferMapping::seen");
+    return seen_;
+}
+
+void BufferMapping::hold_seen(uint8_t *seen)
+{
+    AV_SCOPE("BufferMapping::hold_seen");
+    seen_ = seen;
+}
+
+bool BufferMapping::stale() const
+{
+    AV_SCOPE("BufferMapping::stale");
+    return stale_;
+}
+
+void BufferMapping::host_wrote()
+{
+    AV_SCOPE("BufferMapping::host_wrote");
+    stale_ = true;
+}
+
+void BufferMapping::refreshed()
+{
+    AV_SCOPE("BufferMapping::refreshed");
+    stale_ = false;
 }
 
 void BufferMapping::report(StateWriter &writer, uint32_t index) const
@@ -71,8 +96,8 @@ void BufferMapping::report(StateWriter &writer, uint32_t index) const
     writer.number("offset", offset());
     writer.number("length", bytes());
     writer.hex("access", flags());
-    writer.number("dirty_from", dirty_from_);
-    writer.number("dirty_to", dirty_to_);
+    writer.flag("seen", seen_ != nullptr);
+    writer.flag("stale", stale_);
     writer.close();
 }
 
@@ -80,9 +105,8 @@ bool BufferMapping::invariants_hold() const
 {
     AV_SCOPE("BufferMapping::invariants_hold");
     if (!StagedMapping::invariants_hold()) return false;
-    if (dirty_from_ > dirty_to_ || dirty_to_ > bytes()) return false;
-    const bool marks = (flags() & (map_write | map_flush_explicit)) == (map_write | map_flush_explicit);
-    return marks || dirty_to_ == 0u;
+    if (seen_ == nullptr) return true;
+    return at() != nullptr && seen_ != at() && (diffs() || (persistent_writes() && (flags() & map_read) != 0u));
 }
 
 }

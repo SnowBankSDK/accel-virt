@@ -12,8 +12,6 @@ class StateWriter;
 
 namespace av::glicd {
 
-struct BufferMappingProbe;
-
 class BufferMapping : public icd::StagedMapping {
 public:
     enum : uint32_t {
@@ -30,18 +28,21 @@ public:
     uint32_t access() const;
     bool     persistent_writes() const;
     bool     writes_readers_see() const;
-    [[nodiscard]] Status mark(uint64_t offset, uint64_t length);
-    void     take_marked(uint64_t &from, uint64_t &to);
+    bool     diffs() const;
+    [[nodiscard]] Status flushable(uint64_t offset, uint64_t length) const;
+    uint8_t *seen() const;
+    void     hold_seen(uint8_t *seen);
+    bool     stale() const;
+    void     host_wrote();
+    void     refreshed();
 
     void report(StateWriter &writer, uint32_t index) const;
 
     bool invariants_hold() const;
 
 private:
-    uint64_t dirty_from_;
-    uint64_t dirty_to_;
-
-    friend struct BufferMappingProbe;
+    uint8_t *seen_;
+    bool     stale_;
 };
 
 }

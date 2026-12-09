@@ -45,12 +45,14 @@ public:
     uint32_t map(ClientTransport &wire, uint32_t buffer, int64_t offset, int64_t length, uint32_t access,
                  void *&pointer);
     uint32_t unmap(ClientTransport &wire, uint32_t buffer);
-    uint32_t mark(uint32_t buffer, int64_t offset, int64_t length);
+    uint32_t flush_range(ClientTransport &wire, uint32_t buffer, int64_t offset, int64_t length);
     void    *pointer_of(uint32_t buffer) const;
     bool     map_state(uint32_t buffer, uint32_t pname, int64_t &value) const;
     void     keep_flags(uint32_t buffer, uint32_t flags);
     void     refresh_persistent(ClientTransport &wire);
     void     wrote(uint32_t buffer, uint64_t offset, uint64_t length, const void *bytes);
+    void     host_writes(ClientTransport &wire, uint32_t buffer);
+    void     host_writes_any(ClientTransport &wire);
     bool     refuses_subdata(uint32_t buffer) const;
     void     flush_persistent(ClientTransport &wire);
     void     order_persistent(ClientTransport &wire);
