@@ -52,6 +52,7 @@ struct D3d9Resource {
     bool                 opened;
     bool                 cross_adapter;
     bool                 open_refused;
+    bool                 lockable;
     HostAllocation      *lent;
     uint64_t             shared_key;
     uint64_t             leased;

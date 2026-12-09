@@ -24,6 +24,12 @@ inline constexpr Hresult hr_dxgi_was_still_drawing = static_cast<Hresult>(0x887A
 inline constexpr Hresult hr_dxgi_driver_internal_error = static_cast<Hresult>(0x887A0020u);
 
 inline constexpr Hresult hr_d3d9_out_of_video_memory = static_cast<Hresult>(0x8876017Cu);
+inline constexpr Hresult hr_d3d9_driver_internal_error = static_cast<Hresult>(0x88760827u);
+inline constexpr Hresult hr_d3d9_device_lost = static_cast<Hresult>(0x88760868u);
+inline constexpr Hresult hr_d3d9_device_not_reset = static_cast<Hresult>(0x88760869u);
+inline constexpr Hresult hr_d3d9_invalid_call = static_cast<Hresult>(0x8876086Cu);
+inline constexpr Hresult hr_d3d9_device_removed = static_cast<Hresult>(0x88760870u);
+inline constexpr Hresult hr_d3d9_device_hung = static_cast<Hresult>(0x88760874u);
 inline constexpr Hresult hr_d3d12_driver_version_mismatch = static_cast<Hresult>(0x887E0002u);
 
 }

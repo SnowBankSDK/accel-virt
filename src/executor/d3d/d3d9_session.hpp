@@ -162,6 +162,9 @@ private:
     [[nodiscard]] bool keep(uint32_t id, D3dObjectKind kind, IUnknown *made);
     int32_t            read(IDirect3DSurface9 *surface, uint32_t &pitch, uint8_t *pixels, uint64_t capacity,
                             uint64_t &written);
+    int32_t            resolve_into(IDirect3DSurface9 *source, IDirect3DSurface9 *copy);
+    int32_t            copy_out(IDirect3DSurface9 *locked_surface, uint64_t rows, uint32_t &pitch, uint8_t *pixels,
+                                uint64_t capacity, uint64_t &written);
     bool               write_level(uint32_t texture, uint32_t subresource, const d3d9proto::Box &box,
                                    uint32_t row_pitch, uint32_t flags, const uint8_t *data, uint64_t data_size);
     bool               write_volume(uint32_t texture, uint32_t subresource, const d3d9proto::Box &box,

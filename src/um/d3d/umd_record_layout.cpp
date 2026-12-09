@@ -27,6 +27,7 @@ typedef _Return_type_success_(return >= 0) LONG NTSTATUS;
 #include "icd/d3d/ddi/dxgi_ddi_args_record.hpp"
 #include "icd/d3d/ddi/dxgi_ddi_base_args_record.hpp"
 #include "icd/d3d/ddi/dxgi_ddi_base_callbacks_record.hpp"
+#include "icd/d3d/d3d9_lockability.hpp"
 #include "icd/d3d/hresult.hpp"
 #include "icd/d3d/map_read_answer.hpp"
 
@@ -216,5 +217,16 @@ static_assert(av::d3d::hr_dxgi_was_still_drawing == DXGI_ERROR_WAS_STILL_DRAWING
 static_assert(av::d3d::hr_dxgi_driver_internal_error == DXGI_ERROR_DRIVER_INTERNAL_ERROR);
 static_assert(av::d3d::MapReadAnswer::do_not_wait == static_cast<uint32_t>(D3D10_DDI_MAP_FLAG_DONOTWAIT));
 static_assert(av::d3d::hr_d3d12_driver_version_mismatch == D3D12_ERROR_DRIVER_VERSION_MISMATCH);
+static_assert(av::d3d::hr_d3d9_out_of_video_memory == MAKE_D3DDDIHRESULT(380));
+static_assert(av::d3d::hr_d3d9_driver_internal_error == MAKE_D3DDDIHRESULT(2087));
+static_assert(av::d3d::hr_d3d9_device_lost == MAKE_D3DDDIHRESULT(2152));
+static_assert(av::d3d::hr_d3d9_device_not_reset == MAKE_D3DDDIHRESULT(2153));
+static_assert(av::d3d::hr_d3d9_invalid_call == MAKE_D3DDDIHRESULT(2156));
+static_assert(av::d3d::hr_d3d9_device_removed == D3DDDIERR_DEVICEREMOVED);
+static_assert(av::d3d::hr_d3d9_device_hung == MAKE_D3DDDIHRESULT(2164));
+static_assert(av::d3d::D3d9Lockability::format_d16_lockable == D3DDDIFMT_D16_LOCKABLE);
+static_assert(av::d3d::D3d9Lockability::format_d32f_lockable == D3DDDIFMT_D32F_LOCKABLE);
+static_assert(av::d3d::D3d9Lockability::format_d32_lockable == D3DDDIFMT_D32_LOCKABLE);
+static_assert(av::d3d::D3d9Lockability::format_s8_lockable == D3DDDIFMT_S8_LOCKABLE);
 
 static_assert(D3DWDDM3_2_DDI_SUPPORTED == 0x000B002D00010000ull);

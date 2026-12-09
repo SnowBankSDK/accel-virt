@@ -642,6 +642,83 @@ TEST(d3d9_session_device, a_color_fill_reaches_the_host_only_inside_its_surface)
     backend.shut_down();
 }
 
+TEST(d3d9_session_device, a_lockable_depth_surface_reads_back_the_depth_it_was_cleared_to)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice    *device11 = nullptr;
+    av::D3d9HostDevice     *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t kind_depth_stencil = 2u;
+    constexpr std::uint32_t format_d32f_lockable = 82u;
+    constexpr std::uint32_t clear_zbuffer = 0x2u;
+    constexpr std::uint32_t quarter = 0x3E800000u;
+    constexpr std::uint32_t depth = other_target + 1u;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(wire, target, kind_render_target, size, size, format_a8r8g8b8, 0u, 0u, 0u));
+    CHECK(av_d3d9_CreateSurface9(wire, depth, kind_depth_stencil, size, size, format_d32f_lockable, 0u, 0u, 0u));
+    CHECK(av_d3d9_SetRenderTarget9(wire, 0u, target, 0u));
+    CHECK(av_d3d9_SetDepthStencil9(wire, depth, 0u));
+    CHECK(av_d3d9_Clear9(wire, 0u, nullptr, clear_zbuffer, 0u, 0.25f, 0u));
+
+    Pixels pixels;
+    CHECK(read(wire, depth, pixels));
+    CHECK_EQ(pixels.hresult, 0u);
+    CHECK_EQ(pixels.format, format_d32f_lockable);
+    CHECK(pixels.pitch >= size * 4u);
+    CHECK_EQ(pixels.written, std::uint64_t{pixels.pitch} * size);
+    CHECK_EQ(pixels.at(0u, 0u), quarter);
+    CHECK_EQ(pixels.at(size - 1u, size - 1u), quarter);
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+}
+
+TEST(d3d9_session_device, a_multisampled_render_target_reads_back_resolved)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice    *device11 = nullptr;
+    av::D3d9HostDevice     *device9 = nullptr;
+    if (!host_devices(apis, device11, device9)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t four_samples = 4u;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(wire, target, kind_render_target, size, size, format_a8r8g8b8, four_samples, 0u, 0u));
+    CHECK(av_d3d9_SetRenderTarget9(wire, 0u, target, 0u));
+    CHECK(av_d3d9_Clear9(wire, 0u, nullptr, clear_target, red, 1.0f, 0u));
+    const Rect right = {static_cast<std::int32_t>(size / 2u), 0, static_cast<std::int32_t>(size),
+                        static_cast<std::int32_t>(size)};
+    CHECK(av_d3d9_Clear9(wire, 1u, &right, clear_target, blue, 1.0f, 0u));
+
+    Pixels pixels;
+    CHECK(read(wire, target, pixels));
+    CHECK_EQ(pixels.hresult, 0u);
+    CHECK_EQ(pixels.width, size);
+    CHECK_EQ(pixels.height, size);
+    CHECK_EQ(pixels.written, std::uint64_t{pixels.pitch} * size);
+    CHECK_EQ(pixels.at(0u, 0u), red);
+    CHECK_EQ(pixels.at(size / 2u - 1u, size - 1u), red);
+    CHECK_EQ(pixels.at(size / 2u, 0u), blue);
+    CHECK_EQ(pixels.at(size - 1u, size - 1u), blue);
+    CHECK(av_d3d9_Finish9(wire, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+}
+
 TEST(d3d9_session_device, a_present_point_stages_the_frame_the_commands_before_it_drew)
 {
     av::ExecutorLogRig rig;

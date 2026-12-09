@@ -104,6 +104,7 @@ private:
     uint32_t               id_of(HANDLE handle) const;
     HANDLE                 handle_of(uint32_t id) const;
     HRESULT                lost(const char *call);
+    HRESULT                internal_error(const char *call, uint32_t host);
     void                   not_implemented(const char *call);
     void                   trace(const char *call, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
     void                   trace_wait(const char *call, uint64_t started, uint32_t detail);

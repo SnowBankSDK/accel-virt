@@ -6,6 +6,7 @@
 #include "core/log/keyed_log.hpp"
 #include "icd/common/pieces.hpp"
 #include "icd/d3d/d3d9_state_set_type.hpp"
+#include "icd/d3d/hresult.hpp"
 #include "icd/d3d/session_refusal.hpp"
 #include "icd/d3d/vcache_info.hpp"
 #include "proto/resources/host_memory_request.hpp"
@@ -225,6 +226,16 @@ HRESULT D3d9Device::lost(const char *call)
     loss_.lose(session_.fault_code());
     static_cast<void>(loss_.refuses(call));
     return D3DDDIERR_DEVICEREMOVED;
+}
+
+// A host that refuses a read Direct3D 9 allows disagrees with the guest about the surface: a driver bug the application
+// is told of as one, with its device lost from then on, rather than handed contents nobody read.
+HRESULT D3d9Device::internal_error(const char *call, uint32_t host)
+{
+    AV_SCOPE("D3d9Device::internal_error");
+    LogLine(lines_).text("a Direct3D 9 read the host answered ").hex(host, 8u).text(" in ").text(call).write();
+    static_cast<void>(lost(call));
+    return static_cast<HRESULT>(d3d::hr_d3d9_driver_internal_error);
 }
 
 void D3d9Device::not_implemented(const char *call)

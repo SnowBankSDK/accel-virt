@@ -8,8 +8,11 @@
 #include "icd/d3d/d3d_command_stream.hpp"
 #include "icd/common/pieces.hpp"
 #include "icd/d3d/cross_adapter_rows.hpp"
+#include "icd/d3d/d3d9_lockability.hpp"
+#include "icd/d3d/d3d9_read_answer.hpp"
 #include "icd/d3d/d3d9_surface_role.hpp"
 #include "icd/d3d/d3d_device_channel.hpp"
+#include "icd/d3d/hresult.hpp"
 #include "icd/d3d/kernel_surface.hpp"
 #include "icd/d3d/texture_upload.hpp"
 #include "proto/resources/pitched_rows.hpp"
@@ -117,6 +120,9 @@ HRESULT D3d9Device::make_resource(D3DDDIARG_CREATERESOURCE &created, uint32_t fl
     made->format = args->Format;
     made->pool = args->Pool;
     made->flags = args->Flags;
+    made->lockable = d3d::D3d9Lockability(args->Flags.Value, static_cast<uint32_t>(args->Format),
+                                          static_cast<uint32_t>(args->MultisampleType))
+                         .lockable();
     made->count = args->SurfCount;
     made->runtime = args->hResource;
     for (UINT index = 0u; index < args->SurfCount; index++) {
@@ -471,6 +477,9 @@ HRESULT D3d9Device::lock(D3DDDIARG_LOCK *args)
     if (locked == nullptr || args->SubResourceIndex >= locked->count) return E_INVALIDARG;
     if (args->Flags.NotifyOnly) return S_OK;
     if (refuses_opened(*locked, "a Direct3D 9 lock of an opened surface")) return E_NOTIMPL;
+    // A lock Direct3D 9 does not allow would show a shadow the host cannot fill.
+    if (locked->kind == D3d9Resource::Kind::surface && !locked->lockable)
+        return static_cast<HRESULT>(d3d::hr_d3d9_invalid_call);
     D3d9Subresource &subresource = locked->subresources[args->SubResourceIndex];
     if (locked->kind == D3d9Resource::Kind::system) {
         auto *const base = const_cast<uint8_t *>(subresource.system);
@@ -507,10 +516,9 @@ HRESULT D3d9Device::lock(D3DDDIARG_LOCK *args)
     if (locked->kind == D3d9Resource::Kind::surface && !args->Flags.Discard && !args->Flags.WriteOnly) {
         uint32_t      pitch = 0u, rows = 0u;
         const HRESULT read = read_surface(*locked, args->SubResourceIndex, pitch, rows);
-        if (loss_.lost()) return read;
-        if (SUCCEEDED(read))
-            static_cast<void>(PitchedRows(subresource.shadow, subresource.shadow_pitch, subresource.shadow_bytes)
-                                  .copy_from(PitchedRows(readback_, pitch, size_t{rows} * pitch), rows));
+        if (FAILED(read)) return read;
+        static_cast<void>(PitchedRows(subresource.shadow, subresource.shadow_pitch, subresource.shadow_bytes)
+                              .copy_from(PitchedRows(readback_, pitch, size_t{rows} * pitch), rows));
     }
     args->pSurfData =
         subresource.shadow + lock_offset(*locked, *args, subresource.shadow_pitch, subresource.shadow_slice_pitch);
@@ -793,7 +801,12 @@ HRESULT D3d9Device::read_surface(const D3d9Resource &resource, uint32_t index, u
                                          readback_, capacity, &read);
     trace_wait("wait-read", started, static_cast<uint32_t>(capacity));
     if (!sent) return lost(__func__);
-    if (hresult != 0u) return static_cast<HRESULT>(hresult);
+    switch (d3d::D3d9ReadAnswer(static_cast<d3d::Hresult>(hresult)).meaning()) {
+    case d3d::D3d9ReadAnswer::Meaning::read: break;
+    case d3d::D3d9ReadAnswer::Meaning::out_of_memory: return out_of_video_memory;
+    case d3d::D3d9ReadAnswer::Meaning::device_lost: return lost(__func__);
+    case d3d::D3d9ReadAnswer::Meaning::disagreement: return internal_error(__func__, hresult);
+    }
     rows = pitch == 0u ? 0u : static_cast<uint32_t>(read / pitch);
     return S_OK;
 }

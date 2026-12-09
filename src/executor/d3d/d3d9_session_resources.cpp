@@ -408,31 +408,53 @@ bool D3d9Session::on_ReadSurface9(uint32_t surface_id, uint32_t subresource, uin
     return true;
 }
 
+// GetRenderTargetData copies only single-sampled surfaces: a multisampled render target is resolved first, as a present
+// of it would be.
 int32_t D3d9Session::read(IDirect3DSurface9 *source, uint32_t &pitch, uint8_t *pixels, uint64_t capacity,
                           uint64_t &written)
 {
     AV_SCOPE("D3d9Session::read");
     D3DSURFACE_DESC desc = {};
     source->GetDesc(&desc);
+    const uint64_t rows = D3d9FormatLayout(static_cast<uint32_t>(desc.Format)).rows(desc.Height);
+    if (desc.Pool != D3DPOOL_DEFAULT) return copy_out(source, rows, pitch, pixels, capacity, written);
     IDirect3DSurface9 *copy = nullptr;
-    if (desc.Pool == D3DPOOL_DEFAULT) {
-        const HRESULT made = device()->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format,
-                                                                             D3DPOOL_SYSTEMMEM, &copy, nullptr);
-        if (FAILED(made)) return made;
-    }
-    IDirect3DSurface9 *const locked_surface = copy != nullptr ? copy : source;
-    ScopeExit release([copy] {
-        if (copy != nullptr) copy->Release();
-    });
-    if (copy != nullptr) {
-        const HRESULT copied = device()->GetRenderTargetData(source, copy);
-        if (FAILED(copied)) return copied;
-    }
+    const HRESULT      made = device()->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format,
+                                                                    D3DPOOL_SYSTEMMEM, &copy, nullptr);
+    if (FAILED(made)) return made;
+    ScopeExit     release([copy] { copy->Release(); });
+    const HRESULT copied = desc.MultiSampleType == D3DMULTISAMPLE_NONE ? device()->GetRenderTargetData(source, copy)
+                                                                       : resolve_into(source, copy);
+    if (FAILED(copied)) return copied;
+    return copy_out(copy, rows, pitch, pixels, capacity, written);
+}
+
+int32_t D3d9Session::resolve_into(IDirect3DSurface9 *source, IDirect3DSurface9 *copy)
+{
+    AV_SCOPE("D3d9Session::resolve_into");
+    D3DSURFACE_DESC desc = {};
+    source->GetDesc(&desc);
+    leased_.charge(
+        ResourceFootprint(static_cast<uint32_t>(desc.Format), desc.Width, desc.Height, 1u, 1u, 1u, 1u).bytes());
+    const ScopeExit    settled([this] { leased_.settle(); });
+    IDirect3DSurface9 *resolved = nullptr;
+    const HRESULT      made = device()->CreateRenderTarget(desc.Width, desc.Height, desc.Format, D3DMULTISAMPLE_NONE,
+                                                           0u, FALSE, &resolved, nullptr);
+    if (FAILED(made)) return made;
+    ScopeExit     release([resolved] { resolved->Release(); });
+    const HRESULT stretched = device()->StretchRect(source, nullptr, resolved, nullptr, D3DTEXF_NONE);
+    if (FAILED(stretched)) return stretched;
+    return device()->GetRenderTargetData(resolved, copy);
+}
+
+int32_t D3d9Session::copy_out(IDirect3DSurface9 *locked_surface, uint64_t rows, uint32_t &pitch, uint8_t *pixels,
+                              uint64_t capacity, uint64_t &written)
+{
+    AV_SCOPE("D3d9Session::copy_out");
     D3DLOCKED_RECT locked = {};
     const HRESULT  opened = locked_surface->LockRect(&locked, nullptr, D3DLOCK_READONLY);
     if (FAILED(opened)) return opened;
     pitch = static_cast<uint32_t>(locked.Pitch);
-    const uint64_t rows = D3d9FormatLayout(static_cast<uint32_t>(desc.Format)).rows(desc.Height);
     if (uint64_t{pitch} * rows > capacity) {
         locked_surface->UnlockRect();
         return D3DERR_MOREDATA;
