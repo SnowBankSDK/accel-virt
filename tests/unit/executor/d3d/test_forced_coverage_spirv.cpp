@@ -299,6 +299,138 @@ private:
     std::uint32_t offsets_ = 0u;
 };
 
+// A geometry shader emitting a triangle of three vertices, its position a
+// variable of its own.
+constexpr std::uint32_t geometry_words[] = {
+    0x07230203u, 0x00010000u, 0x00070000u, 0x0000001au, 0x00000000u, 0x00020011u, 0x00000002u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0008000fu, 0x00000003u, 0x00000001u, 0x6e69616du, 0x00000000u, 0x00000002u,
+    0x00000003u, 0x00000004u, 0x00030010u, 0x00000001u, 0x00000016u, 0x00040010u, 0x00000001u, 0x00000000u,
+    0x00000001u, 0x00030010u, 0x00000001u, 0x0000001du, 0x00040010u, 0x00000001u, 0x0000001au, 0x00000003u,
+    0x00040047u, 0x00000002u, 0x0000000bu, 0x00000000u, 0x00040047u, 0x00000003u, 0x0000000bu, 0x00000000u,
+    0x00040047u, 0x00000004u, 0x0000001eu, 0x00000000u, 0x00020013u, 0x00000005u, 0x00030021u, 0x00000006u,
+    0x00000005u, 0x00030016u, 0x00000007u, 0x00000020u, 0x00040017u, 0x00000008u, 0x00000007u, 0x00000004u,
+    0x00040015u, 0x00000009u, 0x00000020u, 0x00000000u, 0x0004002bu, 0x00000009u, 0x0000000au, 0x00000003u,
+    0x00040015u, 0x0000000bu, 0x00000020u, 0x00000001u, 0x0004002bu, 0x0000000bu, 0x0000000cu, 0x00000000u,
+    0x0004002bu, 0x0000000bu, 0x0000000du, 0x00000001u, 0x0004002bu, 0x0000000bu, 0x0000000eu, 0x00000002u,
+    0x0004001cu, 0x0000000fu, 0x00000008u, 0x0000000au, 0x00040020u, 0x00000010u, 0x00000001u, 0x0000000fu,
+    0x0004003bu, 0x00000010u, 0x00000002u, 0x00000001u, 0x00040020u, 0x00000011u, 0x00000001u, 0x00000008u,
+    0x00040020u, 0x00000012u, 0x00000003u, 0x00000008u, 0x0004003bu, 0x00000012u, 0x00000003u, 0x00000003u,
+    0x0004003bu, 0x00000012u, 0x00000004u, 0x00000003u, 0x00050036u, 0x00000005u, 0x00000001u, 0x00000000u,
+    0x00000006u, 0x000200f8u, 0x00000013u, 0x00050041u, 0x00000011u, 0x00000014u, 0x00000002u, 0x0000000cu,
+    0x0004003du, 0x00000008u, 0x00000015u, 0x00000014u, 0x0003003eu, 0x00000003u, 0x00000015u, 0x0003003eu,
+    0x00000004u, 0x00000015u, 0x000100dau, 0x00050041u, 0x00000011u, 0x00000016u, 0x00000002u, 0x0000000du,
+    0x0004003du, 0x00000008u, 0x00000017u, 0x00000016u, 0x0003003eu, 0x00000003u, 0x00000017u, 0x0003003eu,
+    0x00000004u, 0x00000017u, 0x000100dau, 0x00050041u, 0x00000011u, 0x00000018u, 0x00000002u, 0x0000000eu,
+    0x0004003du, 0x00000008u, 0x00000019u, 0x00000018u, 0x0003003eu, 0x00000003u, 0x00000019u, 0x0003003eu,
+    0x00000004u, 0x00000019u, 0x000100dau, 0x000100dbu, 0x000100fdu, 0x00010038u,
+};
+
+// A vertex shader writing its position in its entry point and in a function
+// it calls.
+constexpr std::uint32_t vertex_words[] = {
+    0x07230203u, 0x00010000u, 0x00070000u, 0x00000010u, 0x00000000u, 0x00020011u, 0x00000001u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0007000fu, 0x00000000u, 0x00000001u, 0x6e69616du, 0x00000000u, 0x00000002u,
+    0x00000003u, 0x00040047u, 0x00000002u, 0x0000001eu, 0x00000000u, 0x00040047u, 0x00000003u, 0x0000000bu,
+    0x00000000u, 0x00020013u, 0x00000004u, 0x00030021u, 0x00000005u, 0x00000004u, 0x00030016u, 0x00000006u,
+    0x00000020u, 0x00040017u, 0x00000007u, 0x00000006u, 0x00000004u, 0x00040020u, 0x00000008u, 0x00000001u,
+    0x00000007u, 0x0004003bu, 0x00000008u, 0x00000002u, 0x00000001u, 0x00040020u, 0x00000009u, 0x00000003u,
+    0x00000007u, 0x0004003bu, 0x00000009u, 0x00000003u, 0x00000003u, 0x00050036u, 0x00000004u, 0x00000001u,
+    0x00000000u, 0x00000005u, 0x000200f8u, 0x0000000au, 0x0004003du, 0x00000007u, 0x0000000bu, 0x00000002u,
+    0x0003003eu, 0x00000003u, 0x0000000bu, 0x00040039u, 0x00000004u, 0x0000000cu, 0x0000000du, 0x000100fdu,
+    0x00010038u, 0x00050036u, 0x00000004u, 0x0000000du, 0x00000000u, 0x00000005u, 0x000200f8u, 0x0000000eu,
+    0x0004003du, 0x00000007u, 0x0000000fu, 0x00000002u, 0x0003003eu, 0x00000003u, 0x0000000fu, 0x000100fdu,
+    0x00010038u,
+};
+
+// A pixel shader reading push data from a block declared before any vector
+// type, without the GLSL instruction set.
+constexpr std::uint32_t pushing_words[] = {
+    0x07230203u, 0x00010000u, 0x00070000u, 0x00000012u, 0x00000000u, 0x00020011u, 0x00000001u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0006000fu, 0x00000004u, 0x00000001u, 0x6e69616du, 0x00000000u, 0x00000002u,
+    0x00030010u, 0x00000001u, 0x00000007u, 0x00040047u, 0x00000002u, 0x0000001eu, 0x00000000u, 0x00030047u,
+    0x00000003u, 0x00000002u, 0x00050048u, 0x00000003u, 0x00000000u, 0x00000023u, 0x00000000u, 0x00050048u,
+    0x00000003u, 0x00000001u, 0x00000023u, 0x00000004u, 0x00020013u, 0x00000004u, 0x00030021u, 0x00000005u,
+    0x00000004u, 0x00030016u, 0x00000006u, 0x00000020u, 0x0004001eu, 0x00000003u, 0x00000006u, 0x00000006u,
+    0x00040020u, 0x00000007u, 0x00000009u, 0x00000003u, 0x0004003bu, 0x00000007u, 0x00000008u, 0x00000009u,
+    0x00040017u, 0x00000009u, 0x00000006u, 0x00000004u, 0x00040015u, 0x0000000au, 0x00000020u, 0x00000001u,
+    0x0004002bu, 0x0000000au, 0x0000000bu, 0x00000001u, 0x00040020u, 0x0000000cu, 0x00000009u, 0x00000006u,
+    0x00040020u, 0x0000000du, 0x00000003u, 0x00000009u, 0x0004003bu, 0x0000000du, 0x00000002u, 0x00000003u,
+    0x00050036u, 0x00000004u, 0x00000001u, 0x00000000u, 0x00000005u, 0x000200f8u, 0x0000000eu, 0x00050041u,
+    0x0000000cu, 0x0000000fu, 0x00000008u, 0x0000000bu, 0x0004003du, 0x00000006u, 0x00000010u, 0x0000000fu,
+    0x00070050u, 0x00000009u, 0x00000011u, 0x00000010u, 0x00000010u, 0x00000010u, 0x00000010u, 0x0003003eu,
+    0x00000002u, 0x00000011u, 0x000100fdu, 0x00010038u,
+};
+
+// The same pixel shader with a structure holding its push data block.
+constexpr std::uint32_t tangled_words[] = {
+    0x07230203u, 0x00010000u, 0x00070000u, 0x00000013u, 0x00000000u, 0x00020011u, 0x00000001u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0006000fu, 0x00000004u, 0x00000001u, 0x6e69616du, 0x00000000u, 0x00000002u,
+    0x00030010u, 0x00000001u, 0x00000007u, 0x00040047u, 0x00000002u, 0x0000001eu, 0x00000000u, 0x00030047u,
+    0x00000003u, 0x00000002u, 0x00050048u, 0x00000003u, 0x00000000u, 0x00000023u, 0x00000000u, 0x00050048u,
+    0x00000003u, 0x00000001u, 0x00000023u, 0x00000004u, 0x00020013u, 0x00000004u, 0x00030021u, 0x00000005u,
+    0x00000004u, 0x00030016u, 0x00000006u, 0x00000020u, 0x0004001eu, 0x00000003u, 0x00000006u, 0x00000006u,
+    0x00040020u, 0x00000007u, 0x00000009u, 0x00000003u, 0x0004003bu, 0x00000007u, 0x00000008u, 0x00000009u,
+    0x0003001eu, 0x00000009u, 0x00000003u, 0x00040017u, 0x0000000au, 0x00000006u, 0x00000004u, 0x00040015u,
+    0x0000000bu, 0x00000020u, 0x00000001u, 0x0004002bu, 0x0000000bu, 0x0000000cu, 0x00000001u, 0x00040020u,
+    0x0000000du, 0x00000009u, 0x00000006u, 0x00040020u, 0x0000000eu, 0x00000003u, 0x0000000au, 0x0004003bu,
+    0x0000000eu, 0x00000002u, 0x00000003u, 0x00050036u, 0x00000004u, 0x00000001u, 0x00000000u, 0x00000005u,
+    0x000200f8u, 0x0000000fu, 0x00050041u, 0x0000000du, 0x00000010u, 0x00000008u, 0x0000000cu, 0x0004003du,
+    0x00000006u, 0x00000011u, 0x00000010u, 0x00070050u, 0x0000000au, 0x00000012u, 0x00000011u, 0x00000011u,
+    0x00000011u, 0x00000011u, 0x0003003eu, 0x00000002u, 0x00000012u, 0x000100fdu, 0x00010038u,
+};
+
+constexpr std::uint32_t op_ext_inst_import = 11u, op_type_struct = 30u, op_type_pointer = 32u, op_store = 62u;
+constexpr std::uint32_t decoration_per_vertex = 5285u;
+
+std::uint32_t stores_into(const Words &words, std::uint32_t target)
+{
+    std::uint32_t found = 0u;
+    for (std::size_t at = 5u; at < words.count && (words.data[at] >> 16u) != 0u; at += words.data[at] >> 16u)
+        if ((words.data[at] & 0xffffu) == op_store && words.data[at + 1u] == target) found++;
+    return found;
+}
+
+bool per_vertex(const Words &words, std::uint32_t id)
+{
+    for (std::size_t at = 5u; at < words.count && (words.data[at] >> 16u) != 0u; at += words.data[at] >> 16u)
+        if ((words.data[at] & 0xffffu) == op_decorate && words.data[at + 1u] == id &&
+            words.data[at + 2u] == decoration_per_vertex)
+            return true;
+    return false;
+}
+
+bool imports_glsl(const Words &words)
+{
+    for (std::size_t at = 5u; at < words.count && (words.data[at] >> 16u) != 0u; at += words.data[at] >> 16u)
+        if ((words.data[at] & 0xffffu) == op_ext_inst_import &&
+            std::memcmp(&words.data[at + 2u], "GLSL.std.450", 12u) == 0)
+            return true;
+    return false;
+}
+
+// The push data variables and the members of the structure behind the last.
+struct PushData {
+    std::uint32_t variables = 0u;
+    std::uint32_t members = 0u;
+};
+
+PushData push_data(const Words &words)
+{
+    PushData      found;
+    std::uint32_t pointer = 0u, block = 0u;
+    for (std::size_t at = 5u; at < words.count && (words.data[at] >> 16u) != 0u; at += words.data[at] >> 16u)
+        if ((words.data[at] & 0xffffu) == op_variable && words.data[at + 3u] == storage_push_constant) {
+            found.variables++;
+            pointer = words.data[at + 1u];
+        }
+    for (std::size_t at = 5u; at < words.count && (words.data[at] >> 16u) != 0u; at += words.data[at] >> 16u)
+        if ((words.data[at] & 0xffffu) == op_type_pointer && words.data[at + 1u] == pointer) block = words.data[at + 3u];
+    for (std::size_t at = 5u; at < words.count && (words.data[at] >> 16u) != 0u; at += words.data[at] >> 16u)
+        if ((words.data[at] & 0xffffu) == op_type_struct && words.data[at + 1u] == block)
+            found.members = (words.data[at] >> 16u) - 2u;
+    return found;
+}
+
 struct Planned {
     av_lc_varying       varyings[32] = {};
     std::uint32_t       count = 0u;
@@ -324,7 +456,7 @@ TEST(forced_coverage_spirv, a_pixel_shader_reading_its_coverage_reads_the_mask_i
     CHECK(before.mask_reads_of_input >= 1u);
     for (const std::uint32_t samples : {2u, 4u, 8u, 16u}) {
         Words patched;
-        CHECK_EQ(av_fc_compute_coverage(mask_words, std::size(mask_words), samples, nullptr, &patched.data, &patched.count),
+        CHECK_EQ(av_fc_compute_coverage(mask_words, std::size(mask_words), samples, nullptr, nullptr, 0u, &patched.data, &patched.count),
                  int(AV_FC_OK));
         CHECK(valid(patched));
         const Shape after = shape_of(patched.data, patched.count);
@@ -341,7 +473,7 @@ TEST(forced_coverage_spirv, a_pixel_shader_reading_its_coverage_reads_the_mask_i
 TEST(forced_coverage_spirv, a_pixel_shader_that_ignores_its_coverage_still_runs_only_where_a_forced_sample_is_covered)
 {
     Words patched;
-    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 16u, nullptr, &patched.data, &patched.count), int(AV_FC_OK));
+    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 16u, nullptr, nullptr, 0u, &patched.data, &patched.count), int(AV_FC_OK));
     CHECK(valid(patched));
     const Shape after = shape_of(patched.data, patched.count);
     CHECK(after.barycentric_capability);
@@ -353,11 +485,11 @@ TEST(forced_coverage_spirv, a_pixel_shader_that_ignores_its_coverage_still_runs_
 TEST(forced_coverage_spirv, a_count_without_a_standard_pattern_or_a_module_that_is_not_spirv_is_refused)
 {
     Words patched;
-    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 3u, nullptr, &patched.data, &patched.count),
+    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 3u, nullptr, nullptr, 0u, &patched.data, &patched.count),
              int(AV_FC_UNSUPPORTED));
     CHECK(patched.data == nullptr);
     const std::uint32_t garbage[] = {0x12345678u, 0u, 0u, 1u, 0u};
-    CHECK_EQ(av_fc_compute_coverage(garbage, std::size(garbage), 16u, nullptr, &patched.data, &patched.count),
+    CHECK_EQ(av_fc_compute_coverage(garbage, std::size(garbage), 16u, nullptr, nullptr, 0u, &patched.data, &patched.count),
              int(AV_FC_MALFORMED));
     CHECK(patched.data == nullptr);
 }
@@ -478,7 +610,7 @@ TEST(forced_coverage_spirv, a_pixel_shader_fed_by_the_geometry_stage_reads_its_t
     Planned planned;
     plan(planned);
     Words patched;
-    CHECK_EQ(av_fc_compute_coverage(pixel_words, std::size(pixel_words), 16u, &planned.layout, &patched.data,
+    CHECK_EQ(av_fc_compute_coverage(pixel_words, std::size(pixel_words), 16u, &planned.layout, nullptr, 0u, &patched.data,
                                     &patched.count),
              int(AV_FC_OK));
     CHECK(valid(patched));
@@ -500,7 +632,7 @@ TEST(forced_coverage_spirv, a_pixel_shader_fed_by_the_geometry_stage_reads_its_t
 
     Words masked;
     planned.layout.clip_planes = 0u;
-    CHECK_EQ(av_fc_compute_coverage(mask_words, std::size(mask_words), 4u, &planned.layout, &masked.data, &masked.count),
+    CHECK_EQ(av_fc_compute_coverage(mask_words, std::size(mask_words), 4u, &planned.layout, nullptr, 0u, &masked.data, &masked.count),
              int(AV_FC_OK));
     CHECK(valid(masked));
     CHECK_EQ(shape_of(masked.data, masked.count).mask_reads_of_input, 0u);
@@ -516,7 +648,7 @@ TEST(forced_coverage_spirv, more_clip_planes_than_two_vectors_hold_or_a_producer
     av_fc_viewport viewport;
     av_fc_plan_viewport(8u, 16u, 0, &viewport);
     Words refused;
-    CHECK_EQ(av_fc_compute_coverage(pixel_words, std::size(pixel_words), 16u, &planned.layout, &refused.data,
+    CHECK_EQ(av_fc_compute_coverage(pixel_words, std::size(pixel_words), 16u, &planned.layout, nullptr, 0u, &refused.data,
                                     &refused.count),
              int(AV_FC_UNSUPPORTED));
     CHECK(refused.data == nullptr);
@@ -535,4 +667,143 @@ TEST(forced_coverage_spirv, more_clip_planes_than_two_vectors_hold_or_a_producer
                                          &refused.data, &refused.count),
              int(AV_FC_UNSUPPORTED));
     CHECK(refused.data == nullptr);
+}
+
+TEST(forced_coverage_spirv, a_geometry_shader_hands_each_vertex_clip_position_where_it_emits_the_vertex)
+{
+    Words         handed;
+    std::uint32_t emitted = 0u;
+    CHECK_EQ(av_fc_hand_positions(geometry_words, std::size(geometry_words), AV_FC_MODEL_GEOMETRY, 1u, &handed.data,
+                                  &handed.count, &emitted),
+             int(AV_FC_OK));
+    CHECK(valid(handed));
+    CHECK_EQ(emitted, 3u);
+    const std::uint32_t position = Interface(handed.data, handed.count).at_location(storage_output, 1u);
+    CHECK(position != 0u);
+    CHECK_EQ(stores_into(handed, position), 3u);
+}
+
+TEST(forced_coverage_spirv, a_vertex_stage_hands_its_clip_position_where_its_entry_point_returns)
+{
+    Words         handed;
+    std::uint32_t emitted = 1u;
+    CHECK_EQ(av_fc_hand_positions(vertex_words, std::size(vertex_words), AV_FC_MODEL_VERTEX, 0u, &handed.data,
+                                  &handed.count, &emitted),
+             int(AV_FC_OK));
+    CHECK(valid(handed));
+    CHECK_EQ(emitted, 0u);
+    const std::uint32_t position = Interface(handed.data, handed.count).at_location(storage_output, 0u);
+    CHECK(position != 0u);
+    CHECK_EQ(stores_into(handed, position), 1u);
+}
+
+TEST(forced_coverage_spirv, a_stage_without_a_position_or_an_entry_point_of_the_model_hands_nothing)
+{
+    Words         handed;
+    std::uint32_t emitted = 0u;
+    CHECK_EQ(av_fc_hand_positions(pushing_words, std::size(pushing_words), AV_FC_MODEL_FRAGMENT, 0u, &handed.data,
+                                  &handed.count, &emitted),
+             int(AV_FC_UNSUPPORTED));
+    CHECK(handed.data == nullptr);
+    CHECK_EQ(av_fc_hand_positions(vertex_words, std::size(vertex_words), AV_FC_MODEL_GEOMETRY, 0u, &handed.data,
+                                  &handed.count, &emitted),
+             int(AV_FC_UNSUPPORTED));
+    CHECK(handed.data == nullptr);
+    const std::uint32_t garbage[] = {0x12345678u, 0u, 0u, 1u, 0u};
+    CHECK_EQ(av_fc_hand_positions(garbage, std::size(garbage), AV_FC_MODEL_VERTEX, 0u, &handed.data, &handed.count,
+                                  &emitted),
+             int(AV_FC_MALFORMED));
+    CHECK(handed.data == nullptr);
+}
+
+TEST(forced_coverage_spirv, a_pixel_shader_placing_its_triangle_or_point_reads_each_vertex_and_the_viewport_after_its_push_data)
+{
+    for (const std::uint32_t primitive : {std::uint32_t(AV_FC_PRIMITIVE_TRIANGLE), std::uint32_t(AV_FC_PRIMITIVE_POINT)}) {
+        const av_fc_vertices vertices = {2u, 16u, primitive};
+        Words                placed;
+        CHECK_EQ(av_fc_compute_coverage(pushing_words, std::size(pushing_words), 16u, nullptr, &vertices, 0u,
+                                        &placed.data, &placed.count),
+                 int(AV_FC_OK));
+        CHECK(valid(placed));
+        const Interface found(placed.data, placed.count);
+        CHECK(found.barycentric());
+        CHECK(found.int64());
+        CHECK(found.exact() >= 8u);
+        CHECK(per_vertex(placed, found.at_location(storage_input, 2u)));
+        CHECK(found.pushes_at(16u));
+        CHECK_EQ(push_data(placed).variables, 1u);
+        CHECK_EQ(push_data(placed).members, 3u);
+        CHECK(imports_glsl(placed));
+        CHECK_EQ(shape_of(placed.data, placed.count).terminators, 1u);
+    }
+}
+
+TEST(forced_coverage_spirv, a_pixel_shader_without_push_data_reads_the_viewport_from_a_block_of_its_own)
+{
+    const av_fc_vertices vertices = {1u, 32u, AV_FC_PRIMITIVE_TRIANGLE};
+    Words                placed;
+    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 8u, nullptr, &vertices, 0u, &placed.data,
+                                    &placed.count),
+             int(AV_FC_OK));
+    CHECK(valid(placed));
+    CHECK(Interface(placed.data, placed.count).pushes_at(32u));
+    CHECK_EQ(push_data(placed).variables, 1u);
+    CHECK_EQ(push_data(placed).members, 1u);
+    CHECK_EQ(shape_of(placed.data, placed.count).interface, shape_of(plain_words, std::size(plain_words)).interface + 3u);
+}
+
+TEST(forced_coverage_spirv, push_data_another_type_holds_vertices_beside_a_layout_or_an_unknown_primitive_are_refused)
+{
+    av_fc_vertices vertices = {2u, 16u, AV_FC_PRIMITIVE_TRIANGLE};
+    Words          refused;
+    CHECK_EQ(av_fc_compute_coverage(tangled_words, std::size(tangled_words), 16u, nullptr, &vertices, 0u, &refused.data,
+                                    &refused.count),
+             int(AV_FC_UNSUPPORTED));
+    CHECK(refused.data == nullptr);
+    Planned planned;
+    plan(planned);
+    CHECK_EQ(av_fc_compute_coverage(pixel_words, std::size(pixel_words), 16u, &planned.layout, &vertices, 0u,
+                                    &refused.data, &refused.count),
+             int(AV_FC_UNSUPPORTED));
+    vertices.primitive = AV_FC_PRIMITIVE_POINT + 1u;
+    CHECK_EQ(av_fc_compute_coverage(pushing_words, std::size(pushing_words), 16u, nullptr, &vertices, 0u, &refused.data,
+                                    &refused.count),
+             int(AV_FC_UNSUPPORTED));
+    CHECK(refused.data == nullptr);
+}
+
+TEST(forced_coverage_spirv, without_per_vertex_inputs_each_sample_takes_the_coverage_of_the_nearest_device_sample)
+{
+    Words mapped;
+    CHECK_EQ(av_fc_compute_coverage(mask_words, std::size(mask_words), 16u, nullptr, nullptr, 4u, &mapped.data,
+                                    &mapped.count),
+             int(AV_FC_OK));
+    CHECK(valid(mapped));
+    const Shape read = shape_of(mapped.data, mapped.count);
+    CHECK(!read.barycentric_capability);
+    CHECK_EQ(read.sample_masks, 1u);
+    CHECK_EQ(read.mask_reads_of_input, 1u);
+
+    Words declared;
+    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 8u, nullptr, nullptr, 1u, &declared.data,
+                                    &declared.count),
+             int(AV_FC_OK));
+    CHECK(valid(declared));
+    CHECK_EQ(shape_of(declared.data, declared.count).sample_masks, 1u);
+    CHECK(!Interface(declared.data, declared.count).barycentric());
+
+    Words               refused;
+    const av_fc_vertices vertices = {0u, 32u, AV_FC_PRIMITIVE_TRIANGLE};
+    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 8u, nullptr, nullptr, 3u, &refused.data,
+                                    &refused.count),
+             int(AV_FC_UNSUPPORTED));
+    CHECK_EQ(av_fc_compute_coverage(plain_words, std::size(plain_words), 8u, nullptr, &vertices, 4u, &refused.data,
+                                    &refused.count),
+             int(AV_FC_UNSUPPORTED));
+    CHECK(refused.data == nullptr);
+
+    for (std::uint32_t sample = 0u; sample < 4u; sample++) CHECK_EQ(av_fc_nearest_sample(4u, sample, 4u), sample);
+    CHECK_EQ(av_fc_nearest_sample(16u, 0u, 4u), 3u);
+    CHECK_EQ(av_fc_nearest_sample(16u, 1u, 4u), 0u);
+    CHECK_EQ(av_fc_nearest_sample(16u, 5u, 1u), 0u);
 }

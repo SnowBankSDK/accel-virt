@@ -1,5 +1,6 @@
 #include "fixtures/d3d12/coverage_counting.hpp"
 #include "fixtures/d3d12/forced_clip.hpp"
+#include "fixtures/d3d12/forced_stages.hpp"
 #include "fixtures/d3d12/forced_values.hpp"
 #include "executor/d3d/d3d_backend.hpp"
 #include "executor/host_memory_source.hpp"
@@ -44,7 +45,8 @@ constexpr std::uint32_t dimension_buffer = 1u, dimension_texture2d = 3u;
 constexpr std::uint32_t layout_row_major = 1u;
 constexpr std::uint32_t uav_texture2d = 4u;
 constexpr std::uint32_t parameter_table = 0u, range_uav = 1u, visibility_all = 0u;
-constexpr std::uint32_t topology_triangle_list = 4u, topology_type_triangle = 3u;
+constexpr std::uint32_t topology_triangle_list = 4u, topology_patch_list_3 = 35u, topology_type_triangle = 3u,
+                        topology_type_patch = 4u;
 constexpr std::uint32_t triangles = 24u;
 constexpr std::uint32_t max_triangles = 128u;
 constexpr std::int64_t  subpixels = 256;
@@ -64,7 +66,14 @@ enum Id : std::uint32_t {
     root, first_pipeline
 };
 
-enum Kind : std::uint32_t { counting_kind = 0u, values_kind = 32u, clip_kind = 64u };
+enum Kind : std::uint32_t {
+    counting_kind = 0u,
+    values_kind = 32u,
+    clip_kind = 64u,
+    geometry_kind = 96u,
+    tessellation_kind = 128u,
+    tessellated_points_kind = 160u
+};
 
 std::uint32_t pipeline_id(Kind kind, std::uint32_t samples)
 {
@@ -87,6 +96,7 @@ const Sample *pattern(std::uint32_t samples)
 }
 
 struct Rig {
+    bool          per_vertex_inputs = false;
     std::uint64_t readback_memory = 0u;
     std::uint64_t upload_memory = 0u;
     float         positions[triangles * 6u] = {};
@@ -362,7 +372,8 @@ bool make_pipeline(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t sample
     state.rasterizer.depth_clip = 1u;
     state.rasterizer.forced_sample_count = samples;
     state.depth_stencil.depth_func = 8u;
-    state.topology_type = topology_type_triangle;
+    const bool tessellated = kind == tessellation_kind || kind == tessellated_points_kind;
+    state.topology_type = tessellated ? topology_type_patch : topology_type_triangle;
     state.sample_count = 1u;
     if (kind == counting_kind) {
         const InputElement position = {0u, 0u, format_r32g32_float, 0u, 0u, 0u};
@@ -374,6 +385,17 @@ bool make_pipeline(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t sample
     }
     const InputElement elements[2] = {{0u, 0u, format_r32g32b32a32_float, 0u, 0u, 0u},
                                       {0u, 16u, format_r32g32_float, 0u, 0u, 1u}};
+    if (kind == geometry_kind || tessellated) {
+        const bool           points = kind == tessellated_points_kind;
+        const std::uint32_t *hull = points ? forced_stages::hull_points : forced_stages::hull;
+        const std::uint64_t  hull_bytes = points ? forced_stages::hull_points_bytes : forced_stages::hull_bytes;
+        return av_d3d12_CreateGraphicsPipeline12(
+            wire, id, root, state, 2u, elements, 0u, nullptr, 0u, nullptr, 0u, nullptr, 0xFFFFFFFFu,
+            forced_stages::vertex, forced_stages::vertex_bytes, tessellated ? hull : nullptr, tessellated ? hull_bytes : 0u,
+            tessellated ? forced_stages::domain : nullptr, tessellated ? forced_stages::domain_bytes : 0u,
+            tessellated ? nullptr : forced_stages::geometry, tessellated ? 0u : forced_stages::geometry_bytes,
+            coverage_counting::pixel, coverage_counting::pixel_bytes, nullptr, 0u, nullptr, 0u, nullptr, 0u);
+    }
     const bool clip = kind == clip_kind;
     return av_d3d12_CreateGraphicsPipeline12(
         wire, id, root, state, 2u, elements, 0u, nullptr, 0u, nullptr, 0u, nullptr, 0xFFFFFFFFu,
@@ -404,7 +426,7 @@ void copy_out(av::D3dLoopback &wire, std::uint32_t resource, std::uint32_t forma
 }
 
 bool draw(av::D3dLoopback &wire, Rig &rig, std::uint32_t pipeline, const VertexBufferView &buffer,
-          std::uint32_t vertex_count, Readback &out)
+          std::uint32_t vertex_count, Readback &out, std::uint32_t topology = topology_triangle_list)
 {
     const std::uint32_t heaps[1] = {view_heap};
     CHECK(av_d3d12_SetDescriptorHeaps12(wire, list, 1u, heaps));
@@ -418,7 +440,7 @@ bool draw(av::D3dLoopback &wire, Rig &rig, std::uint32_t pipeline, const VertexB
     CHECK(av_d3d12_SetRootSignature12(wire, list, 0u, root));
     CHECK(av_d3d12_SetPipelineState12(wire, list, pipeline));
     CHECK(av_d3d12_SetRootDescriptorTable12(wire, list, 0u, 0u, DescriptorRef{view_heap, 0u}));
-    CHECK(av_d3d12_SetTopology12(wire, list, topology_triangle_list));
+    CHECK(av_d3d12_SetTopology12(wire, list, topology));
     CHECK(av_d3d12_SetVertexBuffers12(wire, list, 0u, 1u, &buffer));
     const Viewport viewport = {0.0f, 0.0f, float(size), float(size), 0.0f, 1.0f};
     CHECK(av_d3d12_SetViewports12(wire, list, 1u, &viewport));
@@ -482,6 +504,28 @@ struct ClipTriangle {
     ClipVertex v[3];
 };
 
+std::int64_t sample_x(std::uint32_t px, const Sample &offset)
+{
+    return std::int64_t(px) * subpixels + subpixels / 2 + offset.x * (subpixels / 16);
+}
+
+std::int64_t sample_y(std::uint32_t py, const Sample &offset)
+{
+    return std::int64_t(py) * subpixels + subpixels / 2 + offset.y * (subpixels / 16);
+}
+
+// A vertex's window coordinates computed in single precision as the
+// rasterizer computes them, snapped to 16.8 fixed point, rounding to nearest
+// even.
+void window_fixed(const ClipVertex &vertex, std::int64_t &x, std::int64_t &y)
+{
+    const float half = float(size) * 0.5f;
+    const float rcp = 1.0f / vertex.w;
+    const float window_x = vertex.x * rcp * half + half, window_y = vertex.y * rcp * -half + half;
+    x = static_cast<std::int64_t>(std::nearbyint(double(window_x * float(subpixels))));
+    y = static_cast<std::int64_t>(std::nearbyint(double(window_y * float(subpixels))));
+}
+
 // Direct3D's rasterization of one triangle: its vertices' window coordinates
 // computed in single precision as the rasterizer computes them, snapped to
 // 16.8 fixed point, rounding to nearest even; a sample is inside where every
@@ -494,14 +538,9 @@ public:
     ReferenceTriangle(const ClipTriangle &triangle, std::uint32_t samples, bool clips)
         : samples_(samples), clips_(clips), valid_(false)
     {
-        const float half = float(size) * 0.5f;
         for (std::uint32_t i = 0u; i < 3u; i++) {
             const ClipVertex &vertex = triangle.v[i];
-            const float       rcp = 1.0f / vertex.w;
-            const float       x = vertex.x * rcp, y = vertex.y * rcp;
-            const float window_x = x * half + half, window_y = y * -half + half;
-            x_[i] = static_cast<std::int64_t>(std::nearbyint(double(window_x * float(subpixels))));
-            y_[i] = static_cast<std::int64_t>(std::nearbyint(double(window_y * float(subpixels))));
+            window_fixed(vertex, x_[i], y_[i]);
             clip_[0][i] = vertex.a / double(vertex.w);
             clip_[1][i] = vertex.b / double(vertex.w);
         }
@@ -534,16 +573,6 @@ public:
     }
 
 private:
-    std::int64_t sample_x(std::uint32_t px, const Sample &offset) const
-    {
-        return std::int64_t(px) * subpixels + subpixels / 2 + offset.x * (subpixels / 16);
-    }
-
-    std::int64_t sample_y(std::uint32_t py, const Sample &offset) const
-    {
-        return std::int64_t(py) * subpixels + subpixels / 2 + offset.y * (subpixels / 16);
-    }
-
     void swap(std::uint32_t a, std::uint32_t b)
     {
         std::int64_t t = x_[a];
@@ -595,6 +624,45 @@ private:
     std::int64_t  x_[3];
     std::int64_t  y_[3];
     double        clip_[2][3];
+};
+
+// Direct3D's rasterization of a point: a square of a pixel's size around its
+// vertex in fixed point, drawn as two triangles in a Z pattern, so that the
+// top-left rule covers a sample on its left or top edge and none on its right
+// or bottom edge.
+class ReferencePoint {
+public:
+    ReferencePoint(const ClipVertex &vertex, std::uint32_t samples) : samples_(samples) { window_fixed(vertex, x_, y_); }
+
+    std::uint32_t coverage(std::uint32_t px, std::uint32_t py) const
+    {
+        std::uint32_t       mask = 0u;
+        const Sample *const offsets = pattern(samples_);
+        for (std::uint32_t s = 0u; s < samples_; s++) {
+            const std::int64_t x = sample_x(px, offsets[s]) - x_, y = sample_y(py, offsets[s]) - y_;
+            if (x >= -half && x < half && y >= -half && y < half) mask |= 1u << s;
+        }
+        return mask;
+    }
+
+    // Samples of the pixel exactly on one of the square's edges.
+    std::uint32_t on_edge(std::uint32_t px, std::uint32_t py) const
+    {
+        std::uint32_t       mask = 0u;
+        const Sample *const offsets = pattern(samples_);
+        for (std::uint32_t s = 0u; s < samples_; s++) {
+            const std::int64_t x = sample_x(px, offsets[s]) - x_, y = sample_y(py, offsets[s]) - y_;
+            const bool         across = x >= -half && x <= half, down = y >= -half && y <= half;
+            if ((across && (y == -half || y == half)) || (down && (x == -half || x == half))) mask |= 1u << s;
+        }
+        return mask;
+    }
+
+private:
+    static constexpr std::int64_t half = subpixels / 2;
+
+    std::uint32_t samples_;
+    std::int64_t  x_ = 0, y_ = 0;
 };
 
 // The counting rig's random triangles, at w = 1.
@@ -871,12 +939,13 @@ void judge_scene(const char *what, av::D3dLoopback &wire, Rig &rig, const Scene 
 
 // Every sample of the pattern in the triangles' union is covered exactly once,
 // including the samples on the edges and vertices they share.
-void judge_once(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples)
+void judge_once(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples, Kind kind = values_kind)
 {
-    const std::uint32_t pipeline = pipeline_id(values_kind, samples);
-    CHECK(make_pipeline(wire, pipeline, samples, values_kind));
+    const std::uint32_t pipeline = pipeline_id(kind, samples);
+    CHECK(make_pipeline(wire, pipeline, samples, kind));
     Readback out;
-    CHECK(draw(wire, rig, pipeline, scene.upload(wire, rig), 3u * scene.count(), out));
+    CHECK(draw(wire, rig, pipeline, scene.upload(wire, rig), 3u * scene.count(), out,
+               kind == tessellation_kind ? topology_patch_list_3 : topology_triangle_list));
     std::uint32_t wrong = 0u, total = 0u, on_edges = 0u, twice = 0u;
     for (std::uint32_t py = 0u; py < size; py++)
         for (std::uint32_t px = 0u; px < size; px++) {
@@ -903,6 +972,65 @@ void judge_once(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32
     CHECK_EQ(wrong, 0u);
 }
 
+// Each vertex of the scene drawn as a point, by tessellation in point mode,
+// judged against Direct3D's rasterization of points.
+void judge_points(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples)
+{
+    const std::uint32_t pipeline = pipeline_id(tessellated_points_kind, samples);
+    CHECK(make_pipeline(wire, pipeline, samples, tessellated_points_kind));
+    Readback out;
+    CHECK(draw(wire, rig, pipeline, scene.upload(wire, rig), 3u * scene.count(), out, topology_patch_list_3));
+    std::uint32_t wrong = 0u, total = 0u, on_edges = 0u;
+    for (std::uint32_t py = 0u; py < size; py++)
+        for (std::uint32_t px = 0u; px < size; px++) {
+            std::uint32_t expected = 0u;
+            for (std::uint32_t t = 0u; t < scene.count(); t++) {
+                const ClipTriangle triangle = scene.clip(t);
+                for (const ClipVertex &vertex : triangle.v) {
+                    const ReferencePoint point(vertex, samples);
+                    expected += std::uint32_t(__builtin_popcount(point.coverage(px, py)));
+                    on_edges += std::uint32_t(__builtin_popcount(point.on_edge(px, py)));
+                }
+            }
+            total += expected;
+            const std::uint32_t at = py * size + px;
+            if (out.counts[at] != expected && wrong++ < 4u)
+                std::fprintf(stderr, "points at %u samples: pixel (%u, %u) counts %u samples, D3D %u\n", samples, px,
+                             py, out.counts[at], expected);
+        }
+    std::fprintf(stderr, "points at %u samples: %u samples covered, %u on an edge, %u pixels differ\n", samples, total,
+                 on_edges, wrong);
+    CHECK(on_edges > size);
+    CHECK_EQ(wrong, 0u);
+}
+
+// Where no geometry stage can be added and the pixel shader has no per-vertex
+// inputs, each sample of the pattern takes the coverage of the nearest sample
+// the device rasterizes, the pixel center where it rasterizes no count without
+// attachments: every pixel counts whole patterns, and the device lives on.
+void judge_nearest_samples(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples, Kind kind)
+{
+    const std::uint32_t pipeline = pipeline_id(kind, samples);
+    CHECK(make_pipeline(wire, pipeline, samples, kind));
+    Readback out;
+    CHECK(draw(wire, rig, pipeline, scene.upload(wire, rig), 3u * scene.count(), out,
+               kind == geometry_kind ? topology_triangle_list : topology_patch_list_3));
+    std::uint32_t total = 0u, partial = 0u;
+    for (const std::uint32_t counted : out.counts) {
+        total += counted;
+        if (counted % samples != 0u) partial++;
+    }
+    CHECK(total > 0u);
+    CHECK_EQ(partial, 0u);
+}
+
+void judge_without_geometry_stage(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples, Kind kind)
+{
+    if (!rig.per_vertex_inputs) judge_nearest_samples(wire, rig, scene, samples, kind);
+    else if (kind == tessellated_points_kind) judge_points(wire, rig, scene, samples);
+    else judge_once(wire, rig, scene, samples, kind);
+}
+
 template <typename Judge>
 void on_the_gpu(Judge judge_on)
 {
@@ -921,6 +1049,7 @@ void on_the_gpu(Judge judge_on)
         return;
     }
     Rig rig;
+    rig.per_vertex_inputs = device12->capabilities().caps().barycentrics != 0u;
     make_scene(wire, rig);
     judge_on(wire, rig);
     std::uint32_t removed = 1u;
@@ -990,9 +1119,10 @@ TEST(d3d12_forced_coverage_device, a_sample_on_an_edge_or_vertex_triangles_share
     });
 }
 
-// The geometry stage reads the viewport from push constants after the root
-// signature's own, whose range names the geometry stage too where a root
-// parameter is visible to every stage; Vulkan gives a stage one range at most.
+// The geometry stage, or the pixel shader placing its primitive itself, reads
+// the viewport from push constants after the root signature's own, whose range
+// names that stage too where a root parameter is visible to every stage;
+// Vulkan gives a stage one range at most.
 TEST(d3d12_forced_coverage_device, the_geometry_stage_reading_the_viewport_has_one_push_constant_range)
 {
     const ValidationLog        validation;
@@ -1001,6 +1131,8 @@ TEST(d3d12_forced_coverage_device, the_geometry_stage_reading_the_viewport_has_o
     bool                       loaded = false;
     on_the_gpu([&](av::D3dLoopback &wire, Rig &rig) {
         judge_once(wire, rig, scene, 4u);
+        judge_without_geometry_stage(wire, rig, scene, 4u, geometry_kind);
+        judge_without_geometry_stage(wire, rig, scene, 4u, tessellated_points_kind);
         loaded = validation.loaded();
     });
     if (!loaded) {
@@ -1022,4 +1154,43 @@ TEST(d3d12_forced_coverage_device, a_pipeline_cached_where_the_pattern_is_comput
     }
     CHECK(cache.files() > 0u);
     on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) { judge_once(wire, rig, scene, 4u); });
+}
+
+// A pipeline with a geometry shader of its own, where no geometry stage can be
+// added to place its triangle in fixed point: the pixel shader places it
+// itself from each vertex's clip position, which it reads per vertex, and
+// decides each sample as Direct3D's rasterizer does, the samples on the edges
+// and vertices triangles share included.
+TEST(d3d12_forced_coverage_device, a_geometry_shader_of_the_pipelines_own_covers_a_sample_on_a_shared_edge_once)
+{
+    const WithheldSampleCounts withheld;
+    const Scene                scene = shared_edges();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        for (const std::uint32_t samples : {4u, 8u, 16u})
+            judge_without_geometry_stage(wire, rig, scene, samples, geometry_kind);
+    });
+}
+
+// Tessellation emitting triangles: the geometry stage added after it places
+// them.
+TEST(d3d12_forced_coverage_device, tessellated_triangles_cover_a_sample_on_a_shared_edge_once)
+{
+    const WithheldSampleCounts withheld;
+    const Scene                scene = shared_edges();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        for (const std::uint32_t samples : {4u, 8u, 16u}) judge_once(wire, rig, scene, samples, tessellation_kind);
+    });
+}
+
+// Tessellation in point mode, where no geometry stage taking triangles can be
+// added: the pixel shader places each point's square itself, and a sample on
+// its edge is covered as the top-left rule decides.
+TEST(d3d12_forced_coverage_device, tessellated_points_cover_the_samples_of_a_pixel_sized_square)
+{
+    const WithheldSampleCounts withheld;
+    const Scene                scene = shared_edges();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        for (const std::uint32_t samples : {4u, 8u, 16u})
+            judge_without_geometry_stage(wire, rig, scene, samples, tessellated_points_kind);
+    });
 }

@@ -1,5 +1,6 @@
 #include "fixtures/d3d/triangle_ps.hpp"
 #include "fixtures/d3d/triangle_vs.hpp"
+#include "fixtures/d3d12/isoline_points.hpp"
 #include "fixtures/d3d12/triangle_ps.hpp"
 #include "fixtures/d3d12/triangle_vs.hpp"
 #include "executor/d3d/d3d_backend.hpp"
@@ -34,6 +35,7 @@ constexpr std::uint32_t format_b8g8r8a8 = 87u;
 constexpr std::uint32_t format_r32g32 = 16u;
 constexpr std::uint32_t format_r32g32b32a32 = 2u;
 constexpr std::uint32_t topology_lines = 2u;
+constexpr std::uint32_t topology_patch_list_2 = 34u;
 constexpr std::uint32_t centre_row = 20u;
 constexpr std::uint32_t boundary_row = 44u;
 constexpr std::uint32_t centre_column = 12u;
@@ -318,8 +320,11 @@ constexpr std::uint32_t state_generic_read = 0xac3u;
 
 enum : std::uint32_t {
     queue = 1u, allocator, list, target, rtv_heap, readback_heap, readback, upload_heap, vertices, root,
-    aliased_pipeline, antialiased_pipeline
+    aliased_pipeline, antialiased_pipeline, tessellated_points_pipeline
 };
+
+constexpr std::uint32_t topology_type_line = 2u;
+constexpr std::uint32_t topology_type_patch = 4u;
 
 const av::HostMemoryRequest upload_memory(av::HostMemoryRequest::Kind::upload, 0u);
 const av::HostMemoryRequest readback_memory(av::HostMemoryRequest::Kind::readback, 0u);
@@ -355,7 +360,7 @@ struct Rig {
     std::uint64_t upload_memory_id = 0u;
 };
 
-void make_pipeline(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t line_mode)
+GraphicsState pipeline_state(std::uint32_t line_mode, std::uint32_t topology_type)
 {
     GraphicsState state = {};
     for (RenderTargetBlend &blend : state.targets) {
@@ -371,10 +376,16 @@ void make_pipeline(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t line_m
     state.rasterizer.depth_clip = 1u;
     state.rasterizer.line_mode = line_mode;
     state.depth_stencil.depth_func = 2u;
-    state.topology_type = 2u;
+    state.topology_type = topology_type;
     state.render_targets = 1u;
     state.rtv_formats[0] = format_b8g8r8a8;
     state.sample_count = 1u;
+    return state;
+}
+
+void make_pipeline(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t line_mode)
+{
+    const GraphicsState state = pipeline_state(line_mode, topology_type_line);
     const InputElement elements[2] = {{0u, 0u, format_r32g32, 0u, 0u, 0u}, {0u, 8u, format_r32g32b32a32, 0u, 0u, 1u}};
     SignatureEntry signatures[8] = {};
     std::uint32_t count = 0u;
@@ -384,6 +395,19 @@ void make_pipeline(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t line_m
                                              nullptr, 0xFFFFFFFFu, triangle_vs::program, triangle_vs::program_bytes,
                                              nullptr, 0u, nullptr, 0u, nullptr, 0u, triangle_ps::program,
                                              triangle_ps::program_bytes, nullptr, 0u, nullptr, 0u, nullptr, 0u));
+}
+
+// Antialiased, tessellating each line into its two end points.
+void make_tessellated_pipeline(av::D3dLoopback &wire)
+{
+    const GraphicsState state = pipeline_state(1u, topology_type_patch);
+    const InputElement elements[2] = {{0u, 0u, format_r32g32, 0u, 0u, 0u}, {0u, 8u, format_r32g32b32a32, 0u, 0u, 1u}};
+    CHECK(av_d3d12_CreateGraphicsPipeline12(wire, tessellated_points_pipeline, root, state, 2u, elements, 0u, nullptr,
+                                             0u, nullptr, 0u, nullptr, 0xFFFFFFFFu, isoline_points::vertex,
+                                             isoline_points::vertex_bytes, isoline_points::hull, isoline_points::hull_bytes,
+                                             isoline_points::domain, isoline_points::domain_bytes, nullptr, 0u,
+                                             isoline_points::pixel, isoline_points::pixel_bytes, nullptr, 0u, nullptr, 0u,
+                                             nullptr, 0u));
 }
 
 void make(av::D3dLoopback &wire, Rig &rig)
@@ -433,9 +457,11 @@ void make(av::D3dLoopback &wire, Rig &rig)
     CHECK(av_d3d12_CreateRootSignature12(wire, root, 0x1u, 1u, &tint_view, 0u, nullptr, 0u, nullptr));
     make_pipeline(wire, aliased_pipeline, 0u);
     make_pipeline(wire, antialiased_pipeline, 1u);
+    make_tessellated_pipeline(wire);
 }
 
-void draw(av::D3dLoopback &wire, const Rig &rig, std::uint32_t pipeline, Frame &frame)
+void draw(av::D3dLoopback &wire, const Rig &rig, std::uint32_t pipeline, Frame &frame,
+          std::uint32_t topology = topology_lines)
 {
     CHECK(av_d3d12_ResetCommandAllocator12(wire, allocator));
     CHECK(av_d3d12_ResetCommandList12(wire, list, allocator, 0u));
@@ -452,7 +478,7 @@ void draw(av::D3dLoopback &wire, const Rig &rig, std::uint32_t pipeline, Frame &
     CHECK(av_d3d12_SetRootView12(wire, list, 0u, 0u, 0u, upload_address + 256u));
     const VertexBufferView binding = {upload_address, sizeof(line_vertices), sizeof(Vertex)};
     CHECK(av_d3d12_SetVertexBuffers12(wire, list, 0u, 1u, &binding));
-    CHECK(av_d3d12_SetTopology12(wire, list, topology_lines));
+    CHECK(av_d3d12_SetTopology12(wire, list, topology));
     CHECK(av_d3d12_DrawInstanced12(wire, list, line_vertex_count, 1u, 0u, 0u));
 
     const Barrier to_copy = {0u, 0u, target, 0xffffffffu, state_render_target, state_copy_source, 0u, 0u};
@@ -573,6 +599,21 @@ TEST(d3d_line_coverage_device, direct3d12_aliased_lines_keep_whole_pixels_after_
         CHECK(frame.partial() > 0u);
         d3d12::draw(wire, rig, d3d12::aliased_pipeline, frame);
         judge_aliased(frame);
+    });
+}
+
+// Each line tessellated into its two end points, the point mode declared by the
+// hull shader: line emulation adds no geometry stage taking lines ahead of the
+// points, so the pipeline draws the points and nothing between them.
+TEST(d3d_line_coverage_device, a_direct3d12_antialiased_pipeline_tessellating_lines_into_points_draws_the_points)
+{
+    d3d12::on_each_gpu([](av::D3dLoopback &wire, const d3d12::Rig &rig) {
+        Frame frame;
+        d3d12::draw(wire, rig, d3d12::tessellated_points_pipeline, frame, topology_patch_list_2);
+        CHECK(frame.alpha[centre_row][7] != 0u || frame.alpha[centre_row][8] != 0u);
+        CHECK(frame.alpha[centre_row][55] != 0u || frame.alpha[centre_row][56] != 0u);
+        CHECK_EQ(frame.alpha[centre_row][probe_column], 0u);
+        CHECK_EQ(frame.alpha[32u][centre_column], 0u);
     });
 }
 
