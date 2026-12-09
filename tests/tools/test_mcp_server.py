@@ -230,6 +230,9 @@ class KernelLogTest(unittest.TestCase):
             "NVRM: Xid (PCI:0000:01:00): 109, pid=4242, name=qemu, channel 0x0000001c",
             "amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:3 pasid:32771)",
             "i915 0000:00:02.0: [drm] GPU HANG: ecode 12:1:85dffffb",
+            "i915 0000:00:02.0: fence wait on ring rcs0 expired",
+            "radeon 0000:01:00.0: ring 0 stalled for more than 10000msec, ring 3 timeout",
+            "nvidia-gpu xid 79 reported",
         ]
         self.assertEqual(self.events(faults), faults)
 

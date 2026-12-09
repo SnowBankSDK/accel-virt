@@ -19,9 +19,9 @@ MAX_WAIT_SECONDS = 55
 # driver logs what it failed to do as *ERROR* (i915's GuC answering a request it had given up on, a ring timeout, a
 # failed reset), which on the desktop's GPU is the first sign a run disturbed it.
 GPU_EVENTS = re.compile(
-    r"amdgpu.*(fault|timeout|reset|hang)|i915.*(hang|reset|fault)|xe .*(hang|reset|timedout)"
-    r"|\[drm[\]:].*\*ERROR\*"
-    r"|NVRM: Xid|gpu hang|fence expiration|GPU reset"
+    r"amdgpu.*(fault|timeout|reset|hang)|i915.*(hang|reset|fault|fence)|xe .*(hang|reset|timedout)"
+    r"|\[drm[\]:].*\*ERROR\*|ring .* timeout"
+    r"|NVRM: Xid|\bxid\b|gpu hang|fence expiration|GPU reset"
     r"|NVRM:.*(Assertion failed|Check failed)|fallen off the bus|GPU has fallen|RmInitAdapter failed"
     r"|Out of memory: Killed process|invoked oom-killer", re.I)
 
