@@ -1159,6 +1159,8 @@ TEST(d3d_device_loss_device, a_constant_buffer_update_that_does_not_discard_and_
     std::atomic<bool> returned{false};
     std::atomic<bool> lost_during_update{false};
     triangle.draw_and_keep();
+    // The held device retires nothing, so what it already ran is retired before the hold.
+    filler.settle();
     hold.hold();
     triangle.draw_and_keep();
     std::uint64_t refusals = 0u;

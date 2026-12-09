@@ -20,10 +20,13 @@ public:
     void settle();
 
 private:
+    static constexpr std::uint32_t read_bytes = 16u;
+
     D3d11HostDevice     &device_;
     std::uint32_t        most_slices_;
     ID3D11DeviceContext *deferred_;
     ID3D11Buffer        *buffer_;
+    ID3D11Buffer        *readback_;
 };
 
 }
