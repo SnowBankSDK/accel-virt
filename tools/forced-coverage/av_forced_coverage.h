@@ -75,7 +75,6 @@ enum
 #define AV_FC_LOCATIONS 32u
 #define AV_FC_MOST_PLANES 8u
 #define AV_FC_HORIZON_MARGIN (1.0f / 1048576.0f)
-#define AV_FC_LARGEST_SCREEN 4194304.0f
 
 enum
 {
@@ -88,6 +87,33 @@ enum
     AV_FC_OP_COMPOSITE_EXTRACT = 81,
     AV_FC_OP_LOGICAL_AND = 167,
     AV_FC_GLSL_ROUND_EVEN = 2,
+    AV_FC_OP_CONVERT_F_TO_S = 110,
+    AV_FC_OP_S_CONVERT = 114,
+    AV_FC_OP_IADD = 128,
+    AV_FC_OP_ISUB = 130,
+    AV_FC_OP_IMUL = 132,
+    AV_FC_OP_FMUL = 133,
+    AV_FC_OP_LOGICAL_OR = 166,
+    AV_FC_OP_INOT_EQUAL = 171,
+    AV_FC_OP_SGREATER_THAN = 173,
+    AV_FC_OP_SGREATER_THAN_EQUAL = 175,
+    AV_FC_OP_SLESS_THAN = 177,
+    AV_FC_OP_BITWISE_AND = 199,
+    AV_FC_OP_COMPOSITE_CONSTRUCT = 80,
+    AV_FC_CAPABILITY_INT64 = 11,
+    AV_FC_DEC_NO_CONTRACTION = 42,
+};
+
+/* Direct3D rasterizes in 16.8 fixed point. A vertex past 2^21 pixels has no place in it whose edge functions
+ * 64 bits hold. The triangle's flags: whether it has a place in fixed point, and which of its edges, oriented,
+ * are top or left edges. */
+#define AV_FC_SUBPIXELS 256.0f
+#define AV_FC_LARGEST_FIXED 536870912.0f
+
+enum
+{
+    AV_FC_TRIANGLE_VALID = 1u,
+    AV_FC_TRIANGLE_TOP_LEFT = 2u,
 };
 
 enum
@@ -114,8 +140,9 @@ struct av_fc_pixel_inputs
     uint32_t clip_interpolation, cull_interpolation;
 };
 
-/* Where a geometry stage puts what it adds: the pixel shader's clip and cull distances, then the
- * triangle's barycentrics, then the clip distances the pixel shader tests each sample against. */
+/* Where a geometry stage puts what it adds: the pixel shader's clip and cull distances, then the triangle in
+ * fixed point and its flags over two locations, then its barycentrics, then the clip distances the pixel shader
+ * tests each sample against. */
 struct av_fc_layout
 {
     uint32_t clip_location;
@@ -126,26 +153,27 @@ struct av_fc_layout
     uint32_t end;
 };
 
-/* How far the geometry stage grows each triangle, in pixels, on the rasterizer's subpixel grid, and where it reads
- * the viewport size from push data. */
-struct av_fc_dilation
+/* Where the geometry stage reads the viewport from push data, as its size and then its center, how many steps a
+ * pixel has on the rasterizer's subpixel grid, and how far the stage grows each triangle, in pixels, if at all. */
+struct av_fc_viewport
 {
-    float distance;
-    float subpixels;
     uint32_t push_offset;
+    float subpixels;
+    float dilation;
 };
 
-/* Half a pixel, which reaches every sample of the standard patterns, and a margin of at least four 1/256 pixels,
- * twice the grid's step, so that every pixel center within reach of a covered sample lies inside the dilated
- * outline however far the rasterizer's grid is from the vertices the stage computes. Both are whole steps of the
- * grid, as the stage snaps the vertices to it and grows the triangle from there. */
-static inline void av_fc_plan_dilation(uint32_t subpixel_bits, uint32_t push_offset, struct av_fc_dilation *dilation)
+/* The dilation is half a pixel, which reaches every sample of the standard patterns, and a margin of at least
+ * four 1/256 pixels, twice the grid's step, so that every pixel center within reach of a covered sample lies
+ * inside the dilated outline however far the rasterizer's grid is from the vertices the stage computes. Both are
+ * whole steps of the grid, as the stage snaps the vertices to it and grows the triangle from there. */
+static inline void av_fc_plan_viewport(uint32_t subpixel_bits, uint32_t push_offset, int dilates,
+        struct av_fc_viewport *viewport)
 {
     uint32_t snap = 2u * (256u >> (subpixel_bits < 8u ? subpixel_bits : 8u));
 
-    dilation->distance = (128.0f + (float)(snap > 4u ? snap : 4u)) / 256.0f;
-    dilation->subpixels = (float)(1u << (subpixel_bits < 16u ? subpixel_bits : 16u));
-    dilation->push_offset = push_offset;
+    viewport->push_offset = push_offset;
+    viewport->subpixels = (float)(1u << (subpixel_bits < 16u ? subpixel_bits : 16u));
+    viewport->dilation = dilates ? (128.0f + (float)(snap > 4u ? snap : 4u)) / 256.0f : 0.0f;
 }
 
 static inline int av_fc_from_lc(int status)
@@ -290,7 +318,7 @@ static inline void av_fc_plan_layout(const struct av_lc_varying *varyings, uint3
     layout->cull_location = next;
     next += inputs->cull_distances;
     layout->location = next;
-    layout->end = next + 1u + (layout->clip_planes + 3u) / 4u;
+    layout->end = next + 3u + (layout->clip_planes + 3u) / 4u;
 }
 
 /* Components a vertex of the geometry stage writes, a whole location for each location it writes. */
@@ -320,7 +348,7 @@ struct av_fc_geometry
 {
     struct av_lc_builder *b;
     uint32_t f, v3, v4, boolean, glsl, zero, one;
-    uint32_t position_out, primitive_out, primitive, barycentric_out;
+    uint32_t position_out, primitive_out, primitive, barycentric_out, triangle_out[2], triangle[2];
     uint32_t clip_out[AV_FC_MOST_PLANES / 4u];
     uint32_t positions[3];
     uint32_t clip[3][AV_FC_MOST_PLANES];
@@ -373,16 +401,38 @@ static inline uint32_t av_fc_fabs(struct av_fc_geometry *g, uint32_t x)
     return av_lc_value(g->b, AV_LC_OP_EXT_INST, g->f, 3, operands);
 }
 
-/* x on the grid of the given subpixels per pixel, rounded as the rasterizer rounds a vertex to it. */
-static inline uint32_t av_fc_snap(struct av_fc_geometry *g, uint32_t x, float subpixels)
+static inline uint32_t av_fc_round(struct av_fc_geometry *g, uint32_t x)
 {
     uint32_t operands[3];
 
     operands[0] = g->glsl;
     operands[1] = AV_FC_GLSL_ROUND_EVEN;
-    operands[2] = av_lc_binary(g->b, AV_LC_OP_FMUL, g->f, x, av_lc_const_float(g->b, subpixels));
-    return av_lc_binary(g->b, AV_LC_OP_FMUL, g->f, av_lc_value(g->b, AV_LC_OP_EXT_INST, g->f, 3, operands),
+    operands[2] = x;
+    return av_lc_value(g->b, AV_LC_OP_EXT_INST, g->f, 3, operands);
+}
+
+/* x on the grid of the given subpixels per pixel, rounded as the rasterizer rounds a vertex to it. */
+static inline uint32_t av_fc_snap(struct av_fc_geometry *g, uint32_t x, float subpixels)
+{
+    return av_lc_binary(g->b, AV_LC_OP_FMUL, g->f,
+            av_fc_round(g, av_lc_binary(g->b, AV_LC_OP_FMUL, g->f, x, av_lc_const_float(g->b, subpixels))),
             av_lc_const_float(g->b, 1.0f / subpixels));
+}
+
+static inline uint32_t av_fc_const_long(struct av_lc_builder *b, uint32_t type, int64_t value)
+{
+    uint32_t id = av_lc_id(b);
+
+    av_lc_emit(&b->globals, AV_LC_OP_CONSTANT, 4, type, id, (uint32_t)((uint64_t)value & 0xffffffffu),
+            (uint32_t)((uint64_t)value >> 32));
+    return id;
+}
+
+/* Every vertex's window coordinates come from the same arithmetic in each triangle sharing it. */
+static inline uint32_t av_fc_exact(struct av_lc_words *decorations, uint32_t id)
+{
+    av_lc_emit(decorations, AV_LC_OP_DECORATE, 2, id, AV_FC_DEC_NO_CONTRACTION);
+    return id;
 }
 
 static inline uint32_t av_fc_both(struct av_lc_builder *b, uint32_t boolean, uint32_t x, uint32_t y)
@@ -439,6 +489,8 @@ static inline void av_fc_emit_point(struct av_fc_geometry *g, uint32_t vertex, c
     for (j = 0; j < 3u; j++)
         operands[j] = vertex < 3u ? (vertex == j ? g->one : g->zero) : position[j];
     av_lc_emit(&b->code, AV_LC_OP_STORE, 2, g->barycentric_out, av_lc_value(b, AV_LC_OP_COMPOSITE_CONSTRUCT, g->v3, 3, operands));
+    av_lc_emit(&b->code, AV_LC_OP_STORE, 2, g->triangle_out[0], g->triangle[0]);
+    av_lc_emit(&b->code, AV_LC_OP_STORE, 2, g->triangle_out[1], g->triangle[1]);
     for (i = 0; i < (g->clip_planes + 3u) / 4u; i++)
     {
         for (j = 0; j < 4u; j++)
@@ -669,8 +721,8 @@ struct av_fc_module
     uint32_t bool_type, uint_type, float_type, vec3_type, bvec3_type;
     uint32_t mask_input, mask_array, mask_element;
     uint32_t bary_input;
-    uint32_t frag_coord, vec4_type, bvec4_type;
-    int has_capability, has_extension, bary_shifted;
+    uint32_t frag_coord, vec4_type, bvec4_type, long_type, uvec4_type;
+    int has_capability, has_extension, has_int64, bary_shifted;
 };
 
 static inline int av_fc_is_annotation(uint32_t opcode)
@@ -762,6 +814,8 @@ static inline int av_fc_module_open(struct av_fc_module *module, const uint32_t 
             module->decorations_at = at;
         if (opcode == AV_FC_OP_CAPABILITY && length == 2u && words[at + 1] == AV_FC_CAPABILITY_FRAGMENT_BARYCENTRIC)
             module->has_capability = 1;
+        if (opcode == AV_FC_OP_CAPABILITY && length == 2u && words[at + 1] == AV_FC_CAPABILITY_INT64)
+            module->has_int64 = 1;
         if (opcode == AV_FC_OP_EXTENSION && av_fc_names_extension(words + at, length))
             module->has_extension = 1;
         if (opcode == AV_FC_OP_ENTRY_POINT && length >= 4u)
@@ -809,6 +863,9 @@ static inline int av_fc_module_open(struct av_fc_module *module, const uint32_t 
         return AV_FC_UNSUPPORTED;
     module->bool_type = av_fc_find_type(module, AV_FC_OP_TYPE_BOOL, 0, 0, 0);
     module->uint_type = av_fc_find_type(module, AV_FC_OP_TYPE_INT, 32u, 0u, 2);
+    module->long_type = av_fc_find_type(module, AV_FC_OP_TYPE_INT, 64u, 1u, 2);
+    if (module->uint_type)
+        module->uvec4_type = av_fc_find_type(module, AV_FC_OP_TYPE_VECTOR, module->uint_type, 4u, 2);
     module->float_type = av_fc_find_type(module, AV_FC_OP_TYPE_FLOAT, 32u, 0u, 1);
     if (module->float_type)
         module->vec3_type = av_fc_find_type(module, AV_FC_OP_TYPE_VECTOR, module->float_type, 3u, 2);
@@ -981,20 +1038,110 @@ static inline uint32_t av_fc_declare(struct av_fc_geometry *g, uint32_t storage,
     return id;
 }
 
-/* A geometry stage that hands the pixel shader its triangle's barycentrics at layout->location, as values
- * interpolated with perspective that become linear in screen space once multiplied by 1 / w, and the clip
- * distances of the last vertex stage after them, so that the pixel shader computes the forced pattern's
- * coverage without fragment shader barycentrics and clips each sample. The rasterizer neither clips nor
- * culls: the stage culls the triangle on its cull distances and on clip distances of NaN, as Direct3D does.
- * With a dilation it grows each triangle by its distance to every side so that a rasterizer without
+/* The triangle in the rasterizer's fixed point, from window coordinates computed as the rasterizer computes them,
+ * from the viewport's half size and center with y pointing down: oriented so that its interior has positive edge
+ * functions, packed with its flags in two vectors for the pixel shader. Top-left rule: a left edge runs upwards,
+ * a top edge is horizontal and runs to the right. Also the window coordinates on the device's grid for dilation,
+ * whether every vertex has a place in fixed point and whether the triangle has no area there, which Direct3D
+ * does not rasterize. */
+static inline void av_fc_place_triangle(struct av_fc_geometry *g, struct av_lc_words *decorations,
+        const struct av_fc_viewport *viewport, uint32_t push_var, uint32_t screen[3][2], uint32_t rcp_w[3],
+        uint32_t *valid, uint32_t *degenerate)
+{
+    struct av_lc_builder *b = g->b;
+    uint32_t sint = av_lc_type_scalar(b, AV_LC_SINT), uint_type = av_lc_type_uint(b);
+    uint32_t long_type = av_lc_keyed(b, AV_LC_OP_TYPE_INT, 2, 64, 1, 0), uvec4 = av_lc_type_vector(b, uint_type, 4);
+    uint32_t int_zero = av_lc_keyed(b, AV_LC_OP_CONSTANT, 2, sint, 0, 0), long_zero = av_fc_const_long(b, long_type, 0);
+    uint32_t rounded[3][2], fixed[3][2], oriented[3][2], edges[2][2], operands[4], scale[2], center[2];
+    uint32_t viewport_value, zero_index = 0, window, w, ok, area, flip, flags, dx, dy, top_left, v, c, e;
+
+    viewport_value = av_lc_load(b, g->v4, av_fc_chain(b, av_lc_type_pointer(b, AV_LC_SC_PUSH_CONSTANT, g->v4),
+            push_var, 1, &zero_index));
+    for (c = 0; c < 2u; c++)
+    {
+        scale[c] = av_lc_binary(b, AV_LC_OP_FMUL, g->f, av_lc_extract(b, g->f, viewport_value, c),
+                av_lc_const_float(b, c ? -0.5f : 0.5f));
+        center[c] = av_lc_extract(b, g->f, viewport_value, 2u + c);
+    }
+    *valid = 0;
+    for (v = 0; v < 3u; v++)
+    {
+        w = av_lc_extract(b, g->f, g->positions[v], 3);
+        rcp_w[v] = av_lc_binary(b, AV_LC_OP_FDIV, g->f, g->one, w);
+        ok = av_lc_binary(b, AV_LC_OP_FORD_GREATER_THAN, g->boolean, w, g->zero);
+        for (c = 0; c < 2u; c++)
+        {
+            window = av_fc_exact(decorations, av_lc_binary(b, AV_LC_OP_FADD, g->f, av_fc_exact(decorations,
+                    av_lc_binary(b, AV_LC_OP_FMUL, g->f, av_fc_exact(decorations, av_lc_binary(b, AV_LC_OP_FMUL, g->f,
+                            av_lc_extract(b, g->f, g->positions[v], c), rcp_w[v])), scale[c])), center[c]));
+            rounded[v][c] = av_fc_round(g, av_fc_exact(decorations, av_lc_binary(b, AV_LC_OP_FMUL, g->f, window,
+                    av_lc_const_float(b, AV_FC_SUBPIXELS))));
+            ok = av_fc_both(b, g->boolean, ok, av_lc_binary(b, AV_LC_OP_FORD_LESS_THAN, g->boolean,
+                    av_fc_fabs(g, rounded[v][c]), av_lc_const_float(b, AV_FC_LARGEST_FIXED)));
+            screen[v][c] = viewport->dilation > 0.0f ? av_fc_snap(g, window, viewport->subpixels) : 0;
+        }
+        for (c = 0; c < 2u; c++)
+        {
+            operands[0] = av_fc_select(b, g->f, ok, rounded[v][c], g->zero);
+            fixed[v][c] = av_lc_value(b, AV_FC_OP_CONVERT_F_TO_S, sint, 1, operands);
+        }
+        *valid = av_fc_both(b, g->boolean, *valid, ok);
+    }
+    for (c = 0; c < 2u; c++)
+        for (e = 0; e < 2u; e++)
+        {
+            operands[0] = av_lc_binary(b, AV_FC_OP_ISUB, sint, fixed[e + 1u][c], fixed[0][c]);
+            edges[e][c] = av_lc_value(b, AV_FC_OP_S_CONVERT, long_type, 1, operands);
+        }
+    area = av_lc_binary(b, AV_FC_OP_ISUB, long_type, av_lc_binary(b, AV_FC_OP_IMUL, long_type, edges[0][0], edges[1][1]),
+            av_lc_binary(b, AV_FC_OP_IMUL, long_type, edges[0][1], edges[1][0]));
+    flip = av_lc_binary(b, AV_FC_OP_SLESS_THAN, g->boolean, area, long_zero);
+    *degenerate = av_lc_binary(b, AV_LC_OP_LOGICAL_AND, g->boolean, *valid,
+            av_lc_binary(b, AV_FC_OP_IEQUAL, g->boolean, area, long_zero));
+    for (c = 0; c < 2u; c++)
+    {
+        oriented[0][c] = fixed[0][c];
+        oriented[1][c] = av_fc_select(b, sint, flip, fixed[2][c], fixed[1][c]);
+        oriented[2][c] = av_fc_select(b, sint, flip, fixed[1][c], fixed[2][c]);
+    }
+    flags = av_fc_select(b, uint_type, *valid, av_lc_const_uint(b, AV_FC_TRIANGLE_VALID), av_lc_const_uint(b, 0));
+    for (e = 0; e < 3u; e++)
+    {
+        dx = av_lc_binary(b, AV_FC_OP_ISUB, sint, oriented[(e + 1u) % 3u][0], oriented[e][0]);
+        dy = av_lc_binary(b, AV_FC_OP_ISUB, sint, oriented[(e + 1u) % 3u][1], oriented[e][1]);
+        top_left = av_lc_binary(b, AV_FC_OP_LOGICAL_OR, g->boolean,
+                av_lc_binary(b, AV_FC_OP_SLESS_THAN, g->boolean, dy, int_zero),
+                av_lc_binary(b, AV_LC_OP_LOGICAL_AND, g->boolean, av_lc_binary(b, AV_FC_OP_IEQUAL, g->boolean, dy, int_zero),
+                        av_lc_binary(b, AV_FC_OP_SGREATER_THAN, g->boolean, dx, int_zero)));
+        flags = av_lc_binary(b, AV_FC_OP_BITWISE_OR, uint_type, flags, av_fc_select(b, uint_type, top_left,
+                av_lc_const_uint(b, AV_FC_TRIANGLE_TOP_LEFT << e), av_lc_const_uint(b, 0)));
+    }
+    for (v = 0; v < 2u; v++)
+        for (c = 0; c < 2u; c++)
+            operands[2u * v + c] = av_lc_value(b, AV_FC_OP_BITCAST, uint_type, 1, &oriented[v][c]);
+    g->triangle[0] = av_lc_value(b, AV_LC_OP_COMPOSITE_CONSTRUCT, uvec4, 4, operands);
+    for (c = 0; c < 2u; c++)
+        operands[c] = av_lc_value(b, AV_FC_OP_BITCAST, uint_type, 1, &oriented[2][c]);
+    operands[2] = flags;
+    operands[3] = av_lc_const_uint(b, 0);
+    g->triangle[1] = av_lc_value(b, AV_LC_OP_COMPOSITE_CONSTRUCT, uvec4, 4, operands);
+}
+
+/* A geometry stage that hands the pixel shader its triangle in the rasterizer's fixed point at layout->location,
+ * so that the pixel shader computes the forced pattern's coverage with exact edge functions and the top-left rule
+ * as a Direct3D rasterizer does; its barycentrics after that, as values interpolated with perspective that become
+ * linear in screen space once multiplied by 1 / w, for a triangle with no place in fixed point (a vertex behind
+ * the eye or past 2^21 pixels); and the clip distances of the last vertex stage, so that the pixel shader clips
+ * each sample. The rasterizer neither clips nor culls: the stage culls the triangle on its cull distances, on
+ * clip distances of NaN and where it has no area in fixed point, as Direct3D does.
+ * With a dilation it grows each triangle by that distance to every side so that a rasterizer without
  * conservative rasterization runs the pixel shader on every pixel with a covered sample, extrapolating each
- * input as the pixel shader interpolates it. It snaps the triangle's vertices to the subpixel grid as the
- * rasterizer does, from the viewport's center, so that the dilated points lie on the grid too and their
- * barycentrics and inputs are those of where the rasterizer places them; a triangle with a vertex behind the eye
- * or far off screen is passed on as it is. */
+ * input as the pixel shader interpolates it. It snaps the triangle's vertices to the device's subpixel grid as
+ * the rasterizer does, so that the dilated points lie on the grid too and their barycentrics and inputs are
+ * those of where the rasterizer places them; a triangle with no place in fixed point is passed on as it is. */
 static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyings, uint32_t count,
         const struct av_fc_pixel_inputs *inputs, const struct av_fc_layout *layout,
-        const struct av_fc_dilation *dilation, uint32_t **out_words, size_t *out_count)
+        const struct av_fc_viewport *viewport, uint32_t **out_words, size_t *out_count)
 {
     struct av_lc_words head = {NULL, 0, 0, 0}, decorations = {NULL, 0, 0, 0}, result = {NULL, 0, 0, 0};
     struct av_lc_words sections[4];
@@ -1002,8 +1149,8 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
     struct av_lc_builder *b;
     uint32_t interface_ids[96], ins[32], outs[32], screen[3][2], rcp_w[3];
     uint32_t interface_count = 0, position = UINT32_MAX, clip = UINT32_MAX, cull = UINT32_MAX, scalars = 0;
-    uint32_t main_id, sint, primitive_in, clip_read = 0, cull_read = 0, push_var = 0, culled = 0, valid = 0;
-    uint32_t area = 0, flip = 0, type, elements, i, v, p, merge = 0, body, dilated, undilated, joined;
+    uint32_t main_id, sint, primitive_in, clip_read = 0, cull_read = 0, push_var, push_type, culled = 0, valid = 0;
+    uint32_t degenerate = 0, area = 0, flip = 0, type, elements, i, v, p, merge = 0, body, dilated, undilated, joined;
     int status = AV_FC_OK;
 
     *out_words = NULL;
@@ -1070,12 +1217,18 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
     g.primitive_out = av_fc_declare(&g, AV_LC_SC_OUTPUT, sint, interface_ids, &interface_count);
     av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, g.primitive_out, AV_LC_DEC_BUILTIN, AV_LC_BUILTIN_PRIMITIVE_ID);
     g.position_out = outs[position];
+    for (i = 0; i < 2u; i++)
+    {
+        g.triangle_out[i] = av_fc_declare(&g, AV_LC_SC_OUTPUT, av_lc_type_vector(b, av_lc_type_uint(b), 4),
+                interface_ids, &interface_count);
+        av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, g.triangle_out[i], AV_LC_DEC_LOCATION, layout->location + i);
+    }
     g.barycentric_out = av_fc_declare(&g, AV_LC_SC_OUTPUT, g.v3, interface_ids, &interface_count);
-    av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, g.barycentric_out, AV_LC_DEC_LOCATION, layout->location);
+    av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, g.barycentric_out, AV_LC_DEC_LOCATION, layout->location + 2u);
     for (i = 0; i < (layout->clip_planes + 3u) / 4u; i++)
     {
         g.clip_out[i] = av_fc_declare(&g, AV_LC_SC_OUTPUT, g.v4, interface_ids, &interface_count);
-        av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, g.clip_out[i], AV_LC_DEC_LOCATION, layout->location + 1u + i);
+        av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, g.clip_out[i], AV_LC_DEC_LOCATION, layout->location + 3u + i);
     }
     if (inputs->clip_distances)
     {
@@ -1089,17 +1242,13 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
                 interface_ids, &interface_count);
         av_lc_emit(&decorations, AV_LC_OP_DECORATE, 3, cull_read, AV_LC_DEC_LOCATION, layout->cull_location);
     }
-    if (dilation)
-    {
-        uint32_t push_type = av_lc_id(b);
-
-        av_lc_emit(&b->globals, AV_LC_OP_TYPE_STRUCT, 2, push_type, av_lc_type_vector(b, g.f, 2));
-        push_var = av_lc_id(b);
-        av_lc_emit(&b->globals, AV_LC_OP_VARIABLE, 3, av_lc_type_pointer(b, AV_LC_SC_PUSH_CONSTANT, push_type),
-                push_var, AV_LC_SC_PUSH_CONSTANT);
-        av_lc_emit(&decorations, AV_LC_OP_DECORATE, 2, push_type, AV_LC_DEC_BLOCK);
-        av_lc_emit(&decorations, AV_LC_OP_MEMBER_DECORATE, 4, push_type, 0, AV_LC_DEC_OFFSET, dilation->push_offset);
-    }
+    push_type = av_lc_id(b);
+    av_lc_emit(&b->globals, AV_LC_OP_TYPE_STRUCT, 2, push_type, g.v4);
+    push_var = av_lc_id(b);
+    av_lc_emit(&b->globals, AV_LC_OP_VARIABLE, 3, av_lc_type_pointer(b, AV_LC_SC_PUSH_CONSTANT, push_type),
+            push_var, AV_LC_SC_PUSH_CONSTANT);
+    av_lc_emit(&decorations, AV_LC_OP_DECORATE, 2, push_type, AV_LC_DEC_BLOCK);
+    av_lc_emit(&decorations, AV_LC_OP_MEMBER_DECORATE, 4, push_type, 0, AV_LC_DEC_OFFSET, viewport->push_offset);
 
     {
         uint32_t void_type = av_lc_type_void(b);
@@ -1139,37 +1288,16 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
         for (v = 0; v < 3u; v++)
             culled = av_fc_either(b, g.boolean, culled, av_lc_value(b, 156u, g.boolean, 1, &g.clip[v][p]));
 
-    if (dilation)
+    av_fc_place_triangle(&g, &decorations, viewport, push_var, screen, rcp_w, &valid, &degenerate);
+    culled = av_fc_either(b, g.boolean, culled, degenerate);
+    if (viewport->dilation > 0.0f)
     {
-        uint32_t zero_index = 0, largest = av_lc_const_float(b, AV_FC_LARGEST_SCREEN), half, extent[2], w, ok, c;
-
-        half = av_lc_binary(b, AV_LC_OP_VECTOR_TIMES_SCALAR, av_lc_type_vector(b, g.f, 2),
-                av_lc_load(b, av_lc_type_vector(b, g.f, 2), av_fc_chain(b, av_lc_type_pointer(b, AV_LC_SC_PUSH_CONSTANT,
-                        av_lc_type_vector(b, g.f, 2)), push_var, 1, &zero_index)), av_lc_const_float(b, 0.5f));
-        extent[0] = av_lc_extract(b, g.f, half, 0);
-        extent[1] = av_lc_extract(b, g.f, half, 1);
-        for (v = 0; v < 3u; v++)
-        {
-            w = av_lc_extract(b, g.f, g.positions[v], 3);
-            rcp_w[v] = av_lc_binary(b, AV_LC_OP_FDIV, g.f, g.one, w);
-            ok = av_lc_binary(b, AV_LC_OP_FORD_GREATER_THAN, g.boolean, w, g.zero);
-            for (c = 0; c < 2u; c++)
-            {
-                screen[v][c] = av_fc_snap(&g, av_lc_binary(b, AV_LC_OP_FMUL, g.f, av_lc_binary(b, AV_LC_OP_FMUL, g.f,
-                        av_lc_extract(b, g.f, g.positions[v], c), rcp_w[v]), extent[c]), dilation->subpixels);
-                ok = av_fc_both(b, g.boolean, ok, av_lc_binary(b, AV_LC_OP_FORD_LESS_THAN, g.boolean,
-                        av_fc_fabs(&g, screen[v][c]), largest));
-            }
-            valid = av_fc_both(b, g.boolean, valid, ok);
-        }
         area = av_lc_binary(b, AV_LC_OP_FSUB, g.f,
                 av_lc_binary(b, AV_LC_OP_FMUL, g.f, av_lc_binary(b, AV_LC_OP_FSUB, g.f, screen[1][0], screen[0][0]),
                         av_lc_binary(b, AV_LC_OP_FSUB, g.f, screen[2][1], screen[0][1])),
                 av_lc_binary(b, AV_LC_OP_FMUL, g.f, av_lc_binary(b, AV_LC_OP_FSUB, g.f, screen[1][1], screen[0][1]),
                         av_lc_binary(b, AV_LC_OP_FSUB, g.f, screen[2][0], screen[0][0])));
         flip = av_lc_binary(b, AV_LC_OP_FORD_LESS_THAN, g.boolean, area, g.zero);
-        culled = av_fc_either(b, g.boolean, culled,
-                av_lc_binary(b, AV_LC_OP_LOGICAL_AND, g.boolean, valid, av_lc_binary(b, 180u, g.boolean, area, g.zero)));
     }
 
     if (culled)
@@ -1180,7 +1308,7 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
         av_lc_emit(&b->code, AV_LC_OP_BRANCH_CONDITIONAL, 3, culled, merge, body);
         av_lc_emit(&b->code, AV_LC_OP_LABEL, 1, body);
     }
-    if (dilation)
+    if (viewport->dilation > 0.0f)
     {
         dilated = av_lc_id(b);
         undilated = av_lc_id(b);
@@ -1188,7 +1316,7 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
         av_lc_emit(&b->code, AV_LC_OP_SELECTION_MERGE, 2, joined, 0);
         av_lc_emit(&b->code, AV_LC_OP_BRANCH_CONDITIONAL, 3, valid, dilated, undilated);
         av_lc_emit(&b->code, AV_LC_OP_LABEL, 1, dilated);
-        av_fc_emit_dilated(&g, screen, area, flip, rcp_w, dilation->distance);
+        av_fc_emit_dilated(&g, screen, area, flip, rcp_w, viewport->dilation);
         av_lc_emit(&b->code, AV_LC_OP_BRANCH, 1, joined);
         av_lc_emit(&b->code, AV_LC_OP_LABEL, 1, undilated);
         av_fc_emit_triangle(&g);
@@ -1209,6 +1337,7 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
 
     av_lc_emit(&head, AV_LC_OP_CAPABILITY, 1, 1u);
     av_lc_emit(&head, AV_LC_OP_CAPABILITY, 1, 2u);
+    av_lc_emit(&head, AV_LC_OP_CAPABILITY, 1, AV_FC_CAPABILITY_INT64);
     if (clip != UINT32_MAX)
         av_lc_emit(&head, AV_LC_OP_CAPABILITY, 1, 32u);
     if (cull != UINT32_MAX)
@@ -1225,7 +1354,7 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
     av_lc_emit(&head, AV_LC_OP_EXECUTION_MODE, 3, main_id, 0u, 1u);
     av_lc_emit(&head, AV_LC_OP_EXECUTION_MODE, 2, main_id, 22u);
     av_lc_emit(&head, AV_LC_OP_EXECUTION_MODE, 2, main_id, 29u);
-    av_lc_emit(&head, AV_LC_OP_EXECUTION_MODE, 3, main_id, 26u, dilation ? 9u : 3u);
+    av_lc_emit(&head, AV_LC_OP_EXECUTION_MODE, 3, main_id, 26u, viewport->dilation > 0.0f ? 9u : 3u);
 
     sections[0] = head;
     sections[1] = decorations;
@@ -1251,12 +1380,136 @@ static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyin
     return AV_FC_OK;
 }
 
-/* The pixel shader with the coverage of the forced pattern computed from its triangle's barycentrics, written
- * where it reads its coverage, and the invocation ended where no sample of the pattern is covered. Without a
- * layout the barycentrics are the fragment shader barycentrics of the rasterized triangle; with one they are what
- * av_fc_build_geometry_shader hands the pixel shader, times 1 / w, and a sample is covered only where the clip
- * distances it hands are not negative either. The pixel shader then reads its clip and cull distances where that
- * stage writes them. */
+/* The triangle's edge functions at the pixel center, exact in 64 bits from the fixed point the geometry stage hands
+ * the pixel shader, less one on an edge that is neither top nor left, so that a sample on an edge two triangles
+ * share is covered by exactly one of them; their steps per subpixel; and whether the triangle has a place in
+ * fixed point at all. */
+struct av_fc_fixed
+{
+    uint32_t valid;
+    uint32_t value[3], dx[3], dy[3];
+};
+
+static inline uint32_t av_fc_fixed_op(struct av_fc_words *block, uint32_t *bound, uint32_t opcode, uint32_t type,
+        uint32_t x, uint32_t y)
+{
+    uint32_t id = (*bound)++;
+
+    av_fc_op4(block, opcode, type, id, x, y);
+    return id;
+}
+
+static inline uint32_t av_fc_fixed_unary(struct av_fc_words *block, uint32_t *bound, uint32_t opcode, uint32_t type,
+        uint32_t x)
+{
+    uint32_t id = (*bound)++;
+
+    av_fc_op3(block, opcode, type, id, x);
+    return id;
+}
+
+static inline uint32_t av_fc_fixed_constant(struct av_fc_words *globals, uint32_t *bound, uint32_t type, int64_t value)
+{
+    uint32_t id = (*bound)++;
+
+    av_fc_op(globals, AV_FC_OP_CONSTANT, 5u);
+    av_fc_push(globals, type);
+    av_fc_push(globals, id);
+    av_fc_push(globals, (uint32_t)((uint64_t)value & 0xffffffffu));
+    av_fc_push(globals, (uint32_t)((uint64_t)value >> 32));
+    return id;
+}
+
+static inline uint32_t av_fc_flag_set(const struct av_fc_module *module, struct av_fc_words *globals,
+        struct av_fc_words *block, uint32_t *bound, uint32_t flags, uint32_t flag, uint32_t zero_uint)
+{
+    uint32_t bit = (*bound)++;
+
+    av_fc_op3(globals, AV_FC_OP_CONSTANT, module->uint_type, bit, flag);
+    return av_fc_fixed_op(block, bound, AV_FC_OP_INOT_EQUAL, module->bool_type,
+            av_fc_fixed_op(block, bound, AV_FC_OP_BITWISE_AND, module->uint_type, flags, bit), zero_uint);
+}
+
+static inline void av_fc_load_fixed(const struct av_fc_module *module, struct av_fc_words *globals,
+        struct av_fc_words *block, uint32_t *bound, uint32_t frag_value, const uint32_t inputs[2], uint32_t zero_uint,
+        uint32_t long_zero, struct av_fc_fixed *fixed)
+{
+    uint32_t loaded[2], words[7], x[3], y[3], center[2], scale = (*bound)++, one, top_left, value, bias, i, e, a, n;
+    const uint32_t long_type = module->long_type;
+
+    av_fc_op3(globals, AV_FC_OP_CONSTANT, module->float_type, scale, av_lc_float_bits(AV_FC_SUBPIXELS));
+    one = av_fc_fixed_constant(globals, bound, long_type, 1);
+    for (i = 0; i < 2u; i++)
+    {
+        center[i] = (*bound)++;
+        av_fc_op4(block, AV_FC_OP_COMPOSITE_EXTRACT, module->float_type, center[i], frag_value, i);
+        center[i] = av_fc_fixed_unary(block, bound, AV_FC_OP_CONVERT_F_TO_S, long_type,
+                av_fc_fixed_op(block, bound, AV_FC_OP_FMUL, module->float_type, center[i], scale));
+        loaded[i] = av_fc_fixed_unary(block, bound, AV_FC_OP_LOAD, module->uvec4_type, inputs[i]);
+    }
+    for (i = 0; i < 7u; i++)
+    {
+        words[i] = (*bound)++;
+        av_fc_op4(block, AV_FC_OP_COMPOSITE_EXTRACT, module->uint_type, words[i], loaded[i / 4u], i % 4u);
+    }
+    for (i = 0; i < 3u; i++)
+    {
+        x[i] = av_fc_fixed_unary(block, bound, AV_FC_OP_S_CONVERT, long_type, words[2u * i]);
+        y[i] = av_fc_fixed_unary(block, bound, AV_FC_OP_S_CONVERT, long_type, words[2u * i + 1u]);
+    }
+    fixed->valid = av_fc_flag_set(module, globals, block, bound, words[6], AV_FC_TRIANGLE_VALID, zero_uint);
+    for (e = 0; e < 3u; e++)
+    {
+        a = e;
+        n = (e + 1u) % 3u;
+        fixed->dx[e] = av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, long_type, x[n], x[a]);
+        fixed->dy[e] = av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, long_type, y[n], y[a]);
+        value = av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, long_type,
+                av_fc_fixed_op(block, bound, AV_FC_OP_IMUL, long_type, fixed->dx[e],
+                        av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, long_type, center[1], y[a])),
+                av_fc_fixed_op(block, bound, AV_FC_OP_IMUL, long_type, fixed->dy[e],
+                        av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, long_type, center[0], x[a])));
+        top_left = av_fc_flag_set(module, globals, block, bound, words[6], AV_FC_TRIANGLE_TOP_LEFT << e, zero_uint);
+        bias = (*bound)++;
+        av_fc_op(block, AV_FC_OP_SELECT, 6u);
+        av_fc_push(block, long_type);
+        av_fc_push(block, bias);
+        av_fc_push(block, top_left);
+        av_fc_push(block, long_zero);
+        av_fc_push(block, one);
+        fixed->value[e] = av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, long_type, value, bias);
+    }
+}
+
+/* Whether a sample at the given offset from the pixel center, in subpixels, is inside the triangle. */
+static inline uint32_t av_fc_fixed_covers(const struct av_fc_module *module, struct av_fc_words *globals,
+        struct av_fc_words *block, uint32_t *bound, const struct av_fc_fixed *fixed, int64_t x, int64_t y,
+        uint32_t long_zero)
+{
+    uint32_t offset_x = av_fc_fixed_constant(globals, bound, module->long_type, x);
+    uint32_t offset_y = av_fc_fixed_constant(globals, bound, module->long_type, y);
+    uint32_t inside = 0, at, e;
+
+    for (e = 0; e < 3u; e++)
+    {
+        at = av_fc_fixed_op(block, bound, AV_FC_OP_IADD, module->long_type, fixed->value[e],
+                av_fc_fixed_op(block, bound, AV_FC_OP_ISUB, module->long_type,
+                        av_fc_fixed_op(block, bound, AV_FC_OP_IMUL, module->long_type, fixed->dx[e], offset_y),
+                        av_fc_fixed_op(block, bound, AV_FC_OP_IMUL, module->long_type, fixed->dy[e], offset_x)));
+        at = av_fc_fixed_op(block, bound, AV_FC_OP_SGREATER_THAN_EQUAL, module->bool_type, at, long_zero);
+        inside = inside ? av_fc_fixed_op(block, bound, AV_FC_OP_LOGICAL_AND, module->bool_type, inside, at) : at;
+    }
+    return inside;
+}
+
+/* The pixel shader with the coverage of the forced pattern computed from its triangle, written where it reads its
+ * coverage, and the invocation ended where no sample of the pattern is covered. With a layout, the triangle is the
+ * one av_fc_build_geometry_shader hands it in fixed point, whose edge functions decide each sample exactly, with
+ * the top-left rule, as a Direct3D rasterizer does; or, where that triangle has no place in fixed point, the
+ * barycentrics that stage hands it, times 1 / w; and a sample is covered only where the clip distances it hands
+ * are not negative either. The pixel shader then reads its clip and cull distances where that stage writes them.
+ * Without a layout the triangle is the fragment shader barycentrics of the rasterized triangle, which decide a
+ * sample on an edge by rounding rather than by the top-left rule. */
 static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, uint32_t samples,
         const struct av_fc_layout *layout, uint32_t **out_words, size_t *out_count)
 {
@@ -1270,8 +1523,9 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
     uint32_t zero_float, zero_vec3, zero_uint, bit, offset_x, offset_y, barycentric, dx, dy, scaled_x, scaled_y;
     uint32_t moved, at_sample, inside, all_inside, chosen, mask, next_mask, element, stored, is_zero;
     uint32_t kill_label = 0, continue_label = 0, entry_label = 0, opcode, signed_mask = 0, zero_index = 0;
-    uint32_t bary, sample;
+    uint32_t bary, sample, triangle_inputs[2], input_uvec4_pointer, long_zero = 0;
     const int8_t *pattern = av_fc_pattern(samples);
+    struct av_fc_fixed fixed;
     size_t at, length, i;
     int status, in_entry = 0, entry_open = 0;
     union
@@ -1280,6 +1534,7 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
         uint32_t bits;
     } number;
 
+    memset(&fixed, 0, sizeof(fixed));
     *out_words = NULL;
     *out_count = 0;
     if (!pattern || (layout && layout->clip_planes > AV_FC_MOST_PLANES))
@@ -1327,14 +1582,36 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
         module.bvec4_type = bound++;
         av_fc_op3(&globals, AV_FC_OP_TYPE_VECTOR, module.bvec4_type, module.bool_type, 4u);
     }
+    if (layout && !module.long_type)
+    {
+        module.long_type = bound++;
+        av_fc_op3(&globals, AV_FC_OP_TYPE_INT, module.long_type, 64u, 1u);
+    }
+    if (layout && !module.uvec4_type)
+    {
+        module.uvec4_type = bound++;
+        av_fc_op3(&globals, AV_FC_OP_TYPE_VECTOR, module.uvec4_type, module.uint_type, 4u);
+    }
     bary = module.bary_input;
     if (layout)
     {
+        input_uvec4_pointer = bound++;
+        av_fc_op3(&globals, AV_FC_OP_TYPE_POINTER, input_uvec4_pointer, AV_FC_SC_INPUT, module.uvec4_type);
+        for (j = 0; j < 2u; j++)
+        {
+            triangle_inputs[j] = bound++;
+            av_fc_op3(&globals, AV_FC_OP_VARIABLE, input_uvec4_pointer, triangle_inputs[j], AV_FC_SC_INPUT);
+            av_fc_op3(&decorations, AV_FC_OP_DECORATE, triangle_inputs[j], AV_FC_DEC_LOCATION, layout->location + j);
+            av_fc_op(&decorations, AV_FC_OP_DECORATE, 3u);
+            av_fc_push(&decorations, triangle_inputs[j]);
+            av_fc_push(&decorations, AV_FC_DEC_FLAT);
+            av_fc_push(&entry_ids, triangle_inputs[j]);
+        }
         input_vec3_pointer = bound++;
         av_fc_op3(&globals, AV_FC_OP_TYPE_POINTER, input_vec3_pointer, AV_FC_SC_INPUT, module.vec3_type);
         coverage_input = bound++;
         av_fc_op3(&globals, AV_FC_OP_VARIABLE, input_vec3_pointer, coverage_input, AV_FC_SC_INPUT);
-        av_fc_op3(&decorations, AV_FC_OP_DECORATE, coverage_input, AV_FC_DEC_LOCATION, layout->location);
+        av_fc_op3(&decorations, AV_FC_OP_DECORATE, coverage_input, AV_FC_DEC_LOCATION, layout->location + 2u);
         av_fc_push(&entry_ids, coverage_input);
         input_vec4_pointer = bound++;
         av_fc_op3(&globals, AV_FC_OP_TYPE_POINTER, input_vec4_pointer, AV_FC_SC_INPUT, module.vec4_type);
@@ -1343,7 +1620,7 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
         {
             clip_inputs[j] = bound++;
             av_fc_op3(&globals, AV_FC_OP_VARIABLE, input_vec4_pointer, clip_inputs[j], AV_FC_SC_INPUT);
-            av_fc_op3(&decorations, AV_FC_OP_DECORATE, clip_inputs[j], AV_FC_DEC_LOCATION, layout->location + 1u + j);
+            av_fc_op3(&decorations, AV_FC_OP_DECORATE, clip_inputs[j], AV_FC_DEC_LOCATION, layout->location + 3u + j);
             av_fc_push(&entry_ids, clip_inputs[j]);
         }
         frag = module.frag_coord;
@@ -1389,6 +1666,8 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
     av_fc_push(&globals, zero_float);
     zero_uint = bound++;
     av_fc_op3(&globals, AV_FC_OP_CONSTANT, module.uint_type, zero_uint, 0u);
+    if (layout)
+        long_zero = av_fc_fixed_constant(&globals, &bound, module.long_type, 0);
     if (clip_vectors)
     {
         zero_vec4 = bound++;
@@ -1420,6 +1699,7 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
             clip_dy[j] = bound++;
             av_fc_op3(&block, AV_FC_OP_DPDY, module.vec4_type, clip_dy[j], clip_value[j]);
         }
+        av_fc_load_fixed(&module, &globals, &block, &bound, frag_value, triangle_inputs, zero_uint, long_zero, &fixed);
     }
     else
     {
@@ -1452,6 +1732,19 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
         av_fc_op4(&block, AV_FC_OP_FORD_GREATER_THAN_EQUAL, module.bvec3_type, inside, at_sample, zero_vec3);
         all_inside = bound++;
         av_fc_op3(&block, AV_FC_OP_ALL, module.bool_type, all_inside, inside);
+        if (layout)
+        {
+            chosen = av_fc_fixed_covers(&module, &globals, &block, &bound, &fixed,
+                    (int64_t)pattern[2u * sample] * 16, (int64_t)pattern[2u * sample + 1u] * 16, long_zero);
+            next_mask = bound++;
+            av_fc_op(&block, AV_FC_OP_SELECT, 6u);
+            av_fc_push(&block, module.bool_type);
+            av_fc_push(&block, next_mask);
+            av_fc_push(&block, fixed.valid);
+            av_fc_push(&block, chosen);
+            av_fc_push(&block, all_inside);
+            all_inside = next_mask;
+        }
         for (j = 0; j < clip_vectors; j++)
         {
             uint32_t clipped_x = bound++, clipped_y = bound++, clip_moved = bound++, clip_at = bound++;
@@ -1514,6 +1807,11 @@ static inline int av_fc_compute_coverage(const uint32_t *words, size_t count, ui
     {
         length = words[at] >> 16;
         opcode = words[at] & 0xffffu;
+        if (at == module.first_extension && layout && !module.has_int64)
+        {
+            av_fc_op(&out, AV_FC_OP_CAPABILITY, 2u);
+            av_fc_push(&out, AV_FC_CAPABILITY_INT64);
+        }
         if (at == module.first_extension && !layout)
         {
             if (!module.has_capability)

@@ -215,15 +215,19 @@ constexpr std::uint32_t pixel_words[] = {
 
 constexpr std::uint32_t op_execution_mode = 16u, op_capability = 17u, op_variable = 59u, op_decorate = 71u,
                         op_member_decorate = 72u;
-constexpr std::uint32_t decoration_builtin = 11u, decoration_location = 30u, decoration_offset = 35u;
+constexpr std::uint32_t decoration_builtin = 11u, decoration_flat = 14u, decoration_location = 30u,
+                        decoration_offset = 35u, decoration_no_contraction = 42u;
+constexpr std::uint32_t capability_int64 = 11u;
 constexpr std::uint32_t builtin_clip_distance = 3u, builtin_cull_distance = 4u;
 constexpr std::uint32_t storage_input = 1u, storage_output = 3u, storage_push_constant = 9u;
 constexpr std::uint32_t mode_output_vertices = 26u;
 constexpr std::uint32_t capability_fragment_barycentric = 5284u;
 constexpr std::uint32_t most_ids = 4096u;
 
-// The interface of a module: each variable's storage class, location and
-// built-in, its push constant offsets and its output vertex count.
+// The interface of a module: each variable's storage class, location, built-in
+// and whether it is flat, its push constant offsets, its output vertex count,
+// whether it computes in 64-bit integers and how many results it keeps from
+// contraction.
 class Interface {
 public:
     Interface(const std::uint32_t *words, std::size_t count)
@@ -233,6 +237,7 @@ public:
         for (std::size_t at = 5u; at < count && (words[at] >> 16u) != 0u; at += words[at] >> 16u) {
             const std::uint32_t opcode = words[at] & 0xffffu, id = words[at + 1u];
             if (opcode == op_capability && words[at + 1u] == capability_fragment_barycentric) barycentric_ = true;
+            if (opcode == op_capability && words[at + 1u] == capability_int64) int64_ = true;
             if (opcode == op_execution_mode && words[at + 2u] == mode_output_vertices) output_vertices_ = words[at + 3u];
             if (opcode == op_variable && words[at + 2u] < most_ids) storage_[words[at + 2u]] = words[at + 3u] + 1u;
             if (opcode == op_member_decorate && words[at + 3u] == decoration_offset && offsets_ < 8u)
@@ -240,10 +245,15 @@ public:
             if (opcode != op_decorate || id >= most_ids) continue;
             if (words[at + 2u] == decoration_location) location_[id] = words[at + 3u] + 1u;
             if (words[at + 2u] == decoration_builtin) builtin_[id] = words[at + 3u] + 1u;
+            if (words[at + 2u] == decoration_flat) flat_[id] = true;
+            if (words[at + 2u] == decoration_no_contraction) exact_++;
         }
     }
 
     bool          barycentric() const { return barycentric_; }
+    bool          int64() const { return int64_; }
+    std::uint32_t exact() const { return exact_; }
+    bool          flat(std::uint32_t id) const { return id < most_ids && flat_[id]; }
     std::uint32_t output_vertices() const { return output_vertices_; }
 
     std::uint32_t variables(std::uint32_t storage) const
@@ -278,6 +288,9 @@ public:
 private:
     std::uint32_t bound_ = 0u;
     bool          barycentric_ = false;
+    bool          int64_ = false;
+    std::uint32_t exact_ = 0u;
+    bool          flat_[most_ids] = {};
     std::uint32_t output_vertices_ = 0u;
     std::uint32_t storage_[most_ids] = {};
     std::uint32_t location_[most_ids] = {};
@@ -366,7 +379,7 @@ TEST(forced_coverage_spirv, reflecting_a_pixel_shader_finds_how_it_interpolates_
     CHECK_EQ(av_fc_reflect_pixel_inputs(garbage, std::size(garbage), &inputs), int(AV_FC_MALFORMED));
 }
 
-TEST(forced_coverage_spirv, the_distances_and_barycentrics_follow_every_location_either_stage_uses)
+TEST(forced_coverage_spirv, the_distances_triangle_and_barycentrics_follow_every_location_either_stage_uses)
 {
     Planned planned;
     plan(planned);
@@ -375,8 +388,8 @@ TEST(forced_coverage_spirv, the_distances_and_barycentrics_follow_every_location
     CHECK_EQ(planned.layout.location, 8u);
     CHECK_EQ(planned.layout.clip_planes, 2u);
     CHECK_EQ(planned.layout.cull_planes, 1u);
-    CHECK_EQ(planned.layout.end, 10u);
-    CHECK_EQ(av_fc_output_components(planned.varyings, planned.count, &planned.layout), 45u);
+    CHECK_EQ(planned.layout.end, 12u);
+    CHECK_EQ(av_fc_output_components(planned.varyings, planned.count, &planned.layout), 53u);
     planned.inputs.next_location = 12u;
     av_fc_plan_layout(planned.varyings, planned.count, &planned.inputs, &planned.layout);
     CHECK_EQ(planned.layout.clip_location, 12u);
@@ -385,30 +398,47 @@ TEST(forced_coverage_spirv, the_distances_and_barycentrics_follow_every_location
 
 TEST(forced_coverage_spirv, the_dilation_is_half_a_pixel_and_two_steps_of_the_subpixel_grid_but_at_least_four_256ths)
 {
-    av_fc_dilation dilation;
-    av_fc_plan_dilation(8u, 16u, &dilation);
-    CHECK(dilation.distance == 132.0f / 256.0f);
-    CHECK(dilation.subpixels == 256.0f);
-    CHECK_EQ(dilation.push_offset, 16u);
-    av_fc_plan_dilation(12u, 0u, &dilation);
-    CHECK(dilation.distance == 132.0f / 256.0f);
-    CHECK(dilation.subpixels == 4096.0f);
-    av_fc_plan_dilation(6u, 0u, &dilation);
-    CHECK(dilation.distance == 136.0f / 256.0f);
-    CHECK(dilation.subpixels == 64.0f);
-    av_fc_plan_dilation(4u, 0u, &dilation);
-    CHECK(dilation.distance == 160.0f / 256.0f);
-    CHECK(dilation.subpixels == 16.0f);
+    av_fc_viewport viewport;
+    av_fc_plan_viewport(8u, 16u, 1, &viewport);
+    CHECK(viewport.dilation == 132.0f / 256.0f);
+    CHECK(viewport.subpixels == 256.0f);
+    CHECK_EQ(viewport.push_offset, 16u);
+    av_fc_plan_viewport(12u, 0u, 1, &viewport);
+    CHECK(viewport.dilation == 132.0f / 256.0f);
+    CHECK(viewport.subpixels == 4096.0f);
+    av_fc_plan_viewport(6u, 0u, 1, &viewport);
+    CHECK(viewport.dilation == 136.0f / 256.0f);
+    CHECK(viewport.subpixels == 64.0f);
+    av_fc_plan_viewport(4u, 0u, 1, &viewport);
+    CHECK(viewport.dilation == 160.0f / 256.0f);
+    CHECK(viewport.subpixels == 16.0f);
+    av_fc_plan_viewport(20u, 32u, 0, &viewport);
+    CHECK(viewport.dilation == 0.0f);
+    CHECK(viewport.subpixels == 65536.0f);
+    CHECK_EQ(viewport.push_offset, 32u);
 }
 
-TEST(forced_coverage_spirv, the_geometry_stage_dilates_each_triangle_into_nine_points_from_the_viewport_size_it_is_pushed)
+// The triangle in fixed point goes out at the layout's location and the next,
+// computed without contraction in 64-bit integers, its barycentrics after
+// them, then its clip distances.
+void check_triangle_outputs(const Interface &found, const av_fc_layout &layout)
+{
+    CHECK(found.at_location(storage_output, layout.location) != 0u);
+    CHECK(found.at_location(storage_output, layout.location + 1u) != 0u);
+    CHECK(found.at_location(storage_output, layout.location + 2u) != 0u);
+    CHECK(found.at_location(storage_output, layout.location + 3u) != 0u);
+    CHECK(found.int64());
+    CHECK(found.exact() > 0u);
+}
+
+TEST(forced_coverage_spirv, the_geometry_stage_dilates_each_triangle_into_nine_points_from_the_viewport_it_is_pushed)
 {
     Planned planned;
     plan(planned);
-    av_fc_dilation dilation;
-    av_fc_plan_dilation(8u, 16u, &dilation);
+    av_fc_viewport viewport;
+    av_fc_plan_viewport(8u, 16u, 1, &viewport);
     Words stage;
-    CHECK_EQ(av_fc_build_geometry_shader(planned.varyings, planned.count, &planned.inputs, &planned.layout, &dilation,
+    CHECK_EQ(av_fc_build_geometry_shader(planned.varyings, planned.count, &planned.inputs, &planned.layout, &viewport,
                                          &stage.data, &stage.count),
              int(AV_FC_OK));
     CHECK(valid(stage));
@@ -419,28 +449,31 @@ TEST(forced_coverage_spirv, the_geometry_stage_dilates_each_triangle_into_nine_p
     for (std::uint32_t location = 0u; location < 5u; location++) CHECK(found.at_location(storage_output, location) != 0u);
     CHECK(found.at_location(storage_output, planned.layout.clip_location) != 0u);
     CHECK(found.at_location(storage_output, planned.layout.cull_location) != 0u);
-    CHECK(found.at_location(storage_output, planned.layout.location) != 0u);
-    CHECK(found.at_location(storage_output, planned.layout.location + 1u) != 0u);
+    check_triangle_outputs(found, planned.layout);
     CHECK_EQ(found.builtins(storage_output, builtin_clip_distance), 0u);
     CHECK_EQ(found.builtins(storage_output, builtin_cull_distance), 0u);
     CHECK_EQ(found.builtins(storage_input, builtin_clip_distance), 1u);
 }
 
-TEST(forced_coverage_spirv, without_dilation_the_geometry_stage_emits_each_triangle_as_it_is)
+TEST(forced_coverage_spirv, without_dilation_the_geometry_stage_emits_each_triangle_as_it_is_placed_from_the_viewport)
 {
     Planned planned;
     plan(planned);
+    av_fc_viewport viewport;
+    av_fc_plan_viewport(8u, 32u, 0, &viewport);
     Words stage;
-    CHECK_EQ(av_fc_build_geometry_shader(planned.varyings, planned.count, &planned.inputs, &planned.layout, nullptr,
+    CHECK_EQ(av_fc_build_geometry_shader(planned.varyings, planned.count, &planned.inputs, &planned.layout, &viewport,
                                          &stage.data, &stage.count),
              int(AV_FC_OK));
     CHECK(valid(stage));
     const Interface found(stage.data, stage.count);
     CHECK_EQ(found.output_vertices(), 3u);
-    CHECK_EQ(found.variables(storage_push_constant), 0u);
+    CHECK_EQ(found.variables(storage_push_constant), 1u);
+    CHECK(found.pushes_at(32u));
+    check_triangle_outputs(found, planned.layout);
 }
 
-TEST(forced_coverage_spirv, a_pixel_shader_fed_by_the_geometry_stage_reads_its_barycentrics_and_distances_at_the_layout)
+TEST(forced_coverage_spirv, a_pixel_shader_fed_by_the_geometry_stage_reads_its_triangle_barycentrics_and_distances_at_the_layout)
 {
     Planned planned;
     plan(planned);
@@ -451,8 +484,14 @@ TEST(forced_coverage_spirv, a_pixel_shader_fed_by_the_geometry_stage_reads_its_b
     CHECK(valid(patched));
     const Interface found(patched.data, patched.count);
     CHECK(!found.barycentric());
-    CHECK(found.at_location(storage_input, planned.layout.location) != 0u);
-    CHECK(found.at_location(storage_input, planned.layout.location + 1u) != 0u);
+    CHECK(found.int64());
+    for (std::uint32_t at = 0u; at < 2u; at++) {
+        const std::uint32_t triangle = found.at_location(storage_input, planned.layout.location + at);
+        CHECK(triangle != 0u);
+        CHECK(found.flat(triangle));
+    }
+    CHECK(found.at_location(storage_input, planned.layout.location + 2u) != 0u);
+    CHECK(found.at_location(storage_input, planned.layout.location + 3u) != 0u);
     CHECK(found.at_location(storage_input, planned.layout.clip_location) != 0u);
     CHECK(found.at_location(storage_input, planned.layout.cull_location) != 0u);
     CHECK_EQ(found.builtins(storage_input, builtin_clip_distance), 0u);
@@ -466,6 +505,7 @@ TEST(forced_coverage_spirv, a_pixel_shader_fed_by_the_geometry_stage_reads_its_b
     CHECK(valid(masked));
     CHECK_EQ(shape_of(masked.data, masked.count).mask_reads_of_input, 0u);
     CHECK(!Interface(masked.data, masked.count).barycentric());
+    CHECK(Interface(masked.data, masked.count).int64());
 }
 
 TEST(forced_coverage_spirv, more_clip_planes_than_two_vectors_hold_or_a_producer_without_a_position_is_refused)
@@ -473,12 +513,14 @@ TEST(forced_coverage_spirv, more_clip_planes_than_two_vectors_hold_or_a_producer
     Planned planned;
     plan(planned);
     planned.layout.clip_planes = 9u;
+    av_fc_viewport viewport;
+    av_fc_plan_viewport(8u, 16u, 0, &viewport);
     Words refused;
     CHECK_EQ(av_fc_compute_coverage(pixel_words, std::size(pixel_words), 16u, &planned.layout, &refused.data,
                                     &refused.count),
              int(AV_FC_UNSUPPORTED));
     CHECK(refused.data == nullptr);
-    CHECK_EQ(av_fc_build_geometry_shader(planned.varyings, planned.count, &planned.inputs, &planned.layout, nullptr,
+    CHECK_EQ(av_fc_build_geometry_shader(planned.varyings, planned.count, &planned.inputs, &planned.layout, &viewport,
                                          &refused.data, &refused.count),
              int(AV_FC_UNSUPPORTED));
     CHECK(refused.data == nullptr);
@@ -489,7 +531,7 @@ TEST(forced_coverage_spirv, more_clip_planes_than_two_vectors_hold_or_a_producer
     for (std::uint32_t i = 0u; i < headless.count; i++)
         if (headless.varyings[i].kind != AV_LC_KIND_POSITION) headless.varyings[kept++] = headless.varyings[i];
     CHECK_EQ(kept + 1u, headless.count);
-    CHECK_EQ(av_fc_build_geometry_shader(headless.varyings, kept, &headless.inputs, &headless.layout, nullptr,
+    CHECK_EQ(av_fc_build_geometry_shader(headless.varyings, kept, &headless.inputs, &headless.layout, &viewport,
                                          &refused.data, &refused.count),
              int(AV_FC_UNSUPPORTED));
     CHECK(refused.data == nullptr);

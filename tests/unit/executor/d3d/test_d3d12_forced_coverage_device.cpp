@@ -126,6 +126,58 @@ private:
     char before_[200] = {};
 };
 
+// The host APIs opened while one lives run under the Khronos validation layer,
+// which writes its errors to a file.
+class ValidationLog {
+public:
+    ValidationLog()
+    {
+        const int made = mkstemp(path_);
+        if (made >= 0) close(made);
+        setenv("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation", 1);
+        setenv("VK_KHRONOS_VALIDATION_DEBUG_ACTION", "VK_DBG_LAYER_ACTION_LOG_MSG", 1);
+        setenv("VK_KHRONOS_VALIDATION_REPORT_FLAGS", "error", 1);
+        setenv("VK_KHRONOS_VALIDATION_LOG_FILENAME", path_, 1);
+    }
+
+    ~ValidationLog()
+    {
+        unsetenv("VK_INSTANCE_LAYERS");
+        unsetenv("VK_KHRONOS_VALIDATION_DEBUG_ACTION");
+        unsetenv("VK_KHRONOS_VALIDATION_REPORT_FLAGS");
+        unsetenv("VK_KHRONOS_VALIDATION_LOG_FILENAME");
+        unlink(path_);
+    }
+
+    ValidationLog(const ValidationLog &) = delete;
+    ValidationLog &operator=(const ValidationLog &) = delete;
+
+    // Whether the layer is loaded into this process, which it is only where it
+    // is installed and while a device lives.
+    bool loaded() const { return holds("/proc/self/maps", "VkLayer_khronos_validation") != 0u; }
+
+    // The errors the layer wrote naming vuid.
+    std::uint32_t errors(const char *vuid) const { return holds(path_, vuid); }
+
+private:
+    std::uint32_t holds(const char *path, const char *text) const
+    {
+        std::FILE *const file = std::fopen(path, "rb");
+        if (file == nullptr) return 0u;
+        std::vector<char> read;
+        char              chunk[4096];
+        for (std::size_t got; (got = std::fread(chunk, 1u, sizeof(chunk), file)) != 0u;)
+            read.insert(read.end(), chunk, chunk + got);
+        std::fclose(file);
+        read.push_back('\0');
+        std::uint32_t found = 0u;
+        for (const char *at = std::strstr(read.data(), text); at != nullptr; at = std::strstr(at + 1, text)) found++;
+        return found;
+    }
+
+    char path_[32] = "/tmp/av-validation-XXXXXX";
+};
+
 // A shader cache directory of its own for the devices of one scope, so that
 // what a device finds there is what an earlier device of the scope stored.
 class PrivateShaderCache {
@@ -403,70 +455,6 @@ bool draw_counts(av::D3dLoopback &wire, Rig &rig, std::uint32_t pipeline, std::v
     return drawn;
 }
 
-struct Expected {
-    std::vector<std::uint32_t> counts;
-    std::vector<bool>          ambiguous;
-};
-
-Expected expect(const Rig &rig, std::uint32_t samples)
-{
-    constexpr double edge_slack = 1.0 / 256.0;
-    Expected       expected;
-    expected.counts.assign(size * size, 0u);
-    expected.ambiguous.assign(size * size, false);
-    const Sample *const offsets = pattern(samples);
-    for (std::uint32_t triangle = 0u; triangle < triangles; triangle++) {
-        double x[3], y[3];
-        for (std::uint32_t vertex = 0u; vertex < 3u; vertex++) {
-            x[vertex] = (double(rig.positions[triangle * 6u + vertex * 2u]) + 1.0) * 0.5 * size;
-            y[vertex] = (1.0 - double(rig.positions[triangle * 6u + vertex * 2u + 1u])) * 0.5 * size;
-        }
-        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
-        if (std::fabs(area) < 1e-9) continue;
-        for (std::uint32_t py = 0u; py < size; py++)
-            for (std::uint32_t px = 0u; px < size; px++) {
-                std::uint32_t covered = 0u;
-                bool          close = false;
-                for (std::uint32_t s = 0u; s < samples; s++) {
-                    const double sx = px + 0.5 + offsets[s].x / 16.0, sy = py + 0.5 + offsets[s].y / 16.0;
-                    bool         inside = true;
-                    for (std::uint32_t edge = 0u; edge < 3u; edge++) {
-                        const std::uint32_t a = edge, b = (edge + 1u) % 3u;
-                        const double        dx = x[b] - x[a], dy = y[b] - y[a];
-                        const double        value = (dx * (sy - y[a]) - dy * (sx - x[a])) * (area > 0.0 ? 1.0 : -1.0);
-                        if (std::fabs(value) <= edge_slack * std::sqrt(dx * dx + dy * dy)) close = true;
-                        if (value < 0.0) inside = false;
-                    }
-                    covered += inside ? 1u : 0u;
-                }
-                expected.counts[py * size + px] += covered;
-                if (close) expected.ambiguous[py * size + px] = true;
-            }
-    }
-    return expected;
-}
-
-void judge(av::D3dLoopback &wire, Rig &rig, std::uint32_t samples)
-{
-    const std::uint32_t pipeline = pipeline_id(counting_kind, samples);
-    CHECK(make_pipeline(wire, pipeline, samples, counting_kind));
-    std::vector<std::uint32_t> counts;
-    CHECK(draw_counts(wire, rig, pipeline, counts));
-    const Expected expected = expect(rig, samples);
-    std::uint32_t  wrong = 0u, edges = 0u, total = 0u;
-    for (std::uint32_t at = 0u; at < size * size; at++) {
-        total += expected.counts[at];
-        if (counts[at] == expected.counts[at]) continue;
-        if (expected.ambiguous[at]) edges++;
-        else wrong++;
-    }
-    std::fprintf(stderr, "forced %u samples: %u samples covered, %u pixels differ on an edge, %u elsewhere\n", samples,
-                 total, edges, wrong);
-    CHECK(total > size * size);
-    CHECK_EQ(wrong, 0u);
-    CHECK(edges <= size);
-}
-
 // A vertex in pixels, with the two values its shaders pass on and its clip w.
 struct Vertex {
     double x, y;
@@ -483,23 +471,39 @@ struct WireVertex {
     float a, b;
 };
 
-// Direct3D's rasterization of one triangle at 8 subpixel bits: the snapped
-// vertices' edges, then each clip distance, which is linear in screen space
-// once divided by w, at each sample. The pixel shader computes coverage from
-// barycentrics in floating point, which decides a sample within its rounding
-// of an edge either way, so a sample is covered here when it lies at least
-// margin pixels inside every edge and plane: a positive margin gives the
-// samples that must be covered, a negative one those that may be.
+// A vertex in clip space as the vertex shader writes it, with the clip
+// distances it writes.
+struct ClipVertex {
+    float  x, y, w;
+    double a, b;
+};
+
+struct ClipTriangle {
+    ClipVertex v[3];
+};
+
+// Direct3D's rasterization of one triangle: its vertices' window coordinates
+// computed in single precision as the rasterizer computes them, snapped to
+// 16.8 fixed point, rounding to nearest even; a sample is inside where every
+// edge function is positive, or zero on a top or left edge, so that a sample
+// on an edge or vertex triangles share is inside exactly one of them; then
+// each clip distance, linear in screen space once divided by w, must not be
+// negative at the sample.
 class ReferenceTriangle {
 public:
-    ReferenceTriangle(const Triangle &triangle, std::uint32_t samples, bool clips)
+    ReferenceTriangle(const ClipTriangle &triangle, std::uint32_t samples, bool clips)
         : samples_(samples), clips_(clips), valid_(false)
     {
+        const float half = float(size) * 0.5f;
         for (std::uint32_t i = 0u; i < 3u; i++) {
-            x_[i] = static_cast<std::int64_t>(std::nearbyint(triangle.v[i].x * double(subpixels)));
-            y_[i] = static_cast<std::int64_t>(std::nearbyint(triangle.v[i].y * double(subpixels)));
-            clip_[0][i] = triangle.v[i].a / triangle.v[i].w;
-            clip_[1][i] = triangle.v[i].b / triangle.v[i].w;
+            const ClipVertex &vertex = triangle.v[i];
+            const float       rcp = 1.0f / vertex.w;
+            const float       x = vertex.x * rcp, y = vertex.y * rcp;
+            const float window_x = x * half + half, window_y = y * -half + half;
+            x_[i] = static_cast<std::int64_t>(std::nearbyint(double(window_x * float(subpixels))));
+            y_[i] = static_cast<std::int64_t>(std::nearbyint(double(window_y * float(subpixels))));
+            clip_[0][i] = vertex.a / double(vertex.w);
+            clip_[1][i] = vertex.b / double(vertex.w);
         }
         const std::int64_t area = (x_[1] - x_[0]) * (y_[2] - y_[0]) - (y_[1] - y_[0]) * (x_[2] - x_[0]);
         if (area == 0) return;
@@ -507,20 +511,39 @@ public:
         valid_ = true;
     }
 
-    std::uint32_t coverage(std::uint32_t px, std::uint32_t py, double margin) const
+    std::uint32_t coverage(std::uint32_t px, std::uint32_t py) const
     {
         if (!valid_) return 0u;
         std::uint32_t       mask = 0u;
         const Sample *const offsets = pattern(samples_);
-        for (std::uint32_t s = 0u; s < samples_; s++) {
-            const std::int64_t sx = std::int64_t(px) * subpixels + subpixels / 2 + offsets[s].x * (subpixels / 16);
-            const std::int64_t sy = std::int64_t(py) * subpixels + subpixels / 2 + offsets[s].y * (subpixels / 16);
-            if (covers(sx, sy, margin)) mask |= 1u << s;
-        }
+        for (std::uint32_t s = 0u; s < samples_; s++)
+            if (covers(sample_x(px, offsets[s]), sample_y(py, offsets[s]))) mask |= 1u << s;
+        return mask;
+    }
+
+    // Samples of the pixel exactly on one of the triangle's edges.
+    std::uint32_t on_edge(std::uint32_t px, std::uint32_t py) const
+    {
+        if (!valid_) return 0u;
+        std::uint32_t       mask = 0u;
+        const Sample *const offsets = pattern(samples_);
+        for (std::uint32_t s = 0u; s < samples_; s++)
+            for (std::uint32_t e = 0u; e < 3u; e++)
+                if (edge(e, sample_x(px, offsets[s]), sample_y(py, offsets[s])) == 0) mask |= 1u << s;
         return mask;
     }
 
 private:
+    std::int64_t sample_x(std::uint32_t px, const Sample &offset) const
+    {
+        return std::int64_t(px) * subpixels + subpixels / 2 + offset.x * (subpixels / 16);
+    }
+
+    std::int64_t sample_y(std::uint32_t py, const Sample &offset) const
+    {
+        return std::int64_t(py) * subpixels + subpixels / 2 + offset.y * (subpixels / 16);
+    }
+
     void swap(std::uint32_t a, std::uint32_t b)
     {
         std::int64_t t = x_[a];
@@ -536,21 +559,32 @@ private:
         }
     }
 
-    bool covers(std::int64_t sx, std::int64_t sy, double margin) const
+    std::int64_t edge(std::uint32_t e, std::int64_t sx, std::int64_t sy) const
     {
-        double edge[3];
+        const std::uint32_t b = (e + 1u) % 3u;
+        return (x_[b] - x_[e]) * (sy - y_[e]) - (y_[b] - y_[e]) * (sx - x_[e]);
+    }
+
+    bool top_left(std::uint32_t e) const
+    {
+        const std::uint32_t b = (e + 1u) % 3u;
+        const std::int64_t  dx = x_[b] - x_[e], dy = y_[b] - y_[e];
+        return dy < 0 || (dy == 0 && dx > 0);
+    }
+
+    bool covers(std::int64_t sx, std::int64_t sy) const
+    {
+        double edges[3];
         for (std::uint32_t e = 0u; e < 3u; e++) {
-            const std::uint32_t b = (e + 1u) % 3u;
-            const std::int64_t  dx = x_[b] - x_[e];
-            const std::int64_t  dy = y_[b] - y_[e];
-            edge[e] = double(dx * (sy - y_[e]) - dy * (sx - x_[e]));
-            if (edge[e] < margin * double(subpixels) * std::sqrt(double(dx * dx + dy * dy))) return false;
+            const std::int64_t value = edge(e, sx, sy);
+            if (value < 0 || (value == 0 && !top_left(e))) return false;
+            edges[e] = double(value);
         }
         if (!clips_) return true;
-        const double total = edge[0] + edge[1] + edge[2];
+        const double total = edges[0] + edges[1] + edges[2];
         for (const double(&plane)[3] : clip_) {
-            const double d = (edge[1] * plane[0] + edge[2] * plane[1] + edge[0] * plane[2]) / total;
-            if (d < margin) return false;
+            const double d = (edges[1] * plane[0] + edges[2] * plane[1] + edges[0] * plane[2]) / total;
+            if (d < 0.0) return false;
         }
         return true;
     }
@@ -562,6 +596,39 @@ private:
     std::int64_t  y_[3];
     double        clip_[2][3];
 };
+
+// The counting rig's random triangles, at w = 1.
+ReferenceTriangle rig_triangle(const Rig &rig, std::uint32_t triangle, std::uint32_t samples)
+{
+    ClipTriangle clip = {};
+    for (std::uint32_t vertex = 0u; vertex < 3u; vertex++)
+        clip.v[vertex] = ClipVertex{rig.positions[triangle * 6u + vertex * 2u],
+                                    rig.positions[triangle * 6u + vertex * 2u + 1u], 1.0f, 0.0, 0.0};
+    return ReferenceTriangle(clip, samples, false);
+}
+
+void judge(av::D3dLoopback &wire, Rig &rig, std::uint32_t samples)
+{
+    const std::uint32_t pipeline = pipeline_id(counting_kind, samples);
+    CHECK(make_pipeline(wire, pipeline, samples, counting_kind));
+    std::vector<std::uint32_t> counts;
+    CHECK(draw_counts(wire, rig, pipeline, counts));
+    std::uint32_t wrong = 0u, total = 0u;
+    for (std::uint32_t py = 0u; py < size; py++)
+        for (std::uint32_t px = 0u; px < size; px++) {
+            std::uint32_t expected = 0u;
+            for (std::uint32_t triangle = 0u; triangle < triangles; triangle++)
+                expected += std::uint32_t(__builtin_popcount(rig_triangle(rig, triangle, samples).coverage(px, py)));
+            total += expected;
+            const std::uint32_t at = py * size + px;
+            if (counts[at] != expected && wrong++ < 4u)
+                std::fprintf(stderr, "forced %u samples: pixel (%u, %u) counts %u samples, D3D %u\n", samples, px, py,
+                             counts[at], expected);
+        }
+    std::fprintf(stderr, "forced %u samples: %u samples covered, %u pixels differ\n", samples, total, wrong);
+    CHECK(total > size * size);
+    CHECK_EQ(wrong, 0u);
+}
 
 // Where the pixel center lies against a triangle, extrapolated outside it.
 class Barycentrics {
@@ -611,14 +678,23 @@ public:
     std::uint32_t   count() const { return count_; }
     const Triangle &triangle(std::uint32_t index) const { return triangles_[index]; }
 
+    // The triangle as the vertex shader hands it on.
+    ClipTriangle clip(std::uint32_t index) const
+    {
+        ClipTriangle clip = {};
+        for (std::uint32_t i = 0u; i < 3u; i++) {
+            const WireVertex vertex = wire_vertex(triangles_[index].v[i]);
+            clip.v[i] = ClipVertex{vertex.x, vertex.y, vertex.w, vertex.a, vertex.b};
+        }
+        return clip;
+    }
+
     VertexBufferView upload(av::D3dLoopback &wire, const Rig &rig) const
     {
         std::uint8_t *const into = wire.memory(rig.upload_memory, scene_offset);
         for (std::uint32_t t = 0u; t < count_; t++) {
             for (std::uint32_t i = 0u; i < 3u; i++) {
-                const Vertex    &v = triangles_[t].v[i];
-                const float      x = float(v.x / 32.0 - 1.0), y = float(1.0 - v.y / 32.0), w = float(v.w);
-                const WireVertex vertex = {x * w, y * w, 0.0f, w, float(v.a), float(v.b)};
+                const WireVertex vertex = wire_vertex(triangles_[t].v[i]);
                 std::memcpy(into + sizeof(WireVertex) * (3u * t + i), &vertex, sizeof vertex);
             }
         }
@@ -627,6 +703,12 @@ public:
     }
 
 private:
+    WireVertex wire_vertex(const Vertex &v) const
+    {
+        const float x = float(v.x / 32.0 - 1.0), y = float(1.0 - v.y / 32.0), w = float(v.w);
+        return WireVertex{x * w, y * w, 0.0f, w, float(v.a), float(v.b)};
+    }
+
     Triangle      triangles_[max_triangles] = {};
     std::uint32_t count_ = 0u;
 };
@@ -671,6 +753,51 @@ Scene horizon()
     return scene;
 }
 
+// A mesh of cells split along alternating diagonals, each triangle wound its
+// own way, whose vertical and horizontal edges run through a sample of the 4,
+// 8 or 16 sample pattern in every pixel they cross, and three fans of eight
+// triangles around a vertex on a sample of one of those patterns, whose edges
+// run through that sample of every pixel they cross. Each vertex has its own w.
+Scene shared_edges()
+{
+    constexpr double columns[] = {4.5 + 2.0 / 16.0, 12.5 + 1.0 / 16.0, 20.5 - 6.0 / 16.0, 28.5 + 5.0 / 16.0,
+                                  36.5 - 3.0 / 16.0};
+    constexpr double rows[] = {4.5 - 6.0 / 16.0,  12.5 + 3.0 / 16.0, 20.5 + 2.0 / 16.0, 28.5 - 5.0 / 16.0,
+                               36.5 + 6.0 / 16.0, 44.5 + 1.0 / 16.0, 52.5 - 2.0 / 16.0, 60.5 + 7.0 / 16.0};
+    constexpr double fans[3][2] = {{48.5 + 6.0 / 16.0, 12.5 - 2.0 / 16.0},
+                                   {48.5 + 5.0 / 16.0, 32.5 + 1.0 / 16.0},
+                                   {48.5 + 1.0 / 16.0, 52.5 + 1.0 / 16.0}};
+    constexpr double ring[8][2] = {{6.0, 0.0}, {6.0, 6.0}, {0.0, 6.0}, {-6.0, 6.0}, {-6.0, 0.0}, {-6.0, -6.0},
+                                   {0.0, -6.0}, {6.0, -6.0}};
+    const auto       at = [](double x, double y) {
+        return Vertex{x, y, 1.0, 1.0, double(1u << ((std::uint32_t(x) + std::uint32_t(y)) % 3u))};
+    };
+    Scene scene;
+    for (std::uint32_t j = 0u; j + 1u < sizeof rows / sizeof rows[0]; j++)
+        for (std::uint32_t i = 0u; i + 1u < sizeof columns / sizeof columns[0]; i++) {
+            const Vertex a = at(columns[i], rows[j]), b = at(columns[i + 1u], rows[j]);
+            const Vertex c = at(columns[i], rows[j + 1u]), d = at(columns[i + 1u], rows[j + 1u]);
+            if ((i + j) % 2u) {
+                scene.add(a, b, d);
+                scene.add(a, c, d);
+            } else {
+                scene.add(b, a, c);
+                scene.add(b, d, c);
+            }
+        }
+    for (const double(&center)[2] : fans)
+        for (std::uint32_t k = 0u; k < 8u; k++) {
+            const double(&from)[2] = ring[k];
+            const double(&to)[2] = ring[(k + 1u) % 8u];
+            const Vertex middle = at(center[0], center[1]);
+            const Vertex first = at(center[0] + from[0], center[1] + from[1]);
+            const Vertex second = at(center[0] + to[0], center[1] + to[1]);
+            if (k % 2u) scene.add(middle, first, second);
+            else scene.add(second, first, middle);
+        }
+    return scene;
+}
+
 void expect_varyings(const Triangle &triangle, const Barycentrics &at, double *want)
 {
     want[0] = at.perspective(&Vertex::a);
@@ -691,13 +818,13 @@ void expect_written(const Triangle &, const Barycentrics &, double *) {}
 
 // Each pixel counts the samples of the pattern every triangle covers in it.
 // A pixel no triangle covers a sample of runs no pixel shader and keeps its
-// clear value; one only a single triangle covers holds what that triangle's
-// inputs are at the pixel center, extrapolated where the center is outside it.
+// clear value; one a single triangle covers samples of holds what that
+// triangle's inputs are at the pixel center, extrapolated where the center is
+// outside it.
 template <typename Expect>
 void judge_scene(const char *what, av::D3dLoopback &wire, Rig &rig, const Scene &scene, Kind kind,
                  std::uint32_t samples, Expect expect)
 {
-    constexpr double    edge_slack = 1.0 / 256.0;
     const std::uint32_t pipeline = pipeline_id(kind, samples);
     CHECK(make_pipeline(wire, pipeline, samples, kind));
     Readback out;
@@ -706,28 +833,24 @@ void judge_scene(const char *what, av::D3dLoopback &wire, Rig &rig, const Scene 
     std::uint32_t wrong_counts = 0u, wrong_values = 0u, total = 0u, written = 0u, judged_values = 0u;
     for (std::uint32_t py = 0u; py < size; py++) {
         for (std::uint32_t px = 0u; px < size; px++) {
-            std::uint32_t least = 0u, most = 0u, covering = 0u, touching = 0u, last = 0u;
+            std::uint32_t expected = 0u, covering = 0u, last = 0u;
             for (std::uint32_t t = 0u; t < scene.count(); t++) {
-                const ReferenceTriangle reference(scene.triangle(t), samples, clips);
-                const std::uint32_t     inside = reference.coverage(px, py, edge_slack);
-                const std::uint32_t     near = reference.coverage(px, py, -edge_slack);
-                least += std::uint32_t(__builtin_popcount(inside));
-                most += std::uint32_t(__builtin_popcount(near));
-                touching += near != 0u ? 1u : 0u;
+                const std::uint32_t inside = ReferenceTriangle(scene.clip(t), samples, clips).coverage(px, py);
+                expected += std::uint32_t(__builtin_popcount(inside));
                 if (inside == 0u) continue;
                 covering++;
                 last = t;
             }
             const std::uint32_t at = py * size + px;
-            total += least;
-            if ((out.counts[at] < least || out.counts[at] > most) && wrong_counts++ < 4u)
-                std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) counts %u samples, D3D %u to %u\n", what,
-                             samples, px, py, out.counts[at], least, most);
+            total += expected;
+            if (out.counts[at] != expected && wrong_counts++ < 4u)
+                std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) counts %u samples, D3D %u\n", what, samples, px,
+                             py, out.counts[at], expected);
             const float *const pixel = &out.values[4u * at];
             written += pixel[3] != unwritten ? 1u : 0u;
             double want[4] = {unwritten, unwritten, unwritten, unwritten};
-            if (touching == 1u && covering == 1u) expect(scene.triangle(last), Barycentrics(scene.triangle(last), px, py), want);
-            const bool judged = touching == 0u || (touching == 1u && covering == 1u && want[3] != unwritten);
+            if (covering == 1u) expect(scene.triangle(last), Barycentrics(scene.triangle(last), px, py), want);
+            const bool judged = covering == 0u || (covering == 1u && want[3] != unwritten);
             if (!judged) continue;
             judged_values++;
             bool matches = true;
@@ -744,6 +867,40 @@ void judge_scene(const char *what, av::D3dLoopback &wire, Rig &rig, const Scene 
     CHECK(total > 0u);
     CHECK_EQ(wrong_counts, 0u);
     CHECK_EQ(wrong_values, 0u);
+}
+
+// Every sample of the pattern in the triangles' union is covered exactly once,
+// including the samples on the edges and vertices they share.
+void judge_once(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples)
+{
+    const std::uint32_t pipeline = pipeline_id(values_kind, samples);
+    CHECK(make_pipeline(wire, pipeline, samples, values_kind));
+    Readback out;
+    CHECK(draw(wire, rig, pipeline, scene.upload(wire, rig), 3u * scene.count(), out));
+    std::uint32_t wrong = 0u, total = 0u, on_edges = 0u, twice = 0u;
+    for (std::uint32_t py = 0u; py < size; py++)
+        for (std::uint32_t px = 0u; px < size; px++) {
+            std::uint32_t covered = 0u, edges = 0u, expected = 0u;
+            for (std::uint32_t t = 0u; t < scene.count(); t++) {
+                const ReferenceTriangle reference(scene.clip(t), samples, false);
+                const std::uint32_t     inside = reference.coverage(px, py);
+                twice += std::uint32_t(__builtin_popcount(covered & inside));
+                covered |= inside;
+                expected += std::uint32_t(__builtin_popcount(inside));
+                edges |= reference.on_edge(px, py);
+            }
+            total += expected;
+            on_edges += std::uint32_t(__builtin_popcount(edges & covered));
+            const std::uint32_t at = py * size + px;
+            if (out.counts[at] != expected && wrong++ < 4u)
+                std::fprintf(stderr, "shared edges at %u samples: pixel (%u, %u) counts %u samples, D3D %u\n", samples,
+                             px, py, out.counts[at], expected);
+        }
+    std::fprintf(stderr, "shared edges at %u samples: %u samples covered, %u of them on an edge, %u pixels differ\n",
+                 samples, total, on_edges, wrong);
+    CHECK_EQ(twice, 0u);
+    CHECK(on_edges > size);
+    CHECK_EQ(wrong, 0u);
 }
 
 template <typename Judge>
@@ -775,10 +932,14 @@ void on_the_gpu(Judge judge_on)
 
 }
 
+// Where the device rasterizes the count, the rig's random triangles are left
+// out: lavapipe decides samples within a fraction of a subpixel of a long
+// edge on the wrong side of it, as it does in every draw it rasterizes.
 TEST(d3d12_forced_coverage_device, uav_only_rendering_counts_the_standard_pattern_of_every_forced_sample_count)
 {
-    on_the_gpu([](av::D3dLoopback &wire, Rig &rig) {
-        for (const std::uint32_t samples : {4u, 8u, 16u}) judge(wire, rig, samples);
+    const Scene scene = shared_edges();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        for (const std::uint32_t samples : {4u, 8u, 16u}) judge_once(wire, rig, scene, samples);
     });
 }
 
@@ -820,13 +981,45 @@ TEST(d3d12_forced_coverage_device, a_triangle_whose_plane_turns_edge_on_beside_i
     });
 }
 
+TEST(d3d12_forced_coverage_device, a_sample_on_an_edge_or_vertex_triangles_share_is_covered_exactly_once)
+{
+    const WithheldSampleCounts withheld;
+    const Scene                scene = shared_edges();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        for (const std::uint32_t samples : {4u, 8u, 16u}) judge_once(wire, rig, scene, samples);
+    });
+}
+
+// The geometry stage reads the viewport from push constants after the root
+// signature's own, whose range names the geometry stage too where a root
+// parameter is visible to every stage; Vulkan gives a stage one range at most.
+TEST(d3d12_forced_coverage_device, the_geometry_stage_reading_the_viewport_has_one_push_constant_range)
+{
+    const ValidationLog        validation;
+    const WithheldSampleCounts withheld;
+    const Scene                scene = shared_edges();
+    bool                       loaded = false;
+    on_the_gpu([&](av::D3dLoopback &wire, Rig &rig) {
+        judge_once(wire, rig, scene, 4u);
+        loaded = validation.loaded();
+    });
+    if (!loaded) {
+        std::fprintf(stderr, "the Khronos validation layer is not installed: push constant ranges not judged\n");
+        return;
+    }
+    CHECK_EQ(validation.errors("VUID-VkPipelineLayoutCreateInfo-pPushConstantRanges-00292"), 0u);
+    CHECK_EQ(validation.errors("VUID-VkGraphicsPipelineCreateInfo-layout-10069"), 0u);
+    CHECK_EQ(validation.errors("VUID-vkCmdPushConstants"), 0u);
+}
+
 TEST(d3d12_forced_coverage_device, a_pipeline_cached_where_the_pattern_is_computed_is_not_reused_where_it_is_rasterized)
 {
     const PrivateShaderCache cache;
+    const Scene              scene = shared_edges();
     {
         const WithheldSampleCounts withheld;
-        on_the_gpu([](av::D3dLoopback &wire, Rig &rig) { judge(wire, rig, 4u); });
+        on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) { judge_once(wire, rig, scene, 4u); });
     }
     CHECK(cache.files() > 0u);
-    on_the_gpu([](av::D3dLoopback &wire, Rig &rig) { judge(wire, rig, 4u); });
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) { judge_once(wire, rig, scene, 4u); });
 }
