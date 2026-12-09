@@ -4,6 +4,7 @@
 #include "guest/suite/guest_report.hpp"
 #include "harness/guest/directory_image_sink.hpp"
 #include "harness/executor/executor_library_file.hpp"
+#include "harness/executor/lent_block_answer.hpp"
 #include "harness/executor/widest_host_gpu.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/fullstack/full_stack_rig.hpp"
@@ -30,6 +31,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 using av::DdiKmt;
@@ -62,6 +64,14 @@ constexpr std::uint32_t slot_new_list = 0u, slot_end_list = 1u, slot_call_list =
 constexpr std::uint32_t slot_tex_image_2d = 183u, slot_clear = 203u, slot_clear_color = 206u,
                         slot_finish = 216u, slot_flush = 217u, slot_read_pixels = 256u, slot_get_error = 261u,
                         slot_get_string = 275u, slot_bind_texture = 307u, slot_gen_textures = 328u;
+
+std::uint32_t held_slices(const char *line)
+{
+    const char *const end = std::strchr(line, '\n');
+    const char *const held = std::strstr(line, " held=");
+    if (held == nullptr || (end != nullptr && held > end)) return ~0u;
+    return static_cast<std::uint32_t>(std::strtoul(held + 6, nullptr, 10));
+}
 
 class GlProcess {
 public:
@@ -137,9 +147,18 @@ const WidestHostGpu &widest_gpu()
     return gpu;
 }
 
+// Asked before the executor library loads: the probe opens and terminates the GPU's EGL display, which the library
+// would share once loaded.
+const av::LentBlockAnswer &lent_block()
+{
+    static const av::LentBlockAnswer answer(widest_gpu().uuid());
+    return answer;
+}
+
 const ExecutorLibraryFile &shared_library()
 {
     static_cast<void>(widest_gpu());
+    static_cast<void>(lent_block());
     static const ExecutorLibraryFile library(AV_EXECUTOR_LIBRARY);
     return library;
 }
@@ -436,6 +455,7 @@ TEST(fullstack_opengl_icd, a_framebuffer_name_made_in_one_context_binds_an_incom
 TEST(fullstack_opengl_icd, a_coherent_persistent_write_and_a_buffer_sub_data_reach_a_copy_on_the_host_gpu)
 { const WidestHostGpu &gpu = widest_gpu();
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const av::LentBlockAnswer &lent = lent_block();
   const ExecutorLibraryFile &library = shared_library();
   CHECK(library.ops() != nullptr);
   if (library.ops() == nullptr) return;
@@ -495,10 +515,16 @@ TEST(fullstack_opengl_icd, a_coherent_persistent_write_and_a_buffer_sub_data_rea
     char dump[8192] = {};
     av::StateWriter writer(dump, sizeof dump);
     process.root().report(writer);
-    const char *const sliced = std::strstr(writer.dump(), "sliced_buffers");
+    const char *const sliced = std::strstr(writer.dump(), "sliced_buffers/0 ");
     CHECK(sliced != nullptr);
-    if (sliced != nullptr && std::strncmp(sliced, "sliced_buffers/0 granted=true ", 30u) == 0)
-        CHECK(std::strstr(sliced, " held=1 ") != nullptr);
+    if (sliced != nullptr) {
+      const bool granted = std::strncmp(sliced, "sliced_buffers/0 granted=true ", 30u) == 0;
+      CHECK_EQ(granted, lent.asked() && lent.taken());
+      CHECK_EQ(held_slices(sliced), granted ? 1u : 0u);
+      std::fprintf(stderr, "the host GL %s a lent block as a memory object: slices %s\n",
+                   !lent.asked() ? "was not asked about" : lent.taken() ? "takes" : "refuses",
+                   granted ? "granted" : "withheld");
+    }
     CHECK(process.root().invariants_hold());
     CHECK(gl.make_current(nullptr, nullptr));
     CHECK(gl.delete_context(context)); }
