@@ -55,6 +55,7 @@ constexpr std::uint32_t size = 16u;
 constexpr std::uint32_t dxgi_error_device_removed = 0x887A0005u;
 constexpr std::uint32_t dxgi_error_device_reset = 0x887A0007u;
 constexpr std::uint32_t dxgi_error_was_still_drawing = 0x887A000Au;
+constexpr std::uint32_t dxgi_error_driver_internal_error = 0x887A0020u;
 
 av::D3d11HostDevice *host_device(av::LoaderHostApis &apis)
 {
@@ -818,6 +819,37 @@ TEST(d3d_device_loss_device, a_readback_whose_copy_never_completes_on_a_device_n
     device->forget_state(other.state);
     other.state->Release();
     reading.shut_down();
+}
+
+TEST(d3d_device_loss_device, a_read_given_less_room_than_the_subresource_is_a_driver_fault_said_once_and_not_out_of_memory)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    CHECK(backend.initialize(first_shares, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    make_cleared_target(wire, 1u, Float4{{0.0f, 0.0f, 1.0f, 1.0f}});
+
+    static std::uint8_t pixels[size * size * 4u];
+    const char *const   logged = "a read the guest gave less room than the subresource holds";
+    for (std::uint32_t attempt = 0u; attempt < 2u; attempt++) {
+        std::uint32_t hresult = 0u, row_pitch = 0u, depth_pitch = 0u;
+        std::uint64_t read = 1u;
+        CHECK(av_d3d_ReadSubresource(wire, 1u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels) - 1u,
+                                     &read));
+        CHECK_EQ(hresult, dxgi_error_driver_internal_error);
+        CHECK_EQ(read, std::uint64_t{0});
+    }
+    CHECK_EQ(rig.sink.holding(logged), 1u);
+    std::uint32_t texel = 0u;
+    CHECK_EQ(read_target(wire, texel), 0u);
+    CHECK_EQ(texel, 0xff0000ffu);
+    CHECK_EQ(wire.refused(), 0u);
+    CHECK(!backend.lost());
+    backend.shut_down();
 }
 
 TEST(d3d_device_loss_device, a_write_map_of_a_staging_buffer_the_gpu_still_reads_waits_for_the_read_when_the_host_has_no_memory_for_a_new_copy)

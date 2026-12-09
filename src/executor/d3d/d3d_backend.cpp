@@ -139,7 +139,7 @@ D3dBackend::D3dBackend(ExecutorLog &log)
       row_copies_(), rows_(&row_copies_.plain()),
       missed_key_(0u), batches_(), queue_drain_(), submitted_(0u), drained_(false), predication_refusal_noted_(false), mark_refused_(false),
       must_signal_(false), deferred_since_(0u), batch_ended_at_(0u), show_refused_(false), refused_use_noted_(false), lost_(false),
-      memory_refused_(false), constants_unwritten_noted_(false)
+      memory_refused_(false), constants_unwritten_noted_(false), read_room_disagreement_noted_(false)
 {
     AV_SCOPE("D3dBackend::D3dBackend");
 }
@@ -2351,6 +2351,9 @@ bool D3dBackend::on_PresentPoint(uint32_t resource, uint32_t subresource, uint32
     return true;
 }
 
+// A read the guest gave less room than the subresource holds means the guest and the host disagree about the
+// subresource: a driver bug, answered as one so the guest removes its device instead of taking it for memory the host
+// lacks and failing the map again on every try.
 bool D3dBackend::on_ReadSubresource(uint32_t resource, uint32_t subresource, uint32_t &hresult, uint32_t &row_pitch,
                                     uint32_t &depth_pitch, uint8_t *data, uint64_t data_capacity, uint64_t &data_size)
 {
@@ -2359,7 +2362,10 @@ bool D3dBackend::on_ReadSubresource(uint32_t resource, uint32_t subresource, uin
     if (!read_packed(resource, subresource, 0u, hresult, row_pitch, depth_pitch, data, data_capacity, data_size, total))
         return false;
     if (hresult == static_cast<uint32_t>(S_OK) && total > data_capacity) {
-        hresult = static_cast<uint32_t>(E_OUTOFMEMORY);
+        if (!read_room_disagreement_noted_)
+            lines_.write("a read the guest gave less room than the subresource holds: guest and host disagree on its size");
+        read_room_disagreement_noted_ = true;
+        hresult = static_cast<uint32_t>(DXGI_ERROR_DRIVER_INTERNAL_ERROR);
         data_size = 0u;
     }
     return true;

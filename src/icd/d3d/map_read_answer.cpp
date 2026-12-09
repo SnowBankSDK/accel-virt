@@ -22,8 +22,10 @@ Hresult MapReadAnswer::of(Hresult host) const
 {
     AV_SCOPE("MapReadAnswer::of");
     if (host == hr_ok || host == hr_out_of_memory) return host;
-    if (host == hr_dxgi_was_still_drawing && !waits()) return host;
-    return hr_dxgi_device_removed;
+    if (host == hr_dxgi_was_still_drawing) return waits() ? hr_dxgi_device_removed : host;
+    if (host == hr_dxgi_device_removed || host == hr_dxgi_device_hung || host == hr_dxgi_device_reset)
+        return hr_dxgi_device_removed;
+    return hr_dxgi_driver_internal_error;
 }
 
 }

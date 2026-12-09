@@ -93,7 +93,8 @@ bool D3d11Device::read_for_map(const ResourceRecord &resource, uint32_t subresou
         .text(", the host answering ")
         .hex(static_cast<uint32_t>(host), 8u)
         .write();
-    lost(__func__);
+    if (read == DXGI_ERROR_DRIVER_INTERNAL_ERROR) internal_error(__func__);
+    else lost(__func__);
     return false;
 }
 

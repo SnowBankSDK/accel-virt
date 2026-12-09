@@ -213,6 +213,7 @@ static_assert(av::d3d::hr_dxgi_device_removed == DXGI_ERROR_DEVICE_REMOVED);
 static_assert(av::d3d::hr_dxgi_device_hung == DXGI_ERROR_DEVICE_HUNG);
 static_assert(av::d3d::hr_dxgi_device_reset == DXGI_ERROR_DEVICE_RESET);
 static_assert(av::d3d::hr_dxgi_was_still_drawing == DXGI_ERROR_WAS_STILL_DRAWING);
+static_assert(av::d3d::hr_dxgi_driver_internal_error == DXGI_ERROR_DRIVER_INTERNAL_ERROR);
 static_assert(av::d3d::MapReadAnswer::do_not_wait == static_cast<uint32_t>(D3D10_DDI_MAP_FLAG_DONOTWAIT));
 static_assert(av::d3d::hr_d3d12_driver_version_mismatch == D3D12_ERROR_DRIVER_VERSION_MISMATCH);
 

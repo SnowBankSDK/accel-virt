@@ -150,6 +150,16 @@ HRESULT D3d11Device::lost(const char *entry)
     return loss_.guilty() ? DXGI_ERROR_DEVICE_RESET : DXGI_ERROR_DEVICE_REMOVED;
 }
 
+// The runtime takes an error a DDI may not set as critical and removes the device with DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+// which tells the application it met a driver fault rather than a lost GPU.
+void D3d11Device::internal_error(const char *entry)
+{
+    AV_SCOPE("D3d11Device::internal_error");
+    loss_.lose(session_.fault_code());
+    static_cast<void>(loss_.refuses(entry));
+    if (core_ != nullptr) core_->pfnSetErrorCb(core_layer_, DXGI_ERROR_DRIVER_INTERNAL_ERROR);
+}
+
 bool D3d11Device::context_local(void *handle, const void *immediate, size_t bytes) const
 {
     AV_SCOPE("D3d11Device::context_local");
@@ -360,7 +370,8 @@ bool D3d11Device::upload_piece_of(uint32_t resource, uint32_t subresource, const
     return false;
 }
 
-// S_OK, the host's answer when it refused the read, or DXGI_ERROR_DEVICE_REMOVED when no usable answer came back.
+// S_OK, the host's answer when it refused the read, DXGI_ERROR_DEVICE_REMOVED when no answer came back, or
+// DXGI_ERROR_DRIVER_INTERNAL_ERROR when the host answered other bytes than the guest asked for.
 HRESULT D3d11Device::read_back(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity)
 {
     AV_SCOPE("D3d11Device::read_back");
@@ -375,7 +386,7 @@ HRESULT D3d11Device::read_back(const ResourceRecord &resource, uint32_t subresou
                                                     &depth_pitch, out + offset, piece, &read))
             return DXGI_ERROR_DEVICE_REMOVED;
         if (hresult != 0u) return static_cast<HRESULT>(hresult);
-        if (read != piece) return DXGI_ERROR_DEVICE_REMOVED;
+        if (read != piece) return DXGI_ERROR_DRIVER_INTERNAL_ERROR;
         offset += piece;
     }
     return S_OK;
@@ -392,7 +403,7 @@ HRESULT D3d11Device::read_piece_of(const ResourceRecord &resource, uint32_t subr
                                            capacity, &read))
         return DXGI_ERROR_DEVICE_REMOVED;
     if (hresult != 0u) return static_cast<HRESULT>(hresult);
-    return read <= capacity ? S_OK : DXGI_ERROR_DEVICE_REMOVED;
+    return read <= capacity ? S_OK : DXGI_ERROR_DRIVER_INTERNAL_ERROR;
 }
 
 void D3d11Device::destroy_object(uint32_t id)

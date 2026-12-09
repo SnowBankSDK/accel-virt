@@ -41,10 +41,12 @@ TEST(map_read_answer, a_host_device_lost_removes_the_guest_s_whether_or_not_the_
       CHECK_EQ(MapReadAnswer(do_not_wait).of(host), av::d3d::hr_dxgi_device_removed);
   } }
 
-TEST(map_read_answer, an_answer_a_map_may_not_give_removes_the_device_as_the_runtime_would)
-{ const Hresult other[] = {av::d3d::hr_fail, av::d3d::hr_invalid_arg, av::d3d::hr_d3d9_out_of_video_memory,
-                           av::d3d::hr_dxgi_invalid_call, static_cast<Hresult>(1), static_cast<Hresult>(0x887B0001u)};
+TEST(map_read_answer, any_other_host_answer_is_a_guest_host_disagreement_that_removes_the_device_as_an_internal_error)
+{ CHECK_EQ(av::d3d::hr_dxgi_driver_internal_error, static_cast<Hresult>(0x887A0020u));
+  const Hresult other[] = {av::d3d::hr_dxgi_driver_internal_error, av::d3d::hr_fail, av::d3d::hr_invalid_arg,
+                           av::d3d::hr_d3d9_out_of_video_memory, av::d3d::hr_dxgi_invalid_call, static_cast<Hresult>(1),
+                           static_cast<Hresult>(0x887B0001u)};
   for (const Hresult host : other) {
-      CHECK_EQ(MapReadAnswer(no_flags).of(host), av::d3d::hr_dxgi_device_removed);
-      CHECK_EQ(MapReadAnswer(do_not_wait).of(host), av::d3d::hr_dxgi_device_removed);
+      CHECK_EQ(MapReadAnswer(no_flags).of(host), av::d3d::hr_dxgi_driver_internal_error);
+      CHECK_EQ(MapReadAnswer(do_not_wait).of(host), av::d3d::hr_dxgi_driver_internal_error);
   } }

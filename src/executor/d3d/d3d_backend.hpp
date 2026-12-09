@@ -320,6 +320,7 @@ private:
     bool                    lost_;
     bool                    memory_refused_;
     bool                    constants_unwritten_noted_;
+    bool                    read_room_disagreement_noted_;
 };
 
 }
