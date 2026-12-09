@@ -426,7 +426,11 @@ int32_t D3d9Session::read(IDirect3DSurface9 *source, uint32_t &pitch, uint8_t *p
     const HRESULT copied = desc.MultiSampleType == D3DMULTISAMPLE_NONE ? device()->GetRenderTargetData(source, copy)
                                                                        : resolve_into(source, copy);
     if (FAILED(copied)) return copied;
-    return copy_out(copy, rows, pitch, pixels, capacity, written);
+    const int32_t answered = copy_out(copy, rows, pitch, pixels, capacity, written);
+    // A copy the device was lost before running leaves the system-memory surface holding what it held before.
+    if (answered != D3D_OK || device()->TestCooperativeLevel() != D3DERR_DEVICELOST) return answered;
+    written = 0u;
+    return D3DERR_DEVICELOST;
 }
 
 int32_t D3d9Session::resolve_into(IDirect3DSurface9 *source, IDirect3DSurface9 *copy)

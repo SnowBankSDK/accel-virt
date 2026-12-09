@@ -8,6 +8,8 @@
 #include "executor/shim/carried_share.hpp"
 #include "executor/shim/context_gate.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
+#include "executor/shim/d3d9_host_device.hpp"
+#include "executor/shim/d3d9_vulkan_lane.hpp"
 #include "executor/shim/dxvk_vulkan_device.hpp"
 #include "executor/shim/exportable_images.hpp"
 #include "executor/shim/surface_identity.hpp"
@@ -20,6 +22,7 @@
 #include "harness/executor/slice_filler.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
+#include "proto/generated/d3d9/d3d9_dispatch_client.h"
 
 #include <atomic>
 #include <cerrno>
@@ -40,6 +43,11 @@ struct D3dBackendProbe {
     {
         return backend.map_when_copied(staging, mapped);
     }
+    static D3d9Session &d3d9(D3dBackend &backend) { return backend.d3d9_; }
+};
+
+struct D3d9SessionProbe {
+    static IDirect3DDevice9 *device(const D3d9Session &session) { return session.device(); }
 };
 
 }
@@ -190,8 +198,8 @@ private:
 
 class DeviceStall {
 public:
-    explicit DeviceStall(av::D3d11HostDevice &device)
-        : device_(device.vulkan().table().device()),
+    explicit DeviceStall(VkDevice device)
+        : device_(device),
           stall_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvStallDeviceAV"))),
           resume_(reinterpret_cast<SubmitGate>(vkGetDeviceProcAddr(device_, "vkAvResumeDeviceAV"))),
           resets_(reinterpret_cast<SubmitCount>(vkGetDeviceProcAddr(device_, "vkAvPendingResetsAV")))
@@ -730,7 +738,7 @@ TEST(d3d_device_loss_device, a_device_that_times_out_keeps_the_command_buffers_i
     av::LoaderHostApis apis(rig.log);
     av::D3d11HostDevice *const device = host_device(apis);
     if (device == nullptr) return;
-    const DeviceStall stalled(*device);
+    const DeviceStall stalled(device->vulkan().table().device());
     if (!stalled.loaded()) {
         std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
         return;
@@ -775,6 +783,72 @@ TEST(d3d_device_loss_device, a_device_that_times_out_keeps_the_command_buffers_i
     device->unlock();
     CHECK(device->renew(1000u));
     CHECK(!device->lost());
+}
+
+// A copy a stalled device was declared lost over never ran, so the surface it read into holds what it held before.
+TEST(d3d_device_loss_device, a_direct3d9_surface_read_whose_copy_the_lost_device_never_ran_answers_device_lost_with_no_pixels)
+{
+    using namespace av::d3d9proto;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    if (host_device(apis) == nullptr) return;
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d9HostDevice  *device9 = nullptr;
+    for (std::uint32_t index = 0u; index < apis.gpu_count() && device9 == nullptr; index++) {
+        device11 = apis.d3d11_device(index);
+        device9 = device11 != nullptr ? apis.d3d9_device(index) : nullptr;
+    }
+    if (device9 == nullptr) {
+        std::fprintf(stderr, "no GPU here runs DXVK's d3d9: nothing judged\n");
+        return;
+    }
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    CHECK(backend.initialize(first_shares, rig.imports, device11, nullptr, nullptr, device9));
+    av::D3dLoopback     wire(backend, rig.imports);
+    constexpr std::uint32_t device_id = 1u, target_id = 2u, render_target = 1u, a8r8g8b8 = 21u, clear_target = 0x1u;
+    constexpr std::uint32_t red = 0xffff0000u, blue = 0xff0000ffu, d3derr_devicelost = 0x88760868u;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d9_CreateDevice9(wire, device_id, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d9_CreateSurface9(wire, target_id, render_target, size, size, a8r8g8b8, 0u, 0u, 0u));
+    CHECK(av_d3d9_SetRenderTarget9(wire, 0u, target_id, 0u));
+    CHECK(av_d3d9_Clear9(wire, 0u, nullptr, clear_target, red, 1.0f, 0u));
+    static std::uint8_t pixels[size * size * 4u];
+    std::uint32_t       width = 0u, height = 0u, format = 0u, pitch = 0u;
+    std::uint64_t       written = 0u;
+    CHECK(av_d3d9_ReadSurface9(wire, target_id, 0u, &hresult, &width, &height, &format, &pitch, pixels, sizeof(pixels),
+                               &written));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(written, std::uint64_t{size} * size * 4u);
+
+    IDirect3DDevice9 *const direct3d9 = av::D3d9SessionProbe::device(av::D3dBackendProbe::d3d9(backend));
+    av::D3d9VulkanLane      lane;
+    CHECK(direct3d9 != nullptr && lane.connect(direct3d9));
+    const DeviceStall stalled(lane.table().device());
+    if (!stalled.loaded()) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        lane.release();
+        backend.shut_down();
+        return;
+    }
+    Watchdog  dog;
+    dog.seconds = 20u;
+    pthread_t watcher;
+    CHECK_EQ(pthread_create(&watcher, nullptr, &watch, &dog), 0);
+    stalled.stall();
+    CHECK(av_d3d9_Clear9(wire, 0u, nullptr, clear_target, blue, 1.0f, 0u));
+    written = 1u;
+    CHECK(av_d3d9_ReadSurface9(wire, target_id, 0u, &hresult, &width, &height, &format, &pitch, pixels, sizeof(pixels),
+                               &written));
+    dog.done.store(true);
+    pthread_join(watcher, nullptr);
+    CHECK_EQ(hresult, d3derr_devicelost);
+    CHECK_EQ(written, 0u);
+    CHECK(backend.lost());
+    stalled.resume();
+    lane.release();
+    backend.shut_down();
 }
 
 TEST(d3d_device_loss_device, another_session_takes_the_device_lock_while_a_readback_waits_for_its_copy_and_the_copy_is_mapped_once_done)
