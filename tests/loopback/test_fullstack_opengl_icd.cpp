@@ -1218,6 +1218,92 @@ TEST(fullstack_opengl_icd, a_sub_data_into_storage_made_without_dynamic_storage_
   CHECK_EQ(rig.kmt().open_objects(), 0u);
   CHECK_EQ(rig.device().device().contexts(), 0u); }
 
+TEST(fullstack_opengl_icd, a_store_whose_data_crosses_in_pieces_leaves_the_old_store_whole_when_the_gl_refuses_it)
+{ const WidestHostGpu &gpu = widest_gpu();
+  if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
+  const ExecutorLibraryFile &library = shared_library();
+  CHECK(library.ops() != nullptr);
+  if (library.ops() == nullptr) return;
+  FullStackRig rig(*library.ops(), gpu.uuid());
+  rig.kmt().let_process_watch();
+  CHECK_EQ(rig.started(), 0);
+  { GlProcess process(rig.kmt());
+    FakeOpengl32 &gl = process.opengl32();
+    CHECK(gl.load(GlIcdRoot::icd_version, 1u) == FakeOpengl32::Load::loaded);
+    CHECK(gl.set_pixel_format(process.dc(), 1));
+    void *const maker = gl.create_context(process.dc());
+    void *const sharers[3] = {gl.create_context(process.dc()), gl.create_context(process.dc()),
+                              gl.create_context(process.dc())};
+    CHECK(maker != nullptr);
+    // Each sharer's host context is made while the maker lives, so the share group outlives the maker.
+    for (void *const sharer : sharers) {
+      CHECK(sharer != nullptr && gl.share_lists(maker, sharer));
+      CHECK(gl.make_current(process.dc(), sharer));
+    }
+    CHECK(gl.make_current(process.dc(), maker));
+    using GenBuffers = void (APIENTRY *)(GLsizei, GLuint *);
+    using DeleteBuffers = void (APIENTRY *)(GLsizei, const GLuint *);
+    using BindBuffer = void (APIENTRY *)(GLenum, GLuint);
+    using BufferStorage = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLbitfield);
+    using NamedBufferStorage = void (APIENTRY *)(GLuint, GLsizeiptr, const void *, GLbitfield);
+    using BufferData = void (APIENTRY *)(GLenum, GLsizeiptr, const void *, GLenum);
+    using GetBufferSubData = void (APIENTRY *)(GLenum, GLintptr, GLsizeiptr, void *);
+    const auto gen = reinterpret_cast<GenBuffers>(gl.get_proc_address("glGenBuffers"));
+    const auto drop = reinterpret_cast<DeleteBuffers>(gl.get_proc_address("glDeleteBuffers"));
+    const auto bind = reinterpret_cast<BindBuffer>(gl.get_proc_address("glBindBuffer"));
+    const auto storage = reinterpret_cast<BufferStorage>(gl.get_proc_address("glBufferStorage"));
+    const auto named_storage = reinterpret_cast<NamedBufferStorage>(gl.get_proc_address("glNamedBufferStorage"));
+    const auto data = reinterpret_cast<BufferData>(gl.get_proc_address("glBufferData"));
+    const auto read_back = reinterpret_cast<GetBufferSubData>(gl.get_proc_address("glGetBufferSubData"));
+    const auto error = gl.gl<GLenum (APIENTRY *)()>(slot_get_error);
+    const auto finish = gl.gl<void (APIENTRY *)()>(slot_finish);
+    constexpr GLenum     array_buffer = 0x8892u, static_draw = 0x88E4u, invalid_operation = 0x0502u;
+    constexpr GLbitfield map_write = 0x0002u;
+    // Past the arena, so the data of each store crosses in pieces after its call; a context that holds nothing of the
+    // buffer, where no other live context does either, sends them without waiting for the verdict.
+    constexpr std::size_t bytes = (std::size_t{33} << 20u) + 5u;
+    static std::uint8_t made[bytes];
+    static std::uint8_t other[bytes];
+    static std::uint8_t held[bytes];
+    for (std::size_t at = 0u; at < bytes; at++) {
+      made[at] = static_cast<std::uint8_t>(at * 3u + at / 4093u);
+      other[at] = static_cast<std::uint8_t>(at * 7u + 1u);
+    }
+    GLuint buffers[2] = {};
+    gen(2, buffers);
+    bind(array_buffer, buffers[0]);
+    storage(array_buffer, bytes, made, map_write);
+    finish();
+    CHECK_EQ(error(), 0u);
+    void *leaving = maker;
+    for (std::uint32_t way = 0u; way < 3u; way++) {
+      CHECK(gl.make_current(process.dc(), sharers[way]));
+      CHECK(gl.delete_context(leaving));
+      leaving = sharers[way];
+      bind(array_buffer, buffers[0]);
+      if (way == 0u) storage(array_buffer, bytes, other, map_write);
+      if (way == 1u) data(array_buffer, bytes, other, static_draw);
+      if (way == 2u) named_storage(buffers[0], bytes, other, map_write);
+      CHECK_EQ(error(), invalid_operation);
+      std::memset(held, 0xEE, sizeof held);
+      read_back(array_buffer, 0, bytes, held);
+      CHECK_EQ(error(), 0u);
+      CHECK(std::memcmp(held, made, bytes) == 0);
+    }
+    bind(array_buffer, buffers[1]);
+    data(array_buffer, bytes, other, static_draw);
+    CHECK_EQ(error(), 0u);
+    read_back(array_buffer, 0, bytes, held);
+    CHECK(std::memcmp(held, other, bytes) == 0);
+    drop(2, buffers);
+    finish();
+    CHECK_EQ(error(), 0u);
+    CHECK(process.root().invariants_hold());
+    CHECK(gl.make_current(nullptr, nullptr));
+    CHECK(gl.delete_context(leaving)); }
+  CHECK_EQ(rig.kmt().open_objects(), 0u);
+  CHECK_EQ(rig.device().device().contexts(), 0u); }
+
 TEST(fullstack_opengl_icd, a_buffer_reports_and_maps_by_the_storage_the_application_made_in_every_context_that_shares_it)
 { const WidestHostGpu &gpu = widest_gpu();
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;

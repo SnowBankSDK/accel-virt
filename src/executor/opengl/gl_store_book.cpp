@@ -5,7 +5,7 @@
 namespace av {
 
 GlStoreBook::GlStoreBook(BlockSource &blocks)
-    : own_(blocks), stores_(&own_), refused_(blocks, Pool::paged), store_{}, buffer_(0u), open_(false)
+    : own_(blocks), stores_(&own_), refused_(blocks, Pool::paged), store_{}, buffer_(0u), made_(0u), open_(false)
 {
     AV_SCOPE("GlStoreBook::GlStoreBook");
     own_.enter();
@@ -59,6 +59,7 @@ void GlStoreBook::settle(uint32_t verdict)
     if (!open_) return;
     open_ = false;
     uint32_t slot = 0u;
+    made_ = verdict == 0u ? buffer_ : 0u;
     if (verdict != 0u) {
         stores_->withdraw();
         if (refused_.find(buffer_) == nullptr) static_cast<void>(refused_.insert(buffer_, 1u, slot));
@@ -72,6 +73,7 @@ void GlStoreBook::settle(uint32_t verdict)
 void GlStoreBook::drop()
 {
     AV_SCOPE("GlStoreBook::drop");
+    made_ = 0u;
     if (!open_) return;
     open_ = false;
     stores_->withdraw();
@@ -98,12 +100,24 @@ bool GlStoreBook::holds(uint32_t buffer)
     return stores_->find(buffer, store);
 }
 
+// The buffer the last store call made storage for, when the GL took it and nothing that allocates ran since: the pieces of
+// its data the guest sends after it (StoreData) belong there, and a refused call's belong nowhere.
+bool GlStoreBook::made(uint32_t &buffer) const
+{
+    AV_SCOPE("GlStoreBook::made");
+    buffer = made_;
+    return made_ != 0u;
+}
+
 void GlStoreBook::forget(int32_t count, const uint32_t *buffers)
 {
     AV_SCOPE("GlStoreBook::forget");
     if (buffers == nullptr) return;
     stores_->forget(count, buffers);
-    for (int32_t at = 0; at < count; at++) static_cast<void>(refused_.erase(buffers[at]));
+    for (int32_t at = 0; at < count; at++) {
+        static_cast<void>(refused_.erase(buffers[at]));
+        if (buffers[at] == made_) made_ = 0u;
+    }
 }
 
 bool GlStoreBook::invariants_hold()

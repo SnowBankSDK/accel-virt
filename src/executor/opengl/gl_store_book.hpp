@@ -30,6 +30,7 @@ public:
     bool                 pending() const;
     bool                 answer(uint32_t buffer, GlBufferStores::Store &store, bool &refused);
     bool                 holds(uint32_t buffer);
+    bool                 made(uint32_t &buffer) const;
     void                 forget(int32_t count, const uint32_t *buffers);
 
     bool invariants_hold();
@@ -42,6 +43,7 @@ private:
     KeyedSlots<uint32_t, uint8_t> refused_;
     GlBufferStores::Store         store_;
     uint32_t                      buffer_;
+    uint32_t                      made_;
     bool                          open_;
 };
 

@@ -39,6 +39,7 @@ public:
                              uint32_t &placed) override;
     bool on_ForgetBufferSlice(uint32_t buffer) override;
     bool on_WriteBuffer(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size) override;
+    bool on_StoreData(uint64_t offset, const uint8_t *data, uint64_t data_size) override;
     bool on_MarkGlErrors() override;
     bool on_ErrorsSinceMark(uint32_t &error) override;
     bool on_BufferStorageState(uint32_t buffer, uint32_t &state, uint32_t &flags, uint64_t &size,
@@ -59,6 +60,7 @@ private:
     uint32_t store(uint32_t buffer, uint64_t bytes, uint32_t memory, uint64_t offset);
     uint32_t made(uint32_t buffer, const GlBufferStores::Store &kept, uint32_t memory, uint64_t offset);
     bool     store_of(uint32_t buffer, GlBufferStores::Store &kept);
+    void     write_own(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
     void     write_in_place(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
     void     copy_into(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t bytes);
 

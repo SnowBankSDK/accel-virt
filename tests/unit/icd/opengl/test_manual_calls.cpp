@@ -2819,61 +2819,48 @@ TEST(manual_calls, without_an_arena_a_buffers_bytes_cross_in_pieces_each_way)
   CHECK(sent_as(current, 0u, writes, 6u));
   CHECK_EQ(current.argument_since(1u, 1u), write_room);
   CHECK_EQ(current.argument_since(1u, 2u), 1u);
-  for (std::uint32_t verdict = 0u; verdict < 6u; verdict++) current.rig().host().gl_errors_since_mark(0u);
-  calls.buffer_data(array_buffer, over, bulk, 0x88E4u);
-  calls.buffer_storage(array_buffer, over, bulk, 0u);
-  calls.named_buffer_data(4u, over, bulk, 0x88E4u);
-  calls.named_buffer_storage(4u, over, bulk, 0u);
-  calls.named_buffer_data_ext(4u, over, bulk, 0x88E4u);
-  calls.named_buffer_storage_ext(4u, over, bulk, 0u);
-  constexpr std::uint32_t mark = glmem::kCmd_MarkGlErrors, since = glmem::kCmd_ErrorsSinceMark;
-  const std::uint32_t storage[] = {
-      mark, ids::kCmd_glBufferData,            since, ids::kCmd_glBufferSubData,         ids::kCmd_glBufferSubData,
-      mark, ids::kCmd_glBufferStorage,         since, glmem::kCmd_WriteBuffer,           glmem::kCmd_WriteBuffer,
-      mark, ids::kCmd_glNamedBufferData,       since, ids::kCmd_glNamedBufferSubData,    ids::kCmd_glNamedBufferSubData,
-      mark, ids::kCmd_glNamedBufferStorage,    since, glmem::kCmd_WriteBuffer,           glmem::kCmd_WriteBuffer,
-      mark, ids::kCmd_glNamedBufferDataEXT,    since, ids::kCmd_glNamedBufferSubDataEXT, ids::kCmd_glNamedBufferSubDataEXT,
-      mark, ids::kCmd_glNamedBufferStorageEXT, since, glmem::kCmd_WriteBuffer,           glmem::kCmd_WriteBuffer};
-  CHECK(sent_as(current, 6u, storage, 30u));
   const intptr_t read = 2 * static_cast<intptr_t>(read_room) + 1;
   for (std::uint32_t answer = 0u; answer < 9u; answer++) current.rig().host().gl_bytes(nullptr, 0u);
   calls.get_buffer_sub_data(array_buffer, 8, read, bulk);
   calls.get_named_buffer_sub_data(4u, 0, read, bulk);
   calls.get_named_buffer_sub_data_ext(4u, 0, read, bulk);
-  CHECK_EQ(current.sent(), 45u);
-  CHECK_EQ(current.sent_since(36u), ids::kCmd_glGetBufferSubData);
-  CHECK_EQ(current.sent_since(38u), ids::kCmd_glGetBufferSubData);
-  CHECK_EQ(current.argument_since(38u, 1u), 8u + 2u * read_room);
-  CHECK_EQ(current.sent_since(39u), ids::kCmd_glGetNamedBufferSubData);
-  CHECK_EQ(current.sent_since(44u), ids::kCmd_glGetNamedBufferSubDataEXT);
+  CHECK_EQ(current.sent(), 15u);
+  CHECK_EQ(current.sent_since(6u), ids::kCmd_glGetBufferSubData);
+  CHECK_EQ(current.sent_since(8u), ids::kCmd_glGetBufferSubData);
+  CHECK_EQ(current.argument_since(8u, 1u), 8u + 2u * read_room);
+  CHECK_EQ(current.sent_since(9u), ids::kCmd_glGetNamedBufferSubData);
+  CHECK_EQ(current.sent_since(14u), ids::kCmd_glGetNamedBufferSubDataEXT);
   current.rig().host().gl_bytes(nullptr, 0u);
   calls.get_buffer_sub_data(array_buffer, 0, static_cast<intptr_t>(read_room), bulk);
   calls.buffer_sub_data(array_buffer, 0, -1, bulk);
-  CHECK_EQ(current.sent(), 46u); }
+  CHECK_EQ(current.sent(), 16u); }
 
-TEST(manual_calls, a_store_the_host_refuses_sends_none_of_the_pieces_its_data_was_cut_into)
+TEST(manual_calls, a_store_whose_data_is_cut_sends_it_after_the_call_for_that_store_and_waits_for_no_verdict)
 { Current       current(no_arena);
   ManualCalls  &calls = current.rig().root().manual();
   const intptr_t over = static_cast<intptr_t>(current.context().wire()->room().inline_write()) + 1;
-  for (std::uint32_t verdict = 0u; verdict < 6u; verdict++)
-    current.rig().host().gl_errors_since_mark(verdict % 2u == 0u ? gl_out_of_memory : gl_invalid_operation);
   const std::uint32_t start = current.sent();
   calls.buffer_data(array_buffer, over, bulk, static_draw);
   calls.buffer_storage(array_buffer, over, bulk, 0u);
   calls.named_buffer_data(4u, over, bulk, static_draw);
-  calls.named_buffer_storage(4u, over, bulk, 0u);
-  calls.named_buffer_data_ext(4u, over, bulk, static_draw);
-  calls.named_buffer_storage_ext(4u, over, bulk, 0u);
-  constexpr std::uint32_t mark = glmem::kCmd_MarkGlErrors, since = glmem::kCmd_ErrorsSinceMark;
-  const std::uint32_t refused[] = {mark, ids::kCmd_glBufferData,            since,
-                                   mark, ids::kCmd_glBufferStorage,         since,
-                                   mark, ids::kCmd_glNamedBufferData,       since,
-                                   mark, ids::kCmd_glNamedBufferStorage,    since,
-                                   mark, ids::kCmd_glNamedBufferDataEXT,    since,
-                                   mark, ids::kCmd_glNamedBufferStorageEXT, since};
+  calls.named_buffer_storage(5u, over, bulk, 0u);
+  calls.named_buffer_data_ext(6u, over, bulk, static_draw);
+  calls.named_buffer_storage_ext(7u, over, bulk, 0u);
+  constexpr std::uint32_t piece = glmem::kCmd_StoreData;
+  const std::uint32_t sent[] = {ids::kCmd_glBufferData,            piece, piece,
+                                ids::kCmd_glBufferStorage,         piece, piece,
+                                ids::kCmd_glNamedBufferData,       piece, piece,
+                                ids::kCmd_glNamedBufferStorage,    piece, piece,
+                                ids::kCmd_glNamedBufferDataEXT,    piece, piece,
+                                ids::kCmd_glNamedBufferStorageEXT, piece, piece};
   CHECK_EQ(current.sent() - start, 18u);
-  CHECK(sent_as(current, start, refused, 18u));
-  CHECK_EQ(current.context().take_error(), 0u); }
+  CHECK(sent_as(current, start, sent, 18u));
+  CHECK_EQ(current.context().take_error(), 0u);
+  current.rig().host().gl_errors_since_mark(gl_invalid_operation);
+  const std::uint32_t judged = current.sent();
+  calls.named_buffer_storage(5u, over, bulk, 0u);
+  const std::uint32_t refused[] = {glmem::kCmd_MarkGlErrors, ids::kCmd_glNamedBufferStorage, glmem::kCmd_ErrorsSinceMark};
+  CHECK(sent_as(current, judged, refused, 3u)); }
 
 TEST(manual_calls, with_an_arena_a_large_write_is_lent_whole)
 { Current current;

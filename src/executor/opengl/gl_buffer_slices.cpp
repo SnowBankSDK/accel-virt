@@ -169,24 +169,36 @@ bool GlBufferSlices::on_ForgetBufferSlice(uint32_t buffer)
     return true;
 }
 
-// The ICD's own bytes are written whatever flags the application gave: into the GL's own store as sub-data, and into
-// any other (a memory object's pages, or a store no call recorded) by a copy, which no storage flag refuses.
 bool GlBufferSlices::on_WriteBuffer(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size)
 {
     AV_SCOPE("GlBufferSlices::on_WriteBuffer");
-    if (data_size == 0u) return true;
-    if (offset > static_cast<uint64_t>(INT64_MAX) || data_size > static_cast<uint64_t>(INT64_MAX) - offset) {
-        errors_.record(gl_invalid_value);
-        return true;
-    }
-    if (buffers_.holds(buffer)) {
-        errors_.record(gl_invalid_operation);
-        return true;
-    }
+    write_own(buffer, offset, data, data_size);
+    return true;
+}
+
+// A store call's data the guest cut into pieces is its own, sent without waiting for the verdict: it belongs to the store
+// that call made, and a refused call has no effect (GL 4.6 2.3.1), so its pieces are dropped rather than written into
+// whatever store the buffer had before.
+bool GlBufferSlices::on_StoreData(uint64_t offset, const uint8_t *data, uint64_t data_size)
+{
+    AV_SCOPE("GlBufferSlices::on_StoreData");
+    uint32_t buffer = 0u;
+    if (book_.made(buffer)) write_own(buffer, offset, data, data_size);
+    return true;
+}
+
+// The ICD's own bytes are written whatever flags the application gave: into the GL's own store as sub-data, and into
+// any other (a memory object's pages, or a store no call recorded) by a copy, which no storage flag refuses.
+void GlBufferSlices::write_own(uint32_t buffer, uint64_t offset, const uint8_t *data, uint64_t data_size)
+{
+    AV_SCOPE("GlBufferSlices::write_own");
+    if (data_size == 0u) return;
+    if (offset > static_cast<uint64_t>(INT64_MAX) || data_size > static_cast<uint64_t>(INT64_MAX) - offset)
+        return errors_.record(gl_invalid_value);
+    if (buffers_.holds(buffer)) return errors_.record(gl_invalid_operation);
     GlBufferStores::Store kept = {};
     if (store_of(buffer, kept) && takes_sub_data(kept.kind_)) write_in_place(buffer, offset, data, data_size);
     else copy_into(buffer, offset, data, data_size);
-    return true;
 }
 
 // GL 4.6 6.2: BufferSubData into immutable storage made without DYNAMIC_STORAGE_BIT is an INVALID_OPERATION (glBufferData's

@@ -87,3 +87,14 @@ glBufferData of GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD (AMD_pinned_memory). A pin
 records GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with
 the flags glBufferData gives (BufferStorageState)."""
 params = ["u32 buffer", "u64 memory", "u64 offset", "u64 bytes"]
+
+[[command]]
+name = "StoreData"
+id = 0x8008
+doc = """`data` at `offset` of the store the last store call before this one made (glBufferData, glBufferStorage or a named
+form, sent without the data the guest cuts into these pieces): the host writes it into that call's buffer, whatever storage
+flags the application gave and whatever pages hold the store, when its GL took the call, and drops it when the host or its
+GL refused the call, which then has no effect (GL 4.6 2.3.1), so the guest sends the pieces without waiting for the
+verdict. Pieces no store call precedes, or that an allocating command came between, are dropped. An `offset` and size the
+store does not hold record GL_INVALID_VALUE."""
+params = ["u64 offset", "bytes data"]

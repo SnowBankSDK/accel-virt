@@ -1226,6 +1226,52 @@ TEST(opengl_backend_software, a_bind_the_gl_refuses_leaves_the_binding_that_call
   CHECK_EQ(store_state_in(backend, refused).flags, map_write);
   backend.shut_down(); }
 
+namespace {
+
+bool store_data(OpenGlBackend &backend, std::uint64_t offset, const std::uint8_t (&bytes)[16])
+{
+    Command command(av::glmemproto::kCmd_StoreData);
+    command.pod64(offset).pod64(sizeof bytes).pod8(0u);
+    for (const std::uint8_t byte : bytes) command.pod8(byte);
+    return command.run(backend);
+}
+
+}
+
+TEST(opengl_backend_software, the_data_after_a_store_the_gl_refuses_is_dropped_and_after_one_it_takes_fills_that_store)
+{ if (skipped()) return;
+  constexpr unsigned      array_buffer = 0x8892u, map_write = 0x0002u, static_draw = 0x88E4u;
+  constexpr std::uint32_t invalid_operation_kind = 2u;
+  constexpr std::uint8_t  first[16] = {9u, 9u, 9u, 9u, 8u, 8u, 8u, 8u, 7u, 7u, 7u, 7u, 6u, 6u, 6u, 6u};
+  constexpr std::uint8_t  written[16] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u};
+  OpenGlBackend backend(executor_log.opengl());
+  CHECK(backend.initialize(software().display(), nullptr, nullptr));
+  const unsigned kept = make_buffer_of(backend);
+  const unsigned data = make_buffer_of(backend);
+  const unsigned fixed = make_buffer_of(backend);
+  const unsigned late = make_buffer_of(backend);
+  CHECK(kept != 0u && data != 0u && fixed != 0u && late != 0u);
+  CHECK(storage(backend, kept, first, map_write));
+  CHECK(Command(av::glproto::kCmd_glNamedBufferStorage).varint(kept).varint(16u).pod8(0u).varint(map_write).run(backend));
+  CHECK(store_data(backend, 0u, written));
+  CHECK(Command(av::glproto::kCmd_glBindBuffer).varint(array_buffer).varint(kept).run(backend));
+  CHECK(Command(av::glproto::kCmd_glBufferData).varint(array_buffer).varint(16u).pod8(0u).varint(static_draw).run(backend));
+  CHECK(store_data(backend, 0u, written));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, invalid_operation_kind), 2u);
+  CHECK(stored_bytes_of(backend, kept, first));
+  CHECK(Command(av::glproto::kCmd_glNamedBufferData).varint(data).varint(16u).pod8(0u).varint(static_draw).run(backend));
+  CHECK(store_data(backend, 0u, written));
+  CHECK(stored_bytes_of(backend, data, written));
+  CHECK(Command(av::glproto::kCmd_glNamedBufferStorage).varint(fixed).varint(16u).pod8(0u).varint(map_write).run(backend));
+  CHECK(store_data(backend, 0u, written));
+  CHECK(stored_bytes_of(backend, fixed, written));
+  CHECK(Command(av::glproto::kCmd_glNamedBufferStorage).varint(late).varint(16u).pod8(0u).varint(map_write).run(backend));
+  CHECK(Command(av::glproto::kCmd_glDeleteBuffers).varint(1u).pod8(1u).varint(sizeof(unsigned)).pod32(0u).run(backend));
+  CHECK(store_data(backend, 0u, written));
+  CHECK(!stored_bytes_of(backend, late, written));
+  CHECK_EQ(OpenGlBackendProbe::errors(backend, invalid_operation_kind), 2u);
+  backend.shut_down(); }
+
 TEST(opengl_backend_software, a_cube_map_or_array_a_sibling_made_is_charged_every_face_and_layer_when_stored_by_name)
 { if (skipped()) return;
   constexpr std::uint64_t mib = 1ull << 20;

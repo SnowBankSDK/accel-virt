@@ -988,3 +988,37 @@ TEST(gl_buffer_slices, a_pin_the_gl_cannot_make_is_an_invalid_operation_and_leav
   CHECK_EQ(stored, 1u);
   CHECK_EQ(rig.word.count(invalid_operation_kind), 7u);
   CHECK(rig.book.invariants_hold()); }
+
+TEST(gl_buffer_slices, a_store_s_data_goes_into_the_store_the_gl_took_and_a_refused_store_s_goes_nowhere)
+{ Rig rig;
+  with_ring(rig);
+  CHECK(rig.slices.knows(av::glmemproto::kCmd_StoreData));
+  const std::uint8_t data[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+  CHECK(rig.slices.on_StoreData(0u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 0u);
+  recorded(rig, 3u, Kind::data, 0x0103u);
+  CHECK(rig.slices.on_StoreData(8u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 1u);
+  CHECK_EQ(in_place.buffer, 3u);
+  CHECK_EQ(in_place.at, 8);
+  CHECK_EQ(in_place.size, static_cast<GLsizeiptr>(sizeof data));
+  CHECK_EQ(rig.book.open(3u, av::GlBufferStores::Store{Kind::storage, 0u, 64u}), av::Status::ok);
+  rig.book.settle(invalid_operation);
+  CHECK(rig.slices.on_StoreData(0u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 1u);
+  recorded(rig, 4u, Kind::storage, 0u);
+  CHECK(rig.slices.on_StoreData(16u, data, sizeof data));
+  CHECK_EQ(in_place.calls, 2u);
+  CHECK_EQ(in_place.buffer, 4u);
+  CHECK(rig.slices.on_StoreData(~std::uint64_t{0}, data, sizeof data));
+  CHECK_EQ(rig.word.count(invalid_value_kind), 1u);
+  const std::uint32_t deleted[] = {4u};
+  rig.book.forget(1, deleted);
+  CHECK(rig.slices.on_StoreData(0u, data, sizeof data));
+  recorded(rig, 5u, Kind::slice, 0x0002u);
+  CHECK(rig.slices.on_StoreData(0u, data, sizeof data));
+  CHECK_EQ(ring_calls.copies, 1u);
+  CHECK_EQ(ring_calls.copy_into, 5u);
+  CHECK_EQ(in_place.calls, 2u);
+  CHECK_EQ(rig.word.count(invalid_operation_kind), 0u);
+  rig.slices.release(); }

@@ -2,7 +2,6 @@
 #include "harness/icd/gl_context_rig.hpp"
 #include "harness/icd/recording_thread_lock.hpp"
 #include "icd/opengl/buffer_mapping.hpp"
-#include "icd/opengl/buffer_pieces.hpp"
 #include "icd/opengl/buffer_shadows.hpp"
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/guest_gl_context.hpp"
@@ -137,27 +136,19 @@ TEST(store_replacement, what_another_context_of_the_group_holds_is_judged_and_en
   CHECK(!group.keeps(*group.sharer, 5u));
   CHECK(group.table.invariants_hold()); }
 
-TEST(store_replacement, pieces_after_the_call_or_state_kept_for_it_need_the_hosts_verdict)
+TEST(store_replacement, state_kept_for_the_call_needs_the_hosts_verdict_and_data_that_follows_it_does_not)
 { Group group;
-  av::ClientTransport   &wire = *group.owner->wire();
-  av::glicd::BufferPieces pieces(wire);
-  const std::size_t     room = wire.room().inline_write() > wire.blobs().room() ? wire.room().inline_write()
-                                                                                 : wire.blobs().room();
-  const std::uint8_t    byte = 0u;
-  std::uint32_t         mark = group.commands();
+  av::ClientTransport &wire = *group.owner->wire();
+  const std::size_t    room = wire.room().inline_write() > wire.blobs().room() ? wire.room().inline_write()
+                                                                               : wire.blobs().room();
+  std::uint32_t        mark = group.commands();
   { StoreReplacement store(group.table, *group.owner, 5u, 16, true);
-    CHECK(!store.cut(pieces, &byte));
-    CHECK(!store.cut(pieces, nullptr));
+    store.open();
+    CHECK(store.taken()); }
+  { StoreReplacement store(group.table, *group.owner, 6u, static_cast<intptr_t>(room) + 1, true);
     store.open();
     CHECK(store.taken()); }
   CHECK_EQ(group.commands(), mark);
-  { StoreReplacement store(group.table, *group.owner, 6u, static_cast<intptr_t>(room) + 1, true);
-    CHECK(store.cut(pieces, &byte));
-    store.open();
-    group.rig.host().gl_errors_since_mark(out_of_memory);
-    CHECK(!store.taken()); }
-  CHECK_EQ(group.commands() - mark, 2u);
-  mark = group.commands();
   { StoreReplacement store(group.table, *group.owner, 7u, 16, false);
     store.keeps();
     store.open();

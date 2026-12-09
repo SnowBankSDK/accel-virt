@@ -730,11 +730,11 @@ void ManualCalls::buffer_data(uint32_t target, intptr_t size, const void *data, 
     if (target == PinnedBuffers::target) return pin_storage(*context, size, data);
     StoreReplacement store(contexts_, *context, replaced_on(*context, target), size, data != nullptr);
     BufferPieces     pieces(*context->wire());
-    const bool       cut = store.cut(pieces, data);
+    const bool       cut = pieces.cuts_write(size, data);
     store.refills();
     store.open();
     glproto::av_glBufferData(*context->wire(), target, size, cut ? nullptr : data, usage);
-    if (store.taken() && cut) pieces.write(target, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (store.taken() && cut) pieces.write_store(static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *data, uint32_t flags)
@@ -751,12 +751,12 @@ void ManualCalls::buffer_storage(uint32_t target, intptr_t size, const void *dat
         context->slices().place(wire, buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return store.took();
     BufferPieces pieces(wire);
-    const bool   cut = store.cut(pieces, data);
+    const bool   cut = pieces.cuts_write(size, data);
     store.open();
     glproto::av_glBufferStorage(wire, target, size, cut ? nullptr : data, flags);
-    if (!store.taken() || !bound_to(*context, target, buffer)) return;
-    store.keep_flags(buffer, flags);
-    if (cut) pieces.write_buffer(buffer, 0u, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (!store.taken()) return;
+    if (cut) pieces.write_store(static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (bound_to(*context, target, buffer)) store.keep_flags(buffer, flags);
 }
 
 void ManualCalls::named_buffer_data(uint32_t buffer, intptr_t size, const void *data, uint32_t usage)
@@ -768,12 +768,11 @@ void ManualCalls::named_buffer_data(uint32_t buffer, intptr_t size, const void *
     if (refused != 0u) return context->record(refused);
     StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
     BufferPieces     pieces(*context->wire());
-    const bool       cut = store.cut(pieces, data);
+    const bool       cut = pieces.cuts_write(size, data);
     store.refills();
     store.open();
     glproto::av_glNamedBufferData(*context->wire(), buffer, size, cut ? nullptr : data, usage);
-    if (store.taken() && cut)
-        pieces.write_named(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (store.taken() && cut) pieces.write_store(static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const void *data, uint32_t flags)
@@ -787,12 +786,12 @@ void ManualCalls::named_buffer_storage(uint32_t buffer, intptr_t size, const voi
     if (context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return store.took();
     BufferPieces pieces(*context->wire());
-    const bool   cut = store.cut(pieces, data);
+    const bool   cut = pieces.cuts_write(size, data);
     store.open();
     glproto::av_glNamedBufferStorage(*context->wire(), buffer, size, cut ? nullptr : data, flags);
     if (!store.taken()) return;
+    if (cut) pieces.write_store(static_cast<size_t>(size), static_cast<const uint8_t *>(data));
     store.keep_flags(buffer, flags);
-    if (cut) pieces.write_buffer(buffer, 0u, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::named_buffer_data_ext(uint32_t buffer, intptr_t size, const void *data, uint32_t usage)
@@ -804,12 +803,11 @@ void ManualCalls::named_buffer_data_ext(uint32_t buffer, intptr_t size, const vo
     if (refused != 0u) return context->record(refused);
     StoreReplacement store(contexts_, *context, buffer, size, data != nullptr);
     BufferPieces     pieces(*context->wire());
-    const bool       cut = store.cut(pieces, data);
+    const bool       cut = pieces.cuts_write(size, data);
     store.refills();
     store.open();
     glproto::av_glNamedBufferDataEXT(*context->wire(), buffer, size, cut ? nullptr : data, usage);
-    if (store.taken() && cut)
-        pieces.write_named_ext(buffer, 0, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
+    if (store.taken() && cut) pieces.write_store(static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const void *data, uint32_t flags)
@@ -823,12 +821,12 @@ void ManualCalls::named_buffer_storage_ext(uint32_t buffer, intptr_t size, const
     if (context->slices().place(*context->wire(), buffer, static_cast<uint64_t>(size), flags, data) == Status::ok)
         return store.took();
     BufferPieces pieces(*context->wire());
-    const bool   cut = store.cut(pieces, data);
+    const bool   cut = pieces.cuts_write(size, data);
     store.open();
     glproto::av_glNamedBufferStorageEXT(*context->wire(), buffer, size, cut ? nullptr : data, flags);
     if (!store.taken()) return;
+    if (cut) pieces.write_store(static_cast<size_t>(size), static_cast<const uint8_t *>(data));
     store.keep_flags(buffer, flags);
-    if (cut) pieces.write_buffer(buffer, 0u, static_cast<size_t>(size), static_cast<const uint8_t *>(data));
 }
 
 void ManualCalls::vertex_attrib_pointer(uint32_t index, int32_t size, uint32_t type, uint8_t normalized,

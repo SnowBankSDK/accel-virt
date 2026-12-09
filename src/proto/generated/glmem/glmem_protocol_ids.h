@@ -17,5 +17,6 @@ inline constexpr uint32_t kCmd_MarkGlErrors = 0x00038004;
 inline constexpr uint32_t kCmd_ErrorsSinceMark = 0x00038005;
 inline constexpr uint32_t kCmd_BufferStorageState = 0x00038006;
 inline constexpr uint32_t kCmd_PinBuffer = 0x00038007;
+inline constexpr uint32_t kCmd_StoreData = 0x00038008;
 
 }  // namespace av::glmemproto

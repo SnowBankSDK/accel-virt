@@ -37,6 +37,7 @@ public:
     virtual bool on_ErrorsSinceMark(uint32_t& error) = 0;
     virtual bool on_BufferStorageState(uint32_t buffer, uint32_t& state, uint32_t& flags, uint64_t& size, uint32_t& refused) = 0;
     virtual bool on_PinBuffer(uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes) = 0;
+    virtual bool on_StoreData(uint64_t offset, const uint8_t* data, uint64_t data_size) = 0;
 
 protected:
     // `guest` is the context's blob arena, which the implementation owns and

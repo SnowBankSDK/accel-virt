@@ -163,3 +163,33 @@ TEST(gl_store_book, a_buffer_is_held_in_the_share_group_from_the_store_the_gl_ta
   rig.other.forget(1, deleted);
   CHECK(!rig.one.holds(3u));
   CHECK(!rig.other.holds(3u)); }
+
+TEST(gl_store_book, the_last_store_call_names_its_buffer_only_when_the_gl_took_it_and_nothing_allocated_since)
+{ SharedRig rig;
+  std::uint32_t buffer = 9u;
+  CHECK(!rig.one.made(buffer));
+  CHECK_EQ(buffer, 0u);
+  made(rig.one, 3u, first, 0u);
+  CHECK(rig.one.made(buffer));
+  CHECK_EQ(buffer, 3u);
+  CHECK(!rig.other.made(buffer));
+  made(rig.one, 3u, second, invalid_operation);
+  CHECK(!rig.one.made(buffer));
+  made(rig.one, 4u, first, 0u);
+  rig.one.drop();
+  CHECK(!rig.one.made(buffer));
+  made(rig.one, 5u, first, 0u);
+  CHECK_EQ(rig.one.open(6u, first), av::Status::ok);
+  CHECK(!rig.one.made(buffer));
+  rig.one.settle(0u);
+  CHECK(rig.one.made(buffer));
+  CHECK_EQ(buffer, 6u);
+  const std::uint32_t others[] = {5u};
+  rig.one.forget(1, others);
+  CHECK(rig.one.made(buffer));
+  const std::uint32_t deleted[] = {6u};
+  rig.one.forget(1, deleted);
+  CHECK(!rig.one.made(buffer));
+  made(rig.one, 7u, first, 0u);
+  rig.one.part();
+  CHECK(!rig.one.made(buffer)); }

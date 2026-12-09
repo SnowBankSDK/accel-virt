@@ -173,4 +173,13 @@ bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memo
     return t.send_async(kCmd_PinBuffer, b) == ::av::TransportResult::ok;
 }
 
+bool av_glmem_StoreData(::av::ClientTransport& t, uint64_t offset, const void* data, uint64_t data_size) {
+    AV_SCOPE("av_glmem_StoreData");
+    const uint64_t blob_sizes[] = {data_size > inline_bytes ? data_size : 0u};
+    ::av::WireWriter b = (blob_sizes[0]) != 0u ? t.request_writer_with_room(blob_sizes, 1u) : t.request_writer();
+    b.write_pod<uint64_t>(offset);
+    if (!put_bytes(t, b, data, data_size)) return abandon(t);
+    return t.send_async(kCmd_StoreData, b) == ::av::TransportResult::ok;
+}
+
 }  // namespace av::glmemproto

@@ -190,6 +190,21 @@ static bool decode_PinBuffer(ServerDispatch& s, ::av::WireReader& r, ::av::WireW
     return true;
 }
 
+static bool decode_StoreData(ServerDispatch& s, ::av::WireReader& r, ::av::WireWriter& reply, ::av::WireArena& arena) {
+    AV_SCOPE("server:glmem:StoreData");
+    (void)s;
+    (void)reply;
+    (void)arena;
+    uint64_t offset{};
+    if (!r.read_pod(offset)) return false;
+    const uint8_t* data = nullptr;
+    uint64_t data_size = 0u;
+    if (!read_bytes(s, r, arena, data, data_size)) return false;
+    if (r.remaining() != 0u) return false;
+    if (!s.on_StoreData(offset, data, data_size)) return false;
+    return true;
+}
+
 bool knows_command(uint32_t cmd_id) {
     switch (cmd_id) {
         case kCmd_QueryBufferSlicesGL:
@@ -200,6 +215,7 @@ bool knows_command(uint32_t cmd_id) {
         case kCmd_ErrorsSinceMark:
         case kCmd_BufferStorageState:
         case kCmd_PinBuffer:
+        case kCmd_StoreData:
             return true;
         default: return false;
     }
@@ -216,6 +232,7 @@ bool dispatch_command(ServerDispatch& s, uint32_t cmd_id, ::av::WireReader& r,
         case kCmd_ErrorsSinceMark: return decode_ErrorsSinceMark(s, r, reply, arena);
         case kCmd_BufferStorageState: return decode_BufferStorageState(s, r, reply, arena);
         case kCmd_PinBuffer: return decode_PinBuffer(s, r, reply, arena);
+        case kCmd_StoreData: return decode_StoreData(s, r, reply, arena);
         default: return false;
     }
 }

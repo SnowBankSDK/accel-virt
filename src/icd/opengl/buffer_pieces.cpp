@@ -82,6 +82,18 @@ void BufferPieces::write_buffer(uint32_t buffer, uint64_t offset, size_t bytes, 
     }
 }
 
+// The data of the store call sent just before, which the host writes into the store that call made and drops when the call
+// was refused (StoreData).
+void BufferPieces::write_store(size_t bytes, const uint8_t *from)
+{
+    AV_SCOPE("BufferPieces::write_store");
+    icd::Pieces pieces(bytes, wire_.room().inline_write(), wire_);
+    while (pieces.next()) {
+        static_cast<void>(glmemproto::av_glmem_StoreData(wire_, pieces.offset(), from + pieces.offset(), pieces.count()));
+        commands_++;
+    }
+}
+
 void BufferPieces::read(uint32_t target, intptr_t offset, size_t bytes, uint8_t *into)
 {
     AV_SCOPE("BufferPieces::read");

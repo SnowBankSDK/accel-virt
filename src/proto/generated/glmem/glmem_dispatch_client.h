@@ -61,5 +61,12 @@ namespace av::glmemproto {
 // records GL_INVALID_OPERATION and has no effect, as the extension requires; one it makes is recorded as pinned storage with
 // the flags glBufferData gives (BufferStorageState).
 [[nodiscard]] bool av_glmem_PinBuffer(::av::ClientTransport& t, uint32_t buffer, uint64_t memory, uint64_t offset, uint64_t bytes);
+// `data` at `offset` of the store the last store call before this one made (glBufferData, glBufferStorage or a named
+// form, sent without the data the guest cuts into these pieces): the host writes it into that call's buffer, whatever storage
+// flags the application gave and whatever pages hold the store, when its GL took the call, and drops it when the host or its
+// GL refused the call, which then has no effect (GL 4.6 2.3.1), so the guest sends the pieces without waiting for the
+// verdict. Pieces no store call precedes, or that an allocating command came between, are dropped. An `offset` and size the
+// store does not hold record GL_INVALID_VALUE.
+[[nodiscard]] bool av_glmem_StoreData(::av::ClientTransport& t, uint64_t offset, const void* data, uint64_t data_size);
 
 }  // namespace av::glmemproto

@@ -9,7 +9,6 @@ class ClientTransport;
 
 namespace av::glicd {
 
-class BufferPieces;
 class GlContextTable;
 class GuestGlContext;
 
@@ -21,7 +20,6 @@ public:
     StoreReplacement(const StoreReplacement &) = delete;
     StoreReplacement &operator=(const StoreReplacement &) = delete;
 
-    bool cut(BufferPieces &pieces, const void *data);
     void keeps();
     void refills();
     void open();

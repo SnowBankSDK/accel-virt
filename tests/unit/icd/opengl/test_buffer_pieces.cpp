@@ -120,6 +120,17 @@ TEST(buffer_pieces, a_slice_write_is_cut_into_pieces_one_request_holds)
   CHECK_EQ(host.count_of(av::glmemproto::kCmd_WriteBuffer), 4u);
   CHECK(host.largest_request() <= 256u * 1024u); }
 
+TEST(buffer_pieces, a_store_s_data_is_cut_into_pieces_one_request_holds)
+{ GlTransferHost host;
+  const std::size_t awkward = awkward_for(host);
+  Pattern        data(awkward);
+  BufferPieces   pieces(host);
+  pieces.write_store(awkward, data.bytes());
+  CHECK_EQ(pieces.commands(), 4u);
+  CHECK_EQ(host.count_of(av::glmemproto::kCmd_StoreData), 4u);
+  CHECK_EQ(host.count_of(av::glmemproto::kCmd_WriteBuffer), 0u);
+  CHECK(host.largest_request() <= 256u * 1024u); }
+
 TEST(buffer_pieces, a_read_of_any_size_comes_back_whole_from_its_offset)
 { for (std::uint32_t way = 0u; way < 3u; way++) {
       GlTransferHost host;

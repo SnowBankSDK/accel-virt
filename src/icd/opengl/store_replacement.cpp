@@ -1,7 +1,6 @@
 #include "icd/opengl/store_replacement.hpp"
 
 #include "core/trace/function_scope.hpp"
-#include "icd/opengl/buffer_pieces.hpp"
 #include "icd/opengl/gl_context_table.hpp"
 #include "icd/opengl/guest_gl_context.hpp"
 #include "icd/opengl/mapped_buffers.hpp"
@@ -17,15 +16,6 @@ StoreReplacement::StoreReplacement(GlContextTable &contexts, GuestGlContext &con
       elsewhere_(contexts.held_elsewhere(context, buffer)), doubted_(false), judged_(false), refills_(false)
 {
     AV_SCOPE("StoreReplacement::StoreReplacement");
-}
-
-// Data too large for one command follows the call in pieces, which a refused call must not write into the old store.
-bool StoreReplacement::cut(BufferPieces &pieces, const void *data)
-{
-    AV_SCOPE("StoreReplacement::cut");
-    const bool cut = pieces.cuts_write(size_, data);
-    doubted_ = doubted_ || cut;
-    return cut;
 }
 
 // The call leaves state here that only a taken call may and that is used at once: the pages a pin lends, given back
