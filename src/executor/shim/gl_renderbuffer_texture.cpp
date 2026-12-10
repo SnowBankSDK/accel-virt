@@ -2,7 +2,9 @@
 
 #include "core/trace/function_scope.hpp"
 #include "executor/shim/gl_context.hpp"
+#include "executor/shim/egl_extensions.hpp"
 #include "executor/shim/gl_display.hpp"
+#include "executor/shim/gl_extensions.hpp"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -18,7 +20,8 @@ using DestroyImage = unsigned (*)(void *, void *);
 
 GlRenderbufferTexture::GlRenderbufferTexture()
     : create_image_(nullptr), destroy_image_(nullptr), image_target_texture_(nullptr), gen_textures_(nullptr),
-      bind_texture_(nullptr), delete_textures_(nullptr), errors_(), context_(nullptr), display_(nullptr)
+      bind_texture_(nullptr), delete_textures_(nullptr), errors_(), listed_(false), context_(nullptr),
+      display_(nullptr)
 {
     AV_SCOPE("GlRenderbufferTexture::GlRenderbufferTexture");
 }
@@ -28,7 +31,15 @@ void GlRenderbufferTexture::configure(GlContext &context, const GlDisplay &displ
     AV_SCOPE("GlRenderbufferTexture::configure");
     context_ = &context;
     display_ = &display;
+    listed_ = false;
     if (!context.make_current()) return;
+    // A name that resolves says nothing: Mesa resolves glEGLImageTargetTexture2DOES on every context. The texture of
+    // a renderbuffer needs the GL to list OES_EGL_image and its EGL to make images of renderbuffers.
+    GlExtensions gl;
+    gl.configure(context);
+    EglExtensions egl;
+    egl.configure(display.handle());
+    listed_ = gl.lists("GL_OES_EGL_image") && egl.lists("EGL_KHR_gl_renderbuffer_image");
     create_image_ = reinterpret_cast<CreateImage>(context.resolve("eglCreateImageKHR"));
     destroy_image_ = reinterpret_cast<DestroyImage>(context.resolve("eglDestroyImageKHR"));
     image_target_texture_ =
@@ -45,12 +56,13 @@ void GlRenderbufferTexture::give_back()
     AV_SCOPE("GlRenderbufferTexture::give_back");
     context_ = nullptr;
     display_ = nullptr;
+    listed_ = false;
 }
 
 bool GlRenderbufferTexture::makes_textures() const
 {
     AV_SCOPE("GlRenderbufferTexture::makes_textures");
-    return create_image_ != nullptr && destroy_image_ != nullptr && image_target_texture_ != nullptr &&
+    return listed_ && create_image_ != nullptr && destroy_image_ != nullptr && image_target_texture_ != nullptr &&
            gen_textures_ != nullptr && bind_texture_ != nullptr && delete_textures_ != nullptr &&
            errors_.resolved() && display_ != nullptr;
 }

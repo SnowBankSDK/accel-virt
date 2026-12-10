@@ -45,7 +45,7 @@ void GlSharedBuffer::give_back()
 bool GlSharedBuffer::makes_buffers() const
 {
     AV_SCOPE("GlSharedBuffer::makes_buffers");
-    return import_ != nullptr && import_->imports_memory() && create_buffers_ != nullptr &&
+    return import_ != nullptr && import_->places_buffers() && create_buffers_ != nullptr &&
            storage_mem_ != nullptr && buffer_parameter_ != nullptr && delete_buffers_ != nullptr &&
            errors_.resolved();
 }

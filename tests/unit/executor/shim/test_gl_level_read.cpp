@@ -121,7 +121,38 @@ TEST(gl_level_read, a_context_with_a_read_logs_nothing)
   DriverLog    lines(log, "avcl: ");
   GlLevelRead  read;
   choose(read, context(4, 6, radeonsi_list));
+  read.resolved(true);
   read.report(lines);
   choose(read, context(4, 6, without_robustness));
+  read.resolved(true);
   read.report(lines);
   CHECK_EQ(log.lines(), 0u); }
+
+TEST(gl_level_read, a_promised_read_that_does_not_resolve_logs_one_line_naming_the_function)
+{ RecordingLog log;
+  DriverLog    lines(log, "avcl: ");
+  GlLevelRead  read;
+  choose(read, context(4, 4, radeonsi_list));
+  read.resolved(false);
+  read.report(lines);
+  CHECK_EQ(log.lines(), 1u);
+  CHECK_EQ(log.holding("glGetnTexImageARB"), 1u);
+  choose(read, context(4, 6, without_robustness));
+  read.report(lines);
+  CHECK_EQ(log.lines(), 2u);
+  CHECK_EQ(log.holding("promises glGetnTexImage and"), 1u); }
+
+TEST(gl_level_read, a_read_is_not_resolved_until_told_and_never_without_a_name)
+{ RecordingLog log;
+  DriverLog    lines(log, "avcl: ");
+  GlLevelRead  read;
+  choose(read, context(4, 6, radeonsi_list));
+  read.resolved(true);
+  choose(read, context(4, 6, radeonsi_list));
+  read.report(lines);
+  CHECK_EQ(log.lines(), 1u);
+  choose(read, context(4, 4, without_robustness));
+  read.resolved(true);
+  read.report(lines);
+  CHECK_EQ(log.lines(), 2u);
+  CHECK_EQ(log.holding("below 4.5"), 1u); }

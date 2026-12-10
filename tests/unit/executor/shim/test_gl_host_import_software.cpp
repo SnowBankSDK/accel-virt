@@ -3,7 +3,12 @@
 #include "executor/sharing/driver_uuids.hpp"
 #include "executor/sharing/shared_payload.hpp"
 #include "executor/shim/gl_context.hpp"
+#include "executor/shim/egl_extensions.hpp"
+#include "executor/shim/gl_display.hpp"
+#include "executor/shim/gl_extensions.hpp"
 #include "executor/shim/gl_host_import.hpp"
+#include "executor/shim/gl_renderbuffer_texture.hpp"
+#include "executor/shim/gl_shared_buffer.hpp"
 #include "harness/executor/payload_of.hpp"
 #include "harness/executor/software_gl.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -64,8 +69,20 @@ struct GlHostImportProbe {
         if (real_memory != nullptr) import.import_memory_fd_ = counted_memory;
     }
 
+    // What a context says of itself, said for it: it takes a dma-buf as memory, and does or does not place a buffer
+    // in memory it was handed.
+    static void say(GlHostImport &import, bool imports_memory, bool places_buffers)
+    {
+        import.dma_bufs_ = imports_memory;
+        import.buffers_ = places_buffers;
+    }
     static std::uint32_t      devices(const GlHostImport &import) { return import.device_count_; }
     static const DriverUuids &device(const GlHostImport &import, std::uint32_t index) { return import.devices_[index]; }
+};
+
+struct GlRenderbufferTextureProbe {
+    static bool listed(const GlRenderbufferTexture &textures) { return textures.listed_; }
+    static void unlist(GlRenderbufferTexture &textures) { textures.listed_ = false; }
 };
 
 std::uint32_t GlHostImportProbe::imports = 0u;
@@ -122,6 +139,7 @@ public:
     ~Rig() { context_.close(); }
 
     bool             opened() const { return opened_; }
+    av::GlContext    &context() { return context_; }
     av::GlHostImport &import() { return import_; }
 
     // What the context reports through EXT_external_objects, asked here without the import's help, with one byte
@@ -260,3 +278,54 @@ TEST(gl_host_import_software, a_dma_buf_the_gl_does_not_take_as_its_own_opaque_f
   std::uint32_t name = 0u;
   if (rig.import().import_memory(shared, block_bytes, name)) rig.import().delete_memory(name);
   CHECK_EQ(GlHostImportProbe::memory_imports, 1u); }
+
+// A name that resolves says nothing of what a context does: Mesa resolves glNamedBufferStorageMemEXT on every
+// context. A buffer is placed in handed memory only where the context says it places buffers.
+TEST(gl_host_import_software, a_shared_buffer_is_made_only_where_the_context_says_it_places_buffers)
+{ if (!software().usable()) return;
+  const int shared = made_file();
+  const av::OwnedFd held(shared);
+  CHECK_EQ(::ftruncate(shared, static_cast<off_t>(block_bytes)), 0);
+  Rig rig;
+  if (!rig.opened()) return;
+  av::GlSharedBuffer buffers;
+  buffers.configure(rig.context(), rig.import());
+  GlHostImportProbe::count_memory(rig.import());
+  GlHostImportProbe::say(rig.import(), true, false);
+  CHECK(rig.import().imports_memory());
+  CHECK(!buffers.makes_buffers());
+  std::uint32_t memory = 0u, buffer = 0u;
+  CHECK(!buffers.make(shared, block_bytes, memory, buffer));
+  CHECK_EQ(GlHostImportProbe::memory_imports, 0u);
+  CHECK_EQ(buffer, 0u);
+  GlHostImportProbe::say(rig.import(), true, true);
+  CHECK(buffers.makes_buffers());
+  GlHostImportProbe::say(rig.import(), false, false);
+  CHECK(!buffers.makes_buffers());
+  buffers.give_back(); }
+
+// Mesa resolves glEGLImageTargetTexture2DOES on every context too: the texture of a renderbuffer is made only where
+// the GL lists OES_EGL_image and its EGL makes images of renderbuffers.
+TEST(gl_host_import_software, a_renderbuffer_texture_is_made_only_where_the_gl_and_its_egl_list_the_extensions)
+{ if (!software().usable()) return;
+  Rig rig;
+  if (!rig.opened()) return;
+  av::GlRenderbufferTexture textures;
+  CHECK(!textures.makes_textures());
+  textures.configure(rig.context(), *software().display());
+  av::GlExtensions gl;
+  gl.configure(rig.context());
+  av::EglExtensions egl;
+  egl.configure(software().display()->handle());
+  const bool listed = gl.lists("GL_OES_EGL_image") && egl.lists("EGL_KHR_gl_renderbuffer_image");
+  CHECK_EQ(av::GlRenderbufferTextureProbe::listed(textures), listed);
+  CHECK_EQ(textures.makes_textures(), listed);
+  av::GlRenderbufferTextureProbe::unlist(textures);
+  CHECK(!textures.makes_textures());
+  std::uint32_t texture = 0u;
+  void         *image = nullptr;
+  CHECK(!textures.make(1u, texture, image));
+  CHECK_EQ(texture, 0u);
+  CHECK(image == nullptr);
+  textures.give_back();
+  CHECK(!av::GlRenderbufferTextureProbe::listed(textures)); }

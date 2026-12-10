@@ -11,6 +11,8 @@ namespace av {
 class GlContext;
 class GlDisplay;
 
+struct GlRenderbufferTextureProbe;
+
 class GlRenderbufferTexture {
 public:
     static constexpr uint32_t texture_2d = 0x0DE1u;
@@ -27,6 +29,8 @@ public:
     void               destroy(uint32_t texture, void *image);
 
 private:
+    friend struct GlRenderbufferTextureProbe;
+
     GlContext *current();
 
     void *(*create_image_)(void *, void *, unsigned, void *, const int32_t *);
@@ -36,6 +40,7 @@ private:
     void (APIENTRY *bind_texture_)(GLenum, GLuint);
     void (APIENTRY *delete_textures_)(GLsizei, const GLuint *);
     GlErrorFlags errors_;
+    bool             listed_;
     GlContext       *context_;
     const GlDisplay *display_;
 };

@@ -52,6 +52,7 @@ void GlObjectBytes::configure(GlContext &context)
     get_tex_image_ = level_read_.name() != nullptr
                          ? reinterpret_cast<decltype(get_tex_image_)>(context.resolve(level_read_.name()))
                          : nullptr;
+    level_read_.resolved(get_tex_image_ != nullptr);
     tex_sub_image_1d_ = reinterpret_cast<decltype(tex_sub_image_1d_)>(context.resolve("glTexSubImage1D"));
     tex_sub_image_2d_ = reinterpret_cast<decltype(tex_sub_image_2d_)>(context.resolve("glTexSubImage2D"));
     tex_sub_image_3d_ = reinterpret_cast<decltype(tex_sub_image_3d_)>(context.resolve("glTexSubImage3D"));
