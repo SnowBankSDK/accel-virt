@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-ROOTS = ("km", "wdk-shared", "sdk-shared", "um")
+ROOTS = ("km", "wdk-shared", "sdk-shared", "um", "kmdf")
 
 
 def entries(kit, relative):

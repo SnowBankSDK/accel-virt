@@ -10,7 +10,10 @@ SDK_VERSION=10.0.26100.9169
 SDK_SHA256=475269434dcd808a67853773272f972c3229c0e10c3ddc821290e70cc0f6904d
 KIT_INCLUDE=c/Include/10.0.26100.0
 KIT_LIB=c/Lib/10.0.26100.0/km/x64
-LIBRARIES=(ntoskrnl.lib hal.lib displib.lib BufferOverflowK.lib)
+KMDF=1.15
+KIT_KMDF_INCLUDE=c/Include/wdf/kmdf/$KMDF
+KIT_KMDF_LIB=c/Lib/wdf/kmdf/x64/$KMDF
+LIBRARIES=(ntoskrnl.lib hal.lib displib.lib BufferOverflowK.lib ntstrsafe.lib wdmsec.lib)
 UM_HEADERS=(apiquery2.h consoleapi.h consoleapi2.h consoleapi3.h datetimeapi.h debugapi.h enclaveapi.h
             errhandlingapi.h fibersapi.h fileapi.h fileapifromapp.h handleapi.h heapapi.h ime_cmodes.h imm.h
             interlockedapi.h ioapiset.h jobapi.h jobapi2.h libloaderapi.h mcx.h memoryapi.h minwinbase.h
@@ -32,7 +35,7 @@ KIT=third_party/windows-kit
 CACHE=third_party/.cache
 PINNED="$WDK_ID $WDK_VERSION
 $SDK_ID $SDK_VERSION
-headers km shared um-closure-4 umddi-4"
+headers km shared um-closure-4 umddi-4 kmdf-$KMDF"
 
 if [ -f "$KIT/VERSION" ] && [ "$(cat "$KIT/VERSION")" = "$PINNED" ]; then
     echo "windows kit: $KIT already at pinned versions"
@@ -68,6 +71,7 @@ staging=$(mktemp -d third_party/.windows-kit.XXXXXX)
 trap 'rm -rf "$staging"' EXIT
 
 unzip -q "$wdk" "$KIT_INCLUDE/km/*" "$KIT_INCLUDE/shared/*" LICENSE.txt \
+      "$KIT_KMDF_INCLUDE/*" "$KIT_KMDF_LIB/*" \
       "${LIBRARIES[@]/#/$KIT_LIB/}" "${WDK_UM_HEADERS[@]/#/$KIT_INCLUDE/um/}" -d "$staging/wdk"
 unzip -q "$sdk" "$KIT_INCLUDE/shared/*" "${UM_HEADERS[@]/#/$KIT_INCLUDE/um/}" -d "$staging/sdk"
 
@@ -78,6 +82,8 @@ mv "$staging/sdk/$KIT_INCLUDE/shared" "$staging/kit/include/sdk-shared"
 mv "$staging/sdk/$KIT_INCLUDE/um"     "$staging/kit/include/um"
 mv "$staging/wdk/$KIT_INCLUDE/um/"* "$staging/kit/include/um/"
 mv "$staging/wdk/$KIT_LIB"            "$staging/kit/lib/x64"
+mv "$staging/wdk/$KIT_KMDF_INCLUDE"   "$staging/kit/include/kmdf"
+mv "$staging/wdk/$KIT_KMDF_LIB/"*     "$staging/kit/lib/x64/"
 mv "$staging/wdk/LICENSE.txt"         "$staging/kit/LICENSE.txt"
 python3 -B tools/windows_kit_overlay.py "$staging/kit"
 printf '%s\n' "$PINNED" > "$staging/kit/VERSION"
