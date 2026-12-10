@@ -233,12 +233,14 @@ TEST(client_blob_arena, fits_places_each_blob_in_the_first_segment_with_room)
   CHECK(arena.invariants_hold()); }
 
 TEST(client_blob_arena, a_pointer_is_held_in_any_segment_or_region_and_named_by_its_arena_offset)
-{ std::uint8_t first[64];
-  std::uint8_t second[64];
-  std::uint8_t region[128];
-  ClientBlobArena arena(first, sizeof first);
-  CHECK(arena.add_segment(slot, second, sizeof second));
-  CHECK(arena.add_region(slot * 3u, region, sizeof region));
+{ // One block, so the byte after the second segment is a gap the arena does not hold, wherever the compiler puts locals.
+  alignas(64) std::uint8_t block[64 + 64 + 64 + 128];
+  std::uint8_t *const first = block;
+  std::uint8_t *const second = block + 64;
+  std::uint8_t *const region = block + 192;
+  ClientBlobArena arena(first, 64u);
+  CHECK(arena.add_segment(slot, second, 64u));
+  CHECK(arena.add_region(slot * 3u, region, 128u));
   std::uint64_t offset = 999u;
   CHECK(arena.holds(first + 10, 4u, offset));
   CHECK_EQ(offset, 10u);
