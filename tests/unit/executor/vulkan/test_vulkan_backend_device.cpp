@@ -8,6 +8,7 @@
 #include "executor/host_gpu.hpp"
 #include "executor/exported_memory.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/source_memory.hpp"
 #include "executor/import_table.hpp"
 #include "executor/shim/loader_host_apis.hpp"
@@ -1161,7 +1162,8 @@ TEST(vulkan_backend_device, memory_is_host_visible_to_the_guest_only_where_the_s
 { av::LoaderHostApis &host = opened_host();
   av::MockPlatform       platform;
   av::MockMemoryExporter empty;
-  av::HostMemorySource   typeless(empty, platform);
+  av::MemoryBudgetRule   rule;
+  av::HostMemorySource   typeless(empty, platform, rule);
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       av::HostMemorySource *const source = host.memory_source(i);

@@ -1,5 +1,6 @@
 #include "device/abi/av_executor.h"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/opencl/cl_lent_record.hpp"
 #include "executor/opencl/cl_source_holds.hpp"
 #include "executor/source_memory.hpp"
@@ -43,7 +44,7 @@ void the_driver_frees_the_buffer()
 
 // Guest memory the host keeps for one key, held by the test as a buffer's creator would hold it.
 struct Rig {
-    Rig() : platform(), exporter(), source(exporter, platform), memory(nullptr)
+    Rig() : platform(), exporter(), rule(), source(exporter, platform, rule), memory(nullptr)
     { destructor = Destructor{};
       exporter.add_type(MockMemoryExporter::host_visible | MockMemoryExporter::host_coherent, true);
       AvHostMemory exported = {-1, 0u, 0u};
@@ -61,6 +62,7 @@ struct Rig {
 
     av::MockPlatform       platform;
     MockMemoryExporter     exporter;
+    av::MemoryBudgetRule   rule;
     av::HostMemorySource   source;
     SourceMemory          *memory;
 };

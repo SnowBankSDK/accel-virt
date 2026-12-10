@@ -97,7 +97,7 @@ void LoaderHostApis::enumerate()
         if (opencl_devices_[i].find(uuids_[i].raw())) sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENCL;
         HostLifecycleGate *const gate = lifecycles_.add(uuids_[i].raw(), identity.driver());
         if (compositors_[i].open(uuids_[i].raw(), gate))
-            static_cast<void>(sources_[i].construct(exporters_[i].object(), heap_));
+            static_cast<void>(sources_[i].construct(exporters_[i].object(), heap_, rules_[i]));
         if (gate != nullptr && gl_displays_[i].open(uuids_[i].raw(), *gate)) {
             sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENGL;
             if (sources_[i].constructed())

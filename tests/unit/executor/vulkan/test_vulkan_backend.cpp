@@ -7,6 +7,7 @@
 #include "executor/source_memory.hpp"
 #include "executor/host_gpu.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/vulkan/guest_memory_types.hpp"
 #include "executor/vram_ledger.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
@@ -599,7 +600,8 @@ TEST(vulkan_backend, a_signal_changes_nothing_it_waits_on)
 TEST(vulkan_backend, the_guest_s_device_local_heap_is_capped_by_the_reserve_the_source_holds)
 { av::MockPlatform       platform;
   av::MockMemoryExporter exporter;
-  av::HostMemorySource   source(exporter, platform);
+  av::MemoryBudgetRule   rule;
+  av::HostMemorySource   source(exporter, platform, rule);
   constexpr std::uint64_t card = std::uint64_t{16} << 30u;
   const std::uint32_t     heap = exporter.add_heap(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT, card);
   exporter.add_type(av::MockMemoryExporter::device_local, true, heap);
@@ -627,7 +629,8 @@ TEST(vulkan_backend, the_guest_s_device_local_heap_is_capped_by_the_reserve_the_
 TEST(vulkan_backend, the_guest_s_types_are_the_source_s_learnt_once_per_context)
 { av::MockPlatform       platform;
   av::MockMemoryExporter exporter;
-  av::HostMemorySource   source(exporter, platform);
+  av::MemoryBudgetRule   rule;
+  av::HostMemorySource   source(exporter, platform, rule);
   constexpr std::uint32_t integrated = av::MockMemoryExporter::device_local | av::MockMemoryExporter::host_visible |
                                        av::MockMemoryExporter::host_coherent;
   exporter.add_type(integrated, true);

@@ -3,6 +3,7 @@
 #include "device/abi/av_executor.h"
 #include "executor/context_session.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/shim/host_heap.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
 #include "harness/executor/mock_session_backend.hpp"
@@ -46,7 +47,7 @@ BlobRole arena_at(std::uint32_t slot)
 
 class Parking {
 public:
-    Parking() : sink_(), lines_(sink_, "t: "), exporter_(), heap_(), source_(exporter_, heap_), session_(lines_), block_{}, memory_{}
+    Parking() : sink_(), lines_(sink_, "t: "), exporter_(), heap_(), rule_(), source_(exporter_, heap_, rule_), session_(lines_), block_{}, memory_{}
     {
         exporter_.add_type(av::MockMemoryExporter::host_visible | av::MockMemoryExporter::host_coherent, true);
         CHECK_STATUS(session_.initialize(backend_, block_, sizeof block_), Status::ok);
@@ -73,6 +74,7 @@ private:
     av::DriverLog           lines_;
     av::MockMemoryExporter  exporter_;
     av::HostHeap            heap_;
+    av::MemoryBudgetRule    rule_;
     av::HostMemorySource    source_;
     MockSessionBackend      backend_;
     ContextSession          session_;

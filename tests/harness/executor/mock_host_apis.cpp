@@ -3,7 +3,7 @@
 namespace av {
 
 MockHostApis::MockHostApis() : gpus_{}, rules_{}, count_(0u), questions_(0u), ledger_questions_(0u), log_(), lines_(log_, "shares: "), d3d11_(lines_), d3d11_index_(max_gpus), gl_(nullptr), heap_(), surfaces_(heap_),
-      shares_(heap_, lines_), exporter_(), source_(exporter_, heap_), ledger_(), host_ram_(), lifecycle_(), given_lifecycle_{},
+      shares_(heap_, lines_), exporter_(), source_(exporter_, heap_, rules_[0]), ledger_(), host_ram_(), lifecycle_(), given_lifecycle_{},
       memory_withheld_(false) {}
 
 void MockHostApis::add_gpu(const uint8_t *uuid, uint32_t sub_apis)
