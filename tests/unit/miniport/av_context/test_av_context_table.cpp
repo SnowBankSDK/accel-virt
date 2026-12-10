@@ -950,6 +950,24 @@ TEST(av_context_table_unbind, a_control_queue_full_of_requests_sent_without_wait
   CHECK(fixture.table().invariants_hold());
   delete host; }
 
+TEST(av_context_table_abandon_all, a_reset_device_ends_the_wait_of_the_process_at_once)
+{ Fixture fixture;
+  Host host(fixture.mapped());
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  av::MockKmt       kmt;
+  av::TransportRing ring;
+  CHECK_STATUS(ring.initialize(fixture.ring_memory(), 12u), Status::ok);
+  av::HostWatch watch(kmt, ring);
+  watch.read_page(fixture.fence_page());
+  fixture.complete_through(0u);
+  watch.start();
+  CHECK(watch.keeps_waiting());
+  fixture.table().abandon_all();
+  CHECK(watch.faulted());
+  CHECK(!watch.keeps_waiting());
+  CHECK_EQ(watch.fault_code(), static_cast<std::uint32_t>(av::FaultCode::device_lost));
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
+
 TEST(av_context_table_abandon_all, a_reset_device_serves_and_accepts_nothing_until_unbound)
 { Fixture fixture;
   Host host(fixture.mapped());

@@ -390,6 +390,7 @@ TEST(fullstack_transport, a_power_cycle_loses_the_context_and_a_new_one_echoes)
   CHECK_EQ(rig.fdo().set_power_state(power_d0), 0);
   CHECK(rig.platform().logged_line("avgpu: SetPowerState D0 done"));
   CHECK_EQ(rig.device().device().blobs(), 0u);
+  CHECK(before.host_faulted());
   CHECK(!echoes(before, echo_payload));
   CHECK(before.faulted());
   before.teardown();
@@ -423,6 +424,7 @@ TEST(fullstack_transport, a_timeout_reset_loses_the_context_and_the_restart_runs
                rig.fdo().context()),
            0);
   CHECK_EQ(rig.device().device().blobs(), 0u);
+  CHECK(before.host_faulted());
   CHECK(!echoes(before, echo_payload));
   before.teardown();
 
@@ -449,6 +451,7 @@ TEST(fullstack_transport, a_stop_and_start_under_a_live_transport_leaves_room_fo
   CHECK_EQ(rig.dxgkrnl().live_mappings(), 0u);
   CHECK_EQ(rig.fdo().start_device(), 0);
   CHECK_EQ(rig.device().device().blobs(), 0u);
+  CHECK(before.host_faulted());
   CHECK(!echoes(before, echo_payload));
   before.teardown();
 

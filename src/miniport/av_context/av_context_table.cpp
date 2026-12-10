@@ -706,6 +706,9 @@ void AvContextTable::abandon_all()
                 if (wakes_[slot] != nullptr) platform_.signal_event(wakes_[slot]);
             }
         }
+        // The host device these contexts ran on is gone, and a process waiting on one sees no fence move again:
+        // without the reason in its ring it waits out its whole silence limit before it learns the context is lost.
+        bindings_[slot].object().fail(FaultCode::device_lost);
         bindings_[slot].object().abandon();
         if (contexts_[slot] != nullptr) continue;
         bindings_[slot].destroy();
