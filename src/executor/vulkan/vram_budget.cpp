@@ -5,7 +5,7 @@
 
 namespace av {
 
-VramBudget::VramBudget(BlockSource &blocks) : host_(), account_(), host_account_(), used_{}, allocations_(blocks, Pool::paged)
+VramBudget::VramBudget(BlockSource &blocks) : host_(), rule_(), account_(), host_account_(), used_{}, allocations_(blocks, Pool::paged)
 {
     AV_SCOPE("VramBudget::VramBudget");
 }
@@ -28,12 +28,13 @@ void VramBudget::learn(const VkPhysicalDeviceMemoryProperties &host)
 {
     AV_SCOPE("VramBudget::learn");
     host_ = host;
+    rule_.learn(host);
 }
 
 bool VramBudget::capped(uint32_t heap) const
 {
     AV_SCOPE("VramBudget::capped");
-    return heap < host_.memoryHeapCount && (host_.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u;
+    return rule_.heap_budget(heap, MemoryBudgetRule::Pool::video) == LeaseRecord::Kind::device;
 }
 
 bool VramBudget::system(uint32_t heap) const

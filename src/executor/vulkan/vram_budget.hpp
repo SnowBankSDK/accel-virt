@@ -3,6 +3,7 @@
 
 #include "core/support/keyed_slots.hpp"
 #include "core/support/status.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/vram_account.hpp"
 
 #include <stdint.h>
@@ -48,6 +49,7 @@ private:
     bool capped(uint32_t heap) const;
 
     VkPhysicalDeviceMemoryProperties host_;
+    MemoryBudgetRule                 rule_;
     VramAccount                      account_;
     VramAccount                      host_account_;
     uint64_t                         used_[VK_MAX_MEMORY_HEAPS];
