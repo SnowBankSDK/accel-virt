@@ -469,6 +469,7 @@ endforeach()
 find_file(AV_LAVAPIPE_ICD NAMES lvp_icd.json lvp_icd.x86_64.json PATHS /usr/share/vulkan/icd.d /etc/vulkan/icd.d
           NO_DEFAULT_PATH)
 set(AV_SINGLE_HEAP_ROWS
+  single_heap_count_each_byte_once_device count_each_byte_once_across_the_reservations
   single_heap_memory_given_back_device memory_is_given_back_to_the_budget_take_as_answered
   single_heap_creates_past_the_lease_device creates_past_the_leased_room_are_refused_up_front
   single_heap_staging_refused_device a_staging_allocation_the_host_refuses
