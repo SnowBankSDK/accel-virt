@@ -466,6 +466,29 @@ foreach(src ${AV_UNIT_TESTS})
   endif()
 endforeach()
 
+find_file(AV_LAVAPIPE_ICD NAMES lvp_icd.json lvp_icd.x86_64.json PATHS /usr/share/vulkan/icd.d /etc/vulkan/icd.d
+          NO_DEFAULT_PATH)
+set(AV_SINGLE_HEAP_ROWS
+  single_heap_memory_given_back_device memory_is_given_back_to_the_budget_take_as_answered
+  single_heap_creates_past_the_lease_device creates_past_the_leased_room_are_refused_up_front
+  single_heap_staging_refused_device a_staging_allocation_the_host_refuses
+  single_heap_staging_refused_in_a_batch_device a_staging_allocation_refused_in_an_open_batch)
+while(AV_SINGLE_HEAP_ROWS)
+  list(POP_FRONT AV_SINGLE_HEAP_ROWS entry row)
+  if(AV_LAVAPIPE_ICD)
+    add_test(NAME ${entry} COMMAND test_d3d_backend_device ${row})
+    set_tests_properties(${entry} PROPERTIES ENVIRONMENT
+      "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/${entry}.profraw;MESA_SHADER_CACHE_DISABLE=true;AV_D3D_PATH=${AV_D3D_RUNTIME_DIR};DXVK_LOG_PATH=${CMAKE_BINARY_DIR};VK_DRIVER_FILES=${AV_LAVAPIPE_ICD};AV_EXPECT_SINGLE_HEAP_GPU=1")
+  else()
+    add_test(NAME ${entry} COMMAND ${CMAKE_COMMAND} -E echo
+      "skipped: lavapipe is not installed (no lvp_icd json in /usr/share/vulkan/icd.d or /etc/vulkan/icd.d)")
+    set_tests_properties(${entry} PROPERTIES SKIP_REGULAR_EXPRESSION "skipped:")
+  endif()
+  if(AV_COVERAGE)
+    set_tests_properties(${entry} PROPERTIES FIXTURES_REQUIRED coverage_clean FIXTURES_SETUP coverage_profiles)
+  endif()
+endwhile()
+
 file(GLOB AV_BENCH_SOURCES CONFIGURE_DEPENDS tests/bench/bench_*.cpp)
 list(REMOVE_ITEM AV_BENCH_SOURCES ${CMAKE_SOURCE_DIR}/tests/bench/bench_timer.cpp ${CMAKE_SOURCE_DIR}/tests/bench/malloc_blocks.cpp)
 foreach(src ${AV_BENCH_SOURCES})

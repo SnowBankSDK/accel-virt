@@ -26,6 +26,7 @@
 #include "harness/executor/lease_rig.hpp"
 #include "harness/executor/memory_squeeze.hpp"
 #include "harness/executor/slice_filler.hpp"
+#include "harness/executor/watched_gate.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/d3d/resource_footprint.hpp"
 #include "executor/shim/host_heap.hpp"
@@ -3916,4 +3917,94 @@ TEST(d3d_backend_device, a_sampler_bound_in_every_slot_of_hundreds_of_devices_li
     CHECK_EQ(removed, 0u);
     CHECK_EQ(wire.refused(), 0u);
     held.backend().shut_down();
+}
+
+namespace {
+
+constexpr std::uint64_t dedicated_bytes = std::uint64_t{96} << 20u;
+constexpr std::uint32_t pooled_bytes = 1u << 20u;
+constexpr D3D11_BUFFER_DESC dedicated_staging = {static_cast<UINT>(dedicated_bytes), D3D11_USAGE_STAGING, 0u,
+                                                 D3D11_CPU_ACCESS_READ, 0u, 0u};
+constexpr D3D11_BUFFER_DESC pooled_staging = {pooled_bytes, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+
+struct WatchedDevice {
+    WatchedDevice(av::LoaderHostApis &apis, std::uint32_t index) : runtime(), adapter(nullptr)
+    {
+        CHECK(runtime.open());
+        std::uint8_t uuid[16] = {};
+        apis.gpu_uuid(index, uuid);
+        adapter = runtime.adapter_for(uuid);
+        CHECK(adapter != nullptr);
+    }
+    ~WatchedDevice()
+    {
+        if (adapter != nullptr) adapter->Release();
+    }
+    ID3D11Device *make(ID3D11DeviceContext *&context) const
+    {
+        ID3D11Device *device = nullptr;
+        std::uint32_t level = 0u;
+        CHECK(adapter != nullptr && SUCCEEDED(runtime.create_device11(adapter, device, context, level)));
+        return device;
+    }
+    av::D3dRuntime runtime;
+    IDXGIAdapter1 *adapter;
+};
+
+}
+
+TEST(d3d_backend_device, memory_is_given_back_to_the_budget_take_as_answered_whatever_the_gate_would_answer_later)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const av::VramGate      &gate = apis.vram_gate();
+    const WatchedDevice      maker(apis, index);
+    const av::LeaseRecord::Kind orders[2][2] = {{av::LeaseRecord::Kind::host, av::LeaseRecord::Kind::device},
+                                                {av::LeaseRecord::Kind::device, av::LeaseRecord::Kind::host}};
+    for (const av::LeaseRecord::Kind *order : orders) {
+        const std::uint64_t leaked_at_start = gate.leaked();
+        const std::uint64_t leaked_host_at_start = gate.leaked_host();
+        const std::uint64_t vram_at_start = vram->used();
+        const std::uint64_t host_at_start = host->used();
+        av::WatchedGate watched(maker.runtime, gate);
+        watched.answer(order[0]);
+        ID3D11DeviceContext *context = nullptr;
+        ID3D11Device *const  device = maker.make(context);
+        if (device == nullptr) continue;
+        ID3D11Buffer *large = nullptr;
+        ID3D11Buffer *small[8] = {};
+        const std::vector<av::WatchedGate::Take> made_with_device = watched.takes();
+        CHECK(SUCCEEDED(device->CreateBuffer(&dedicated_staging, nullptr, &large)));
+        for (ID3D11Buffer *&buffer : small) CHECK(SUCCEEDED(device->CreateBuffer(&pooled_staging, nullptr, &buffer)));
+        const std::vector<av::WatchedGate::Take> takes = watched.takes();
+        std::uint32_t large_takes = 0u, chunk_takes = 0u;
+        for (std::size_t at = made_with_device.size(); at < takes.size(); at++) {
+            const av::WatchedGate::Take &take = takes[at];
+            CHECK(av::WatchedGate::system_pool(take.pool));
+            CHECK(take.taken);
+            CHECK_EQ(take.budget, static_cast<std::uint32_t>(order[0]));
+            if (take.bytes >= dedicated_bytes) large_takes++;
+            else chunk_takes++;
+        }
+        CHECK_EQ(large_takes, 1u);
+        CHECK(chunk_takes >= 1u);
+        watched.answer(order[1]);
+        for (ID3D11Buffer *buffer : small)
+            if (buffer != nullptr) buffer->Release();
+        if (large != nullptr) large->Release();
+        if (context != nullptr) context->Release();
+        device->Release();
+        CHECK(watched.taken(order[0]) >= dedicated_bytes);
+        CHECK_EQ(watched.given(av::LeaseRecord::Kind::device), watched.taken(av::LeaseRecord::Kind::device));
+        CHECK_EQ(watched.given(av::LeaseRecord::Kind::host), watched.taken(av::LeaseRecord::Kind::host));
+        for (const av::WatchedGate::Give &give : watched.gives()) CHECK(give.budget < av::LeaseRecord::kinds);
+        CHECK_EQ(gate.leaked(), leaked_at_start);
+        CHECK_EQ(gate.leaked_host(), leaked_host_at_start);
+        CHECK_EQ(vram->used(), vram_at_start);
+        CHECK_EQ(host->used(), host_at_start);
+    }
 }

@@ -51,6 +51,8 @@ struct Device {
     PFN_vkAllocateCommandBuffers allocate_buffers;
     PFN_vkResetCommandPool      reset_pool;
     PFN_vkDestroyCommandPool    destroy_pool;
+    PFN_vkMapMemory             map;
+    VkDeviceSize                failed_map_size;
     bool                        lost;
     bool                        held;
     bool                        stalled;
@@ -167,6 +169,27 @@ public:
         for (Device &slot : devices_)
             if (key != nullptr && slot.key == key) slot.submits++;
         pthread_mutex_unlock(&mutex_);
+    }
+
+    void fail_map(const void *key, VkDeviceSize size)
+    {
+        pthread_mutex_lock(&mutex_);
+        for (Device &slot : devices_)
+            if (key != nullptr && slot.key == key) slot.failed_map_size = size;
+        pthread_mutex_unlock(&mutex_);
+    }
+
+    bool map_fails(const void *key, VkDeviceSize size)
+    {
+        pthread_mutex_lock(&mutex_);
+        bool fails = false;
+        for (Device &slot : devices_)
+            if (key != nullptr && slot.key == key && slot.failed_map_size != 0u && size >= slot.failed_map_size) {
+                slot.failed_map_size = 0u;
+                fails = true;
+            }
+        pthread_mutex_unlock(&mutex_);
+        return fails;
     }
 
     std::uint64_t submits(const void *key)
@@ -318,6 +341,18 @@ VKAPI_ATTR void VKAPI_CALL hold_submits(VkDevice device)
 VKAPI_ATTR void VKAPI_CALL release_submits(VkDevice device)
 {
     registry.release(key_of(device));
+}
+
+VKAPI_ATTR void VKAPI_CALL fail_next_map(VkDevice device, VkDeviceSize size)
+{
+    registry.fail_map(key_of(device), size);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL map_memory(VkDevice handle, VkDeviceMemory memory, VkDeviceSize offset,
+                                          VkDeviceSize size, VkMemoryMapFlags flags, void **data)
+{
+    if (registry.map_fails(key_of(handle), size)) return VK_ERROR_MEMORY_MAP_FAILED;
+    return device_of(handle).map(handle, memory, offset, size, flags, data);
 }
 
 VKAPI_ATTR std::uint64_t VKAPI_CALL submit_count(VkDevice device)
@@ -579,6 +614,7 @@ PFN_vkVoidFunction device_proc(VkDevice handle, const char *name)
         {"vkAllocateCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(&allocate_buffers)},
         {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&reset_pool)},
         {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(&destroy_pool)},
+        {"vkMapMemory", reinterpret_cast<PFN_vkVoidFunction>(&map_memory)},
     };
     if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&get_device_proc_addr);
     if (std::strcmp(name, "vkAvLoseDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&lose_device);
@@ -588,6 +624,7 @@ PFN_vkVoidFunction device_proc(VkDevice handle, const char *name)
     if (std::strcmp(name, "vkAvStallDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&stall_device);
     if (std::strcmp(name, "vkAvResumeDeviceAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&resume_device);
     if (std::strcmp(name, "vkAvPendingResetsAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&pending_resets);
+    if (std::strcmp(name, "vkAvFailNextMapAV") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fail_next_map);
     Device device{};
     if (handle == VK_NULL_HANDLE || !registry.device(key_of(handle), device)) return nullptr;
     const PFN_vkVoidFunction next = device.next(handle, name);
@@ -650,6 +687,8 @@ VKAPI_ATTR VkResult VKAPI_CALL create_device(VkPhysicalDevice physical, const Vk
     kept.allocate_buffers = device_entry<PFN_vkAllocateCommandBuffers>(next_device, device, "vkAllocateCommandBuffers");
     kept.reset_pool = device_entry<PFN_vkResetCommandPool>(next_device, device, "vkResetCommandPool");
     kept.destroy_pool = device_entry<PFN_vkDestroyCommandPool>(next_device, device, "vkDestroyCommandPool");
+    kept.map = device_entry<PFN_vkMapMemory>(next_device, device, "vkMapMemory");
+    kept.failed_map_size = 0u;
     kept.lost = false;
     kept.held = false;
     kept.stalled = false;
