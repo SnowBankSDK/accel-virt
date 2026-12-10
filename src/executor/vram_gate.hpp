@@ -6,6 +6,7 @@
 #include "executor/av_vram_gate.h"
 #include "executor/ledger_relief.hpp"
 #include "executor/vram_account.hpp"
+#include "proto/submission/lease_record.hpp"
 
 #include <stdint.h>
 
@@ -15,15 +16,19 @@ class BlockSource;
 class DriverLog;
 class ByteLedger;
 class HostApis;
+class MemoryBudgetRule;
 
 class GateAccount {
 public:
-    GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger, uint32_t gpu);
+    GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger, uint32_t gpu, const MemoryBudgetRule &rule,
+                DriverLog &lines);
     GateAccount(const GateAccount &) = delete;
     GateAccount &operator=(const GateAccount &) = delete;
 
     VramAccount &vram();
     VramAccount &host();
+    bool         take_as(uint32_t type, uint32_t pool, uint64_t bytes, uint32_t &budget);
+    void         give_to(uint32_t budget, uint64_t bytes);
     uint32_t     gpu() const;
     bool         holds(const VramAccount *account) const;
     bool         charges(const ByteLedger &ledger) const;
@@ -31,10 +36,16 @@ public:
     bool         relief_wanted();
 
 private:
-    VramAccount vram_;
-    VramAccount host_;
-    uint32_t    gpu_;
-    mutable bool wanted_;
+    VramAccount &of(LeaseRecord::Kind kind);
+    void         refuse(const char *what, uint32_t value);
+
+    VramAccount             vram_;
+    VramAccount             host_;
+    uint32_t                gpu_;
+    const MemoryBudgetRule &rule_;
+    DriverLog              &lines_;
+    mutable bool            wanted_;
+    bool                    refused_;
 };
 
 class VramGate final : public LedgerRelief {

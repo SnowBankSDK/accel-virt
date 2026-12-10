@@ -6,14 +6,16 @@
 #include "executor/host_apis.hpp"
 #include "executor/byte_ledger.hpp"
 #include "executor/host_ram_ledger.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/vram_ledger.hpp"
 
 #include <string.h>
 
 namespace av {
 
-GateAccount::GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger, uint32_t gpu)
-    : vram_(vram_ledger), host_(), gpu_(gpu), wanted_(false)
+GateAccount::GateAccount(ByteLedger &vram_ledger, ByteLedger *host_ledger, uint32_t gpu, const MemoryBudgetRule &rule,
+                         DriverLog &lines)
+    : vram_(vram_ledger), host_(), gpu_(gpu), rule_(rule), lines_(lines), wanted_(false), refused_(false)
 {
     AV_SCOPE("GateAccount::GateAccount");
     host_.bind(host_ledger);
@@ -29,6 +31,47 @@ VramAccount &GateAccount::host()
 {
     AV_SCOPE("GateAccount::host");
     return host_;
+}
+
+VramAccount &GateAccount::of(LeaseRecord::Kind kind)
+{
+    AV_SCOPE("GateAccount::of");
+    return kind == LeaseRecord::Kind::host ? host_ : vram_;
+}
+
+bool GateAccount::take_as(uint32_t type, uint32_t pool, uint64_t bytes, uint32_t &budget)
+{
+    AV_SCOPE("GateAccount::take_as");
+    if (pool != static_cast<uint32_t>(MemoryBudgetRule::Pool::system) &&
+        pool != static_cast<uint32_t>(MemoryBudgetRule::Pool::video)) {
+        budget = LeaseRecord::kinds;
+        refuse("a take for memory pool ", pool);
+        return false;
+    }
+    const LeaseRecord::Kind kind = rule_.budget(type, static_cast<MemoryBudgetRule::Pool>(pool));
+    budget = static_cast<uint32_t>(kind);
+    return of(kind).take(bytes);
+}
+
+void GateAccount::give_to(uint32_t budget, uint64_t bytes)
+{
+    AV_SCOPE("GateAccount::give_to");
+    if (budget < LeaseRecord::kinds) of(static_cast<LeaseRecord::Kind>(budget)).give(bytes);
+    else refuse("a give to budget ", budget);
+}
+
+void GateAccount::refuse(const char *what, uint32_t value)
+{
+    AV_SCOPE("GateAccount::refuse");
+    if (__atomic_exchange_n(&refused_, true, __ATOMIC_ACQ_REL)) return;
+    LogLine(lines_)
+        .text("a device's memory account on GPU ")
+        .number(gpu_)
+        .text(" refused ")
+        .text(what)
+        .number(value)
+        .text(": it names no budget; later refusals of this account are not logged")
+        .write();
 }
 
 uint32_t GateAccount::gpu() const
@@ -119,6 +162,21 @@ int gate_relief_wanted(void *account)
     return account != nullptr && static_cast<GateAccount *>(account)->relief_wanted() ? 1 : 0;
 }
 
+int gate_take_as(void *account, uint32_t memory_type, uint32_t pool, uint64_t bytes, uint32_t *budget)
+{
+    AV_SCOPE("gate_take_as");
+    uint32_t named = static_cast<uint32_t>(LeaseRecord::Kind::device);
+    const bool taken = account == nullptr || static_cast<GateAccount *>(account)->take_as(memory_type, pool, bytes, named);
+    if (budget != nullptr) *budget = named;
+    return taken ? 1 : 0;
+}
+
+void gate_give_to(void *account, uint32_t budget, uint64_t bytes)
+{
+    AV_SCOPE("gate_give_to");
+    if (account != nullptr) static_cast<GateAccount *>(account)->give_to(budget, bytes);
+}
+
 }
 
 VramGate::VramGate(HostApis &apis, BlockSource &blocks, DriverLog &lines)
@@ -136,6 +194,8 @@ VramGate::VramGate(HostApis &apis, BlockSource &blocks, DriverLog &lines)
     abi_.take_host = gate_take_host;
     abi_.give_host = gate_give_host;
     abi_.relief_wanted = gate_relief_wanted;
+    abi_.take_as = gate_take_as;
+    abi_.give_to = gate_give_to;
 }
 
 const AvVramGate &VramGate::abi() const
@@ -148,13 +208,15 @@ GateAccount *VramGate::open(const uint8_t *gpu_uuid)
 {
     AV_SCOPE("VramGate::open");
     if (gpu_uuid == nullptr) return nullptr;
-    VramLedger *ledger = nullptr;
-    uint32_t    gpu = 0u;
+    VramLedger             *ledger = nullptr;
+    const MemoryBudgetRule *rule = nullptr;
+    uint32_t                gpu = 0u;
     for (uint32_t index = 0u; index < apis_.gpu_count() && ledger == nullptr; index++) {
         uint8_t uuid[uuid_bytes] = {};
         apis_.gpu_uuid(index, uuid);
         if (memcmp(uuid, gpu_uuid, uuid_bytes) != 0) continue;
         ledger = apis_.vram_ledger(index);
+        rule = apis_.memory_rule(index);
         gpu = index;
     }
     if (ledger == nullptr) return nullptr;
@@ -163,7 +225,7 @@ GateAccount *VramGate::open(const uint8_t *gpu_uuid)
     if (host != nullptr) host->relieve_by(this);
     const ThreadLockHold held(lock_);
     GateAccount *account = nullptr;
-    return accounts_.create(account, *ledger, host, gpu) == Status::ok ? account : nullptr;
+    return accounts_.create(account, *ledger, host, gpu, *rule, lines_) == Status::ok ? account : nullptr;
 }
 
 void VramGate::relieve(const ByteLedger &ledger, const VramAccount *taker)
