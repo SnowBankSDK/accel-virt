@@ -1,5 +1,7 @@
 #include "device/abi/av_executor.h"
 #include "executor/host_apis.hpp"
+#include "executor/memory_budget_rule.hpp"
+#include "harness/executor/gpu_memory_tables.hpp"
 #include "harness/executor/mock_host_apis.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -63,3 +65,15 @@ TEST(host_apis, a_gpu_whose_driver_names_no_render_node_answers_minus_one)
   CHECK_EQ(apis.render_minor(0u), -1);
   CHECK_EQ(apis.render_minor(1u), -1);
   CHECK_EQ(apis.render_minor(0xFFFFFFFFu), -1); }
+
+TEST(host_apis, memory_rule_answers_by_each_gpu_s_own_memory_and_nothing_past_the_last_gpu)
+{ MockHostApis mock;
+  mock.add_gpu(intel, AV_EXECUTOR_SUB_API_VULKAN);
+  mock.add_gpu(intel, AV_EXECUTOR_SUB_API_VULKAN);
+  mock.learn_memory(0u, av::GpuMemoryTables::lavapipe());
+  mock.learn_memory(1u, av::GpuMemoryTables::integrated_with_system_heap());
+  HostApis &apis = mock;
+  const av::MemoryBudgetRule::Pool system = av::MemoryBudgetRule::Pool::system;
+  CHECK(apis.memory_rule(0u) != nullptr && apis.memory_rule(0u)->budget(0u, system) == av::LeaseRecord::Kind::host);
+  CHECK(apis.memory_rule(1u) != nullptr && apis.memory_rule(1u)->budget(0u, system) == av::LeaseRecord::Kind::device);
+  CHECK(apis.memory_rule(2u) == nullptr); }

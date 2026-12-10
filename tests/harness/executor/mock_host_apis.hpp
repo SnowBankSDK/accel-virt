@@ -12,6 +12,7 @@
 #include "executor/host_ram_ledger.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/opencl/cl_freed_memory.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/vram_ledger.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
 
@@ -27,6 +28,7 @@ public:
     MockHostApis();
 
     void add_gpu(const uint8_t *uuid, uint32_t sub_apis);
+    void learn_memory(uint32_t index, const VkPhysicalDeviceMemoryProperties &memory);
 
     uint32_t questions() const;
     uint32_t ledger_questions() const;
@@ -42,21 +44,22 @@ public:
     void     gpu_uuid(uint32_t index, uint8_t *out) override;
     int32_t  render_minor(uint32_t index) override;
     uint32_t sub_apis(uint32_t index) override;
-    const GlDisplay    *gl_display(uint32_t index) override;
-    const OpenClDevice *opencl_device(uint32_t index) override;
-    D3d11HostDevice    *d3d11_device(uint32_t index) override;
-    D3d12HostDevice    *d3d12_device(uint32_t index) override;
-    D3d9HostDevice     *d3d9_device(uint32_t index) override;
-    SharedSurfaces     *surfaces(uint32_t index) override;
-    HostShares         *shares(uint32_t index) override;
-    HostMemorySource   *memory_source(uint32_t index) override;
-    VramLedger         *vram_ledger(uint32_t index) override;
-    VramLedger         &ledger();
-    ClFreedMemory      *cl_freed(uint32_t index) override;
-    ClFreedMemory      &freed();
-    HostRamLedger      *host_ram_ledger() override;
-    HostRamLedger      &host_ram();
-    HostLifecycleGate  *lifecycle_gate(uint32_t index) override;
+    const GlDisplay        *gl_display(uint32_t index) override;
+    const OpenClDevice     *opencl_device(uint32_t index) override;
+    D3d11HostDevice        *d3d11_device(uint32_t index) override;
+    D3d12HostDevice        *d3d12_device(uint32_t index) override;
+    D3d9HostDevice         *d3d9_device(uint32_t index) override;
+    SharedSurfaces         *surfaces(uint32_t index) override;
+    HostShares             *shares(uint32_t index) override;
+    HostMemorySource       *memory_source(uint32_t index) override;
+    VramLedger             *vram_ledger(uint32_t index) override;
+    const MemoryBudgetRule *memory_rule(uint32_t index) override;
+    VramLedger             &ledger();
+    ClFreedMemory          *cl_freed(uint32_t index) override;
+    ClFreedMemory          &freed();
+    HostRamLedger          *host_ram_ledger() override;
+    HostRamLedger          &host_ram();
+    HostLifecycleGate      *lifecycle_gate(uint32_t index) override;
 
 private:
     struct Gpu {
@@ -65,6 +68,7 @@ private:
     };
 
     Gpu             gpus_[max_gpus];
+    MemoryBudgetRule rules_[max_gpus];
     uint32_t        count_;
     uint32_t        questions_;
     uint32_t        ledger_questions_;
