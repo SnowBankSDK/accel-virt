@@ -10,6 +10,9 @@ namespace av {
 namespace {
 constexpr GLenum num_extensions = 0x821Du;
 constexpr GLenum extensions_name = 0x1F03u;
+constexpr GLenum major_version = 0x821Bu;
+constexpr GLenum minor_version = 0x821Cu;
+constexpr GLint  minors_per_major = 10;
 }
 
 GlExtensions::GlExtensions() : get_integerv_(nullptr), get_stringi_(nullptr)
@@ -35,6 +38,16 @@ bool GlExtensions::lists(const char *extension) const
         if (name != nullptr && strcmp(reinterpret_cast<const char *>(name), extension) == 0) return true;
     }
     return false;
+}
+
+uint32_t GlExtensions::version() const
+{
+    AV_SCOPE("GlExtensions::version");
+    if (get_integerv_ == nullptr) return 0u;
+    GLint major = 0, minor = 0;
+    get_integerv_(major_version, &major);
+    get_integerv_(minor_version, &minor);
+    return static_cast<uint32_t>(major * minors_per_major + minor);
 }
 
 }

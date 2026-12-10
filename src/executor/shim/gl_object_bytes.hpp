@@ -2,12 +2,14 @@
 #define AV_GL_OBJECT_BYTES_HPP
 
 #include "executor/shim/gl_error_flags.hpp"
+#include "executor/shim/gl_level_read.hpp"
 #include "proto/generated/opengl/gl_types.h"
 
 #include <stdint.h>
 
 namespace av {
 
+class DriverLog;
 class GlContext;
 class GlLevel;
 
@@ -18,6 +20,7 @@ public:
     GlObjectBytes &operator=(const GlObjectBytes &) = delete;
 
     void configure(GlContext &context);
+    void report(DriverLog &lines) const;
     void give_back();
     bool moves_bytes() const;
 
@@ -51,6 +54,7 @@ private:
     void (APIENTRY *pixel_store_)(GLenum, GLint);
     GlErrorFlags errors_;
     void (APIENTRY *finish_)();
+    GlLevelRead level_read_;
     GlContext *context_;
 };
 
