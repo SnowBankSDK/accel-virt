@@ -383,6 +383,9 @@ TEST(fullstack_transport, a_power_cycle_loses_the_context_and_a_new_one_echoes)
   KmtTransport before(connection, SubApi::vulkan, ring_order, reply_bytes, before_staging, sizeof before_staging);
   CHECK_STATUS(before.initialize(), Status::ok);
   CHECK(echoes(before, echo_payload));
+  // Windows lets no packet outlive these transitions: it idles the node before a power-down or a stop and completes
+  // what a timeout reset abandoned. The rig does neither, so the old context's last packet is settled here first.
+  CHECK_EQ(settled_fences(rig, before), before.submissions_through_kernel());
 
   CHECK_EQ(rig.fdo().set_power_state(power_d3), 0);
   CHECK_EQ(rig.device().device().contexts(), 0u);
@@ -412,6 +415,9 @@ TEST(fullstack_transport, a_timeout_reset_loses_the_context_and_the_restart_runs
   KmtTransport before(connection, SubApi::vulkan, ring_order, reply_bytes, before_staging, sizeof before_staging);
   CHECK_STATUS(before.initialize(), Status::ok);
   CHECK(echoes(before, echo_payload));
+  // Windows lets no packet outlive these transitions: it idles the node before a power-down or a stop and completes
+  // what a timeout reset abandoned. The rig does neither, so the old context's last packet is settled here first.
+  CHECK_EQ(settled_fences(rig, before), before.submissions_through_kernel());
 
   const DdiTable &table = rig.driver().table();
   rig.platform().set_irql(av::Irql::passive);
@@ -444,6 +450,9 @@ TEST(fullstack_transport, a_stop_and_start_under_a_live_transport_leaves_room_fo
   KmtTransport before(connection, SubApi::vulkan, ring_order, reply_bytes, before_staging, sizeof before_staging);
   CHECK_STATUS(before.initialize(), Status::ok);
   CHECK(echoes(before, echo_payload));
+  // Windows lets no packet outlive these transitions: it idles the node before a power-down or a stop and completes
+  // what a timeout reset abandoned. The rig does neither, so the old context's last packet is settled here first.
+  CHECK_EQ(settled_fences(rig, before), before.submissions_through_kernel());
 
   CHECK_EQ(rig.fdo().stop_device(), 0);
   CHECK_EQ(rig.device().device().contexts(), 0u);
