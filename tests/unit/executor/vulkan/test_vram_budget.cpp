@@ -1,6 +1,7 @@
 #include "core/log/driver_log.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
+#include "harness/executor/gpu_memory_tables.hpp"
 #include "executor/vram_account.hpp"
 #include "executor/vram_ledger.hpp"
 #include "executor/vulkan/vram_budget.hpp"
@@ -773,3 +774,22 @@ TEST(vram_budget, a_system_heap_allocation_is_refused_while_the_host_is_below_it
   CHECK_EQ(host.used(), std::uint64_t{0});
   gauge.set(20 * gib, HostRamLedger::refresh_ms);
   CHECK(budget.admit(1u, 2 * gib)); }
+
+TEST(vram_budget, guest_memory_in_the_only_heap_of_a_gpu_whose_heaps_are_all_device_local_is_video_memory)
+{ av::FailingBlocks blocks;
+  VramLedger ledger;
+  HostRamLedger host;
+  ledger.learn(8 * gib);
+  host.budget(10 * gib);
+  VramBudget budget(blocks);
+  budget.bind(&ledger, &host);
+  budget.learn(av::GpuMemoryTables::lavapipe());
+  CHECK(!budget.system(0u));
+  CHECK(budget.admit(0u, 2 * gib));
+  CHECK(budget.commit(0u, 0x20u, 2 * gib) == av::Status::ok);
+  CHECK_EQ(ledger.used(), 2 * gib);
+  CHECK_EQ(host.used(), std::uint64_t{0});
+  CHECK_EQ(budget.held(), 2 * gib);
+  budget.release(0x20u);
+  CHECK_EQ(ledger.used(), std::uint64_t{0});
+  CHECK(budget.invariants_hold()); }
