@@ -44,12 +44,34 @@ struct GlHostImportProbe {
         import.delete_semaphores_ = remove;
         import.fences_ = true;
     }
+    using ImportMemory = void(APIENTRY *)(GLuint, GLuint64, GLenum, GLint);
+
+    static ImportMemory  real_memory;
+    static std::uint32_t memory_imports;
+
+    static void APIENTRY counted_memory(GLuint memory, GLuint64 size, GLenum type, GLint fd)
+    {
+        memory_imports++;
+        real_memory(memory, size, type, fd);
+    }
+
+    // Every memory object import still reaches llvmpipe, and is counted on its way.
+    static void count_memory(GlHostImport &import)
+    {
+        CHECK(import.import_memory_fd_ != nullptr);
+        memory_imports = 0u;
+        real_memory = import.import_memory_fd_;
+        if (real_memory != nullptr) import.import_memory_fd_ = counted_memory;
+    }
+
     static std::uint32_t      devices(const GlHostImport &import) { return import.device_count_; }
     static const DriverUuids &device(const GlHostImport &import, std::uint32_t index) { return import.devices_[index]; }
 };
 
 std::uint32_t GlHostImportProbe::imports = 0u;
 std::uint32_t GlHostImportProbe::made = 0u;
+GlHostImportProbe::ImportMemory GlHostImportProbe::real_memory = nullptr;
+std::uint32_t GlHostImportProbe::memory_imports = 0u;
 
 }
 
@@ -132,6 +154,24 @@ int made_file()
     return fd;
 }
 
+constexpr std::uint64_t block_bytes = 4096u;
+
+// What the host's Vulkan says of the GPU's dma-bufs, for as long as a test holds it; the display learns its own
+// driver back afterwards.
+class Taught {
+public:
+    explicit Taught(const DriverUuids &dma_buf_driver)
+    {
+        if (software().usable()) software().learn_dma_buf_driver(dma_buf_driver);
+    }
+    ~Taught()
+    {
+        if (software().usable()) software().learn_dma_buf_driver(software().own_driver());
+    }
+    Taught(const Taught &) = delete;
+    Taught &operator=(const Taught &) = delete;
+};
+
 }
 
 TEST(gl_host_import_software, learns_the_driver_and_device_its_context_names)
@@ -175,3 +215,48 @@ TEST(gl_host_import_software, a_context_given_back_takes_no_payload)
   std::uint32_t name = 0u;
   CHECK(!rig.import().import_semaphore(PayloadOf(AV_SHARED_HANDLE_OPAQUE_FD, shared, own), name));
   CHECK_EQ(GlHostImportProbe::imports, 0u); }
+
+TEST(gl_host_import_software, imports_memory_only_where_its_gl_is_the_driver_and_device_whose_opaque_fd_a_dma_buf_is)
+{ DriverUuids own, other_driver, other_device;
+  { Rig rig;
+    if (!rig.opened()) return;
+    own = rig.reported();
+    other_driver = rig.reported(0u);
+    other_device = rig.reported(DriverUuids::bytes, 15u);
+    CHECK(own.same(software().own_driver()));
+    CHECK(rig.import().imports_memory());
+    CHECK(rig.import().places_buffers()); }
+  const DriverUuids refused[] = {DriverUuids(), other_driver, other_device};
+  for (const DriverUuids &driver : refused) {
+      const Taught taught(driver);
+      Rig rig;
+      CHECK(rig.opened());
+      CHECK(!rig.import().imports_memory());
+      CHECK(!rig.import().places_buffers());
+  }
+  Rig back;
+  CHECK(back.import().imports_memory()); }
+
+// NVIDIA's GL answers a dma-buf imported as an OPAQUE_FD with GL_OUT_OF_MEMORY, and in a process with no X display
+// that refusal leaves its Vulkan driver unable to allocate device-local host-visible memory: no such descriptor may
+// reach a GL the host's Vulkan does not name for it.
+TEST(gl_host_import_software, a_dma_buf_the_gl_does_not_take_as_its_own_opaque_fd_never_reaches_the_driver)
+{ if (!software().usable()) return;
+  const int shared = made_file();
+  const av::OwnedFd held(shared);
+  CHECK_EQ(::ftruncate(shared, static_cast<off_t>(block_bytes)), 0);
+  { const Taught taught{DriverUuids()};
+    Rig rig;
+    if (!rig.opened()) return;
+    GlHostImportProbe::count_memory(rig.import());
+    std::uint32_t name = 0u;
+    CHECK(!rig.import().import_memory(shared, block_bytes, name));
+    CHECK(!rig.import().import_dedicated_memory(shared, block_bytes, name));
+    CHECK_EQ(GlHostImportProbe::memory_imports, 0u);
+    CHECK_EQ(name, 0u); }
+  Rig rig;
+  if (!rig.opened()) return;
+  GlHostImportProbe::count_memory(rig.import());
+  std::uint32_t name = 0u;
+  if (rig.import().import_memory(shared, block_bytes, name)) rig.import().delete_memory(name);
+  CHECK_EQ(GlHostImportProbe::memory_imports, 1u); }

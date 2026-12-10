@@ -4,10 +4,7 @@
 #include "executor/egl_entry_gate.hpp"
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/opengl/gl_context_attributes.hpp"
-#include "executor/opengl/gl_lent_memory_probe.hpp"
 #include "executor/shim/egl_extensions.hpp"
-#include "executor/shim/gl_context.hpp"
-#include "executor/shim/gl_host_import.hpp"
 #include "proto/context/device_uuid.hpp"
 
 #include <dlfcn.h>
@@ -31,7 +28,7 @@ using GetUnsignedBytev = void (*)(unsigned, unsigned char *);
 
 }
 
-GlDisplay::GlDisplay() : display_(nullptr), gate_(nullptr), textures_(), lent_(false)
+GlDisplay::GlDisplay() : display_(nullptr), gate_(nullptr), textures_(), dma_buf_driver_()
 {
     AV_SCOPE("GlDisplay::GlDisplay");
 }
@@ -108,7 +105,7 @@ void GlDisplay::close()
     if (hold.held()) (void)eglTerminate(display_);
     display_ = nullptr;
     textures_.forget();
-    lent_ = false;
+    dma_buf_driver_ = DriverUuids();
 }
 
 void *GlDisplay::create_context(const GlContextAttributes &attributes, void *share) const
@@ -140,25 +137,18 @@ const GlTextureModifiers &GlDisplay::texture_modifiers() const
     return textures_;
 }
 
-// Asked once, on a context of its own: a context of a session asks nothing and offers the guest buffer slices only
-// where a lent block becomes a memory object here.
-void GlDisplay::learn_lent_memory(MemoryExporter &exporter, uint32_t types)
+// The host's Vulkan names the driver whose OPAQUE_FD a dma-buf of this GPU also is (PhysicalDeviceIdentity); a
+// context of this display hands a dma-buf to its GL only where the GL is that driver (GlHostImport).
+void GlDisplay::learn_dma_buf_driver(const DriverUuids &driver)
 {
-    AV_SCOPE("GlDisplay::learn_lent_memory");
-    lent_ = false;
-    GlContext context;
-    if (!context.open(*this, GlContextAttributes(nullptr), nullptr)) return;
-    GlHostImport import;
-    import.configure(context);
-    lent_ = GlLentMemoryProbe(exporter, types).taken_by(import);
-    import.give_back();
-    context.let_go();
+    AV_SCOPE("GlDisplay::learn_dma_buf_driver");
+    dma_buf_driver_ = driver;
 }
 
-bool GlDisplay::takes_lent_memory() const
+const DriverUuids &GlDisplay::dma_buf_driver() const
 {
-    AV_SCOPE("GlDisplay::takes_lent_memory");
-    return lent_;
+    AV_SCOPE("GlDisplay::dma_buf_driver");
+    return dma_buf_driver_;
 }
 
 bool GlDisplay::make_current(void *context) const

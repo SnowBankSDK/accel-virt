@@ -1,6 +1,8 @@
 #ifndef AV_GL_CONTEXT_HPP
 #define AV_GL_CONTEXT_HPP
 
+#include "executor/sharing/driver_uuids.hpp"
+
 namespace av {
 
 class GlContextAttributes;
@@ -22,6 +24,7 @@ public:
     void              *resolve(const char *name) const;
     void              *handle() const;
     void              *display() const;
+    DriverUuids        dma_buf_driver() const;
 
 private:
     bool current() const;

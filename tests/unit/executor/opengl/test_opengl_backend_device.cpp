@@ -49,6 +49,7 @@ struct OpenGlBackendProbe {
     static void install_hooks(OpenGlBackend &backend) { backend.install_hooks(); }
     static void made_current(OpenGlBackend &backend) { backend.current_ = true; }
     static bool places_buffers(OpenGlBackend &backend) { return backend.import_.places_buffers(); }
+    static bool imports_memory(OpenGlBackend &backend) { return backend.import_.imports_memory(); }
     static bool offers_slices(OpenGlBackend &backend)
     {
         std::uint32_t supported = 0u;
@@ -901,8 +902,9 @@ TEST(opengl_backend_device, shutting_down_deletes_every_sync_it_holds)
       CHECK(backend.fence_for(4u) == nullptr);
   } }
 
-// A guest offered buffer slices lends the host blocks of its memory to place them in; a GL that takes no such block
-// as a memory object would refuse every one, so the offer follows the driver's answer for a block of the source.
+// A guest offered buffer slices lends the host blocks of its memory to place them in. Whether a GL takes such a block
+// comes from what the host's Vulkan says of the GPU's dma-bufs, never from handing the GL one; the driver's own answer
+// for a block of the source, asked last, must agree with it.
 TEST(opengl_backend_device, buffer_slices_are_offered_only_where_the_gl_takes_the_memory_a_guest_lends)
 { Displays displays;
   for (std::uint32_t index = 0u; index < displays.count(); index++) {
@@ -914,10 +916,11 @@ TEST(opengl_backend_device, buffer_slices_are_offered_only_where_the_gl_takes_th
       OpenGlBackend backend(displays.log());
       CHECK(backend.initialize(displays.at(index), nullptr, nullptr));
       static_cast<void>(OpenGlBackendProbe::gl(backend));
-      const bool taken = av::HostGlAnswers().takes_memory_object(allocation.descriptor(), allocation.memory().size());
+      const bool imports = OpenGlBackendProbe::imports_memory(backend);
       const bool offered = OpenGlBackendProbe::offers_slices(backend);
-      CHECK_EQ(displays.at(index)->takes_lent_memory(), taken);
-      CHECK(taken || !offered);
+      const bool taken = av::HostGlAnswers().takes_memory_object(allocation.descriptor(), allocation.memory().size());
+      CHECK_EQ(imports, taken);
+      CHECK(imports || !offered);
       if (taken && OpenGlBackendProbe::places_buffers(backend)) CHECK(offered);
       std::fprintf(stderr, "display %u %s a lent block as a memory object: buffer slices %s\n", index,
                    taken ? "takes" : "refuses", offered ? "offered" : "not offered");

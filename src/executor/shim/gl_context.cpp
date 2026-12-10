@@ -84,6 +84,12 @@ void *GlContext::display() const
     return display_ != nullptr ? display_->handle() : nullptr;
 }
 
+DriverUuids GlContext::dma_buf_driver() const
+{
+    AV_SCOPE("GlContext::dma_buf_driver");
+    return display_ != nullptr ? display_->dma_buf_driver() : DriverUuids();
+}
+
 void *GlContext::resolve(const char *name) const
 {
     AV_SCOPE("GlContext::resolve");

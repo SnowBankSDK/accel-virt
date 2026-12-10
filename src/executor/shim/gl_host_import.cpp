@@ -26,7 +26,7 @@ GlHostImport::GlHostImport()
       gen_semaphores_(nullptr), import_semaphore_fd_(nullptr), delete_semaphores_(nullptr),
       get_integerv_(nullptr), unsigned_bytes_(nullptr), unsigned_bytes_at_(nullptr), devices_{}, device_count_(0u),
       extensions_(), errors_(), context_(nullptr), images_(nullptr),
-      memory_(false), buffers_(false), fences_(false), lent_(false), pins_(false)
+      memory_(false), dma_bufs_(false), buffers_(false), fences_(false), pins_(false)
 {
     AV_SCOPE("GlHostImport::GlHostImport");
 }
@@ -65,7 +65,8 @@ void GlHostImport::configure(GlContext &context)
     learn_devices();
     memory_ = create_memory_objects_ != nullptr && import_memory_fd_ != nullptr &&
               memory_parameter_ != nullptr && delete_memory_objects_ != nullptr && errors_.resolved() && lists("GL_EXT_memory_object_fd");
-    buffers_ = memory_ && lists("GL_EXT_memory_object") && names_buffers();
+    dma_bufs_ = memory_ && lists_device(context.dma_buf_driver());
+    buffers_ = dma_bufs_ && lists("GL_EXT_memory_object") && names_buffers();
     fences_ = gen_semaphores_ != nullptr && import_semaphore_fd_ != nullptr && delete_semaphores_ != nullptr &&
               errors_.resolved() && lists("GL_EXT_semaphore_fd");
     pins_ = memory_ && lists("GL_AMD_pinned_memory");
@@ -77,9 +78,9 @@ void GlHostImport::give_back()
     context_ = nullptr;
     device_count_ = 0u;
     memory_ = false;
+    dma_bufs_ = false;
     buffers_ = false;
     fences_ = false;
-    lent_ = false;
     pins_ = false;
 }
 
@@ -105,6 +106,14 @@ void GlHostImport::learn_devices()
     if (!errors_.clear()) device_count_ = 0u;
 }
 
+bool GlHostImport::lists_device(const DriverUuids &driver) const
+{
+    AV_SCOPE("GlHostImport::lists_device");
+    for (uint32_t index = 0u; index < device_count_; index++)
+        if (devices_[index].same(driver)) return true;
+    return false;
+}
+
 int GlHostImport::opaque_of(const SharedPayload &payload) const
 {
     AV_SCOPE("GlHostImport::opaque_of");
@@ -128,10 +137,14 @@ bool GlHostImport::lists(const char *extension) const
     return extensions_.lists(extension);
 }
 
+// Every block of memory the executor hands a GL is a dma-buf, and EXT_external_objects_fd imports only an OPAQUE_FD of
+// the GL's own driver and device: a dma-buf is one only where the host's Vulkan says so for this GPU and the GL is that
+// driver. NVIDIA's GL answers any other descriptor with GL_OUT_OF_MEMORY, and in a process with no X display the
+// refusal leaves its Vulkan driver unable to allocate device-local host-visible memory from then on.
 bool GlHostImport::imports_memory() const
 {
     AV_SCOPE("GlHostImport::imports_memory");
-    return memory_;
+    return dma_bufs_;
 }
 
 bool GlHostImport::names_buffers() const
@@ -149,19 +162,6 @@ bool GlHostImport::places_buffers() const
 {
     AV_SCOPE("GlHostImport::places_buffers");
     return buffers_;
-}
-
-// Whether the memory a guest lends this GPU becomes a memory object here: the display's answer (GlLentMemoryProbe).
-void GlHostImport::learn_lent(bool taken)
-{
-    AV_SCOPE("GlHostImport::learn_lent");
-    lent_ = taken;
-}
-
-bool GlHostImport::places_lent_buffers() const
-{
-    AV_SCOPE("GlHostImport::places_lent_buffers");
-    return buffers_ && lent_;
 }
 
 // AMD_pinned_memory: the GL reads lent pages through the executor's mapping of them, so a pin needs no memory object of
@@ -188,7 +188,7 @@ bool GlHostImport::import_with(int fd, uint64_t size, GLint dedicated, uint32_t 
 {
     AV_SCOPE("GlHostImport::import_with");
     OwnedFd taken;
-    if (!memory_ || current() == nullptr || !taken.hold_copy(fd)) return false;
+    if (!dma_bufs_ || current() == nullptr || !taken.hold_copy(fd)) return false;
     GLuint made = 0u;
     create_memory_objects_(1, &made);
     static_cast<void>(errors_.clear());

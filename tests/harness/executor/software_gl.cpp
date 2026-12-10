@@ -13,13 +13,14 @@ namespace {
 
 constexpr unsigned gl_renderer = 0x1F01u;
 constexpr unsigned gl_device_uuid = 0x9597u;
+constexpr unsigned gl_driver_uuid = 0x9598u;
 
 using GetString = const unsigned char *(*)(unsigned);
 using GetUnsignedBytev = void (*)(unsigned, unsigned char *);
 
 }
 
-SoftwareGl::SoftwareGl() : gate_(), display_(), uuid_{}, usable_(false)
+SoftwareGl::SoftwareGl() : gate_(), display_(), uuid_{}, driver_{}, usable_(false)
 {
     AV_SCOPE("SoftwareGl::SoftwareGl");
     probe();
@@ -41,6 +42,20 @@ const std::uint8_t *SoftwareGl::uuid() const
 {
     AV_SCOPE("SoftwareGl::uuid");
     return uuid_;
+}
+
+DriverUuids SoftwareGl::own_driver() const
+{
+    AV_SCOPE("SoftwareGl::own_driver");
+    return DriverUuids(driver_, uuid_);
+}
+
+// What the host's Vulkan would say of a GPU's dma-bufs, for a test to set and set back: contexts opened after it
+// learn it.
+void SoftwareGl::learn_dma_buf_driver(const DriverUuids &driver)
+{
+    AV_SCOPE("SoftwareGl::learn_dma_buf_driver");
+    display_.learn_dma_buf_driver(driver);
 }
 
 void SoftwareGl::probe()
@@ -73,6 +88,7 @@ void SoftwareGl::probe()
                                              : nullptr;
             if (renderer != nullptr && std::strstr(renderer, "llvmpipe") != nullptr && unsigned_bytev != nullptr) {
                 unsigned_bytev(gl_device_uuid, uuid_);
+                unsigned_bytev(gl_driver_uuid, driver_);
                 usable_ = true;
             }
         }
@@ -81,6 +97,8 @@ void SoftwareGl::probe()
         eglTerminate(display);
     }
     usable_ = usable_ && display_.open(uuid_, gate_);
+    // The blocks the tests hand llvmpipe are its own kind of descriptor: memory it takes as an OPAQUE_FD of itself.
+    if (usable_) display_.learn_dma_buf_driver(own_driver());
 }
 
 }

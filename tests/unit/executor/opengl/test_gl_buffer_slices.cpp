@@ -739,18 +739,20 @@ TEST(gl_buffer_slices, a_slice_placement_naming_a_buffer_the_executor_made_place
   CHECK(rig.memories.invariants_hold());
   CHECK(rig.privates.invariants_hold()); }
 
-TEST(gl_buffer_slices, slices_are_offered_only_where_the_gl_takes_the_memory_the_guest_lends_as_a_memory_object)
+// The import places buffers only where its GL takes the host's dma-bufs as memory objects (GlHostImport), so a GL that
+// would refuse every block the guest lends offers no slices.
+TEST(gl_buffer_slices, slices_are_offered_only_where_the_gl_places_buffers_in_the_memory_the_guest_lends)
 { Rig rig;
-  av::GlHostImportProbe::place_buffers(rig.import);
   std::uint32_t supported = 7u;
+  CHECK(!rig.import.places_buffers());
   CHECK(rig.slices.on_QueryBufferSlicesGL(supported));
   CHECK_EQ(supported, 0u);
-  rig.import.learn_lent(true);
-  CHECK(rig.import.places_lent_buffers());
+  av::GlHostImportProbe::place_buffers(rig.import);
+  CHECK(rig.import.places_buffers());
   CHECK(rig.slices.on_QueryBufferSlicesGL(supported));
   CHECK_EQ(supported, 1u);
   rig.import.give_back();
-  CHECK(!rig.import.places_lent_buffers());
+  CHECK(!rig.import.places_buffers());
   CHECK(rig.slices.on_QueryBufferSlicesGL(supported));
   CHECK_EQ(supported, 0u); }
 

@@ -1,6 +1,7 @@
 #ifndef AV_GL_DISPLAY_HPP
 #define AV_GL_DISPLAY_HPP
 
+#include "executor/sharing/driver_uuids.hpp"
 #include "executor/shim/gl_texture_modifiers.hpp"
 
 #include <stdint.h>
@@ -9,7 +10,6 @@ namespace av {
 
 class GlContextAttributes;
 class HostLifecycleGate;
-class MemoryExporter;
 
 class GlDisplay {
 public:
@@ -27,8 +27,8 @@ public:
     void *handle() const;
     HostLifecycleGate *lifecycle() const;
     const GlTextureModifiers &texture_modifiers() const;
-    void               learn_lent_memory(MemoryExporter &exporter, uint32_t types);
-    bool               takes_lent_memory() const;
+    void               learn_dma_buf_driver(const DriverUuids &driver);
+    const DriverUuids &dma_buf_driver() const;
     [[nodiscard]] bool make_current(void *context) const;
     void  destroy_context(void *context) const;
     void  release_current() const;
@@ -39,7 +39,7 @@ private:
     void              *display_;
     HostLifecycleGate *gate_;
     GlTextureModifiers textures_;
-    bool               lent_;
+    DriverUuids        dma_buf_driver_;
 };
 
 }

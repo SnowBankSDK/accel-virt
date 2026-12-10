@@ -19,6 +19,8 @@ public:
     bool               usable() const;
     const GlDisplay   *display() const;
     const std::uint8_t *uuid() const;
+    DriverUuids         own_driver() const;
+    void                learn_dma_buf_driver(const DriverUuids &driver);
 
 private:
     void probe();
@@ -26,6 +28,7 @@ private:
     HostLifecycleGate gate_;
     GlDisplay    display_;
     std::uint8_t uuid_[uuid_bytes];
+    std::uint8_t driver_[uuid_bytes];
     bool         usable_;
 };
 

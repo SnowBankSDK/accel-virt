@@ -103,8 +103,7 @@ void LoaderHostApis::enumerate()
             static_cast<void>(sources_[i].construct(exporters_[i].object(), heap_));
         if (gate != nullptr && gl_displays_[i].open(uuids_[i].raw(), *gate)) {
             sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENGL;
-            if (sources_[i].constructed())
-                gl_displays_[i].learn_lent_memory(exporters_[i].object(), sources_[i].object().mappable_types());
+            gl_displays_[i].learn_dma_buf_driver(identity.dma_buf_driver());
         }
     }
     count_ = kept;

@@ -29,8 +29,6 @@ public:
     void give_back();
     bool imports_memory() const;
     bool places_buffers() const;
-    void learn_lent(bool taken);
-    bool places_lent_buffers() const;
     bool pins_pages() const;
 
     [[nodiscard]] bool import_memory(int fd, uint64_t size, uint32_t &name);
@@ -48,6 +46,7 @@ private:
     bool names_buffers() const;
     bool import_with(int fd, uint64_t size, GLint dedicated, uint32_t &name);
     void learn_devices();
+    bool lists_device(const DriverUuids &driver) const;
     int  opaque_of(const SharedPayload &payload) const;
     GlContext *current();
 
@@ -68,9 +67,9 @@ private:
     GlContext *context_;
     GlDmaBufImages *images_;
     bool memory_;
+    bool dma_bufs_;
     bool buffers_;
     bool fences_;
-    bool lent_;
     bool pins_;
 };
 

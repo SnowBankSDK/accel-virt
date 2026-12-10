@@ -9,7 +9,6 @@
 
 #include "executor/sharing/shared_image_shape.hpp"
 #include "executor/sharing/shared_payload.hpp"
-#include "executor/shim/gl_display.hpp"
 
 #include "core/log/log_line.hpp"
 #include "core/support/status.hpp"
@@ -218,7 +217,6 @@ bool OpenGlBackend::initialize(const GlDisplay *display, const AvContextOptions 
     install_hooks();
     gl_.av_fixed_function = granted_fixed_function();
     import_.configure(context_);
-    import_.learn_lent(display->takes_lent_memory());
     images_.configure(context_);
     natives_.configure(context_);
     buffers_.configure(context_, import_);

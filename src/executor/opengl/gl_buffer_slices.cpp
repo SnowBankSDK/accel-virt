@@ -133,7 +133,7 @@ bool GlBufferSlices::run(uint32_t command_id, WireReader &payload, WireWriter &r
 bool GlBufferSlices::on_QueryBufferSlicesGL(uint32_t &supported)
 {
     AV_SCOPE("GlBufferSlices::on_QueryBufferSlicesGL");
-    supported = import_.places_lent_buffers() && gl_.glNamedBufferStorageMemEXT != nullptr && progress_.fences() ? 1u : 0u;
+    supported = import_.places_buffers() && gl_.glNamedBufferStorageMemEXT != nullptr && progress_.fences() ? 1u : 0u;
     return true;
 }
 
