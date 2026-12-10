@@ -1031,22 +1031,23 @@ void judge_without_geometry_stage(av::D3dLoopback &wire, Rig &rig, const Scene &
     else judge_once(wire, rig, scene, samples, kind);
 }
 
+// Whether a GPU here runs vkd3d-proton over guest heaps and judge_on judged it.
 template <typename Judge>
-void on_the_gpu(Judge judge_on)
+bool on_the_gpu(Judge judge_on)
 {
     av::ExecutorLogRig    rig_log;
     av::LoaderHostApis    apis(rig_log.log);
     av::D3d11HostDevice  *device11 = nullptr;
     av::D3d12HostDevice  *device12 = nullptr;
     av::HostMemorySource *source = nullptr;
-    if (!host_devices(apis, device11, device12, source)) return;
+    if (!host_devices(apis, device11, device12, source)) return false;
     av::D3dBackend    backend(rig_log.log);
     av::SessionShares unshared;
     CHECK(backend.initialize(unshared, rig_log.imports, device11, device12));
     av::D3dLoopback wire(backend, rig_log.imports, source, region_bytes, region_bytes);
     if (!imports(*device12, wire)) {
         backend.shut_down();
-        return;
+        return false;
     }
     Rig rig;
     rig.per_vertex_inputs = device12->capabilities().caps().barycentrics != 0u;
@@ -1057,6 +1058,7 @@ void on_the_gpu(Judge judge_on)
     CHECK_EQ(removed, 0u);
     CHECK_EQ(wire.refused(), 0u);
     backend.shut_down();
+    return true;
 }
 
 }
@@ -1148,11 +1150,12 @@ TEST(d3d12_forced_coverage_device, a_pipeline_cached_where_the_pattern_is_comput
 {
     const PrivateShaderCache cache;
     const Scene              scene = shared_edges();
+    bool                     judged = false;
     {
         const WithheldSampleCounts withheld;
-        on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) { judge_once(wire, rig, scene, 4u); });
+        judged = on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) { judge_once(wire, rig, scene, 4u); });
     }
-    CHECK(cache.files() > 0u);
+    if (judged) CHECK(cache.files() > 0u);
     on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) { judge_once(wire, rig, scene, 4u); });
 }
 

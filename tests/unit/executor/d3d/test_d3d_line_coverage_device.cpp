@@ -635,12 +635,12 @@ std::uint32_t binding_models(bool (&heap)[most_gpus])
     void *const library = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
     const UsesDescriptorHeap uses =
         library == nullptr ? nullptr : reinterpret_cast<UsesDescriptorHeap>(dlsym(library, "vkd3d_proton_uses_descriptor_heap"));
-    CHECK(uses != nullptr);
     std::uint32_t gpus = 0u;
-    for (std::uint32_t index = 0u; uses != nullptr && index < apis.gpu_count() && gpus < most_gpus; index++) {
+    for (std::uint32_t index = 0u; index < apis.gpu_count() && gpus < most_gpus; index++) {
         av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
         if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
-        heap[gpus++] = uses(device12->device()) != FALSE;
+        CHECK(uses != nullptr);
+        heap[gpus++] = uses != nullptr && uses(device12->device()) != FALSE;
     }
     if (library != nullptr) dlclose(library);
     return gpus;

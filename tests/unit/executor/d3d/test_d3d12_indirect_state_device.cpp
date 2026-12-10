@@ -1175,12 +1175,12 @@ TEST(d3d12_indirect_state_device, a_null_or_never_set_raw_root_descriptor_binds_
         av::LoaderHostApis apis(rig.log);
         apis.open();
         const BoundRootDescriptors exports;
-        CHECK(exports.present());
         std::uint32_t judged = 0u;
-        for (std::uint32_t index = 0u; exports.present() && index < apis.gpu_count(); index++) {
+        for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
             av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
             if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
-            judge_null_root_descriptors(*device12, exports);
+            CHECK(exports.present());
+            if (exports.present()) judge_null_root_descriptors(*device12, exports);
             judged++;
         }
         if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
@@ -1411,12 +1411,12 @@ TEST(d3d12_indirect_state_device, only_indirect_calls_that_set_root_constant_buf
         av::LoaderHostApis apis(rig.log);
         apis.open();
         const IndirectRootCbvPipelines exports;
-        CHECK(exports.present());
         std::uint32_t judged = 0u;
-        for (std::uint32_t index = 0u; exports.present() && index < apis.gpu_count(); index++) {
+        for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
             av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
             if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
-            judge_indirect_root_cbv_pipelines(*device12, exports);
+            CHECK(exports.present());
+            if (exports.present()) judge_indirect_root_cbv_pipelines(*device12, exports);
             judged++;
         }
         if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
@@ -1492,12 +1492,12 @@ TEST(d3d12_indirect_state_device, a_pipeline_state_holds_no_pointer_into_the_byt
         apis.open();
         const Vkd3dCore core;
         const auto bytecode_of = reinterpret_cast<PipelineBytecode>(core.symbol("vkd3d_proton_get_pipeline_bytecode"));
-        CHECK(bytecode_of != nullptr);
         std::uint32_t judged = 0u;
-        for (std::uint32_t index = 0u; bytecode_of != nullptr && index < apis.gpu_count(); index++) {
+        for (std::uint32_t index = 0u; index < apis.gpu_count(); index++) {
             av::D3d12HostDevice *const device12 = apis.d3d12_device(index);
             if (device12 == nullptr || device12->device() == nullptr || !is_wanted(apis, index)) continue;
-            judge_held_bytecode(*device12, bytecode_of);
+            CHECK(bytecode_of != nullptr);
+            if (bytecode_of != nullptr) judge_held_bytecode(*device12, bytecode_of);
             judged++;
         }
         if (judged == 0u) std::fprintf(stderr, "no GPU here runs vkd3d-proton: nothing judged\n");
