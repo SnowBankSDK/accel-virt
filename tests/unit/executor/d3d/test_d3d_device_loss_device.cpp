@@ -1553,3 +1553,52 @@ TEST(carried_share, a_recorded_resource_is_made_again_as_it_was_and_marked_as_th
     remade_buffer->Release();
     remade_texture->Release();
 }
+
+TEST(d3d_device_loss_device, memory_whose_mapping_fails_is_freed_and_its_charge_given_back)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    std::uint32_t index = 0u;
+    while (apis.d3d11_device(index) != device) index++;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    using FailNextMap = void (*)(VkDevice, VkDeviceSize);
+    const VkDevice vulkan = device->vulkan().table().device();
+    const auto     fail_next_map = reinterpret_cast<FailNextMap>(vkGetDeviceProcAddr(vulkan, "vkAvFailNextMapAV"));
+    if (fail_next_map == nullptr) {
+        std::fprintf(stderr, "the device-loss layer is not loaded: nothing judged\n");
+        return;
+    }
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    CHECK(backend.initialize(first_shares, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t   hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK(av_d3d_Finish11(wire, &removed));
+    constexpr std::uint32_t buffer_bytes = 128u << 20u;
+    constexpr std::uint64_t slack = std::uint64_t{16} << 20u;
+    constexpr std::uint32_t usage_dynamic = 2u;
+    ResourceDesc buffer = {};
+    buffer.dimension = 1u;
+    buffer.width = buffer_bytes;
+    buffer.usage = usage_dynamic;
+    buffer.bind_flags = bind_vertex;
+    const std::uint64_t charged_before = vram->used() + host->used();
+    fail_next_map(vulkan, buffer_bytes);
+    CHECK(av_d3d_CreateResource(wire, 100u, buffer, 0u, 0u, 0u));
+    CHECK(av_d3d_Finish11(wire, &removed));
+    const std::uint64_t charged_after = vram->used() + host->used();
+    std::fprintf(stderr, "charged before the create whose mapping failed: %llu, after: %llu\n",
+                 static_cast<unsigned long long>(charged_before), static_cast<unsigned long long>(charged_after));
+    CHECK_EQ(rig.sink.holding("the host made no resource 100 "), 1u);
+    CHECK(charged_after <= charged_before + slack);
+    CHECK(av_d3d_CreateResource(wire, 101u, buffer, 0u, 0u, 0u));
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK_EQ(rig.sink.holding("the host made no resource 101 "), 0u);
+    CHECK(vram->used() + host->used() >= charged_after + buffer_bytes);
+    backend.shut_down();
+}
