@@ -205,6 +205,7 @@ TEST(fullstack_host_memory, an_import_keeps_the_memory_after_its_chunk_is_closed
   chunk.view()[0x20u] = 0x7Eu;
   CHECK_STATUS(import.import(resource), Status::ok);
   CHECK_STATUS(chunk.release(), Status::ok);
+  CHECK(av::settle_device(rig.device().host(), rig.device().device()));
   CHECK_EQ(executor.held_memory(), 0u);
   CHECK_EQ(executor.live_memory(), 1u);
   CHECK_EQ(rig.device().host().live_placements(), 0u);

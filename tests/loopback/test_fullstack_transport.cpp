@@ -291,6 +291,7 @@ TEST(fullstack_transport, a_chunk_the_window_cannot_hold_is_refused_through_the_
   CHECK_STATUS(close.encode(bytes, sizeof bytes), Status::ok);
   CHECK_STATUS(kmt.escape(adapter, connection.device(), transport.context(), bytes, sizeof bytes), Status::ok);
   CHECK_EQ(rig.device().host().live_placements(), 0u);
+  CHECK(av::settle_device(rig.device().host(), rig.device().device()));
   CHECK_EQ(executor.held_memory(), 0u);
   CHECK_EQ(rig.platform().process_mappings(), 3u);
   CHECK_STATUS(kmt.escape(adapter, connection.device(), transport.context(), bytes, sizeof bytes),
