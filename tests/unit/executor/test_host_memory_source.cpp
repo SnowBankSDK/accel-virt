@@ -3,6 +3,7 @@
 #include "executor/exported_memory.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/host_ram_ledger.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "executor/memory_exporter.hpp"
 #include "executor/source_memory.hpp"
@@ -63,7 +64,14 @@ HostMemoryRequest vulkan(std::uint32_t type)
 
 class Rig {
 public:
-    Rig() : platform(), exporter(), source(exporter, platform) {}
+    Rig() : platform(), exporter(), rule(), source(exporter, platform, rule) {}
+
+    void learn_the_gpu()
+    {
+        VkPhysicalDeviceMemoryProperties gpu = {};
+        exporter.memory_properties(gpu);
+        rule.learn(gpu);
+    }
 
     std::uint32_t guest_type(std::uint32_t host_type, VkMemoryPropertyFlags flags)
     {
@@ -107,9 +115,10 @@ public:
         return status;
     }
 
-    MockPlatform       platform;
-    MockMemoryExporter exporter;
-    HostMemorySource   source;
+    MockPlatform         platform;
+    MockMemoryExporter   exporter;
+    av::MemoryBudgetRule rule;
+    HostMemorySource     source;
 };
 
 std::uint32_t open_descriptors()
@@ -744,9 +753,10 @@ TEST(host_memory_source_lifetime, freeing_a_domain_lets_go_of_its_keys_alone)
 TEST(host_memory_source_lifetime, the_source_going_frees_everything_it_holds)
 { MockPlatform       platform;
   MockMemoryExporter exporter;
+  av::MemoryBudgetRule rule;
   exporter.add_type(visible | coherent, true);
   {
-      HostMemorySource source(exporter, platform);
+      HostMemorySource source(exporter, platform, rule);
       AvHostMemory     memory = {-1, 0u, 0u};
       CHECK_STATUS(source.allocate(domain, 1u, page, upload, memory), Status::ok);
       ::close(memory.fd);
@@ -778,6 +788,7 @@ TEST(host_memory_source, reports_what_it_maps_and_holds)
 TEST(host_memory_source, reports_the_card_the_cap_and_the_reserve_the_policy_made_of_it)
 { Rig rig;
   rig.discrete();
+  rig.learn_the_gpu();
   AvHostMemory memory = {};
   CHECK_STATUS(rig.allocate(1u, readback, memory), Status::ok);
   rig.source.reserve_vram(600u);
@@ -977,14 +988,22 @@ namespace {
 
 class HostRamRig {
 public:
-    HostRamRig() : platform(), exporter(), source(exporter, platform), ledger()
+    HostRamRig() : platform(), exporter(), rule(), source(exporter, platform, rule), ledger()
     {
         const std::uint32_t card = exporter.add_heap(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT, 16ull << 30);
         const std::uint32_t system = exporter.add_heap(0u, 32ull << 30);
         card_ = card;
         exporter.add_type(visible | coherent, true, system);
         exporter.add_type(visible | coherent | cached, true, system);
+        learn_the_gpu();
         source.use_host_ram(&ledger);
+    }
+
+    void learn_the_gpu()
+    {
+        VkPhysicalDeviceMemoryProperties gpu = {};
+        exporter.memory_properties(gpu);
+        rule.learn(gpu);
     }
 
     Status allocate(std::uint64_t key, HostMemoryRequest request, std::uint64_t size)
@@ -995,11 +1014,16 @@ public:
         return status;
     }
 
-    void add_bar() { exporter.add_type(local | visible | coherent, true, card_); }
+    void add_bar()
+    {
+        exporter.add_type(local | visible | coherent, true, card_);
+        learn_the_gpu();
+    }
 
-    MockPlatform       platform;
-    MockMemoryExporter exporter;
-    HostMemorySource   source;
+    MockPlatform         platform;
+    MockMemoryExporter   exporter;
+    av::MemoryBudgetRule rule;
+    HostMemorySource     source;
     av::HostRamLedger  ledger;
 
 private:
@@ -1069,13 +1093,14 @@ TEST(host_memory_source_host_ram, memory_in_the_cards_own_heap_is_not_charged_to
   rig.source.free_domain(domain); }
 
 TEST(host_memory_source_host_ram, destroying_the_source_returns_what_was_never_freed)
-{ MockPlatform       platform;
-  MockMemoryExporter exporter;
-  av::HostRamLedger  ledger;
+{ MockPlatform         platform;
+  MockMemoryExporter   exporter;
+  av::MemoryBudgetRule rule;
+  av::HostRamLedger    ledger;
   exporter.add_heap(0u, 32ull << 30);
   exporter.add_type(visible | coherent | cached, true, 0u);
   {
-    HostMemorySource source(exporter, platform);
+    HostMemorySource source(exporter, platform, rule);
     source.use_host_ram(&ledger);
     AvHostMemory memory = {-1, 0u, 0u};
     CHECK_STATUS(source.allocate(domain, 1u, 5u * page, readback, memory), Status::ok);
@@ -1460,3 +1485,34 @@ TEST(host_memory_source_imports_heaps, every_mappable_type_must_import_alike_thr
   av::MemoryExporter &refusing = half.exporter;
   CHECK(!refusing.imports_alike(unalike));
   CHECK(!half.source.imports_heaps()); }
+
+TEST(host_memory_source_host_ram, where_every_heap_is_device_local_uploads_and_readbacks_are_host_memory_and_guest_vulkan_memory_is_video_memory)
+{ av::HostRamLedger host;
+  av::VramLedger    video;
+  Rig rig;
+  const std::uint32_t card = rig.exporter.add_heap(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT, 16ull << 30);
+  rig.exporter.add_type(local | visible | coherent | cached, true, card);
+  rig.learn_the_gpu();
+  host.budget(16u * page);
+  video.learn(16ull << 30);
+  rig.source.use_host_ram(&host);
+  rig.source.use_vram_ledger(&video);
+  AvHostMemory memory = {};
+  CHECK_STATUS(rig.allocate(1u, upload, memory, 2u * page), Status::ok);
+  CHECK_STATUS(rig.allocate(2u, readback, memory, 3u * page), Status::ok);
+  CHECK_EQ(host.used(), 5u * page);
+  CHECK_EQ(video.used(), 0u);
+  CHECK_STATUS(rig.allocate(3u, vulkan(rig.guest_type(0u, local | visible | coherent | cached)), memory, 4u * page),
+               Status::ok);
+  CHECK_EQ(video.used(), 4u * page);
+  CHECK_EQ(host.used(), 5u * page);
+  CHECK_STATUS(rig.allocate(4u, readback, memory, 12u * page), Status::no_memory);
+  CHECK_EQ(host.used(), 5u * page);
+  CHECK_EQ(video.used(), 4u * page);
+  rig.source.free(domain, 1u);
+  CHECK_EQ(host.used(), 3u * page);
+  rig.source.free(domain, 3u);
+  CHECK_EQ(video.used(), 0u);
+  rig.source.free_domain(domain);
+  CHECK_EQ(host.used(), 0u);
+  CHECK_EQ(video.used(), 0u); }

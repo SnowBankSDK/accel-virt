@@ -5,6 +5,7 @@
 #include "core/trace/report_gate.hpp"
 #include "core/trace/state_writer.hpp"
 #include "device/abi/av_executor.h"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/memory_exporter.hpp"
 #include "executor/owned_fd.hpp"
 
@@ -12,8 +13,8 @@ namespace av {
 
 static_assert(GuestMemoryTypes::no_type == HostMemoryRequest::memory_types);
 
-HostMemorySource::HostMemorySource(MemoryExporter &exporter, BlockSource &blocks)
-    : exporter_(exporter), memories_(blocks), aliases_(blocks), placed_(blocks), placed_sequence_(0u), lock_(), host_(), asked_(0u), mappable_(0u),
+HostMemorySource::HostMemorySource(MemoryExporter &exporter, BlockSource &blocks, const MemoryBudgetRule &rule)
+    : exporter_(exporter), memories_(blocks), aliases_(blocks), placed_(blocks), placed_sequence_(0u), lock_(), host_(), rule_(rule), asked_(0u), mappable_(0u),
       visible_(0u), alike_(0u), unsnooped_(0u), guest_pat_honoured_(false), vulkan_(), vram_(), host_ram_(), device_ram_(), reuse_()
 {
     AV_SCOPE("HostMemorySource::HostMemorySource");
@@ -116,6 +117,14 @@ bool HostMemorySource::system_type(uint32_t type) const
     return heap >= host_.memoryHeapCount || (host_.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0u;
 }
 
+bool HostMemorySource::charges_host(HostMemoryRequest request, uint32_t type) const
+{
+    AV_SCOPE("HostMemorySource::charges_host");
+    const MemoryBudgetRule::Pool pool =
+        request.kind() == HostMemoryRequest::Kind::vulkan ? MemoryBudgetRule::Pool::video : MemoryBudgetRule::Pool::system;
+    return rule_.budget(type, pool) == LeaseRecord::Kind::host;
+}
+
 uint32_t HostMemorySource::first_type(uint32_t among, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags refused) const
 {
     AV_SCOPE("HostMemorySource::first_type");
@@ -182,7 +191,7 @@ Status HostMemorySource::allocate(uint32_t domain, uint64_t key, uint64_t size, 
     uint64_t       charged = 0u;
     bool           charged_device = false;
     for (uint32_t choice = 0u; choice < count && type == HostMemoryRequest::memory_types; choice++) {
-        const bool system = system_type(types[choice]);
+        const bool system = charges_host(request, types[choice]);
         if (system && !host_ram_.take(size)) continue;
         if (!system && !device_ram_.take(size)) continue;
         if (exporter_.allocate(types[choice], size, exported) == Status::ok) {
@@ -520,9 +529,7 @@ void HostMemorySource::report(StateWriter &writer) const
     memories_.for_each([&bytes](const SourceMemory &memory) { bytes += memory.size(); });
     writer.number("bytes", bytes);
     writer.number("host_ram_held_bytes", host_ram_.held());
-    uint64_t total = 0u;
-    for (uint32_t heap = 0u; heap < host_.memoryHeapCount; heap++)
-        if ((host_.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u) total += host_.memoryHeaps[heap].size;
+    const uint64_t total = rule_.video_bytes();
     writer.number("vram_total_bytes", total);
     writer.number("vram_cap_bytes", vram_.cap_for(total));
     writer.number("vram_reserve_bytes", vram_.reserve_for(total));
