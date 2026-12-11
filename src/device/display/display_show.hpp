@@ -5,6 +5,7 @@
 #include "device/abi/av_executor.h"
 #include "device/display/display_clock.hpp"
 #include "device/host/host.hpp"
+#include "device/threading/main_loop_call.hpp"
 
 #include <stdint.h>
 
@@ -14,7 +15,7 @@ struct DisplayShowProbe;
 
 class DisplayShow {
 public:
-    DisplayShow(Host &host, HostRoutine exporter, void *context);
+    DisplayShow(Host &host, HostRoutine exporter, void *context, HostRoutine shown, void *shown_context);
     ~DisplayShow();
     DisplayShow(const DisplayShow &) = delete;
     DisplayShow &operator=(const DisplayShow &) = delete;
@@ -30,7 +31,7 @@ public:
     void                 stop();
     void                 run();
     [[nodiscard]] Status hold(uint32_t head, const AvExportedImage &image, uint32_t generation);
-    void                 announce(HostRoutine routine, void *context);
+    void                 announce();
     bool                 take(uint32_t head, AvExportedImage &image);
     bool                 running() const;
     bool                 abandoned() const;
@@ -44,6 +45,9 @@ private:
     Host            &host_;
     HostRoutine      exporter_;
     void            *context_;
+    HostRoutine      shown_;
+    void            *shown_context_;
+    MainLoopCall     shown_call_;
     void            *lock_;
     void            *wake_;
     void            *exited_;

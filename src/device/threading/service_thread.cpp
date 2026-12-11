@@ -8,7 +8,7 @@
 namespace av {
 
 ServiceThread::ServiceThread(Host &host)
-    : host_(host), thread_(nullptr), wake_(nullptr), exited_(nullptr), lock_(nullptr), queued_{}, done_{},
+    : host_(host), thread_(nullptr), wake_(nullptr), exited_(nullptr), lock_(nullptr), conclude_call_(host), queued_{}, done_{},
       outstanding_(0u), stopping_(false), concluding_(false), abandoned_(false)
 {
     AV_SCOPE("ServiceThread::ServiceThread");
@@ -29,6 +29,8 @@ Status ServiceThread::start()
     Status status = wake_ == nullptr ? host_.create_event(wake_) : Status::ok;
     if (status == Status::ok && exited_ == nullptr) status = host_.create_event(exited_);
     if (status == Status::ok && lock_ == nullptr) status = host_.create_mutex(lock_);
+    if (status == Status::ok && !conclude_call_.opened())
+        status = conclude_call_.open(&AvServiceThreadConclude, this);
     stopping_ = false;
     if (status == Status::ok) status = host_.start_thread(&AvServiceThreadRun, this, thread_);
     if (status != Status::ok) {
@@ -96,8 +98,9 @@ void ServiceThread::finished(Errand &errand)
     done_.append(errand);
     const bool schedule = !concluding_ && !stopping_;
     concluding_ = concluding_ || schedule;
+    // Under the lock stop() sets stopping_ in: nothing is scheduled on a call stop() has closed.
+    if (schedule) conclude_call_.schedule();
     host_.unlock_mutex(lock_);
-    if (schedule) host_.run_on_main_loop(&AvServiceThreadConclude, this);
 }
 
 void ServiceThread::run()
@@ -145,10 +148,13 @@ void ServiceThread::stop()
                   "it is left running");
         abandoned_ = true;
         thread_ = nullptr;
+        conclude_call_.close();
         return;
     }
     host_.join_thread(thread_);
     thread_ = nullptr;
+    // A conclusion the thread scheduled before it saw stopping_ is withdrawn, and made here instead.
+    conclude_call_.close();
     conclude_done();
 }
 
@@ -167,6 +173,7 @@ uint32_t ServiceThread::outstanding() const
 void ServiceThread::release()
 {
     AV_SCOPE("ServiceThread::release");
+    conclude_call_.close();
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
     if (wake_ != nullptr) host_.destroy_event(wake_);
     if (exited_ != nullptr) host_.destroy_event(exited_);

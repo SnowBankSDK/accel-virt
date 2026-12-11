@@ -156,9 +156,20 @@ static void av_unlock_mutex(void *opaque, void *mutex)
     qemu_mutex_unlock(mutex);
 }
 
-static void av_run_on_main_loop(void *opaque, AvHostRoutine routine, void *context)
+/* A bottom half the device owns: qemu_bh_delete withdraws a run still owed, which a one-shot bottom half cannot. */
+static void *av_create_main_loop_call(void *opaque, AvHostRoutine routine, void *context)
 {
-    aio_bh_schedule_oneshot(qemu_get_aio_context(), routine, context);
+    return qemu_bh_new(routine, context);
+}
+
+static void av_schedule_main_loop_call(void *opaque, void *call)
+{
+    qemu_bh_schedule(call);
+}
+
+static void av_destroy_main_loop_call(void *opaque, void *call)
+{
+    qemu_bh_delete(call);
 }
 
 static uint32_t av_gpu_count(void *opaque)
@@ -1119,7 +1130,9 @@ void virtio_gpu_av_host_init(VirtIOGPUAv *r)
         .lock_mutex = av_lock_mutex,
         .unlock_mutex = av_unlock_mutex,
         .try_lock_mutex = av_try_lock_mutex,
-        .run_on_main_loop = av_run_on_main_loop,
+        .create_main_loop_call = av_create_main_loop_call,
+        .schedule_main_loop_call = av_schedule_main_loop_call,
+        .destroy_main_loop_call = av_destroy_main_loop_call,
         .gpu_count = av_gpu_count,
         .gpu_properties = av_gpu_properties,
         .allocate = av_allocate,

@@ -51,15 +51,14 @@ TEST(errand_run_here, performs_and_concludes_in_one_go)
   CHECK_EQ(errand.finishes, 1u);
   CHECK(errand.finished_ran); }
 
-TEST(errand_item, a_work_item_of_an_errand_performs_it_and_concludes_it_on_the_main_loop)
-{ av::MockHost  host;
-  CountedErrand errand;
+TEST(errand_item, a_work_item_of_an_errand_performs_it_and_its_completion_concludes_it)
+{ CountedErrand errand;
   const av::WorkItem item = errand.item();
   item.run();
   CHECK_EQ(errand.runs, 1u);
   CHECK_EQ(errand.finishes, 0u);
-  item.complete_on(host);
-  CHECK_EQ(host.run_main_loop(), 1u);
+  CHECK(item.completes());
+  item.complete();
   CHECK_EQ(errand.finishes, 1u);
   CHECK(errand.finished_ran); }
 

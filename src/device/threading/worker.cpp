@@ -10,7 +10,7 @@
 namespace av {
 
 Worker::Worker(Host &host, RingConsumer &ring)
-    : host_(host), ring_(ring), signal_(nullptr), doorbell_(host), thread_(nullptr), wake_(nullptr), lock_(nullptr), queue_{}, head_(0u), count_(0u),
+    : host_(host), ring_(ring), signal_(nullptr), doorbell_(host), thread_(nullptr), wake_(nullptr), lock_(nullptr), queue_{}, head_(0u), count_(0u), done_{}, done_count_(0u), completed_call_(host),
       stopping_(false), exit_watch_(nullptr), exited_(false), parted_(false), joined_(false), left_(nullptr)
       {
           AV_SCOPE("Worker::Worker");
@@ -37,6 +37,7 @@ Status Worker::start()
     joined_ = false;
     Status status = host_.create_event(wake_);
     if (status == Status::ok) status = host_.create_mutex(lock_);
+    if (status == Status::ok) status = completed_call_.open(&AvWorkerCompleted, this);
     if (status == Status::ok) status = host_.start_thread(&AvWorkerRun, this, thread_);
     if (status != Status::ok) release();
     return status;
@@ -49,7 +50,7 @@ Status Worker::post(const WorkItem &item)
     if (!running()) return Status::invalid_state;
     host_.lock_mutex(lock_);
     const bool stopping = stopping_;
-    const bool room = !stopping && count_ < queue_capacity;
+    const bool room = !stopping && count_ + done_count_ < queue_capacity;
     if (room) queue_[(head_ + count_++) % queue_capacity] = item;
     host_.unlock_mutex(lock_);
     if (stopping) return Status::invalid_state;
@@ -141,6 +142,8 @@ void Worker::join()
 void Worker::release()
 {
     AV_SCOPE("Worker::release");
+    completed_call_.close();
+    complete_done();
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
     if (wake_ != nullptr) host_.destroy_event(wake_);
     thread_ = nullptr;
@@ -248,7 +251,7 @@ void Worker::serve()
                 return ring_.detach();
             }
             item.run();
-            item.complete_on(host_);
+            finished(item);
         }
         if (signal_ != nullptr) signal_->drain();
         ring_.service();
@@ -259,13 +262,43 @@ void Worker::forgo_queued()
 {
     AV_SCOPE("Worker::forgo_queued");
     host_.lock_mutex(lock_);
-    WorkItem forgone[queue_capacity];
-    const uint32_t count = count_;
-    for (uint32_t index = 0u; index < count; index++) forgone[index] = queue_[(head_ + index) % queue_capacity];
+    bool owed = false;
+    for (uint32_t index = 0u; index < count_; index++) {
+        const WorkItem &forgone = queue_[(head_ + index) % queue_capacity];
+        if (!forgone.completes()) continue;
+        done_[done_count_++] = forgone;
+        owed = true;
+    }
     head_ = 0u;
     count_ = 0u;
+    if (owed) completed_call_.schedule();
     host_.unlock_mutex(lock_);
-    for (uint32_t index = 0u; index < count; index++) forgone[index].complete_on(host_);
+}
+
+// The thread schedules the worker's own call: release(), after the thread is joined, withdraws a run still owed and
+// completes what is left itself, so no completion runs once the worker is gone and none is lost.
+void Worker::finished(const WorkItem &item)
+{
+    AV_SCOPE("Worker::finished");
+    if (!item.completes()) return;
+    host_.lock_mutex(lock_);
+    done_[done_count_++] = item;
+    completed_call_.schedule();
+    host_.unlock_mutex(lock_);
+}
+
+void Worker::complete_done()
+{
+    AV_SCOPE("Worker::complete_done");
+    host_.require_main_loop("Worker::complete_done");
+    if (lock_ == nullptr) return;
+    WorkItem done[queue_capacity + 1u];
+    host_.lock_mutex(lock_);
+    const uint32_t count = done_count_;
+    for (uint32_t index = 0u; index < count; index++) done[index] = done_[index];
+    done_count_ = 0u;
+    host_.unlock_mutex(lock_);
+    for (uint32_t index = 0u; index < count; index++) done[index].complete();
 }
 
 bool Worker::work_within_spin()

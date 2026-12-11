@@ -26,7 +26,7 @@ struct Counter {
 void bump(void *counter) { static_cast<Counter *>(counter)->value++; }
 
 struct Rendezvous {
-    Host         *host = nullptr;
+    MockHost     *host = nullptr;
     void         *event = nullptr;
     Counter       ran;
     std::uint32_t order[4] = {};
@@ -59,7 +59,7 @@ int memfd(std::uint64_t size)
 TEST(mock_host_start_thread, runs_the_entry_on_another_thread_that_hops_back_to_the_main_loop)
 { MockHost mock; Host &host = mock;
   Rendezvous rendezvous;
-  rendezvous.host = &host;
+  rendezvous.host = &mock;
   CHECK_STATUS(host.create_event(rendezvous.event), Status::ok);
   void *thread = nullptr;
   CHECK_STATUS(host.start_thread(&wait_then_report, &rendezvous, thread), Status::ok);

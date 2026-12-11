@@ -43,7 +43,7 @@ private:
 
 MockHost::MockHost()
     : main_loop_(pthread_self()), violations_{}, logged_(0u), last_log_{}, threads_{}, events_{}, mutexes_{}, gpus_{},
-      gpu_count_(0u), gpu_buses_{}, gpu_on_pci_{}, files_{}, file_count_(0u), work_{}, work_count_(0u), fail_thread_(0u), fail_event_(0u), fail_mutex_(0u),
+      gpu_count_(0u), gpu_buses_{}, gpu_on_pci_{}, files_{}, file_count_(0u), work_{}, work_count_(0u), fail_thread_(0u), fail_event_(0u), fail_mutex_(0u), fail_main_loop_call_(0u), live_main_loop_calls_(0u), withdrawn_main_loop_calls_(0u),
       fail_allocation_(0u), fail_placement_(0u), empty_mapping_(0u), allocations_{}, regions_{}, region_count_(0u),
       splits_{}, split_count_(0u),
       guest_mappings_(static_cast<GuestMapping *>(std::calloc(max_guest_mappings, sizeof(GuestMapping)))),
@@ -75,6 +75,8 @@ MockHost::~MockHost()
     if (live_mutexes() != 0u) registry.record_failure(__FILE__, __LINE__, "%u mutex(es) leaked", live_mutexes());
     if (work_count_ != 0u)
         registry.record_failure(__FILE__, __LINE__, "%u main loop routine(s) never ran", work_count_);
+    if (live_main_loop_calls_ != 0u)
+        registry.record_failure(__FILE__, __LINE__, "%u main loop call(s) leaked", live_main_loop_calls_);
     if (live_allocations() != 0u)
         registry.record_failure(__FILE__, __LINE__, "%u allocation(s) leaked", live_allocations());
     if (live_guest_mappings() != 0u)
@@ -668,9 +670,80 @@ void MockHost::run_on_main_loop(HostRoutine routine, void *context)
         TestRegistry::instance().record_failure(__FILE__, __LINE__, "main loop queue full");
         return;
     }
-    work_[work_count_++] = MainLoopWork{routine, context};
+    work_[work_count_++] = MainLoopWork{routine, context, nullptr};
     pthread_cond_broadcast(&work_queued_);
 }
+
+Status MockHost::create_main_loop_call(HostRoutine routine, void *context, void *&call)
+{
+    StateLock lock(state_);
+    call = nullptr;
+    if (fail_now(fail_main_loop_call_)) return Status::no_memory;
+    auto *const made = static_cast<MainLoopCall *>(std::calloc(1u, sizeof(MainLoopCall)));
+    if (made == nullptr) return Status::no_memory;
+    made->routine = routine;
+    made->context = context;
+    live_main_loop_calls_++;
+    call = made;
+    return Status::ok;
+}
+
+// As a bottom half: scheduled again before it ran, it still runs once.
+void MockHost::schedule_main_loop_call(void *call)
+{
+    auto *const owned = static_cast<MainLoopCall *>(call);
+    StateLock lock(state_);
+    if (owned == nullptr) {
+        TestRegistry::instance().record_failure(__FILE__, __LINE__, "no main loop call to schedule");
+        return;
+    }
+    if (owned->queued) return;
+    if (work_count_ == max_main_loop_work) {
+        TestRegistry::instance().record_failure(__FILE__, __LINE__, "main loop queue full");
+        return;
+    }
+    owned->queued = true;
+    work_[work_count_++] = MainLoopWork{owned->routine, owned->context, owned};
+    pthread_cond_broadcast(&work_queued_);
+}
+
+void MockHost::destroy_main_loop_call(void *call)
+{
+    require_main_loop("MockHost::destroy_main_loop_call");
+    auto *const owned = static_cast<MainLoopCall *>(call);
+    if (owned == nullptr) {
+        record(HostViolation::unknown_handle, "MockHost::destroy_main_loop_call");
+        return;
+    }
+    {
+        StateLock lock(state_);
+        std::uint32_t kept = 0u;
+        for (std::uint32_t index = 0u; index < work_count_; index++) {
+            if (work_[index].call == owned) {
+                withdrawn_main_loop_calls_++;
+                continue;
+            }
+            work_[kept++] = work_[index];
+        }
+        work_count_ = kept;
+        live_main_loop_calls_--;
+    }
+    std::free(owned);
+}
+
+std::uint32_t MockHost::live_main_loop_calls()
+{
+    StateLock lock(state_);
+    return live_main_loop_calls_;
+}
+
+std::uint32_t MockHost::withdrawn_main_loop_calls()
+{
+    StateLock lock(state_);
+    return withdrawn_main_loop_calls_;
+}
+
+void MockHost::fail_main_loop_call_at(std::uint32_t nth) { StateLock lock(state_); fail_main_loop_call_ = nth; }
 
 std::uint32_t MockHost::gpu_count()
 {
@@ -838,6 +911,7 @@ std::uint32_t MockHost::run_main_loop()
             next = work_[0];
             std::memmove(work_, work_ + 1, (work_count_ - 1u) * sizeof work_[0]);
             work_count_--;
+            if (next.call != nullptr) next.call->queued = false;
         }
         next.routine(next.context);
         ran++;

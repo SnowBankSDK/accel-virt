@@ -141,14 +141,15 @@ void note(void *context)
 
 struct Poster {
     PosixRendererHost *host;
-    Entry             *entries;
+    void             **calls;
     std::uint32_t      count;
 };
 
 void post_all(void *context)
 {
     Poster *const poster = static_cast<Poster *>(context);
-    for (std::uint32_t index = 0u; index < poster->count; index++) poster->host->run_on_main_loop(&note, &poster->entries[index]);
+    for (std::uint32_t index = 0u; index < poster->count; index++)
+        poster->host->schedule_main_loop_call(poster->calls[index]);
 }
 
 struct Asker {
@@ -209,19 +210,24 @@ void try_elsewhere(void *context)
 
 }
 
-TEST(posix_renderer_host_main_loop, runs_posted_routines_in_order_when_the_control_thread_asks)
+TEST(posix_renderer_host_main_loop, runs_scheduled_calls_in_order_when_the_control_thread_asks)
 { Rig rig;
   PosixRendererHost &host = rig.host();
   CHECK_EQ(host.main_loop_wakeup(), -1);
   Ledger ledger = {};
   Entry  early = {&ledger, 0u};
-  host.run_on_main_loop(&note, &early);
+  void  *first = nullptr;
+  CHECK_STATUS(host.create_main_loop_call(&note, &early, first), Status::ok);
+  host.schedule_main_loop_call(first);
   CHECK_STATUS(host.become_main_loop(), Status::ok);
   const int wakeup = host.main_loop_wakeup();
   CHECK(wakeup >= 0);
   CHECK(!readable(wakeup));
   Entry  entries[3] = {{&ledger, 1u}, {&ledger, 2u}, {&ledger, 3u}};
-  Poster poster = {&host, entries, 3u};
+  void  *calls[3] = {};
+  for (std::uint32_t index = 0u; index < 3u; index++)
+      CHECK_STATUS(host.create_main_loop_call(&note, &entries[index], calls[index]), Status::ok);
+  Poster poster = {&host, calls, 3u};
   void  *thread = nullptr;
   CHECK_STATUS(host.start_thread(&post_all, &poster, thread), Status::ok);
   host.join_thread(thread);
@@ -237,16 +243,47 @@ TEST(posix_renderer_host_main_loop, runs_posted_routines_in_order_when_the_contr
   host.run_main_loop_work();
   CHECK_EQ(ledger.count, 4u);
   CHECK_STATUS(host.become_main_loop(), Status::ok);
-  CHECK_EQ(host.main_loop_wakeup(), wakeup); }
+  CHECK_EQ(host.main_loop_wakeup(), wakeup);
+  host.destroy_main_loop_call(first);
+  for (void *call : calls) host.destroy_main_loop_call(call); }
 
-TEST(posix_renderer_host_main_loop, routines_never_run_go_with_the_host)
+TEST(posix_renderer_host_main_loop, a_call_scheduled_again_before_it_ran_runs_once_and_can_be_scheduled_anew)
+{ Rig rig;
+  PosixRendererHost &host = rig.host();
+  CHECK_STATUS(host.become_main_loop(), Status::ok);
+  Ledger ledger = {};
+  Entry  entry = {&ledger, 7u};
+  void  *call = nullptr;
+  CHECK_STATUS(host.create_main_loop_call(&note, &entry, call), Status::ok);
+  host.schedule_main_loop_call(call);
+  host.schedule_main_loop_call(call);
+  host.run_main_loop_work();
+  CHECK_EQ(ledger.count, 1u);
+  host.schedule_main_loop_call(call);
+  host.run_main_loop_work();
+  CHECK_EQ(ledger.count, 2u);
+  host.destroy_main_loop_call(call); }
+
+TEST(posix_renderer_host_main_loop, a_call_destroyed_before_it_ran_never_runs)
 { Ledger ledger = {};
-  Entry  entries[2] = {{&ledger, 1u}, {&ledger, 2u}};
-  { Rig rig;
-    CHECK_STATUS(rig.host().become_main_loop(), Status::ok);
-    rig.host().run_on_main_loop(&note, &entries[0]);
-    rig.host().run_on_main_loop(&note, &entries[1]); }
-  CHECK_EQ(ledger.count, 0u); }
+  Entry  entries[3] = {{&ledger, 1u}, {&ledger, 2u}, {&ledger, 3u}};
+  Rig rig;
+  PosixRendererHost &host = rig.host();
+  CHECK_STATUS(host.become_main_loop(), Status::ok);
+  void *calls[3] = {};
+  for (std::uint32_t index = 0u; index < 3u; index++) {
+      CHECK_STATUS(host.create_main_loop_call(&note, &entries[index], calls[index]), Status::ok);
+      host.schedule_main_loop_call(calls[index]);
+  }
+  host.destroy_main_loop_call(calls[1]);
+  host.destroy_main_loop_call(calls[2]);
+  host.run_main_loop_work();
+  CHECK_EQ(ledger.count, 1u);
+  CHECK_EQ(ledger.ran[0], 1u);
+  host.schedule_main_loop_call(calls[0]);
+  host.destroy_main_loop_call(calls[0]);
+  host.run_main_loop_work();
+  CHECK_EQ(ledger.count, 1u); }
 
 TEST(posix_renderer_host_main_loop, names_a_call_on_the_wrong_thread)
 { Rig rig;

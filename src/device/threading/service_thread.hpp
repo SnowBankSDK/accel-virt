@@ -2,6 +2,7 @@
 #define AV_SERVICE_THREAD_HPP
 
 #include "core/support/status.hpp"
+#include "device/threading/main_loop_call.hpp"
 
 #include <stdint.h>
 
@@ -48,6 +49,7 @@ private:
     void     *wake_;
     void     *exited_;
     void     *lock_;
+    MainLoopCall conclude_call_;
     Chain     queued_;
     Chain     done_;
     uint32_t  outstanding_;

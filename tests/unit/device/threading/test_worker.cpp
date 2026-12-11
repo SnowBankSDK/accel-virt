@@ -64,6 +64,7 @@ struct WorkerProbe {
     static Doorbell &doorbell(Worker &worker) { return worker.doorbell_; }
     static void     *lock(Worker &worker) { return worker.lock_; }
     static bool      spin(Worker &worker) { return worker.work_within_spin(); }
+    static std::uint32_t owed(Worker &worker) { return __atomic_load_n(&worker.done_count_, __ATOMIC_ACQUIRE); }
 };
 
 }
@@ -143,6 +144,16 @@ public:
     RingWindow    window() const { return memory_.window(); }
     Entry         entry(std::uint32_t number, void *gate = nullptr) { return Entry{&journal_, number, gate}; }
 
+    // The worker has one call on the main loop for every completion it owes: it runs as often as it takes.
+    bool conclude(std::uint32_t completions)
+    {
+        while (journal_.completed < completions) {
+            if (!host_.wait_for_main_loop_work(1u, patience_ms)) return false;
+            host_.run_main_loop();
+        }
+        return journal_.completed == completions;
+    }
+
     bool published(std::uint64_t head)
     {
         for (std::uint32_t spins = 0u; spins < 50000000u && memory_.guest().head() != head; spins++) sched_yield();
@@ -173,8 +184,7 @@ TEST(worker_post, runs_work_off_the_main_loop_and_completes_on_it_in_order)
       CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &entry)), Status::ok);
       CHECK(fixture.worker().invariants_hold());
   }
-  CHECK(fixture.host().wait_for_main_loop_work(3u, patience_ms));
-  CHECK_EQ(fixture.host().run_main_loop(), 3u);
+  CHECK(fixture.conclude(3u));
   for (std::uint32_t index = 0u; index < 3u; index++) {
       CHECK_EQ(fixture.journal().run_order[index], index + 1u);
       CHECK_EQ(fixture.journal().completion_order[index], index + 1u);
@@ -236,8 +246,7 @@ TEST(worker_post, a_full_queue_refuses_the_next_item)
                Status::no_space);
   CHECK_EQ(fixture.worker().pending(), Worker::queue_capacity);
   fixture.host().signal_event(gate);
-  CHECK(fixture.host().wait_for_main_loop_work(Worker::queue_capacity + 1u, patience_ms));
-  CHECK_EQ(fixture.host().run_main_loop(), Worker::queue_capacity + 1u);
+  CHECK(fixture.conclude(Worker::queue_capacity + 1u));
   CHECK_EQ(fixture.journal().completion_order[Worker::queue_capacity], Worker::queue_capacity);
   fixture.halt();
   fixture.host().destroy_event(gate); }
@@ -275,7 +284,9 @@ TEST(worker_stop, finishes_the_running_item_and_completes_the_rest_without_runni
   fixture.halt();
   fixture.host().join_thread(helper);
   CHECK_EQ(fixture.journal().ran.load(), 1u);
-  CHECK_EQ(fixture.host().run_main_loop(), 4u);
+  CHECK_EQ(fixture.journal().completed, 0u);
+  CHECK_EQ(fixture.host().run_main_loop(), 1u);
+  CHECK_EQ(fixture.journal().completed, 4u);
   CHECK_EQ(fixture.journal().ran.load(), 1u);
   CHECK(!fixture.worker().stopping());
   CHECK_EQ(fixture.worker().pending(), 0u);
@@ -664,3 +675,115 @@ TEST(worker_reaper_tell_when_parted, only_a_running_reaper_holding_a_worker_that
   reaper.stop();
   CHECK_EQ(fixture.host().unclaimed_violations(), 0u);
   fixture.host().destroy_event(gate); }
+
+// The teardown race: the thread scheduled the worker's call and the worker went before the main loop came round.
+// Nothing may run on the worker that is gone, nothing may stay with the host, and no completion may be lost.
+TEST(worker_release, completions_still_owed_are_made_by_the_release_and_the_owed_run_is_withdrawn)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  Entry entries[2] = {fixture.entry(1u), fixture.entry(2u)};
+  for (Entry &entry : entries) CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &entry)), Status::ok);
+  CHECK(fixture.host().wait_for_main_loop_work(1u, patience_ms));
+  while (fixture.journal().ran.load() != 2u) sched_yield();
+  fixture.halt();
+  CHECK_EQ(fixture.journal().completed, 0u);
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  CHECK_EQ(fixture.journal().completed, 2u);
+  CHECK_EQ(fixture.journal().completion_order[0], 1u);
+  CHECK_EQ(fixture.journal().completion_order[1], 2u);
+  CHECK_EQ(fixture.host().withdrawn_main_loop_calls(), 1u);
+  CHECK(!fixture.host().wait_for_main_loop_work(1u, 0u));
+  CHECK_EQ(fixture.host().run_main_loop(), 0u);
+  CHECK_EQ(fixture.journal().completed, 2u); }
+
+TEST(worker_post, completions_the_main_loop_has_not_made_take_room_in_the_queue)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  Entry entries[Worker::queue_capacity + 1u] = {};
+  for (std::uint32_t index = 0u; index < Worker::queue_capacity; index++) {
+      entries[index] = fixture.entry(index + 1u);
+      CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &entries[index])), Status::ok);
+  }
+  while (av::WorkerProbe::owed(fixture.worker()) != Worker::queue_capacity) sched_yield();
+  CHECK_EQ(fixture.worker().pending(), 0u);
+  entries[Worker::queue_capacity] = fixture.entry(999u);
+  CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &entries[Worker::queue_capacity])),
+               Status::no_space);
+  CHECK(fixture.conclude(Worker::queue_capacity));
+  CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &entries[Worker::queue_capacity])), Status::ok);
+  CHECK(fixture.conclude(Worker::queue_capacity + 1u)); }
+
+TEST(worker_start, a_host_with_no_room_for_the_completion_call_starts_nothing)
+{ Fixture fixture;
+  fixture.host().fail_main_loop_call_at(1u);
+  CHECK_STATUS(fixture.worker().start(), Status::no_memory);
+  CHECK(!fixture.worker().running());
+  CHECK_EQ(fixture.host().live_main_loop_calls(), 0u);
+  CHECK_STATUS(fixture.worker().start(), Status::ok); }
+
+TEST(worker_complete_done, before_the_worker_starts_has_nothing_to_complete)
+{ Fixture fixture;
+  fixture.worker().complete_done();
+  CHECK_EQ(fixture.journal().completed, 0u);
+  CHECK_EQ(fixture.host().unclaimed_violations(), 0u); }
+
+TEST(worker_complete_done, is_the_main_loop_s)
+{ Fixture fixture;
+  void   *thread = nullptr;
+  CHECK_STATUS(fixture.host().start_thread([](void *context) { static_cast<Worker *>(context)->complete_done(); },
+                                           &fixture.worker(), thread),
+               Status::ok);
+  fixture.host().join_thread(thread);
+  CHECK(fixture.host().claim(HostViolation::main_loop_required)); }
+
+TEST(worker_complete_done, completes_in_order_what_the_thread_finished_and_leaves_nothing_owed)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  Entry entries[2] = {fixture.entry(1u), fixture.entry(2u)};
+  for (Entry &entry : entries) CHECK_STATUS(fixture.worker().post(WorkItem(&work, &completion, &entry)), Status::ok);
+  while (av::WorkerProbe::owed(fixture.worker()) != 2u) sched_yield();
+  fixture.worker().complete_done();
+  CHECK_EQ(fixture.journal().completed, 2u);
+  CHECK_EQ(fixture.journal().completion_order[0], 1u);
+  CHECK_EQ(fixture.journal().completion_order[1], 2u);
+  CHECK_EQ(av::WorkerProbe::owed(fixture.worker()), 0u);
+  fixture.worker().complete_done();
+  CHECK_EQ(fixture.journal().completed, 2u);
+  CHECK_EQ(fixture.host().run_main_loop(), 1u);
+  CHECK_EQ(fixture.journal().completed, 2u); }
+
+// The teardown race that left AvContextsReaped with the host: the reaper's thread scheduled the reaping and the
+// reaper stopped before the main loop came round. The run is withdrawn; what was joined is still its owner's to collect.
+TEST(worker_reaper_stop, a_reaping_scheduled_and_not_yet_run_is_withdrawn_and_the_owner_still_collects_it)
+{ Fixture fixture;
+  Collector collector;
+  WorkerReaper reaper(fixture.host(), &collect, &collector);
+  collector.reaper = &reaper;
+  collector.host = &fixture.host();
+  CHECK_STATUS(reaper.start(), Status::ok);
+  CHECK_STATUS(fixture.worker().start(), Status::ok);
+  fixture.worker().stop();
+  CHECK_STATUS(reaper.take(fixture.worker(), 9u), Status::ok);
+  CHECK(fixture.host().wait_for_main_loop_work(1u, patience_ms));
+  reaper.stop();
+  CHECK_EQ(fixture.host().withdrawn_main_loop_calls(), 1u);
+  CHECK(!fixture.host().wait_for_main_loop_work(1u, 0u));
+  CHECK_EQ(fixture.host().run_main_loop(), 0u);
+  CHECK_EQ(collector.count, 0u);
+  CHECK_EQ(reaper.held(), 1u);
+  collect(&collector);
+  CHECK_EQ(collector.count, 1u);
+  CHECK_EQ(collector.tokens[0], 9u);
+  CHECK_EQ(reaper.held(), 0u);
+  CHECK(reaper.invariants_hold()); }
+
+TEST(worker_reaper_start, a_host_with_no_room_for_the_reaping_call_starts_nothing)
+{ Fixture fixture;
+  Collector collector;
+  WorkerReaper reaper(fixture.host(), &collect, &collector);
+  fixture.host().fail_main_loop_call_at(1u);
+  CHECK_STATUS(reaper.start(), Status::no_memory);
+  CHECK(!reaper.running());
+  CHECK_EQ(fixture.host().live_main_loop_calls(), 0u);
+  CHECK_STATUS(reaper.start(), Status::ok);
+  reaper.stop(); }

@@ -11,7 +11,8 @@ public:
     WorkItem(HostRoutine work, HostRoutine completion, void *context);
 
     void run() const;
-    void complete_on(Host &host) const;
+    bool completes() const;
+    void complete() const;
 
 private:
     HostRoutine work_;

@@ -128,10 +128,23 @@ void TableHost::unlock_mutex(void *mutex)
     ops_.unlock_mutex(ops_.opaque, mutex);
 }
 
-void TableHost::run_on_main_loop(HostRoutine routine, void *context)
+Status TableHost::create_main_loop_call(HostRoutine routine, void *context, void *&call)
 {
-    AV_SCOPE("TableHost::run_on_main_loop");
-    ops_.run_on_main_loop(ops_.opaque, routine, context);
+    AV_SCOPE("TableHost::create_main_loop_call");
+    call = ops_.create_main_loop_call(ops_.opaque, routine, context);
+    return call != nullptr ? Status::ok : Status::no_memory;
+}
+
+void TableHost::schedule_main_loop_call(void *call)
+{
+    AV_SCOPE("TableHost::schedule_main_loop_call");
+    ops_.schedule_main_loop_call(ops_.opaque, call);
+}
+
+void TableHost::destroy_main_loop_call(void *call)
+{
+    AV_SCOPE("TableHost::destroy_main_loop_call");
+    ops_.destroy_main_loop_call(ops_.opaque, call);
 }
 
 uint32_t TableHost::gpu_count()

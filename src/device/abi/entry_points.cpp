@@ -106,6 +106,9 @@ __attribute__((visibility("default")))
 int av_device_destroy(AvDevice *device)
 { return av::device_module.destroy(reinterpret_cast<av::DeviceInstance *>(device)) != av::Status::ok; }
 
+void AvWorkerCompleted(void *worker)
+{ static_cast<av::Worker *>(worker)->complete_done(); }
+
 void AvWorkerRun(void *worker)
 { static_cast<av::Worker *>(worker)->run(); }
 

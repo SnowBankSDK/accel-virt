@@ -41,7 +41,12 @@ public:
     virtual void unlock_mutex(void *mutex) = 0;
     virtual bool try_lock_mutex(void *mutex) = 0;
 
-    virtual void run_on_main_loop(HostRoutine routine, void *context) = 0;
+    // A routine its owner has on the main loop. Scheduling is for any thread and runs the routine once on the main
+    // loop, however often it was scheduled before it ran; destroying it, on the main loop, withdraws a run still
+    // owed, so the routine never runs after its owner is gone.
+    [[nodiscard]] virtual Status create_main_loop_call(HostRoutine routine, void *context, void *&call) = 0;
+    virtual void schedule_main_loop_call(void *call) = 0;
+    virtual void destroy_main_loop_call(void *call) = 0;
 
     virtual uint32_t    gpu_count() = 0;
     virtual GpuIdentity gpu_identity(uint32_t index) = 0;

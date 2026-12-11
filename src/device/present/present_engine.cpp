@@ -14,8 +14,8 @@
 namespace av {
 
 PresentEngine::PresentEngine(Host &host, FenceInterrupts &interrupts, HeldRequests &held)
-    : host_(host), interrupts_(interrupts), requests_(held), lock_(nullptr), wake_(nullptr), exited_(nullptr),
-      thread_(nullptr), stopping_(false), parked_(true), busy_(false), owed_(false), abandoned_(false), generation_(0u),
+    : host_(host), interrupts_(interrupts), requests_(held), released_call_(host), lock_(nullptr), wake_(nullptr),
+      exited_(nullptr), thread_(nullptr), stopping_(false), parked_(true), busy_(false), owed_(false), abandoned_(false), generation_(0u),
       waiting_ticket_(HeldRequests::no_ticket), waiting_address_(0u), waiting_snapshots_(), page_(host), snapshots_(), slots_(), first_(0u), moved_(0u), held_(0u), counted_(0u), completed_(0u), refused_(0u)
 {
     AV_SCOPE("PresentEngine::PresentEngine");
@@ -26,6 +26,8 @@ PresentEngine::~PresentEngine()
 {
     AV_SCOPE("PresentEngine::~PresentEngine");
     stop_thread();
+    // A thread left running schedules nothing once it sees stopping_, under the lock: the call is the engine's alone.
+    released_call_.close();
     if (abandoned_) return;
     for (ObjectStorage<QueuedPresent> &storage : slots_) storage.destroy();
     if (wake_ != nullptr) host_.destroy_event(wake_);
@@ -41,7 +43,10 @@ Status PresentEngine::initialize()
     Status status = host_.create_mutex(lock_);
     if (status == Status::ok) status = host_.create_event(wake_);
     if (status == Status::ok) status = host_.create_event(exited_);
+    if (status == Status::ok) status = released_call_.open(&AvPresentEngineReleased, this);
     if (status == Status::ok) return Status::ok;
+    if (exited_ != nullptr) host_.destroy_event(exited_);
+    exited_ = nullptr;
     if (wake_ != nullptr) host_.destroy_event(wake_);
     wake_ = nullptr;
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
@@ -245,8 +250,8 @@ void PresentEngine::complete(QueuedPresent &present, Status moved, uint32_t gene
     if (generation != generation_) {
         const bool owed = owed_;
         owed_ = false;
+        if (owed) released_call_.schedule();
         host_.unlock_mutex(lock_);
-        if (owed) host_.run_on_main_loop(&AvPresentEngineReleased, this);
         return;
     }
     moved_++;

@@ -37,6 +37,9 @@ void counted_routine(void *count)
     (*static_cast<std::atomic<std::uint32_t> *>(count))++;
 }
 
+// Announcements of the tests that count none.
+std::atomic<std::uint32_t> announced{0u};
+
 struct Exports {
     std::atomic<std::uint32_t> runs{0u};
     DisplayShow               *show = nullptr;
@@ -72,7 +75,7 @@ void export_in_the_host_driver(void *context)
     AvExportedImage image = {};
     image.fd = stuck.fd;
     stuck.answer = stuck.show->hold(0u, image, generation);
-    stuck.show->announce(&counted_routine, &stuck.held);
+    stuck.show->announce();
     stuck.held++;
 }
 
@@ -102,7 +105,7 @@ bool wait_for_runs(Exports &exports, std::uint32_t runs)
 TEST(display_show, a_wake_runs_the_exporter_on_its_own_thread_until_stopped)
 { MockHost host;
   Exports exports;
-  DisplayShow show(host, &exported, &exports);
+  DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
   exports.show = &show;
   CHECK(!show.running());
   CHECK(show.invariants_hold());
@@ -122,7 +125,7 @@ TEST(display_show, a_wake_runs_the_exporter_on_its_own_thread_until_stopped)
 TEST(display_show, a_held_image_is_taken_once_per_head_and_only_for_a_head_that_exists)
 { MockHost host;
   Exports exports;
-  DisplayShow show(host, &exported, &exports);
+  DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
   exports.show = &show;
   AvExportedImage image = {};
   image.fd = host.open_descriptor();
@@ -149,7 +152,7 @@ TEST(display_show, a_held_image_is_taken_once_per_head_and_only_for_a_head_that_
 TEST(display_show, a_held_image_still_names_its_file_after_the_exporter_closes_its_descriptor)
 { MockHost host;
   Exports exports;
-  DisplayShow show(host, &exported, &exports);
+  DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
   CHECK_STATUS(show.start(), Status::ok);
   AvExportedImage image = {};
   image.fd = host.open_descriptor();
@@ -174,7 +177,7 @@ TEST(display_show, a_copy_is_closed_when_replaced_forgotten_or_destroyed_and_nev
   Exports exports;
   AvExportedImage image = {};
   image.fd = host.open_descriptor();
-  { DisplayShow show(host, &exported, &exports);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
     CHECK_STATUS(show.start(), Status::ok);
     const std::uint32_t generation = show.generation();
     CHECK_STATUS(show.hold(0u, image, generation), Status::ok);
@@ -202,7 +205,7 @@ TEST(display_show, a_copy_is_closed_when_replaced_forgotten_or_destroyed_and_nev
     CHECK_EQ(host.exports_closed(), 3u);
     CHECK(show.invariants_hold()); }
   host.fail_event_at(1u);
-  { DisplayShow show(host, &exported, &exports);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
     CHECK_STATUS(show.start(), Status::no_memory);
     CHECK_STATUS(show.hold(0u, image, show.generation()), Status::ok); }
   CHECK_EQ(host.exports_closed(), 4u);
@@ -213,15 +216,15 @@ TEST(display_show, an_announcement_reaches_the_main_loop_only_while_the_thread_i
 { MockHost host;
   Exports exports;
   std::atomic<std::uint32_t> shown{0u};
-  { DisplayShow show(host, &exported, &exports);
-    show.announce(&counted_routine, &shown);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &shown);
+    show.announce();
     CHECK_EQ(host.run_main_loop(), 0u);
     CHECK_STATUS(show.start(), Status::ok);
-    show.announce(&counted_routine, &shown);
+    show.announce();
     CHECK_EQ(host.run_main_loop(), 1u);
     CHECK_EQ(shown.load(), 1u);
     show.stop();
-    show.announce(&counted_routine, &shown);
+    show.announce();
     CHECK_EQ(host.run_main_loop(), 0u);
     CHECK(!show.abandoned()); }
   CHECK_EQ(shown.load(), 1u);
@@ -232,7 +235,7 @@ TEST(display_show, a_thread_left_in_the_host_driver_holds_and_announces_nothing_
   host.set_clock(1000u);
   StuckExport stuck;
   stuck.fd = host.open_descriptor();
-  { DisplayShow show(host, &export_in_the_host_driver, &stuck);
+  { DisplayShow show(host, &export_in_the_host_driver, &stuck, &counted_routine, &stuck.held);
     stuck.show = &show;
     CHECK_STATUS(show.start(), Status::ok);
     void *const thread = DisplayShowProbe::thread(show);
@@ -261,17 +264,23 @@ TEST(display_show, a_host_with_no_mutex_event_or_thread_leaves_it_stopped)
 { MockHost host;
   Exports exports;
   host.fail_mutex_at(1u);
-  { DisplayShow show(host, &exported, &exports);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
     CHECK_STATUS(show.start(), Status::no_memory);
     CHECK(!show.running());
     CHECK(show.invariants_hold()); }
   host.fail_event_at(1u);
-  { DisplayShow show(host, &exported, &exports);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
     CHECK_STATUS(show.start(), Status::no_memory);
     CHECK(!show.running());
     CHECK(show.invariants_hold()); }
+  host.fail_main_loop_call_at(1u);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
+    CHECK_STATUS(show.start(), Status::no_memory);
+    CHECK(!show.running());
+    CHECK_EQ(host.live_main_loop_calls(), 0u);
+    CHECK(show.invariants_hold()); }
   host.fail_thread_start_at(1u);
-  { DisplayShow show(host, &exported, &exports);
+  { DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
     CHECK_STATUS(show.start(), Status::no_memory);
     CHECK(!show.running());
     CHECK_STATUS(show.start(), Status::ok);
@@ -282,7 +291,7 @@ TEST(display_show, a_host_with_no_mutex_event_or_thread_leaves_it_stopped)
 TEST(display_show_take_asked, hands_the_latest_key_asked_for_a_head_once_and_nothing_once_forgotten)
 { MockHost host;
   Exports exports;
-  DisplayShow show(host, &exported, &exports);
+  DisplayShow show(host, &exported, &exports, &counted_routine, &announced);
   exports.show = &show;
   std::uint64_t key = 0u;
   show.ask(1u, 0x11u);

@@ -3,6 +3,7 @@
 
 #include "core/support/status.hpp"
 #include "device/host/host.hpp"
+#include "device/threading/main_loop_call.hpp"
 #include "proto/context/context_capacity.hpp"
 
 #include <stdint.h>
@@ -57,6 +58,7 @@ private:
     Host       &host_;
     HostRoutine reaped_;
     void       *owner_;
+    MainLoopCall reaped_call_;
     void       *thread_;
     void       *wake_;
     void       *drained_;

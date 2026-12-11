@@ -6,6 +6,7 @@
 #include "device/display/frame_latch.hpp"
 #include "device/display/vblank_schedule.hpp"
 #include "device/host/host.hpp"
+#include "device/threading/main_loop_call.hpp"
 
 #include <stdint.h>
 
@@ -52,6 +53,7 @@ private:
     FenceInterrupts &interrupts_;
     HostRoutine      show_;
     void            *show_context_;
+    MainLoopCall     show_call_;
     void            *lock_;
     void            *wake_;
     void            *thread_;

@@ -70,7 +70,11 @@ typedef struct AvHostOps {
     void (*lock_mutex)(void *opaque, void *mutex);
     void (*unlock_mutex)(void *opaque, void *mutex);
     int (*try_lock_mutex)(void *opaque, void *mutex);
-    void (*run_on_main_loop)(void *opaque, AvHostRoutine routine, void *context);
+    /* A routine the device owns on the main loop: scheduled from any thread, run once per schedule that found it
+       idle, and withdrawn by its destruction, on the main loop, so that it never runs after its owner is gone. */
+    void *(*create_main_loop_call)(void *opaque, AvHostRoutine routine, void *context);
+    void (*schedule_main_loop_call)(void *opaque, void *call);
+    void (*destroy_main_loop_call)(void *opaque, void *call);
     uint32_t (*gpu_count)(void *opaque);
     void (*gpu_properties)(void *opaque, uint32_t index, AvGpuProperties *properties);
     uint64_t (*monotonic_nanoseconds)(void *opaque);

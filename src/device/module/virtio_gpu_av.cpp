@@ -30,7 +30,7 @@ VirtioGpuAv::VirtioGpuAv(Host &host)
     : host_(host), binding_(host), pci_(host), feasibility_(host), capset_(host), recorder_(host), held_(host), blobs_(host),
       host_blobs_(host), window_stats_(host), heads_(host, blobs_), display_modes_(host), interrupts_(host),
       clock_(host, interrupts_, &AvDisplayFramesShow, this), planes_(host), presents_(host, interrupts_, held_), status_(host, interrupts_), local_(host, blobs_, host_blobs_, interrupts_, recorder_),
-      remote_(host, blobs_, interrupts_), contexts_(&local_), exports_(host, clock_), shower_(host, &AvDisplayFramesExport, this),
+      remote_(host, blobs_, interrupts_), contexts_(&local_), exports_(host, clock_), shower_(host, &AvDisplayFramesExport, this, &AvDisplayImagesShow, this),
       releases_(host), service_(host)
       {
           AV_SCOPE("VirtioGpuAv::VirtioGpuAv");
@@ -443,7 +443,7 @@ void VirtioGpuAv::export_latched_frames()
         if (held == Status::invalid_state) return;
         exported = held == Status::ok || exported;
     }
-    if (exported) shower_.announce(&AvDisplayImagesShow, this);
+    if (exported) shower_.announce();
 }
 
 void VirtioGpuAv::show_exported_images()

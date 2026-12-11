@@ -9,7 +9,7 @@
 namespace av {
 
 DisplayClock::DisplayClock(Host &host, FenceInterrupts &interrupts, HostRoutine show, void *show_context)
-    : host_(host), interrupts_(interrupts), show_(show), show_context_(show_context), lock_(nullptr),
+    : host_(host), interrupts_(interrupts), show_(show), show_context_(show_context), show_call_(host), lock_(nullptr),
       wake_(nullptr), thread_(nullptr), stopping_(false), show_queued_(false), page_(host), schedules_(),
       latches_()
       {
@@ -20,6 +20,7 @@ DisplayClock::~DisplayClock()
 {
     AV_SCOPE("DisplayClock::~DisplayClock");
     stop_thread();
+    show_call_.close();
     if (wake_ != nullptr) host_.destroy_event(wake_);
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
 }
@@ -31,8 +32,11 @@ Status DisplayClock::initialize()
     if (lock_ != nullptr) return Status::invalid_state;
     Status status = host_.create_mutex(lock_);
     if (status == Status::ok) status = host_.create_event(wake_);
+    if (status == Status::ok) status = show_call_.open(show_, show_context_);
     if (status == Status::ok) return Status::ok;
+    if (wake_ != nullptr) host_.destroy_event(wake_);
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
+    wake_ = nullptr;
     lock_ = nullptr;
     return status;
 }
@@ -223,7 +227,7 @@ bool DisplayClock::pass(uint32_t head, uint64_t now)
     FrameLatch &latch = latches_[head];
     if (latch.latch(passed) && !show_queued_) {
         show_queued_ = true;
-        host_.run_on_main_loop(show_, show_context_);
+        show_call_.schedule();
     }
     page_.publish(head, VblankRecord(latch.latched(), schedule.sequence(), schedule.last(), schedule.refresh_millihz()));
     const uint32_t every = page_.interrupt_every(head);

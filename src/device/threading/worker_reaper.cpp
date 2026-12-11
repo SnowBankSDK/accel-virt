@@ -7,7 +7,7 @@
 namespace av {
 
 WorkerReaper::WorkerReaper(Host &host, HostRoutine reaped, void *owner)
-    : host_(host), reaped_(reaped), owner_(owner), thread_(nullptr), wake_(nullptr), drained_(nullptr), lock_(nullptr),
+    : host_(host), reaped_(reaped), owner_(owner), reaped_call_(host), thread_(nullptr), wake_(nullptr), drained_(nullptr), lock_(nullptr),
       entries_{}, held_(0u), stopping_(false), scheduled_(false), quiet_(false), abandoned_(false)
 {
     AV_SCOPE("WorkerReaper::WorkerReaper");
@@ -31,6 +31,7 @@ Status WorkerReaper::start()
     Status status = wake_ == nullptr ? host_.create_event(wake_) : Status::ok;
     if (status == Status::ok && drained_ == nullptr) status = host_.create_event(drained_);
     if (status == Status::ok && lock_ == nullptr) status = host_.create_mutex(lock_);
+    if (status == Status::ok && !reaped_call_.opened()) status = reaped_call_.open(reaped_, owner_);
     if (status == Status::ok) status = host_.start_thread(&AvWorkerReaperRun, this, thread_);
     if (status != Status::ok && held_ == 0u) release();
     return status;
@@ -140,6 +141,8 @@ void WorkerReaper::abandon()
     stopping_ = true;
     host_.unlock_mutex(lock_);
     host_.signal_event(wake_);
+    // The thread schedules only under the lock and only while neither flag is set: the call is no longer its to use.
+    reaped_call_.close();
     abandoned_ = true;
 }
 
@@ -163,6 +166,10 @@ void WorkerReaper::stop()
     host_.join_thread(thread_);
     thread_ = nullptr;
     stopping_ = false;
+    // What the thread scheduled before it saw stopping_ is withdrawn with the call: the owner collects what was
+    // joined itself, and a reaper started again schedules anew.
+    reaped_call_.close();
+    scheduled_ = false;
 }
 
 bool WorkerReaper::running() const
@@ -225,7 +232,7 @@ void WorkerReaper::join_exited()
         entries_[index].state_ = State::joined;
         if (!scheduled_ && !stopping_ && !quiet_) {
             scheduled_ = true;
-            host_.run_on_main_loop(reaped_, owner_);
+            reaped_call_.schedule();
         }
         host_.unlock_mutex(lock_);
     }
@@ -247,9 +254,9 @@ void WorkerReaper::run()
             owed = parted;
             for (const Entry &entry : entries_) owed = owed || entry.state_ == State::joined;
             scheduled_ = owed;
+            if (owed) reaped_call_.schedule();
         }
         host_.unlock_mutex(lock_);
-        if (owed) host_.run_on_main_loop(reaped_, owner_);
         if (settled) host_.signal_event(drained_);
         if (over) return;
     }
@@ -258,6 +265,7 @@ void WorkerReaper::run()
 void WorkerReaper::release()
 {
     AV_SCOPE("WorkerReaper::release");
+    reaped_call_.close();
     if (lock_ != nullptr) host_.destroy_mutex(lock_);
     if (wake_ != nullptr) host_.destroy_event(wake_);
     if (drained_ != nullptr) host_.destroy_event(drained_);

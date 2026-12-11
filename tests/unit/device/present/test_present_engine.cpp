@@ -261,6 +261,11 @@ TEST(present_engine, an_engine_that_cannot_start_holds_nothing)
       host.fail_event_at(1u);
       CHECK_STATUS(engine.initialize(), Status::no_memory);
       CHECK_EQ(host.live_events(), 0u);
+      host.fail_main_loop_call_at(1u);
+      CHECK_STATUS(engine.initialize(), Status::no_memory);
+      CHECK_EQ(host.live_events(), 0u);
+      CHECK_EQ(host.live_mutexes(), 0u);
+      CHECK_EQ(host.live_main_loop_calls(), 0u);
       CHECK_STATUS(engine.initialize(), Status::ok);
       CHECK_STATUS(engine.initialize(), Status::invalid_state);
       CHECK_STATUS(engine.attach(0x80000000u, none), Status::not_found);

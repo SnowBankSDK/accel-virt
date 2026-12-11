@@ -5,8 +5,9 @@
 
 namespace av {
 
-DisplayShow::DisplayShow(Host &host, HostRoutine exporter, void *context)
-    : host_(host), exporter_(exporter), context_(context), lock_(nullptr), wake_(nullptr), exited_(nullptr),
+DisplayShow::DisplayShow(Host &host, HostRoutine exporter, void *context, HostRoutine shown, void *shown_context)
+    : host_(host), exporter_(exporter), context_(context), shown_(shown), shown_context_(shown_context),
+      shown_call_(host), lock_(nullptr), wake_(nullptr), exited_(nullptr),
       thread_(nullptr), stopping_(false), abandoned_(false), generation_(0u), held_{}, images_{}, asked_{}, keys_{}
 {
     AV_SCOPE("DisplayShow::DisplayShow");
@@ -16,6 +17,7 @@ DisplayShow::~DisplayShow()
 {
     AV_SCOPE("DisplayShow::~DisplayShow");
     stop();
+    shown_call_.close();
     if (abandoned_) return;
     forget();
     if (wake_ != nullptr) host_.destroy_event(wake_);
@@ -32,6 +34,7 @@ Status DisplayShow::start()
     Status status = lock_ != nullptr ? Status::ok : host_.create_mutex(lock_);
     if (status == Status::ok && wake_ == nullptr) status = host_.create_event(wake_);
     if (status == Status::ok && exited_ == nullptr) status = host_.create_event(exited_);
+    if (status == Status::ok && !shown_call_.opened()) status = shown_call_.open(shown_, shown_context_);
     if (status != Status::ok) return status;
     stopping_ = false;
     return host_.start_thread(&AvDisplayShowRun, this, thread_);
@@ -95,11 +98,13 @@ void DisplayShow::stop()
                   "it is left running");
         abandoned_ = true;
         thread_ = nullptr;
+        shown_call_.close();
         forget();
         return;
     }
     host_.join_thread(thread_);
     thread_ = nullptr;
+    shown_call_.close();
     forget();
 }
 
@@ -128,13 +133,14 @@ Status DisplayShow::hold(uint32_t head, const AvExportedImage &image, uint32_t g
     return held;
 }
 
-// Under the lock that stop() sets stopping_ in, so a thread stop() gave up on posts nothing once the device is gone.
-void DisplayShow::announce(HostRoutine routine, void *context)
+// Under the lock that stop() sets stopping_ in, so a thread stop() gave up on schedules nothing on a call that
+// stop() has closed.
+void DisplayShow::announce()
 {
     AV_SCOPE("DisplayShow::announce");
     if (lock_ == nullptr) return;
     host_.lock_mutex(lock_);
-    if (!stopping_) host_.run_on_main_loop(routine, context);
+    if (!stopping_) shown_call_.schedule();
     host_.unlock_mutex(lock_);
 }
 

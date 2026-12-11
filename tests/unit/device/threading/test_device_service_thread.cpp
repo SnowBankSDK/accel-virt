@@ -115,3 +115,38 @@ TEST(service_thread_post, a_thread_not_started_takes_no_errand)
   CHECK_STATUS(service.post(errand), Status::invalid_state);
   CHECK_EQ(service.outstanding(), 0u);
   host.destroy_event(done); }
+
+// The teardown race: the thread scheduled the conclusion and the service stopped before the main loop came round.
+// The conclusion is made by the stop, and nothing of the service stays with the host to run later.
+TEST(service_thread_stop, a_conclusion_scheduled_and_not_yet_made_is_made_by_the_stop_and_its_run_withdrawn)
+{ MockHost host;
+  void    *done = nullptr;
+  CHECK_STATUS(host.create_event(done), Status::ok);
+  { ServiceThread    service(host);
+    SignallingErrand errand(host, done);
+    CHECK_STATUS(service.start(), Status::ok);
+    CHECK_STATUS(service.post(errand), Status::ok);
+    CHECK(host.wait_for_main_loop_work(1u, 5000u));
+    CHECK_EQ(errand.finishes, 0u);
+    service.stop();
+    CHECK_EQ(errand.finishes, 1u);
+    CHECK(errand.finished_ran);
+    CHECK(errand.finished_on_main_loop);
+    CHECK_EQ(service.outstanding(), 0u);
+    CHECK_EQ(host.withdrawn_main_loop_calls(), 1u);
+    CHECK(!host.wait_for_main_loop_work(1u, 0u));
+    CHECK_EQ(host.run_main_loop(), 0u);
+    CHECK_EQ(errand.finishes, 1u); }
+  CHECK_EQ(host.live_main_loop_calls(), 0u);
+  host.destroy_event(done); }
+
+TEST(service_thread_start, a_host_with_no_room_for_the_conclusion_call_starts_nothing)
+{ MockHost      host;
+  ServiceThread service(host);
+  host.fail_main_loop_call_at(1u);
+  CHECK_STATUS(service.start(), Status::no_memory);
+  CHECK(!service.running());
+  CHECK_EQ(host.live_main_loop_calls(), 0u);
+  CHECK_EQ(host.live_mutexes(), 0u);
+  CHECK_EQ(host.live_events(), 0u);
+  CHECK_STATUS(service.start(), Status::ok); }

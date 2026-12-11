@@ -49,7 +49,11 @@ public:
     void     lock_mutex(void *mutex) override;
     void     unlock_mutex(void *mutex) override;
     bool     try_lock_mutex(void *mutex) override;
-    void     run_on_main_loop(HostRoutine routine, void *context) override;
+    Status   create_main_loop_call(HostRoutine routine, void *context, void *&call) override;
+    void     schedule_main_loop_call(void *call) override;
+    void     destroy_main_loop_call(void *call) override;
+    // A routine of the test's own for the main loop, owned by no call.
+    void     run_on_main_loop(HostRoutine routine, void *context);
     std::uint32_t gpu_count() override;
     GpuIdentity gpu_identity(std::uint32_t index) override;
     Status   gpu_pci_address(std::uint32_t index, PciAddress &address) override;
@@ -150,6 +154,7 @@ public:
     void fail_thread_start_at(std::uint32_t nth);
     void fail_event_at(std::uint32_t nth);
     void fail_mutex_at(std::uint32_t nth);
+    void fail_main_loop_call_at(std::uint32_t nth);
     void hold_mutex_elsewhere(void *mutex, bool held);
     void fail_allocation_at(std::uint32_t nth);
     void leave_listing_unterminated();
@@ -255,6 +260,9 @@ public:
     std::uint32_t live_threads();
     std::uint32_t live_events();
     std::uint32_t live_mutexes();
+    std::uint32_t live_main_loop_calls();
+    // Runs that were owed when their call was destroyed, and so never ran.
+    std::uint32_t withdrawn_main_loop_calls();
     std::uint64_t mutex_locks() const;
     std::uint32_t live_allocations();
     std::uint32_t live_guest_mappings();
@@ -299,9 +307,15 @@ private:
         std::uint64_t device;
         std::uint64_t inode;
     };
-    struct MainLoopWork {
+    struct MainLoopCall {
         HostRoutine routine;
         void       *context;
+        bool        queued;
+    };
+    struct MainLoopWork {
+        HostRoutine   routine;
+        void         *context;
+        MainLoopCall *call;
     };
 
     static constexpr std::uint32_t max_allocations = 2048u;
@@ -389,6 +403,9 @@ private:
     std::uint32_t   fail_thread_;
     std::uint32_t   fail_event_;
     std::uint32_t   fail_mutex_;
+    std::uint32_t   fail_main_loop_call_;
+    std::uint32_t   live_main_loop_calls_;
+    std::uint32_t   withdrawn_main_loop_calls_;
     std::uint32_t   fail_allocation_;
     bool            unterminated_listing_ = false;
     std::uint64_t   split_step_ = 0u;

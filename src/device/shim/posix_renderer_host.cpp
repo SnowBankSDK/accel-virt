@@ -75,11 +75,6 @@ PosixRendererHost::~PosixRendererHost()
 {
     AV_SCOPE("PosixRendererHost::~PosixRendererHost");
     drop_interrupt_lines();
-    while (posted_first_ != nullptr) {
-        Posted *const next = posted_first_->next_;
-        free(posted_first_);
-        posted_first_ = next;
-    }
     if (wakeup_ >= 0) close(wakeup_);
 }
 
@@ -104,18 +99,21 @@ void PosixRendererHost::run_main_loop_work()
     AV_SCOPE("PosixRendererHost::run_main_loop_work");
     require_main_loop("PosixRendererHost::run_main_loop_work");
     if (wakeup_ >= 0) drain(wakeup_);
-    Posted *taken = nullptr;
-    {
-        const ThreadLockHold locked(posted_lock_);
-        taken = posted_first_;
-        posted_first_ = nullptr;
-        posted_last_ = nullptr;
-    }
-    while (taken != nullptr) {
-        Posted *const next = taken->next_;
-        taken->routine_(taken->context_);
-        free(taken);
-        taken = next;
+    // One at a time, each off the list before it runs: a routine may destroy any call, its own included.
+    for (;;) {
+        Posted *next = nullptr;
+        {
+            const ThreadLockHold locked(posted_lock_);
+            next = posted_first_;
+            if (next == nullptr) return;
+            posted_first_ = next->next_;
+            if (posted_first_ == nullptr) posted_last_ = nullptr;
+            next->next_ = nullptr;
+            next->queued_ = false;
+        }
+        const HostRoutine routine = next->routine_;
+        void *const       context = next->context_;
+        routine(context);
     }
 }
 
@@ -331,23 +329,51 @@ bool PosixRendererHost::try_lock_mutex(void *mutex)
     return static_cast<PosixLock *>(mutex)->try_acquire();
 }
 
-void PosixRendererHost::run_on_main_loop(HostRoutine routine, void *context)
+Status PosixRendererHost::create_main_loop_call(HostRoutine routine, void *context, void *&call)
 {
-    AV_SCOPE("PosixRendererHost::run_on_main_loop");
+    AV_SCOPE("PosixRendererHost::create_main_loop_call");
     Posted *const posted = static_cast<Posted *>(calloc(1u, sizeof(Posted)));
-    if (posted == nullptr) {
-        log("a routine for the control thread could not be queued");
-        return;
-    }
+    call = posted;
+    if (posted == nullptr) return Status::no_memory;
     posted->routine_ = routine;
     posted->context_ = context;
+    return Status::ok;
+}
+
+void PosixRendererHost::schedule_main_loop_call(void *call)
+{
+    AV_SCOPE("PosixRendererHost::schedule_main_loop_call");
+    Posted *const posted = static_cast<Posted *>(call);
     {
         const ThreadLockHold locked(posted_lock_);
+        if (posted->queued_) return;
+        posted->queued_ = true;
+        posted->next_ = nullptr;
         if (posted_last_ != nullptr) posted_last_->next_ = posted;
         else posted_first_ = posted;
         posted_last_ = posted;
     }
     if (wakeup_ >= 0) post(wakeup_);
+}
+
+// On the control thread, the one that runs the calls: a call is never destroyed while it runs elsewhere.
+void PosixRendererHost::destroy_main_loop_call(void *call)
+{
+    AV_SCOPE("PosixRendererHost::destroy_main_loop_call");
+    require_main_loop("PosixRendererHost::destroy_main_loop_call");
+    Posted *const posted = static_cast<Posted *>(call);
+    {
+        const ThreadLockHold locked(posted_lock_);
+        Posted *before = nullptr;
+        for (Posted *at = posted_first_; at != nullptr; before = at, at = at->next_) {
+            if (at != posted) continue;
+            if (before != nullptr) before->next_ = at->next_;
+            else posted_first_ = at->next_;
+            if (posted_last_ == at) posted_last_ = before;
+            break;
+        }
+    }
+    free(posted);
 }
 
 uint32_t PosixRendererHost::gpu_count()

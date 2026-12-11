@@ -3,6 +3,7 @@
 
 #include "core/support/status.hpp"
 #include "device/threading/doorbell.hpp"
+#include "device/threading/main_loop_call.hpp"
 #include "device/threading/work_item.hpp"
 
 #include <stdint.h>
@@ -39,6 +40,7 @@ public:
     uint32_t             pending();
     bool                 stopping();
     void                 run();
+    void                 complete_done();
     void                 report(StateWriter &writer);
 
     bool invariants_hold() const;
@@ -49,6 +51,7 @@ private:
     Step next(WorkItem &item);
     void serve();
     void forgo_queued();
+    void finished(const WorkItem &item);
     bool work_within_spin();
     void part();
     void release();
@@ -63,6 +66,11 @@ private:
     WorkItem       queue_[queue_capacity];
     uint32_t       head_;
     uint32_t       count_;
+    // Items run or given up whose completion the main loop still owes: one more than the queue, for the item that
+    // was running while the queue filled.
+    WorkItem       done_[queue_capacity + 1u];
+    uint32_t       done_count_;
+    MainLoopCall   completed_call_;
     bool           stopping_;
     void          *exit_watch_;
     bool           exited_;

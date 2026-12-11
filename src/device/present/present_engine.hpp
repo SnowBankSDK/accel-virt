@@ -6,6 +6,7 @@
 #include "device/present/present_page_window.hpp"
 #include "device/present/present_frames.hpp"
 #include "device/present/queued_present.hpp"
+#include "device/threading/main_loop_call.hpp"
 
 #include <stdint.h>
 
@@ -52,6 +53,7 @@ private:
     Host                        &host_;
     FenceInterrupts             &interrupts_;
     HeldRequests                &requests_;
+    MainLoopCall                 released_call_;
     void                        *lock_;
     void                        *wake_;
     void                        *exited_;

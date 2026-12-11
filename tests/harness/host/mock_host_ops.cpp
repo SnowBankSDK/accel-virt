@@ -46,9 +46,12 @@ MockHostOps::MockHostOps(MockHost &host) : table_{}
     table_.lock_mutex = [](void *opaque, void *mutex) { host_of(opaque).lock_mutex(mutex); };
     table_.unlock_mutex = [](void *opaque, void *mutex) { host_of(opaque).unlock_mutex(mutex); };
     table_.try_lock_mutex = [](void *opaque, void *mutex) { return host_of(opaque).try_lock_mutex(mutex) ? 1 : 0; };
-    table_.run_on_main_loop = [](void *opaque, AvHostRoutine routine, void *context) {
-        host_of(opaque).run_on_main_loop(routine, context);
+    table_.create_main_loop_call = [](void *opaque, AvHostRoutine routine, void *context) {
+        void *call = nullptr;
+        return created(host_of(opaque).create_main_loop_call(routine, context, call), call);
     };
+    table_.schedule_main_loop_call = [](void *opaque, void *call) { host_of(opaque).schedule_main_loop_call(call); };
+    table_.destroy_main_loop_call = [](void *opaque, void *call) { host_of(opaque).destroy_main_loop_call(call); };
     table_.gpu_count = [](void *opaque) { return host_of(opaque).gpu_count(); };
     table_.gpu_properties = [](void *opaque, std::uint32_t index, AvGpuProperties *properties) {
         const GpuIdentity identity = host_of(opaque).gpu_identity(index);

@@ -14,6 +14,7 @@ extern constinit DeviceModule device_module;
 extern "C" {
 
 void AvWorkerRun(void *worker);
+void AvWorkerCompleted(void *worker);
 void AvWorkerReaperRun(void *reaper);
 void AvContextsReaped(void *table);
 void AvRingAttach(void *ring);

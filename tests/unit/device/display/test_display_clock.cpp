@@ -328,6 +328,11 @@ TEST(display_clock, a_clock_that_cannot_start_holds_nothing)
   rig.host.fail_event_at(1u);
   CHECK_STATUS(rig.clock.initialize(), Status::no_memory);
   CHECK_EQ(rig.host.live_mutexes(), 0u);
+  rig.host.fail_main_loop_call_at(1u);
+  CHECK_STATUS(rig.clock.initialize(), Status::no_memory);
+  CHECK_EQ(rig.host.live_mutexes(), 0u);
+  CHECK_EQ(rig.host.live_events(), 0u);
+  CHECK_EQ(rig.host.live_main_loop_calls(), 0u);
   CHECK_STATUS(rig.clock.initialize(), Status::ok);
   CHECK_STATUS(rig.clock.initialize(), Status::invalid_state);
   CHECK_STATUS(rig.clock.attach(0x80000000u), Status::not_found);

@@ -21,10 +21,17 @@ void WorkItem::run() const
     work_(context_);
 }
 
-void WorkItem::complete_on(Host &host) const
+bool WorkItem::completes() const
 {
-    AV_SCOPE("WorkItem::complete_on");
-    if (completion_ != nullptr) host.run_on_main_loop(completion_, context_);
+    AV_SCOPE("WorkItem::completes");
+    return completion_ != nullptr;
+}
+
+// On the main loop, by the worker that ran the item or gave it up.
+void WorkItem::complete() const
+{
+    AV_SCOPE("WorkItem::complete");
+    if (completion_ != nullptr) completion_(context_);
 }
 
 }
