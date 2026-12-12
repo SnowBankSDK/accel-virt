@@ -65,7 +65,7 @@ std::uint32_t export_in_the_host_driver(void *, std::uint32_t, std::uint64_t, Av
 
 class ClockPusher {
 public:
-    explicit ClockPusher(MockHost &host) : host_(host), done_(false), thread_([this] { push(); }) {}
+    ClockPusher(MockHost &host, void *event) : host_(host), event_(event), done_(false), thread_([this] { push(); }) {}
     ~ClockPusher()
     {
         done_ = true;
@@ -80,12 +80,13 @@ private:
         const timespec pause = {0, 100000};
         while (!done_) {
             std::uint64_t deadline = 0u;
-            if (host_.next_deadline(deadline) && deadline > host_.peek_clock()) host_.set_clock(deadline);
+            if (host_.deadline_of(event_, deadline) && deadline > host_.peek_clock()) host_.set_clock(deadline);
             nanosleep(&pause, nullptr);
         }
     }
 
     MockHost         &host_;
+    void             *event_;
     std::atomic<bool> done_;
     std::thread       thread_;
 };
@@ -215,9 +216,10 @@ TEST(device_module_destroy, a_slot_whose_display_thread_is_left_in_the_host_driv
   void *const lock = av::DisplayShowProbe::lock(show);
   void *const wake = av::DisplayShowProbe::wake(show);
   void *const exited = av::DisplayShowProbe::exited(show);
-  { ClockPusher pusher(host);
+  { ClockPusher pusher(host, exited);
     CHECK_STATUS(module.destroy(first), Status::ok); }
   CHECK_EQ(module.live(), 0u);
+  CHECK_EQ(host.live_threads(), 1u);
   DeviceInstance *const second = module.create(&ops.table(), &executor.table(), "auto", false, nullptr, nullptr, nullptr, 0u, 0u, error, sizeof error);
   CHECK(second != nullptr);
   CHECK(second != first);
