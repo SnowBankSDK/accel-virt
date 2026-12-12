@@ -73,6 +73,7 @@ HRESULT D3d11Device::present_surface(ResourceRecord &source, uint32_t subresourc
 {
     AV_SCOPE("D3d11Device::present_surface");
     slices_.trim();
+    if (reused_after_context(source)) engage();
     if (source.shared_key == 0u) return present_pages(source, subresource, destination, dxgi_context);
     if (FAILED(show_flip(source, subresource)) || !flushed_writing(source)) {
         return lost(__func__);
@@ -85,6 +86,12 @@ HRESULT D3d11Device::present_surface(ResourceRecord &source, uint32_t subresourc
         break;
     }
     return present_to_kernel(source, destination, dxgi_context, 0u);
+}
+
+bool D3d11Device::reused_after_context(const ResourceRecord &source) const
+{
+    AV_SCOPE("D3d11Device::reused_after_context");
+    return source.present_model != d3d::SwapChainBuffer::Model::blt;
 }
 
 bool D3d11Device::flips(const ResourceRecord &source) const
@@ -161,8 +168,7 @@ HRESULT D3d11Device::present_to_kernel(ResourceRecord &source, ResourceRecord *d
     present.PrivateDriverDataSize = named ? static_cast<UINT>(sizeof record) : 0u;
     present.pPrivateDriverData = named ? record : nullptr;
     const HRESULT presented = present_order_.object().submitted(dxgi_->pfnPresentCb(runtime_.handle, &present),
-        source.present_model != d3d::SwapChainBuffer::Model::blt
-            ? d3d::PresentOrder::Reuse::after_context : d3d::PresentOrder::Reuse::immediate);
+        reused_after_context(source) ? d3d::PresentOrder::Reuse::after_context : d3d::PresentOrder::Reuse::immediate);
     if (FAILED(presented) && present_refused_.first()) {
         log_present("the kernel refused a present", static_cast<uint32_t>(presented), source);
     }
@@ -247,6 +253,7 @@ HRESULT D3d11Device::stage_plane(ResourceRecord &source, uint32_t subresource)
 {
     AV_SCOPE("D3d11Device::stage_plane");
     if (source.allocation == 0u) return E_INVALIDARG;
+    if (reused_after_context(source)) engage();
     if (source.shared_key == 0u) {
         const HRESULT published = publish(source, subresource);
         if (FAILED(published) && removed_on_host()) {
@@ -271,7 +278,7 @@ HRESULT D3d11Device::stage_planes(const Plane *planes, UINT count, D3DKMT_HANDLE
         const HRESULT staged = stage_plane(source, plane.SubResourceIndex);
         if (FAILED(staged)) return staged;
         allocations[index] = source.allocation;
-        flipped = flipped || source.present_model != d3d::SwapChainBuffer::Model::blt;
+        flipped = flipped || reused_after_context(source);
     }
     return S_OK;
 }

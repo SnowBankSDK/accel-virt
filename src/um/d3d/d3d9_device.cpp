@@ -113,9 +113,9 @@ HRESULT D3d9Device::initialize(uint32_t kmt_adapter, const D3DDDIARG_CREATEDEVIC
     const HRESULT joined = session_.join(kmt_adapter);
     if (FAILED(joined)) return joined;
     static_cast<void>(lane_.construct(kernel_.callbacks(), kernel_.runtime(), context_, session_, lines_));
-    static_cast<void>(present_order_.construct(kernel_.callbacks(), kernel_.runtime(), context_, session_.transport(), lines_,
-                                               lane_.object()));
     static_cast<void>(channel_.construct(session_.stream(), session_.lock(), session_.next_id()));
+    static_cast<void>(present_order_.construct(kernel_.callbacks(), kernel_.runtime(), context_, session_.transport(), lines_,
+                                               lane_.object(), channel_.object()));
     uint32_t hresult = 1u;
     const bool leased = lease(ResourceFootprint::direct3d9_device_bytes);
     if (leased) device_leased_ = ResourceFootprint::direct3d9_device_bytes;

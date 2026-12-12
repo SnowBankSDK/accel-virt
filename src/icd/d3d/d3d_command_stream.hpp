@@ -11,6 +11,7 @@
 
 namespace av {
 class KmtTransport;
+class PublishGate;
 class StateWriter;
 }
 
@@ -34,6 +35,7 @@ public:
     [[nodiscard]] Status flush_hint();
     [[nodiscard]] Status application_flush();
     [[nodiscard]] Status run_held();
+    void                 hold(PublishGate &gate);
     void                 record(CommandRecording &recording);
     [[nodiscard]] Status take_recorded(uint8_t *out, size_t capacity, size_t &length);
     size_t               recorded_bytes() const;

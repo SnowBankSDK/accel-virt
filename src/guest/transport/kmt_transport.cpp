@@ -310,6 +310,7 @@ bool KmtTransport::ready_for_batch() const
 void KmtTransport::hold(PublishGate &gate)
 {
     AV_SCOPE("KmtTransport::hold");
+    if (lane()) return;
     PublishGate **free_slot = nullptr;
     lock_gates();
     for (PublishGate *&held : held_) {

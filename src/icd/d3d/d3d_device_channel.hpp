@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 namespace av {
+class PublishGate;
 class ThreadLock;
 }
 
@@ -39,6 +40,7 @@ public:
     [[nodiscard]] Status flush();
     [[nodiscard]] Status application_flush();
     [[nodiscard]] Status run_held();
+    void                 hold(PublishGate &gate);
     [[nodiscard]] Status take_recorded(uint8_t *out, size_t capacity, size_t &length);
     size_t               recorded_bytes();
     [[nodiscard]] Status execute(const uint8_t *commands, size_t length);

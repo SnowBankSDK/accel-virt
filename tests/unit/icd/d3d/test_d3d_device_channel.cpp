@@ -1,6 +1,7 @@
 #include "core/support/status.hpp"
 #include "guest/transport/guest_connection.hpp"
 #include "guest/transport/kmt_transport.hpp"
+#include "guest/transport/publish_gate.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/guest/framed_block_probe.hpp"
 #include "harness/guest/mock_kmt.hpp"
@@ -8,6 +9,7 @@
 #include "harness/icd/recording_thread_lock.hpp"
 #include "harness/icd/shipped_batch.hpp"
 #include "harness/platform/mock_platform.hpp"
+#include "harness/transport/recording_release_route.hpp"
 #include "icd/d3d/command_recording.hpp"
 #include "icd/d3d/d3d_command_stream.hpp"
 #include "icd/d3d/d3d_device_channel.hpp"
@@ -105,6 +107,7 @@ public:
     ~Fixture() { transport_.teardown(); }
 
     MockKmt          &kmt() { return kmt_; }
+    GuestConnection  &connection() { return connection_; }
     KmtTransport     &transport() { return transport_; }
     D3dCommandStream &stream() { return stream_; }
     RecordingThreadLock &lock() { return lock_; }
@@ -579,6 +582,54 @@ TEST(d3d_device_channel, the_publish_barrier_runs_what_is_held_under_the_lock)
   CHECK_STATUS(recording.a().run_held(), Status::invalid_state);
   CHECK_EQ(recording.kmt().commands(), 0u);
   CHECK(!recording.stream().failed()); }
+
+namespace {
+
+class CountedGate final : public av::PublishGate {
+public:
+    void          pass() override { passes_++; }
+    std::uint32_t passes() const { return passes_; }
+
+private:
+    std::uint32_t passes_ = 0u;
+};
+
+}
+
+TEST(d3d_device_channel, a_gate_holds_the_ring_its_devices_work_leaves_on_and_never_a_lane)
+{ Fixture fixture;
+  CountedGate on_ring;
+  fixture.trace().clear();
+  fixture.a().hold(on_ring);
+  CHECK(std::strcmp(fixture.trace().text(), "Pp") == 0);
+  CHECK(!fixture.transport().ready_for_batch());
+  CHECK(!fixture.lock().held());
+  CHECK(av_d3d_Draw(fixture.b(), 3u, 0u));
+  CHECK_STATUS(fixture.b().flush(), Status::ok);
+  CHECK_EQ(on_ring.passes(), 1u);
+  CHECK(fixture.transport().ready_for_batch());
+  std::uint8_t              lane_staging[staging_bytes] = {};
+  static std::uint8_t       lane_block[block_bytes];
+  av::RecordingReleaseRoute route;
+  KmtTransport              lane(fixture.connection(), SubApi::d3d, ring_order, reply_bytes, lane_staging,
+                                 staging_bytes);
+  CHECK_STATUS(lane.initialize_lane(fixture.transport(), route), Status::ok);
+  lane.hold_in(lane_block, block_bytes);
+  D3dCommandStream lane_stream(lane);
+  CHECK_STATUS(fixture.a().move_to(lane_stream), Status::ok);
+  CountedGate on_lane;
+  fixture.a().hold(on_lane);
+  CHECK(fixture.transport().ready_for_batch());
+  CHECK(lane.ready_for_batch());
+  CHECK(av_d3d_Draw(fixture.b(), 6u, 0u));
+  CHECK_STATUS(fixture.b().flush(), Status::ok);
+  CHECK(av_d3d_Draw(fixture.a(), 9u, 0u));
+  CHECK_STATUS(fixture.a().flush(), Status::ok);
+  CHECK_EQ(route.releases(), 1u);
+  CHECK_EQ(on_lane.passes(), 0u);
+  CHECK_EQ(on_ring.passes(), 1u);
+  CHECK(fixture.a().invariants_hold());
+  lane.teardown(); }
 
 TEST(d3d_device_channel, room_for_several_blobs_comes_back_when_a_later_one_does_not_fit_inline)
 { Fixture fixture;

@@ -2872,3 +2872,15 @@ TEST(kmt_transport_lane, a_lane_page_that_goes_silent_gives_up_the_wait)
   CHECK(up.call() == TransportResult::failed);
   up.kmt().reads_clock(nullptr, 0u);
   CHECK(up.lane().faulted()); }
+
+TEST(kmt_transport_lane, a_lane_takes_no_gate_and_its_next_batch_leaves_by_its_packet_without_passing_one)
+{ LaneUp up;
+  SpinGate gate;
+  up.lane().hold(gate);
+  CHECK(up.lane().ready_for_batch());
+  WireWriter writer = up.lane().request_writer();
+  writer.write_u32(1u);
+  CHECK(up.lane().send_async(0x30001u, writer) == TransportResult::ok);
+  CHECK_EQ(up.route().releases(), 1u);
+  CHECK_EQ(gate.passes(), 0u);
+  CHECK(up.lane().invariants_hold()); }

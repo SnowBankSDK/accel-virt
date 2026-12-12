@@ -103,6 +103,13 @@ Status D3dDeviceChannel::run_held()
     return stream_->run_held();
 }
 
+void D3dDeviceChannel::hold(PublishGate &gate)
+{
+    AV_SCOPE("D3dDeviceChannel::hold");
+    const ThreadLockHold release(lock_);
+    stream_->hold(gate);
+}
+
 Status D3dDeviceChannel::take_recorded(uint8_t *out, size_t capacity, size_t &length)
 {
     AV_SCOPE("D3dDeviceChannel::take_recorded");
