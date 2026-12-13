@@ -18,7 +18,7 @@ VirtioGpuDevice::VirtioGpuDevice(Platform &platform, const BarMappings &mappings
       device_(platform, mappings.address_of(layout.device()), layout.device().length()),
       transport_(platform, common_, notify_, isr_, device_, layout.notify_multiplier()),
       control_(platform, transport_, control_queue, GpuRequestWriter::max_response_size,
-               GpuRequestWriter::max_backing_request_size, LockRank::control_queue),
+               GpuRequestWriter::max_scanout_backing_request_size, LockRank::control_queue),
       cursor_(platform, transport_, cursor_queue, 0u, 0u, LockRank::cursor_queue),
       asks_(platform, LockRank::control_exchanges), scanouts_(0u), message_interrupts_(0u), running_(false)
       {

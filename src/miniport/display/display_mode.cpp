@@ -4,6 +4,7 @@
 #include "miniport/ddi/d3dkmdt_vidpn_source_mode_record.hpp"
 #include "core/trace/function_scope.hpp"
 #include "proto/resources/guest_page_list.hpp"
+#include "proto/virtio_gpu/gpu_request_writer.hpp"
 
 namespace av {
 
@@ -57,6 +58,10 @@ uint32_t DisplayMode::frame_pages() const
 bool DisplayMode::offerable() const
 {
     AV_SCOPE("DisplayMode::offerable");
+    static_assert((uint64_t{max_edid_edge} * max_edid_edge * bytes_per_pixel + GuestPageList::page_bytes - 1u) /
+                          GuestPageList::page_bytes <=
+                      GpuRequestWriter::most_backing_entries,
+                  "the largest offered mode's pages have to fit one backing request");
     if (width_ < min_source_edge || height_ < min_source_edge) return false;
     if (width_ > max_edid_edge || height_ > max_edid_edge) return false;
     return total_height() - height_ <= max_edid_edge;

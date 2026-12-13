@@ -25,6 +25,11 @@ public:
     static constexpr size_t   backing_header_size = 32u;
     static constexpr size_t   memory_entry_size = 16u;
     static constexpr size_t   max_backing_request_size = 0x9000u;
+    // QEMU takes no backing of more entries, and a scanout whose every page is a run of its own names one
+    // entry a page: the request of the largest mode has to fit the queue that sends it.
+    static constexpr uint32_t most_backing_entries = 16384u;
+    static constexpr size_t   max_scanout_backing_request_size =
+        backing_header_size + size_t{most_backing_entries} * memory_entry_size;
 
     GpuRequestWriter(uint8_t *bytes, size_t capacity);
 

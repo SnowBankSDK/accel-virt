@@ -4,6 +4,7 @@
 #include "miniport/pci/resource_list.hpp"
 #include "core/support/status.hpp"
 #include "proto/context/context_capacity.hpp"
+#include "proto/virtio_gpu/gpu_request_writer.hpp"
 #include "miniport/virtio/virt_queue.hpp"
 #include "miniport/virtio/virtio_capability_walk.hpp"
 #include "miniport/virtio/virtio_gpu_device.hpp"
@@ -209,6 +210,26 @@ TEST(virtio_gpu_device_read_isr, returns_and_clears_the_isr_status)
   CHECK_EQ(device.read_isr(), 1u);
   CHECK_EQ(device.read_isr(), 0u);
   mapped.platform().set_irql(Irql::passive); }
+
+TEST(virtio_gpu_device_send_control, takes_the_backing_of_a_scanout_whose_every_page_is_a_run_and_nothing_longer)
+{ MappedFunction mapped;
+  CHECK_STATUS(mapped.map(), Status::ok);
+  VirtioGpuDevice device(mapped.platform(), mapped.mappings(), mapped.layout());
+  CHECK_STATUS(device.start(3u), Status::ok);
+  static std::uint8_t backing[av::GpuRequestWriter::max_scanout_backing_request_size + 1u];
+  const std::size_t qhd_runs = 3600u;
+  const std::size_t qhd = av::GpuRequestWriter::backing_header_size + qhd_runs * av::GpuRequestWriter::memory_entry_size;
+  CHECK(qhd > av::GpuRequestWriter::max_backing_request_size);
+  CHECK_STATUS(device.send_control(backing, qhd), Status::ok);
+  FakeVirtqueueDevice fake = mapped.queue_device(0u);
+  CHECK_EQ(fake.respond_all(ok_nodata), 1u);
+  std::uint32_t completed = 0u;
+  mapped.platform().set_irql(Irql::dispatch);
+  CHECK_STATUS(device.harvest_control(completed), Status::ok);
+  mapped.platform().set_irql(Irql::passive);
+  CHECK_EQ(completed, 1u);
+  CHECK_STATUS(device.send_control(backing, sizeof backing - 1u), Status::ok);
+  CHECK_STATUS(device.send_control(backing, sizeof backing), Status::too_large); }
 
 TEST(virtio_gpu_device_harvest_control, collects_every_completed_request)
 { MappedFunction mapped;
