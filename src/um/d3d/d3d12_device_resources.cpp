@@ -9,6 +9,7 @@
 #include "proto/resources/allocation_descriptor.hpp"
 #include "proto/generated/d3d12/d3d12_dispatch_client.h"
 #include "um/d3d/d3d12_device.hpp"
+#include "um/d3d/d3d12_host_caps.hpp"
 #include "um/d3d/d3d_session.hpp"
 
 namespace av::d3d12 {
@@ -391,6 +392,14 @@ HRESULT D3d12Device::heap_and_resource(const D3D12DDIARG_CREATEHEAP_0001 *heap_a
 {
     AV_SCOPE("D3d12Device::heap_and_resource");
     if (heap_args != nullptr && heap_handle.pDrvPrivate == nullptr) return E_INVALIDARG;
+    // The runtime reports a plain texture of a format answered as not supported and lets one drawn or written to
+    // through too.
+    constexpr uint32_t written_to = D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
+                                    D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL |
+                                    D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+    if (args != nullptr && args->ResourceType != D3D12DDI_RT_BUFFER &&
+        (static_cast<uint32_t>(args->Flags) & written_to) != 0u && caps_.withholds(args->Format))
+        return E_OUTOFMEMORY;
     if (heap_args != nullptr) {
         HeapRecord &heap = *static_cast<HeapRecord *>(heap_handle.pDrvPrivate);
         D3D12DDIARG_CREATEHEAP_0001 sized = *heap_args;

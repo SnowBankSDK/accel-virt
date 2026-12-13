@@ -27,6 +27,7 @@ public:
     uint64_t max_buffer_bytes() const;
     bool     present_snapshots() const;
     UINT     format_support(DXGI_FORMAT format) const;
+    bool     withholds(DXGI_FORMAT format) const;
     UINT     quality_levels(DXGI_FORMAT format, UINT samples) const;
 
 private:

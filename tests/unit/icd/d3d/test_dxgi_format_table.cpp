@@ -85,6 +85,7 @@ public:
     void settle() { table_.learn(rows_, av::DxgiFormat::count); }
 
     std::uint32_t format_support(std::uint32_t format) const { return table_.format_support(format); }
+    bool withheld(std::uint32_t format) const { return table_.withheld(format); }
     std::uint32_t tiled_support(std::uint32_t format) const { return table_.tiled_support(format); }
     std::uint32_t quality_levels(std::uint32_t format, std::uint32_t samples) const
     {
@@ -131,7 +132,11 @@ TEST(dxgi_format_table, a_format_with_no_host_support_is_marked_unsupported_only
   CHECK_EQ(table.format_support(89u), 0x80000000u);
   CHECK_EQ(table.format_support(110u), 0x80000000u);
   CHECK_EQ(table.format_support(68u), 0u);
-  CHECK_EQ(table.format_support(107u), 0u); }
+  CHECK_EQ(table.format_support(107u), 0u);
+  CHECK(table.withheld(89u));
+  CHECK(table.withheld(110u));
+  CHECK(!table.withheld(68u));
+  CHECK(!table.withheld(0u)); }
 
 TEST(dxgi_format_table, a_format_with_host_support_is_not_marked_unsupported)
 { Table table;
@@ -139,7 +144,9 @@ TEST(dxgi_format_table, a_format_with_host_support_is_not_marked_unsupported)
   table.record(110u, api_sample, 0u);
   table.settle();
   CHECK_EQ(table.format_support(89u), 0x1u);
-  CHECK_EQ(table.format_support(110u), 0x1u); }
+  CHECK_EQ(table.format_support(110u), 0x1u);
+  CHECK(!table.withheld(89u));
+  CHECK(!table.withheld(110u)); }
 
 TEST(dxgi_format_table, an_overlay_plane_takes_the_displayed_32_bit_rgb_formats)
 { Table table;

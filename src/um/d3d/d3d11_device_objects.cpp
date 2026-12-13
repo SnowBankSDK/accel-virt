@@ -103,7 +103,10 @@ VOID D3d11Device::create_resource(const D3D11DDIARG_CREATERESOURCE *args, D3D10D
                                       resource.dimension == D3D10DDIRESOURCE_TEXTURE3D,
                                       resource.format, resource.width, resource.height, resource.depth,
                                       resource.mips, resource.layers};
-    if (d3d::ResourceSizeLimit(caps_.max_buffer_bytes()).exceeded_by(shape)) {
+    // The runtime reports a plain texture of a format answered as not supported and lets one with a bind through
+    // too; out of memory is the one refusal it takes from a driver without removing the device.
+    const bool unmakeable = !shape.buffer_ && args->BindFlags != 0u && caps_.withholds(args->Format);
+    if (unmakeable || d3d::ResourceSizeLimit(caps_.max_buffer_bytes()).exceeded_by(shape)) {
         resource = ResourceRecord{};
         set_error(E_OUTOFMEMORY);
         return;

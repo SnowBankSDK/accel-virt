@@ -189,6 +189,12 @@ uint32_t DxgiFormatTable::format_support(uint32_t format) const
     return support;
 }
 
+bool DxgiFormatTable::withheld(uint32_t format) const
+{
+    AV_SCOPE("DxgiFormatTable::withheld");
+    return format_support(format) == ddi_not_supported;
+}
+
 uint32_t DxgiFormatTable::quality_levels(uint32_t format, uint32_t samples) const
 {
     AV_SCOPE("DxgiFormatTable::quality_levels");

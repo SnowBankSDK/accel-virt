@@ -144,6 +144,12 @@ UINT D3d11HostCaps::format_support(DXGI_FORMAT format) const
     return formats_.format_support(static_cast<uint32_t>(format));
 }
 
+bool D3d11HostCaps::withholds(DXGI_FORMAT format) const
+{
+    AV_SCOPE("D3d11HostCaps::withholds");
+    return formats_.withheld(static_cast<uint32_t>(format));
+}
+
 UINT D3d11HostCaps::quality_levels(DXGI_FORMAT format, UINT samples) const
 {
     AV_SCOPE("D3d11HostCaps::quality_levels");

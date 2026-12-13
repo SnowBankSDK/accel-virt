@@ -27,6 +27,7 @@ public:
 
     HRESULT answer(const D3D12DDIARG_GETCAPS &args) const;
     UINT    format_support(DXGI_FORMAT format) const;
+    bool    withholds(DXGI_FORMAT format) const;
     UINT    quality_levels(DXGI_FORMAT format, UINT samples) const;
 
 private:

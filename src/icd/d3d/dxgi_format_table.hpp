@@ -22,6 +22,7 @@ public:
     void learn(const d3dproto::FormatCaps *rows, uint32_t count);
 
     uint32_t format_support(uint32_t format) const;
+    bool     withheld(uint32_t format) const;
     uint32_t tiled_support(uint32_t format) const;
     uint32_t quality_levels(uint32_t format, uint32_t samples) const;
 
