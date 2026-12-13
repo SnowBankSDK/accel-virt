@@ -25,6 +25,7 @@
 #include "proto/escape/umd_adapter_info.hpp"
 #include "proto/escape/follow_record.hpp"
 #include "proto/escape/next_point_record.hpp"
+#include "proto/escape/open_access_record.hpp"
 #include "proto/escape/pages_read_record.hpp"
 #include "miniport/driver/acquired_handle_data.hpp"
 #include "proto/resources/surface_pair.hpp"
@@ -726,12 +727,27 @@ int32_t Adapter::escape(const DxgkargEscapeRecord *escape)
     if (magic == ClockOriginRecord::magic) return clock_origin(*escape);
     if (magic == PagesReadRecord::magic) return pages_read(*escape);
     if (magic == VblankCountRecord::magic) return vblank_count(*escape);
+    if (magic == OpenAccessRecord::magic) return open_access(*escape);
     if (magic == NextPointRecord::magic || magic == NextPointRecord::withdraw_magic ||
         magic == NextPointRecord::pages_magic)
         return next_point(*escape);
     if (magic != TraceEscapeRecord::magic) return NtStatus(Status::not_supported).value();
     const Status answered = TraceEscape(platform_, *this).answer(bytes, escape->PrivateDriverDataSize);
     return NtStatus(answered == Status::malformed ? Status::invalid_parameter : answered).value();
+}
+
+int32_t Adapter::open_access(const DxgkargEscapeRecord &escape)
+{
+    AV_SCOPE("Adapter::open_access");
+    auto *const      bytes = static_cast<uint8_t *>(escape.pPrivateDriverData);
+    OpenAccessRecord record;
+    if (record.decode(bytes, escape.PrivateDriverDataSize) != Status::ok)
+        return NtStatus(Status::invalid_parameter).value();
+    bool         read_only = false;
+    const Status found = devices_.open_access(record.allocation(), escape.hKmdProcessHandle, read_only);
+    if (found != Status::ok) return NtStatus(Status::invalid_parameter).value();
+    static_cast<void>(record.answered(read_only).encode(bytes, OpenAccessRecord::encoded_size));
+    return NtStatus(Status::ok).value();
 }
 
 int32_t Adapter::vblank_count(const DxgkargEscapeRecord &escape)

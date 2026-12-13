@@ -1335,26 +1335,126 @@ TEST(d3d_backend_device, a_shared_surface_outlives_its_creator_until_the_guest_r
     CHECK_EQ(shares.live(), held);
     std::uint32_t found = 0u;
     ResourceDesc opened = {};
-    CHECK(av_d3d_OpenResource(opening, 2u, key, &found, &opened));
+    CHECK(av_d3d_OpenResource(opening, 2u, key, 0u, &found, &opened));
     CHECK_EQ(found, 1u);
     CHECK_EQ(opened.width, size);
 
     CHECK(av_d3d_DestroyObject(made, 1u));
     creator_shares.end();
     creator.shut_down();
-    CHECK(av_d3d_OpenResource(opening, 3u, key, &found, &opened));
+    CHECK(av_d3d_OpenResource(opening, 3u, key, 0u, &found, &opened));
     CHECK_EQ(found, 1u);
     CHECK_EQ(opened.width, size);
 
     shares.release(1u, key);
     device->retire_shares();
     CHECK_EQ(shares.live(), held - 1u);
-    CHECK(av_d3d_OpenResource(opening, 4u, key, &found, &opened));
+    CHECK(av_d3d_OpenResource(opening, 4u, key, 0u, &found, &opened));
     CHECK_EQ(found, 0u);
     CHECK_EQ(opening.refused(), 0u);
     CHECK(opener.invariants_hold());
     opener_shares.end();
     opener.shut_down();
+}
+
+TEST(d3d_backend_device, a_surface_opened_read_only_keeps_what_its_owner_wrote_and_a_writable_open_writes)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    constexpr std::uint64_t key = 0x5100000000000009ull;
+    constexpr std::uint32_t bind_shader_resource = 0x8u, srv_texture2d = 4u;
+    HeldBackend     held_creator(first_backend, rig.log), held_opener(second_backend, rig.log);
+    av::D3dBackend &creator = held_creator.backend(), &opener = held_opener.backend();
+    av::HostShares   &shares = shares_of(apis, device);
+    av::SessionShares creator_shares, opener_shares;
+    creator_shares.bind(shares, 1u, creator);
+    opener_shares.bind(shares, 1u, opener);
+    CHECK(creator.initialize(creator_shares, rig.imports, device));
+    CHECK(opener.initialize(opener_shares, rig.imports, device));
+    av::D3dLoopback made(creator, rig.imports), opening(opener, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(made, 1u, 0u, 0u, &hresult, &level));
+    CHECK(av_d3d_CreateDevice11(opening, 1u, 0u, 0u, &hresult, &level));
+    ResourceDesc surface = {};
+    surface.dimension = 3u;
+    surface.width = size;
+    surface.height = size;
+    surface.depth_or_array = 1u;
+    surface.mip_levels = 1u;
+    surface.format = format_b8g8r8a8;
+    surface.sample_count = 1u;
+    surface.bind_flags = bind_render_target | bind_shader_resource;
+    CHECK(av_d3d_CreateResource(made, 1u, surface, key, 0u, 0u));
+    ViewDesc target = {};
+    target.resource = 1u;
+    target.format = format_b8g8r8a8;
+    target.dimension = rtv_texture2d;
+    CHECK(av_d3d_CreateRenderTargetView(made, 2u, target));
+    CHECK(av_d3d_ClearRenderTargetView(made, 2u, Float4{{0.0f, 0.0f, 1.0f, 1.0f}}));
+
+    std::uint32_t found = 0u;
+    ResourceDesc opened = {};
+    CHECK(av_d3d_OpenResource(opening, 2u, key, 1u, &found, &opened));
+    CHECK_EQ(found, 1u);
+    static std::uint8_t red[size * size * 4u];
+    for (std::uint32_t at = 0u; at < sizeof(red); at += 4u) {
+        red[at] = 0u;
+        red[at + 1u] = 0u;
+        red[at + 2u] = 255u;
+        red[at + 3u] = 255u;
+    }
+    CHECK(av_d3d_UpdateSubresource(opening, 2u, 0u, 0u, Box{}, size * 4u, sizeof(red), 0u, red, sizeof(red)));
+    ResourceDesc own = surface;
+    own.bind_flags = bind_shader_resource;
+    CHECK(av_d3d_CreateResource(opening, 5u, own, 0u, 0u, 0u));
+    CHECK(av_d3d_UpdateSubresource(opening, 5u, 0u, 0u, Box{}, size * 4u, sizeof(red), 0u, red, sizeof(red)));
+    CHECK(av_d3d_CopyResource(opening, 2u, 5u));
+    CHECK(av_d3d_CopySubresourceRegion(opening, 2u, 0u, 0u, 0u, 0u, 5u, 0u, 0u, Box{}, 0u));
+    CHECK(av_d3d_Discard(opening, 2u, 0u, nullptr));
+    ViewDesc foreign = target;
+    foreign.resource = 2u;
+    CHECK(av_d3d_CreateRenderTargetView(opening, 6u, foreign));
+    CHECK(av_d3d_ClearRenderTargetView(opening, 6u, Float4{{1.0f, 0.0f, 0.0f, 1.0f}}));
+    ViewDesc reading = {};
+    reading.resource = 2u;
+    reading.format = format_b8g8r8a8;
+    reading.dimension = srv_texture2d;
+    reading.args[1] = 1u;
+    CHECK(av_d3d_CreateShaderResourceView(opening, 7u, reading));
+    CHECK(av_d3d_GenerateMips(opening, 7u));
+    CHECK(av_d3d_CopyResource(opening, 5u, 2u));
+    CHECK_EQ(opening.refused(), 0u);
+
+    static std::uint8_t pixels[size * size * 4u];
+    std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t read = 0u;
+    CHECK(av_d3d_ReadSubresource(made, 1u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+    CHECK_EQ(hresult, 0u);
+    std::uint32_t changed = 0u;
+    for (std::uint32_t at = 0u; at < sizeof(pixels); at += 4u)
+        if (pixels[at] != 255u || pixels[at + 1u] != 0u || pixels[at + 2u] != 0u || pixels[at + 3u] != 255u) changed++;
+    CHECK_EQ(changed, 0u);
+    // What the read-only open may do: its own copy of the surface holds the owner's pixels.
+    CHECK(av_d3d_ReadSubresource(opening, 5u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(pixels[0], 255u);
+    CHECK_EQ(pixels[2], 0u);
+
+    CHECK(av_d3d_OpenResource(opening, 3u, key, 0u, &found, &opened));
+    CHECK_EQ(found, 1u);
+    CHECK(av_d3d_UpdateSubresource(opening, 3u, 0u, 0u, Box{}, size * 4u, sizeof(red), 0u, red, sizeof(red)));
+    CHECK(av_d3d_ReadSubresource(made, 1u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(pixels[0], 0u);
+    CHECK_EQ(pixels[2], 255u);
+    CHECK_EQ(opening.refused(), 0u);
+    CHECK(opener.invariants_hold());
+    opener_shares.end();
+    creator_shares.end();
+    opener.shut_down();
+    creator.shut_down();
 }
 
 TEST(d3d_backend_device, each_device_of_a_session_draws_with_its_own_pipeline_state)
@@ -1477,7 +1577,7 @@ TEST(d3d_backend_device, a_present_point_stages_the_frame_the_commands_before_it
     CHECK(!surfaces.map(av::SurfacePoint(shown, 2u), 0u, view));
     std::uint32_t found = 1u;
     ResourceDesc  opened = {};
-    CHECK(av_d3d_OpenResource(wire, 10u, shown, &found, &opened));
+    CHECK(av_d3d_OpenResource(wire, 10u, shown, 0u, &found, &opened));
     CHECK_EQ(found, 0u);
     CHECK(av_d3d_Finish11(wire, &removed));
     CHECK_EQ(removed, 0u);

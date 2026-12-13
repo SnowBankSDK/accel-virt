@@ -137,7 +137,7 @@ D3dBackend::D3dBackend(ExecutorLog &log)
       d3d9_(guest_, objects_, leased_, blocks_, slices_, fence_wake_, log.d3d9()), tiles_(objects_),
       published_(blocks_, guest_), progress11_(fence_wake_), constants_(blocks_),
       row_copies_(), rows_(&row_copies_.plain()),
-      missed_key_(0u), batches_(), queue_drain_(), submitted_(0u), drained_(false), predication_refusal_noted_(false), mark_refused_(false),
+      missed_key_(0u), dropped_write_(0u), batches_(), queue_drain_(), submitted_(0u), drained_(false), predication_refusal_noted_(false), mark_refused_(false),
       must_signal_(false), deferred_since_(0u), batch_ended_at_(0u), show_refused_(false), refused_use_noted_(false), lost_(false),
       memory_refused_(false), constants_unwritten_noted_(false), read_room_disagreement_noted_(false)
 {
@@ -763,6 +763,7 @@ bool D3dBackend::on_RotateResources11(uint32_t count, const uint32_t *resources)
     for (uint32_t index = 0u; index < count; index++) {
         textures[index] = objects_.find(resources[index], D3dObjectKind::texture);
         if (textures[index] == nullptr) return false;
+        if (drops_write(resources[index])) return true;
         for (uint32_t other = 0u; other < index; other++)
             if (textures[other] == textures[index]) return false;
     }
@@ -1080,7 +1081,8 @@ void D3dBackend::describe_shared_image(uint64_t shared_key, IUnknown *made)
     texture->Release();
 }
 
-bool D3dBackend::on_OpenResource(uint32_t id, uint64_t shared_key, uint32_t &found, d3dproto::ResourceDesc &desc)
+bool D3dBackend::on_OpenResource(uint32_t id, uint64_t shared_key, uint32_t read_only, uint32_t &found,
+                                 d3dproto::ResourceDesc &desc)
 {
     AV_SCOPE("D3dBackend::on_OpenResource");
     found = 0u;
@@ -1129,7 +1131,18 @@ bool D3dBackend::on_OpenResource(uint32_t id, uint64_t shared_key, uint32_t &fou
     const D3dObjectKind kind =
         dimension == D3D11_RESOURCE_DIMENSION_BUFFER ? D3dObjectKind::buffer : D3dObjectKind::texture;
     if (objects_.keep(id, kind, resource) != Status::ok) return false;
+    if (read_only != 0u) objects_.limit(id);
     found = 1u;
+    return true;
+}
+
+bool D3dBackend::drops_write(uint32_t id)
+{
+    AV_SCOPE("D3dBackend::drops_write");
+    if (!objects_.limited(id)) return false;
+    if (id != dropped_write_)
+        LogLine(lines_).text("a write to ").number(id).text(", which its session opened read-only, is dropped").write();
+    dropped_write_ = id;
     return true;
 }
 
@@ -1165,7 +1178,10 @@ bool D3dBackend::on_CreateShaderResourceView(uint32_t id, const d3dproto::ViewDe
     ID3D11ShaderResourceView *made = nullptr;
     const HRESULT viewed = device11_->device()->CreateShaderResourceView(resource, &view, &made);
     if (FAILED(viewed)) return refused_view(id, viewed);
-    return objects_.keep(id, D3dObjectKind::shader_resource_view, made) == Status::ok;
+    if (objects_.keep(id, D3dObjectKind::shader_resource_view, made) != Status::ok) return false;
+    // GenerateMips writes through a view that otherwise only reads.
+    if (objects_.limited(desc.resource)) objects_.limit(id);
+    return true;
 }
 
 bool D3dBackend::on_CreateRenderTargetView(uint32_t id, const d3dproto::ViewDesc &desc)
@@ -1177,6 +1193,7 @@ bool D3dBackend::on_CreateRenderTargetView(uint32_t id, const d3dproto::ViewDesc
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
         !D3d11ViewRanges(*resource).admits_render_target(desc))
         return false;
+    if (objects_.limited(desc.resource)) return refused_view(id, static_cast<HRESULT>(access_denied));
     D3D11_RENDER_TARGET_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);
     view.ViewDimension = static_cast<D3D11_RTV_DIMENSION>(desc.dimension);
@@ -1196,6 +1213,9 @@ bool D3dBackend::on_CreateDepthStencilView(uint32_t id, const d3dproto::ViewDesc
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
         !D3d11ViewRanges(*resource).admits_depth_stencil(desc))
         return false;
+    constexpr uint32_t reads_only = D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL;
+    if (objects_.limited(desc.resource) && (desc.flags & reads_only) != reads_only)
+        return refused_view(id, static_cast<HRESULT>(access_denied));
     D3D11_DEPTH_STENCIL_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);
     view.ViewDimension = static_cast<D3D11_DSV_DIMENSION>(desc.dimension);
@@ -1216,6 +1236,7 @@ bool D3dBackend::on_CreateUnorderedAccessView(uint32_t id, const d3dproto::ViewD
     if (resource == nullptr || !DxgiFormatLayout(desc.format).known() ||
         !D3d11ViewRanges(*resource).admits_unordered_access(desc))
         return false;
+    if (objects_.limited(desc.resource)) return refused_view(id, static_cast<HRESULT>(access_denied));
     D3D11_UNORDERED_ACCESS_VIEW_DESC view = {};
     view.Format = static_cast<DXGI_FORMAT>(desc.format);
     view.ViewDimension = static_cast<D3D11_UAV_DIMENSION>(desc.dimension);
@@ -1709,6 +1730,7 @@ bool D3dBackend::on_SetStreamOutTargets(uint32_t count, const d3dproto::StreamOu
     for (uint32_t index = 0u; index < count; index++) {
         bound[index] = objects_.find_as<ID3D11Buffer>(targets[index].buffer, D3dObjectKind::buffer);
         if (targets[index].buffer != 0u && bound[index] == nullptr) return false;
+        if (drops_write(targets[index].buffer)) bound[index] = nullptr;
         offsets[index] = targets[index].offset;
     }
     device11_->context()->SOSetTargets(count, bound, offsets);
@@ -1865,6 +1887,7 @@ bool D3dBackend::on_ClearView(uint32_t view, const d3dproto::Float4 &color, uint
     AV_SCOPE("D3dBackend::on_ClearView");
     IUnknown *const found = objects_.find_view(view);
     if (!ready() || found == nullptr) return false;
+    if (drops_write(view)) return true;
     D3D11_RECT bound[16] = {};
     for (uint32_t index = 0u; index < rect_count; index++)
         bound[index] = D3D11_RECT{rects[index].left, rects[index].top, rects[index].right, rects[index].bottom};
@@ -1879,6 +1902,7 @@ bool D3dBackend::on_Discard(uint32_t id, uint32_t rect_count, const d3dproto::Re
     D3dObjectKind kind = D3dObjectKind::none;
     IUnknown *const found = objects_.find_any(id, kind);
     if (!ready() || found == nullptr) return false;
+    if (drops_write(id)) return true;
     if (kind == D3dObjectKind::texture || kind == D3dObjectKind::buffer) {
         drop_slice(id);
         device11_->context()->DiscardResource(static_cast<ID3D11Resource *>(static_cast<void *>(found)));
@@ -1899,6 +1923,7 @@ bool D3dBackend::on_CopyResource(uint32_t destination, uint32_t source)
     ID3D11Resource *const to = objects_.find_resource(destination);
     ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr) return false;
+    if (drops_write(destination)) return true;
     if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     to->GetType(&dimension);
@@ -1919,6 +1944,7 @@ bool D3dBackend::on_CopySubresourceRegion(uint32_t destination, uint32_t destina
     ID3D11Resource *const to = objects_.find_resource(destination);
     ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr) return false;
+    if (drops_write(destination)) return true;
     if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     if ((copy_flags & D3D11_COPY_DISCARD) != 0u) drop_slice(destination);
     const D3D11_BOX region = {box.left, box.top, box.front, box.right, box.bottom, box.back};
@@ -1953,6 +1979,7 @@ bool D3dBackend::on_BltResource(uint32_t destination, uint32_t destination_subre
     ID3D11Resource *const to = objects_.find_resource(destination);
     ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr) return false;
+    if (drops_write(destination)) return true;
     D3D11_RESOURCE_DIMENSION into_dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     D3D11_RESOURCE_DIMENSION from_dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     to->GetType(&into_dimension);
@@ -2053,6 +2080,7 @@ bool D3dBackend::on_ResolveSubresource(uint32_t destination, uint32_t destinatio
     ID3D11Resource *const to = objects_.find_resource(destination);
     ID3D11Resource *const from = objects_.find_resource(source);
     if (!ready() || to == nullptr || from == nullptr || !DxgiFormatLayout(format).known()) return false;
+    if (drops_write(destination)) return true;
     device11_->context()->ResolveSubresource(to, destination_subresource, from, source_subresource,
                                              static_cast<DXGI_FORMAT>(format));
     return true;
@@ -2063,6 +2091,7 @@ bool D3dBackend::on_GenerateMips(uint32_t view)
     AV_SCOPE("D3dBackend::on_GenerateMips");
     ID3D11ShaderResourceView *const found = objects_.find_as<ID3D11ShaderResourceView>(view, D3dObjectKind::shader_resource_view);
     if (!ready() || found == nullptr) return false;
+    if (drops_write(view)) return true;
     device11_->context()->GenerateMips(found);
     return true;
 }
@@ -2074,6 +2103,7 @@ bool D3dBackend::on_CopyStructureCount(uint32_t destination, uint32_t offset, ui
     ID3D11UnorderedAccessView *const from =
         objects_.find_as<ID3D11UnorderedAccessView>(source_view, D3dObjectKind::unordered_access_view);
     if (!ready() || to == nullptr || from == nullptr) return false;
+    if (drops_write(destination)) return true;
     device11_->context()->CopyStructureCount(to, offset, from);
     return true;
 }
@@ -2085,6 +2115,7 @@ bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, u
     AV_SCOPE("D3dBackend::on_UpdateSubresource");
     ID3D11Resource *const found = objects_.find_resource(resource);
     if (!ready() || found == nullptr || data == nullptr) return false;
+    if (drops_write(resource)) return true;
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
     const DxgiFormatLayout layout(format);

@@ -211,10 +211,12 @@ static bool decode_OpenResource(ServerDispatch& s, ::av::WireReader& r, ::av::Wi
     if (!r.read_pod(resource)) return false;
     uint64_t shared_key{};
     if (!r.read_pod(shared_key)) return false;
+    uint32_t read_only{};
+    if (!r.read_pod(read_only)) return false;
     uint32_t found{};
     ResourceDesc desc{};
     if (r.remaining() != 0u) return false;
-    if (!s.on_OpenResource(resource, shared_key, found, desc)) return false;
+    if (!s.on_OpenResource(resource, shared_key, read_only, found, desc)) return false;
     reply.write_pod(found);
     reply.write_pod(desc);
     return true;

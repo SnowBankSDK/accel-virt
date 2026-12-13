@@ -13,13 +13,14 @@ class SharedObject;
 
 class DeviceAllocation {
 public:
-    DeviceAllocation(Device &device, Allocation &allocation, SharedObject *shared);
+    DeviceAllocation(Device &device, Allocation &allocation, SharedObject *shared, bool read_only);
     DeviceAllocation(const DeviceAllocation &) = delete;
     DeviceAllocation &operator=(const DeviceAllocation &) = delete;
 
     Device       &device() const;
     Allocation   &allocation() const;
     SharedObject *shared() const;
+    bool          read_only() const;
     static constexpr uint32_t most_points = 8u;
     void          name_point(uint32_t point);
     bool          withdraw_point(uint32_t point);
@@ -37,6 +38,7 @@ private:
     uint32_t      queued_;
     bool          pointed_;
     bool          starved_told_;
+    bool          read_only_;
 };
 
 }

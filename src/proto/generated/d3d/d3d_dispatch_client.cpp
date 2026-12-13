@@ -170,11 +170,12 @@ bool av_d3d_CreateResource(::av::ClientTransport& t, uint32_t resource, const Re
     return t.send_async(kCmd_CreateResource, b) == ::av::TransportResult::ok;
 }
 
-bool av_d3d_OpenResource(::av::ClientTransport& t, uint32_t resource, uint64_t shared_key, uint32_t* found, ResourceDesc* desc) {
+bool av_d3d_OpenResource(::av::ClientTransport& t, uint32_t resource, uint64_t shared_key, uint32_t read_only, uint32_t* found, ResourceDesc* desc) {
     AV_SCOPE("av_d3d_OpenResource");
     ::av::WireWriter b = t.request_writer();
     b.write_pod<uint32_t>(resource);
     b.write_pod<uint64_t>(shared_key);
+    b.write_pod<uint32_t>(read_only);
     const ::av::SyncCallScope call{t};
     ::av::WireReader r{nullptr, 0u};
     if (t.send_sync(kCmd_OpenResource, b, r) != ::av::TransportResult::ok) return false;

@@ -26,10 +26,11 @@ TEST(device_allocation, joins_one_device_to_one_allocation_and_names_no_shared_o
   av::ApertureSegment aperture(platform);
   const av::MemorySegments segments(platform, aperture);
   Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
-  const DeviceAllocation open(device, allocation, nullptr);
+  const DeviceAllocation open(device, allocation, nullptr, false);
   CHECK(&open.device() == &device);
   CHECK(&open.allocation() == &allocation);
-  CHECK(open.shared() == nullptr); }
+  CHECK(open.shared() == nullptr);
+  CHECK(!open.read_only()); }
 
 TEST(device_allocation, carries_the_shared_object_its_open_counted)
 { MockPlatform platform; int pdo = 0;
@@ -40,8 +41,28 @@ TEST(device_allocation, carries_the_shared_object_its_open_counted)
   Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
   av::SharedObject object(platform, 7u, av::SharedObjectKind(av::SharedObjectKind::memory), 0x1000u,
                           allocation);
-  const DeviceAllocation open(device, allocation, &object);
-  CHECK(open.shared() == &object); }
+  const DeviceAllocation open(device, allocation, &object, false);
+  CHECK(open.shared() == &object);
+  CHECK(!open.read_only()); }
+
+TEST(device_allocation_read_only, an_open_windows_made_for_reading_says_so_for_as_long_as_it_lives)
+{ MockPlatform platform; int pdo = 0;
+  Adapter adapter(platform, &pdo);
+  Device device(platform, adapter, nullptr, 0u, nullptr);
+  av::ApertureSegment aperture(platform);
+  const av::MemorySegments segments(platform, aperture);
+  Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
+  av::SharedObject object(platform, 7u, av::SharedObjectKind(av::SharedObjectKind::memory), 0x1000u,
+                          allocation);
+  DeviceAllocation reader(device, allocation, &object, true);
+  const DeviceAllocation writer(device, allocation, &object, false);
+  CHECK(reader.read_only());
+  CHECK(!writer.read_only());
+  reader.name_point(7u);
+  reader.forget_point();
+  CHECK(reader.read_only());
+  CHECK(reader.shared() == &object);
+  CHECK(&reader.allocation() == &allocation); }
 
 TEST(device_allocation, keeps_the_point_named_for_its_next_present_until_forgotten)
 { MockPlatform platform; int pdo = 0;
@@ -50,7 +71,7 @@ TEST(device_allocation, keeps_the_point_named_for_its_next_present_until_forgott
   av::ApertureSegment aperture(platform);
   const av::MemorySegments segments(platform, aperture);
   Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
-  DeviceAllocation open(device, allocation, nullptr);
+  DeviceAllocation open(device, allocation, nullptr, false);
   CHECK_EQ(open.point(), 0u);
   open.name_point(7u);
   CHECK_EQ(open.point(), 7u);
@@ -66,7 +87,7 @@ TEST(device_allocation, withdraws_a_point_named_before_and_nothing_else)
   av::ApertureSegment aperture(platform);
   const av::MemorySegments segments(platform, aperture);
   Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
-  DeviceAllocation open(device, allocation, nullptr);
+  DeviceAllocation open(device, allocation, nullptr, false);
   open.name_point(7u);
   open.name_point(8u);
   CHECK_EQ(open.queued(), 2u);
@@ -87,7 +108,7 @@ TEST(device_allocation, is_pointed_once_a_point_is_named_and_tells_the_first_sta
   av::ApertureSegment aperture(platform);
   const av::MemorySegments segments(platform, aperture);
   Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
-  DeviceAllocation open(device, allocation, nullptr);
+  DeviceAllocation open(device, allocation, nullptr, false);
   av::PointView view;
   open.view(view);
   CHECK(!open.pointed());
@@ -118,7 +139,7 @@ TEST(device_allocation, forgets_the_oldest_point_when_more_are_named_than_it_can
   av::ApertureSegment aperture(platform);
   const av::MemorySegments segments(platform, aperture);
   Allocation allocation(platform, segments, AllocationDescriptor(), 0x1000u);
-  DeviceAllocation open(device, allocation, nullptr);
+  DeviceAllocation open(device, allocation, nullptr, false);
   for (std::uint32_t point = 1u; point <= 9u; point++) open.name_point(point);
   CHECK_EQ(open.queued(), 8u);
   CHECK_EQ(open.point(), 9u);

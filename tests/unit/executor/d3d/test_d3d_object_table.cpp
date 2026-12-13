@@ -444,3 +444,23 @@ TEST(d3d_object_table_find_resource, answers_a_buffer_or_a_texture_and_never_one
   table.release_all();
   CHECK_EQ(buffer.released, 1u);
   CHECK_EQ(texture.released, 1u); }
+
+TEST(d3d_object_table_limit, an_id_opened_read_only_stays_so_and_no_other_id_is)
+{ MockPlatform   platform;
+  D3dObjectTable table(platform);
+  Counted shared, other;
+  CHECK_STATUS(table.insert(7u, D3dObjectKind::texture, &shared), Status::ok);
+  CHECK_STATUS(table.insert(8u, D3dObjectKind::texture, &other), Status::ok);
+  CHECK(!table.limited(7u));
+  table.limit(7u);
+  CHECK(table.limited(7u));
+  CHECK(!table.limited(8u));
+  CHECK(!table.limited(9u));
+  CHECK(!table.limited(0u));
+  table.limit(9u);
+  CHECK(!table.limited(9u));
+  CHECK_EQ(table.missed(), 0u);
+  CHECK(table.invariants_hold());
+  table.remove(7u);
+  CHECK(!table.limited(7u));
+  table.release_all(); }

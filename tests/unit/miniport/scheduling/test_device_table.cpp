@@ -116,6 +116,19 @@ public:
         return request.hDevice;
     }
 
+    void *create_device_of(void *process)
+    {
+        DxgkargCreateDeviceRecord request = {};
+        request.hDevice = &runtime_device_;
+        request.hKmdProcess = process;
+        if (devices_.create(adapter_, request) != Status::ok)
+            av::TestRegistry::instance().record_failure(__FILE__, __LINE__, "create device");
+        return request.hDevice;
+    }
+
+    void tell_dxgkrnl_of_open(std::uint32_t i)
+    { kernel_handles_.open(handles_[i], opens_[i].hDeviceSpecificAllocation); }
+
     DxgkargOpenAllocationRecord open_request(std::uint32_t count)
     {
         DxgkargOpenAllocationRecord request = {};
@@ -686,3 +699,194 @@ TEST(device_table_point, peeks_the_point_an_open_holds_and_consumes_it_once_pres
   fixture.devices().consume_point(nullptr);
   CHECK(fixture.devices().invariants_hold());
   CHECK_STATUS(fixture.close(device, 1u), Status::ok); }
+
+TEST(device_table_open_access, two_opens_of_one_shared_allocation_answer_each_how_windows_made_it)
+{ Fixture fixture;
+  const av::SharedObjectRecord record = fixture.share(0u);
+  CHECK(record.assigned());
+  int process = 0;
+  void *const device = fixture.create_device_of(&process);
+
+  DxgkargOpenAllocationRecord writing = fixture.open_request(1u);
+  fixture.hand_over_creator_data(0u);
+  CHECK_STATUS(fixture.devices().open(device, writing), Status::ok);
+  fixture.tell_dxgkrnl_of_open(0u);
+  void *const writable_open = fixture.open_info(0u).hDeviceSpecificAllocation;
+
+  const std::uint32_t reading_handle =
+      fixture.kernel_handles().insert(const_cast<void *>(fixture.allocation_handle(0u)));
+  DxgkOpenAllocationInfoRecord reading_info = {};
+  reading_info.hAllocation = reading_handle;
+  reading_info.pPrivateDriverData = fixture.open_info(0u).pPrivateDriverData;
+  reading_info.PrivateDriverDataSize = fixture.open_info(0u).PrivateDriverDataSize;
+  DxgkargOpenAllocationRecord reading = {};
+  reading.NumAllocations = 1u;
+  reading.pOpenAllocation = &reading_info;
+  reading.Flags = DeviceTable::read_only_open;
+  CHECK_STATUS(fixture.devices().open(device, reading), Status::ok);
+  CHECK(fixture.devices().invariants_hold());
+  void *const read_only_open = reading_info.hDeviceSpecificAllocation;
+  CHECK(read_only_open != writable_open);
+  fixture.kernel_handles().open(reading_handle, read_only_open);
+  CHECK_EQ(fixture.allocation(0u)->opens(), 2u);
+
+  bool read_only = true;
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::ok);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_STATUS(fixture.devices().open_access(reading_handle, &process, read_only), Status::ok);
+  CHECK(read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::ok);
+  CHECK(!read_only);
+  CHECK(fixture.devices().opened(read_only_open)->read_only());
+  CHECK(!fixture.devices().opened(writable_open)->read_only());
+  CHECK(fixture.devices().invariants_hold());
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+
+  void *list[] = {read_only_open};
+  DxgkargCloseAllocationRecord close = {};
+  close.NumAllocations = 1u;
+  close.pOpenHandleList = list;
+  CHECK_STATUS(fixture.devices().close(device, close), Status::ok);
+  read_only = false;
+  CHECK_STATUS(fixture.devices().open_access(reading_handle, &process, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::ok);
+  CHECK(!read_only); }
+
+TEST(device_table_open_access, only_the_read_only_flag_of_an_open_makes_it_read_only)
+{ struct Case { std::uint32_t flags; bool read_only; };
+  const Case cases[] = {
+      {0u, false},
+      {1u, false},
+      {~DeviceTable::read_only_open, false},
+      {DeviceTable::read_only_open, true},
+      {DeviceTable::read_only_open | 1u, true},
+      {0xFFFFFFFFu, true},
+  };
+  CHECK_EQ(DeviceTable::read_only_open, 2u);
+  for (const Case &one : cases) {
+      Fixture fixture;
+      int process = 0;
+      void *const device = fixture.create_device_of(&process);
+      DxgkargOpenAllocationRecord request = fixture.open_request(2u);
+      request.Flags = one.flags;
+      CHECK_STATUS(fixture.devices().open(device, request), Status::ok);
+      for (std::uint32_t i = 0u; i < 2u; i++) {
+          fixture.tell_dxgkrnl_of_open(i);
+          bool read_only = !one.read_only;
+          CHECK_STATUS(fixture.devices().open_access(fixture.handle(i), &process, read_only), Status::ok);
+          CHECK(read_only == one.read_only);
+      }
+      CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+      CHECK(fixture.devices().invariants_hold());
+  } }
+
+TEST(device_table_open_access, a_handle_dxgkrnl_does_not_know_or_never_opened_is_refused)
+{ Fixture fixture;
+  int process = 0;
+  void *const device = fixture.create_device_of(&process);
+  DxgkargOpenAllocationRecord request = fixture.open_request(1u);
+  request.Flags = DeviceTable::read_only_open;
+  CHECK_STATUS(fixture.devices().open(device, request), Status::ok);
+  fixture.tell_dxgkrnl_of_open(0u);
+  const std::uint32_t before = fixture.kernel_handles().lookups();
+  const std::uint32_t strangers[] = {0u, 1u, fixture.handle(0u) + 1000u, 0xFFFFFFFFu, fixture.handle(1u)};
+  for (const std::uint32_t handle : strangers) {
+      bool read_only = false;
+      CHECK_STATUS(fixture.devices().open_access(handle, &process, read_only), Status::invalid_parameter);
+      CHECK(!read_only);
+      CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  }
+  CHECK_EQ(fixture.kernel_handles().lookups(), before + 5u);
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+  CHECK(fixture.devices().invariants_hold()); }
+
+TEST(device_table_open_access, handle_data_that_is_no_live_open_is_not_found_and_is_given_back)
+{ Fixture fixture;
+  int process = 0;
+  void *const device = fixture.create_device_of(&process);
+  DxgkargOpenAllocationRecord request = fixture.open_request(2u);
+  request.Flags = DeviceTable::read_only_open;
+  CHECK_STATUS(fixture.devices().open(device, request), Status::ok);
+  fixture.tell_dxgkrnl_of_open(0u);
+  fixture.tell_dxgkrnl_of_open(1u);
+  bool read_only = false;
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(1u), &process, read_only), Status::ok);
+  CHECK(read_only);
+
+  read_only = false;
+  fixture.kernel_handles().open(fixture.handle(0u), &fixture);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  fixture.kernel_handles().open(fixture.handle(0u), const_cast<void *>(fixture.allocation_handle(0u)));
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  fixture.kernel_handles().open(fixture.handle(0u), device);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+
+  CHECK_STATUS(fixture.close(device, 2u), Status::ok);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(1u), &process, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+  CHECK(fixture.devices().invariants_hold()); }
+
+TEST(device_table_open_access, an_open_answers_only_the_process_whose_device_made_it)
+{ Fixture fixture;
+  int process = 0, stranger = 0;
+  void *const device = fixture.create_device_of(&process);
+  void *const unowned = fixture.create_device();
+  DxgkargOpenAllocationRecord request = fixture.open_request(1u);
+  request.Flags = DeviceTable::read_only_open;
+  CHECK_STATUS(fixture.devices().open(device, request), Status::ok);
+  fixture.tell_dxgkrnl_of_open(0u);
+
+  DxgkOpenAllocationInfoRecord info = {};
+  info.hAllocation = fixture.handle(1u);
+  DxgkargOpenAllocationRecord of_no_process = {};
+  of_no_process.NumAllocations = 1u;
+  of_no_process.pOpenAllocation = &info;
+  of_no_process.Flags = DeviceTable::read_only_open;
+  CHECK_STATUS(fixture.devices().open(unowned, of_no_process), Status::ok);
+  fixture.kernel_handles().open(fixture.handle(1u), info.hDeviceSpecificAllocation);
+
+  bool read_only = false;
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &stranger, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), nullptr, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(1u), nullptr, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(1u), &process, read_only), Status::not_found);
+  CHECK(!read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::ok);
+  CHECK(read_only);
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u);
+  CHECK_EQ(fixture.platform().locks_held(), 0u); }
+
+TEST(device_table_open_access, is_passive_only)
+{ Fixture fixture;
+  int process = 0;
+  void *const device = fixture.create_device_of(&process);
+  DxgkargOpenAllocationRecord request = fixture.open_request(1u);
+  CHECK_STATUS(fixture.devices().open(device, request), Status::ok);
+  fixture.tell_dxgkrnl_of_open(0u);
+  bool read_only = true;
+  CHECK_STATUS(fixture.devices().open_access(fixture.handle(0u), &process, read_only), Status::ok);
+  CHECK(!fixture.platform().claim(Violation::irql_ceiling));
+  fixture.platform().set_irql(Irql::apc);
+  static_cast<void>(fixture.devices().open_access(fixture.handle(0u), &process, read_only));
+  fixture.platform().set_irql(Irql::passive);
+  CHECK(fixture.platform().claim(Violation::irql_ceiling));
+  while (fixture.platform().claim(Violation::irql_ceiling)) {}
+  CHECK_EQ(fixture.kernel_handles().outstanding(), 0u); }

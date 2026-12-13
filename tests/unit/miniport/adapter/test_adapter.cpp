@@ -46,6 +46,7 @@
 #include "proto/escape/host_window_record.hpp"
 #include "proto/resources/host_blob_id.hpp"
 #include "proto/resources/host_memory_request.hpp"
+#include "proto/escape/open_access_record.hpp"
 #include "proto/escape/pages_read_record.hpp"
 #include "proto/escape/vblank_count_record.hpp"
 #include "proto/escape/trace_escape_record.hpp"
@@ -614,7 +615,7 @@ public:
     static constexpr std::uint32_t colour = 0x11223344u;
 
     MappedSurface(Fixture &fixture, av::FakeHandleTable &handles, void *device, av::AllocationKind kind,
-                  bool shared = false)
+                  bool shared = false, std::uint32_t open_flags = 0u)
         : platform_(fixture.platform()), block_(nullptr), frames_{}, encoded_{}, handle_(nullptr),
           open_handle_(nullptr), kmt_handle_(0u)
     {
@@ -663,8 +664,10 @@ public:
         av::DxgkargOpenAllocationRecord open = {};
         open.NumAllocations = 1u;
         open.pOpenAllocation = &opening;
+        open.Flags = open_flags;
         CHECK_EQ(nt(fixture.adapter().open_allocation(device, &open)), success);
         open_handle_ = opening.hDeviceSpecificAllocation;
+        handles.open(kmt_handle_, open_handle_);
     }
     ~MappedSurface() { platform_.release_contiguous(block_, page); }
     MappedSurface(const MappedSurface &) = delete;
@@ -3767,6 +3770,110 @@ TEST(adapter_escape, is_passive_only)
   static_cast<void>(fixture.adapter().escape(nullptr));
   fixture.platform().set_irql(Irql::passive);
   CHECK(fixture.platform().claim(Violation::irql_ceiling)); }
+
+TEST(adapter_escape, an_open_access_escape_answers_how_windows_opened_the_allocation)
+{ Fixture fixture;
+  CHECK_EQ(fixture.start(), success);
+  int                           process = 0, stranger = 0;
+  av::DxgkargCreateDeviceRecord device = {};
+  device.hKmdProcess = &process;
+  CHECK_EQ(nt(fixture.adapter().create_device(&device)), success);
+  av::FakeHandleTable handles;
+  constexpr std::uint32_t read_only_open = 2u;
+  MappedSurface writable(fixture, handles, device.hDevice, av::AllocationKind::surface, true);
+  MappedSurface reading(fixture, handles, device.hDevice, av::AllocationKind::surface, true, read_only_open);
+
+  std::uint8_t data[av::OpenAccessRecord::encoded_size] = {};
+  DxgkargEscapeRecord escape = {};
+  escape.hKmdProcessHandle = &process;
+  escape.pPrivateDriverData = data;
+  escape.PrivateDriverDataSize = sizeof data;
+  av::OpenAccessRecord answer;
+
+  CHECK_STATUS(av::OpenAccessRecord(reading.kmt_handle()).encode(data, sizeof data), av::Status::ok);
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), success);
+  CHECK_STATUS(answer.decode(data, sizeof data), av::Status::ok);
+  CHECK(answer.read_only());
+  CHECK_EQ(answer.allocation(), reading.kmt_handle());
+  CHECK_EQ(handles.outstanding(), 0u);
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), success);
+  CHECK_STATUS(answer.decode(data, sizeof data), av::Status::ok);
+  CHECK(answer.read_only());
+
+  CHECK_STATUS(av::OpenAccessRecord(writable.kmt_handle()).answered(true).encode(data, sizeof data), av::Status::ok);
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), success);
+  CHECK_STATUS(answer.decode(data, sizeof data), av::Status::ok);
+  CHECK(!answer.read_only());
+  CHECK_EQ(answer.allocation(), writable.kmt_handle());
+  CHECK_EQ(handles.outstanding(), 0u);
+
+  std::uint8_t asked[av::OpenAccessRecord::encoded_size] = {};
+  const std::uint32_t unknown[] = {reading.kmt_handle() + 1000u, 1u, 0xFFFFFFFFu};
+  for (const std::uint32_t handle : unknown) {
+      CHECK_STATUS(av::OpenAccessRecord(handle).answered(true).encode(data, sizeof data), av::Status::ok);
+      std::memcpy(asked, data, sizeof asked);
+      CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+      CHECK(std::memcmp(asked, data, sizeof asked) == 0);
+  }
+
+  CHECK_STATUS(av::OpenAccessRecord(reading.kmt_handle()).encode(data, sizeof data), av::Status::ok);
+  std::memcpy(asked, data, sizeof asked);
+  escape.hKmdProcessHandle = &stranger;
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+  escape.hKmdProcessHandle = nullptr;
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+  CHECK(std::memcmp(asked, data, sizeof asked) == 0);
+  escape.hKmdProcessHandle = &process;
+  CHECK_EQ(handles.outstanding(), 0u);
+  CHECK_EQ(fixture.platform().locks_held(), 0u);
+  CHECK(fixture.adapter().invariants_hold());
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), success);
+  CHECK_STATUS(answer.decode(data, sizeof data), av::Status::ok);
+  CHECK(answer.read_only());
+  CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success);
+  CHECK_STATUS(av::OpenAccessRecord(reading.kmt_handle()).encode(data, sizeof data), av::Status::ok);
+  CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+  CHECK_EQ(handles.outstanding(), 0u); }
+
+TEST(adapter_escape, a_malformed_open_access_record_is_invalid_and_left_as_it_was_sent)
+{ Fixture fixture;
+  CHECK_EQ(fixture.start(), success);
+  int                           process = 0;
+  av::DxgkargCreateDeviceRecord device = {};
+  device.hKmdProcess = &process;
+  CHECK_EQ(nt(fixture.adapter().create_device(&device)), success);
+  av::FakeHandleTable handles;
+  MappedSurface reading(fixture, handles, device.hDevice, av::AllocationKind::surface, true, 2u);
+  struct Case { const char *what; std::size_t at; std::uint8_t width; std::uint32_t value; std::uint32_t length; };
+  const std::uint32_t whole = av::OpenAccessRecord::encoded_size;
+  const Case cases[] = {
+      {"no allocation", 4u, 4u, 0u, whole},
+      {"read_only 2", 8u, 4u, 2u, whole},
+      {"tail", 12u, 4u, 1u, whole},
+      {"short", 12u, 4u, 0u, whole - 1u},
+      {"long", 12u, 4u, 0u, whole + 1u},
+      {"magic alone", 12u, 4u, 0u, 4u},
+  };
+  for (const Case &one : cases) {
+      std::uint8_t data[av::OpenAccessRecord::encoded_size + 1u] = {};
+      CHECK_STATUS(av::OpenAccessRecord(reading.kmt_handle()).encode(data, whole), av::Status::ok);
+      std::memcpy(data + one.at, &one.value, one.width);
+      std::uint8_t sent[sizeof data] = {};
+      std::memcpy(sent, data, sizeof sent);
+      DxgkargEscapeRecord escape = {};
+      escape.hKmdProcessHandle = &process;
+      escape.pPrivateDriverData = data;
+      escape.PrivateDriverDataSize = one.length;
+      const std::uint32_t lookups = handles.lookups();
+      CHECK_EQ(nt(fixture.adapter().escape(&escape)), invalid_parameter);
+      CHECK(std::memcmp(sent, data, sizeof sent) == 0);
+      CHECK_EQ(handles.lookups(), lookups);
+  }
+  CHECK_EQ(handles.outstanding(), 0u);
+  CHECK(fixture.adapter().invariants_hold());
+  CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success); }
 
 TEST(adapter_escape, the_blank_count_answers_the_newest_blank_and_the_last_reported)
 { Fixture fixture;

@@ -37,7 +37,7 @@ Status D3dObjectTable::insert(uint32_t id, D3dObjectKind kind, IUnknown *object)
         const Status room = views_.reserve(views_.size() + 1u);
         if (room != Status::ok) return room;
     }
-    const Status kept = objects_.remember(id, kind, 0u, Entry{object, nullptr, views_.size()});
+    const Status kept = objects_.remember(id, kind, 0u, Entry{object, nullptr, views_.size(), false});
     if (kept != Status::ok || !view) return kept;
     return views_.append(objects_.slot_of(id));
 }
@@ -108,6 +108,22 @@ IUnknown *D3dObjectTable::exchange(uint32_t id, D3dObjectKind kind, IUnknown *ob
     entry->object_ = object;
     entry->viewed_ = nullptr;
     return old;
+}
+
+void D3dObjectTable::limit(uint32_t id)
+{
+    AV_SCOPE("D3dObjectTable::limit");
+    D3dObjectKind kind = D3dObjectKind::none;
+    Entry *const  entry = objects_.find_any(id, kind);
+    if (entry != nullptr) entry->read_only_ = true;
+}
+
+bool D3dObjectTable::limited(uint32_t id) const
+{
+    AV_SCOPE("D3dObjectTable::limited");
+    D3dObjectKind      kind = D3dObjectKind::none;
+    const Entry *const entry = objects_.find_any(id, kind);
+    return entry != nullptr && entry->read_only_;
 }
 
 uint32_t D3dObjectTable::next_used(uint32_t from) const

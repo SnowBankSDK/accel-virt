@@ -19,6 +19,7 @@ public:
 
     std::uint32_t insert(void *driver_data);
     void          remove(std::uint32_t handle);
+    void          open(std::uint32_t handle, void *open_data);
     void         *acquire(const DxgkargcbGetHandleDataRecord &arguments, void **release_handle);
     void          release(const DxgkargcbReleaseHandleDataRecord &arguments);
     std::uint32_t lookups() const;
@@ -27,8 +28,10 @@ public:
 private:
     static constexpr std::uint32_t first_handle = 0x40000000u;
     static constexpr std::int32_t  handle_allocation = 1;
+    static constexpr std::uint32_t device_specific = 1u;
 
     void         *data_[capacity];
+    void         *opened_[capacity];
     std::uint32_t lookups_;
     std::uint32_t outstanding_;
 };

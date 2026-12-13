@@ -33,7 +33,9 @@ using av::Violation;
 namespace {
 
 int handle_data_marker = 0;
+int open_data_marker = 0;
 int release_marker = 0;
+std::uint32_t asked_flags = 0xFFFFFFFFu;
 unsigned released = 0u;
 
 class Callbacks {
@@ -94,9 +96,11 @@ public:
         };
         record_.DxgkCbAcquireHandleData =
             +[](const av::DxgkargcbGetHandleDataRecord *arguments, void **release_handle) -> void * {
-                const bool known = arguments->hObject == 0x40000042u && arguments->Type == 1 && arguments->Flags == 0u;
+                asked_flags = arguments->Flags;
+                const bool known = arguments->hObject == 0x40000042u && arguments->Type == 1 && arguments->Flags <= 1u;
                 *release_handle = known ? &release_marker : nullptr;
-                return known ? &handle_data_marker : nullptr;
+                if (!known) return nullptr;
+                return arguments->Flags == 1u ? &open_data_marker : &handle_data_marker;
             };
         record_.DxgkCbReleaseHandleData = +[](av::DxgkargcbReleaseHandleDataRecord arguments) {
             if (arguments.ReleaseHandle == &release_marker && arguments.Type == 1) released++;
@@ -332,12 +336,56 @@ TEST(dxgkrnl_interface_acquire_handle_data, lends_the_driver_data_behind_an_allo
   CHECK_STATUS(interface.acquire_handle_data(0x40000042u, data, release), Status::ok);
   CHECK(data == &handle_data_marker);
   CHECK(release == &release_marker);
+  CHECK_EQ(asked_flags, 0u);
   const unsigned before = released;
   interface.release_handle_data(release);
   CHECK_EQ(released, before + 1u);
   CHECK_STATUS(interface.acquire_handle_data(0x40000043u, data, release), Status::invalid_parameter);
   CHECK(data == nullptr);
   CHECK(release == nullptr); }
+
+TEST(dxgkrnl_interface_acquire_open_data, lends_what_the_driver_answered_for_this_handles_open)
+{ MockPlatform platform; DxgkrnlInterface interface(platform); Callbacks callbacks;
+  void *data = &callbacks;
+  void *release = &callbacks;
+  asked_flags = 0xFFFFFFFFu;
+  CHECK_STATUS(interface.acquire_open_data(0x40000042u, data, release), Status::invalid_state);
+  CHECK(data == nullptr);
+  CHECK(release == nullptr);
+  CHECK_EQ(asked_flags, 0xFFFFFFFFu);
+  CHECK_STATUS(interface.initialize(&callbacks.record()), Status::ok);
+  CHECK_STATUS(interface.acquire_open_data(0x40000042u, data, release), Status::ok);
+  CHECK(data == &open_data_marker);
+  CHECK(release == &release_marker);
+  CHECK_EQ(asked_flags, 1u);
+  const unsigned before = released;
+  interface.release_handle_data(release);
+  CHECK_EQ(released, before + 1u);
+  data = &callbacks;
+  release = &callbacks;
+  CHECK_STATUS(interface.acquire_open_data(0x40000043u, data, release), Status::invalid_parameter);
+  CHECK(data == nullptr);
+  CHECK(release == nullptr);
+  CHECK_EQ(asked_flags, 1u);
+  CHECK_STATUS(interface.acquire_handle_data(0x40000042u, data, release), Status::ok);
+  CHECK(data == &handle_data_marker);
+  CHECK_EQ(asked_flags, 0u);
+  interface.release_handle_data(release);
+  CHECK(interface.invariants_hold()); }
+
+TEST(dxgkrnl_interface_acquire_open_data, is_apc_at_most)
+{ MockPlatform platform; DxgkrnlInterface interface(platform); Callbacks callbacks;
+  CHECK_STATUS(interface.initialize(&callbacks.record()), Status::ok);
+  void *data = nullptr;
+  void *release = nullptr;
+  platform.set_irql(Irql::apc);
+  static_cast<void>(interface.acquire_open_data(1u, data, release));
+  CHECK(!platform.claim(Violation::irql_ceiling));
+  platform.set_irql(Irql::dispatch);
+  static_cast<void>(interface.acquire_open_data(1u, data, release));
+  platform.set_irql(Irql::passive);
+  CHECK(platform.claim(Violation::irql_ceiling));
+  CHECK(!platform.claim(Violation::irql_ceiling)); }
 
 TEST(dxgkrnl_interface_acquire_handle_data, is_apc_at_most)
 { MockPlatform platform; DxgkrnlInterface interface(platform); Callbacks callbacks;

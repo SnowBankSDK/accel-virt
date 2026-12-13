@@ -156,6 +156,7 @@ private:
     HRESULT publish(ResourceRecord &resource, uint32_t subresource);
     bool open_guest_surface(ResourceRecord &resource, const D3D10DDIARG_OPENRESOURCE &args);
     bool is_cross_adapter(const D3D11DDIARG_CREATERESOURCE &args, const ResourceRecord &resource) const;
+    bool opened_read_only(D3DKMT_HANDLE allocation);
     bool open_cross_adapter(ResourceRecord &resource, const D3D10DDIARG_OPENRESOURCE &args);
     void refresh_guest_surfaces();
     void refresh_bound_guest_surfaces(const D3D10DDI_HSHADERRESOURCEVIEW *views, UINT count);

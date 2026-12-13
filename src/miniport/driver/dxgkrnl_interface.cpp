@@ -109,6 +109,21 @@ Status DxgkrnlInterface::acquire_handle_data(uint32_t allocation_handle, void *&
     return data != nullptr ? Status::ok : Status::invalid_parameter;
 }
 
+Status DxgkrnlInterface::acquire_open_data(uint32_t allocation_handle, void *&data, void *&release_handle)
+{
+    AV_SCOPE("DxgkrnlInterface::acquire_open_data");
+    platform_.require_irql_at_most(Irql::apc, "DxgkrnlInterface::acquire_open_data");
+    data = nullptr;
+    release_handle = nullptr;
+    if (!initialized_) return Status::invalid_state;
+    DxgkargcbGetHandleDataRecord arguments = {};
+    arguments.hObject = allocation_handle;
+    arguments.Type = handle_allocation;
+    arguments.Flags = device_specific;
+    data = record_.DxgkCbAcquireHandleData(&arguments, &release_handle);
+    return data != nullptr ? Status::ok : Status::invalid_parameter;
+}
+
 void DxgkrnlInterface::release_handle_data(void *release_handle)
 {
     AV_SCOPE("DxgkrnlInterface::release_handle_data");

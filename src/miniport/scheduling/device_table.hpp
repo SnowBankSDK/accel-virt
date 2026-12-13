@@ -41,6 +41,9 @@ public:
     [[nodiscard]] Status close(void *device, const DxgkargCloseAllocationRecord &request);
     Device              *find(void *device);
     DeviceAllocation    *opened(void *handle);
+    // DXGK_OPENALLOCATIONFLAGS::ReadOnly.
+    static constexpr uint32_t read_only_open = 2u;
+    [[nodiscard]] Status open_access(uint32_t allocation_handle, void *process, bool &read_only);
     [[nodiscard]] Status name_point(void *process, uint64_t surface, uint32_t point, NextPointRecord::Action action);
     [[nodiscard]] Status peek_point(void *handle, PointView &view);
     void                 consume_point(void *handle);
@@ -53,7 +56,7 @@ public:
 
 private:
     [[nodiscard]] Status resolve(DxgkargOpenAllocationRecord &request);
-    [[nodiscard]] Status open_one(Device &device, struct DxgkOpenAllocationInfoRecord &info);
+    [[nodiscard]] Status open_one(Device &device, struct DxgkOpenAllocationInfoRecord &info, bool read_only);
     [[nodiscard]] Status adopt(const Allocation &allocation, const struct DxgkOpenAllocationInfoRecord &info,
                                SharedAllocationData &data, SharedObject *&object);
     [[nodiscard]] Status claim(const Allocation &allocation, const struct DxgkOpenAllocationInfoRecord &info,

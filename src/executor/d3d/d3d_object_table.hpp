@@ -81,6 +81,8 @@ public:
     ID3D11Resource    *find_resource(uint32_t id) const;
     IUnknown          *find_view(uint32_t id) const;
     IUnknown          *exchange(uint32_t id, D3dObjectKind kind, IUnknown *object);
+    void               limit(uint32_t id);
+    bool               limited(uint32_t id) const;
     uint32_t           next_used(uint32_t from) const;
     uint32_t           views() const;
     uint32_t           view_slot(uint32_t index) const;
@@ -103,6 +105,7 @@ private:
         IUnknown *object_;
         IUnknown *viewed_;
         uint32_t  view_at_;
+        bool      read_only_;
     };
 
     void let_go(D3dObjectKind kind, const Entry &entry);

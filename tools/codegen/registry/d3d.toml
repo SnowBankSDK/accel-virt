@@ -181,8 +181,9 @@ params = ["u32 resource", "ResourceDesc desc", "u64 shared_key", "u64 memory", "
 name = "OpenResource"
 id = 0x0101
 doc = """A resource another session made with this shared_key, under this session's id. found is 0 when no
-session shares one by that key, and then the id names nothing."""
-params = ["u32 resource", "u64 shared_key"]
+session shares one by that key, and then the id names nothing. read_only is 1 when Windows opened it for reading
+only: the host then drops what this id is asked to write and makes no view of it that writes."""
+params = ["u32 resource", "u64 shared_key", "u32 read_only"]
 reply = ["u32 found", "ResourceDesc desc"]
 
 [[command]]

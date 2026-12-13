@@ -4,8 +4,9 @@
 
 namespace av {
 
-DeviceAllocation::DeviceAllocation(Device &device, Allocation &allocation, SharedObject *shared)
-    : device_(device), allocation_(allocation), shared_(shared), points_{}, queued_(0u), pointed_(false), starved_told_(false)
+DeviceAllocation::DeviceAllocation(Device &device, Allocation &allocation, SharedObject *shared, bool read_only)
+    : device_(device), allocation_(allocation), shared_(shared), points_{}, queued_(0u), pointed_(false), starved_told_(false),
+      read_only_(read_only)
 {
     AV_SCOPE("DeviceAllocation::DeviceAllocation");
 }
@@ -25,6 +26,12 @@ SharedObject *DeviceAllocation::shared() const
 {
     AV_SCOPE("DeviceAllocation::shared");
     return shared_;
+}
+
+bool DeviceAllocation::read_only() const
+{
+    AV_SCOPE("DeviceAllocation::read_only");
+    return read_only_;
 }
 
 void DeviceAllocation::name_point(uint32_t point)

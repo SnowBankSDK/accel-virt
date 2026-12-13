@@ -26,6 +26,7 @@ public:
     [[nodiscard]] Status unmap_memory(void *mapped);
     bool                 queue_dpc();
     [[nodiscard]] Status acquire_handle_data(uint32_t allocation_handle, void *&data, void *&release_handle);
+    [[nodiscard]] Status acquire_open_data(uint32_t allocation_handle, void *&data, void *&release_handle);
     void                 release_handle_data(void *release_handle);
     [[nodiscard]] Status synchronize_execution(SynchronizeRoutine routine, void *context);
     void                 notify_interrupt(const DxgkargcbNotifyInterruptDataRecord &data);
@@ -42,6 +43,8 @@ private:
     static constexpr uint32_t config_space = 0u;
     static constexpr int32_t  non_cached   = 0;
     static constexpr int32_t  handle_allocation = 1;
+    // DXGKARGCB_GETHANDLEDATAFLAGS::DeviceSpecific: what DxgkDdiOpenAllocation returned for this handle's open.
+    static constexpr uint32_t device_specific = 1u;
     static constexpr int32_t  vidpn_interface_v1 = 1;
 
     bool has_callbacks(const DxgkrnlInterfaceRecord &table) const;

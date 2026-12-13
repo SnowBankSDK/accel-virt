@@ -10,7 +10,7 @@ FakeHandleTable *active_table = nullptr;
 
 }
 
-FakeHandleTable::FakeHandleTable() : data_{}, lookups_(0u), outstanding_(0u)
+FakeHandleTable::FakeHandleTable() : data_{}, opened_{}, lookups_(0u), outstanding_(0u)
 {
     if (active_table != nullptr)
         TestRegistry::instance().record_failure(__FILE__, __LINE__, "a second FakeHandleTable is active");
@@ -36,7 +36,20 @@ std::uint32_t FakeHandleTable::insert(void *driver_data)
 
 void FakeHandleTable::remove(std::uint32_t handle)
 {
-    if (handle >= first_handle && handle - first_handle < capacity) data_[handle - first_handle] = nullptr;
+    if (handle < first_handle || handle - first_handle >= capacity) return;
+    data_[handle - first_handle] = nullptr;
+    opened_[handle - first_handle] = nullptr;
+}
+
+// dxgkrnl keeps, beside the allocation's own data, what DxgkDdiOpenAllocation answered for the device that
+// holds this handle, and lends that when asked with DeviceSpecific.
+void FakeHandleTable::open(std::uint32_t handle, void *open_data)
+{
+    if (handle < first_handle || handle - first_handle >= capacity || data_[handle - first_handle] == nullptr) {
+        TestRegistry::instance().record_failure(__FILE__, __LINE__, "an open recorded on a handle that is not live");
+        return;
+    }
+    opened_[handle - first_handle] = open_data;
 }
 
 void *FakeHandleTable::acquire(const DxgkargcbGetHandleDataRecord &arguments, void **release_handle)
@@ -46,9 +59,11 @@ void *FakeHandleTable::acquire(const DxgkargcbGetHandleDataRecord &arguments, vo
     if (arguments.Type != handle_allocation || arguments.hObject < first_handle) return nullptr;
     const std::uint32_t index = arguments.hObject - first_handle;
     if (index >= capacity || data_[index] == nullptr) return nullptr;
+    void *const lent = (arguments.Flags & device_specific) != 0u ? opened_[index] : data_[index];
+    if (lent == nullptr) return nullptr;
     outstanding_++;
     *release_handle = &data_[index];
-    return data_[index];
+    return lent;
 }
 
 void FakeHandleTable::release(const DxgkargcbReleaseHandleDataRecord &arguments)

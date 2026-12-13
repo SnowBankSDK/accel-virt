@@ -98,7 +98,7 @@ Status DeviceTable::adopt(const Allocation &allocation, const DxgkOpenAllocation
     return Status::ok;
 }
 
-Status DeviceTable::open_one(Device &device, DxgkOpenAllocationInfoRecord &info)
+Status DeviceTable::open_one(Device &device, DxgkOpenAllocationInfoRecord &info, bool read_only)
 {
     AV_SCOPE("DeviceTable::open_one");
     Allocation *allocation = allocations_.find(info.hDeviceSpecificAllocation);
@@ -109,7 +109,7 @@ Status DeviceTable::open_one(Device &device, DxgkOpenAllocationInfoRecord &info)
     if (claimed != Status::ok) return claimed;
     ScopeExit give_back([&] { if (object != nullptr) static_cast<void>(shared_.close(*object)); });
     DeviceAllocation *open = nullptr;
-    const Status created = opens_.create(open, device, *allocation, object);
+    const Status created = opens_.create(open, device, *allocation, object, read_only);
     if (created != Status::ok) return created;
     const Status opened = allocations_.open(*allocation, &device, device.process());
     if (opened != Status::ok) {
@@ -152,7 +152,7 @@ Status DeviceTable::open(void *device, DxgkargOpenAllocationRecord &request)
     Device *target = devices_.find(device);
     if (target == nullptr) return Status::invalid_parameter;
     for (; opened < request.NumAllocations; opened++) {
-        status = open_one(*target, request.pOpenAllocation[opened]);
+        status = open_one(*target, request.pOpenAllocation[opened], (request.Flags & read_only_open) != 0u);
         if (status != Status::ok) return status;
     }
     unwind.dismiss();
@@ -183,6 +183,22 @@ Status DeviceTable::close(void *device, const DxgkargCloseAllocationRecord &requ
         static_cast<void>(allocations_.close(open->allocation()));
         static_cast<void>(opens_.destroy(open));
     }
+    return Status::ok;
+}
+
+Status DeviceTable::open_access(uint32_t allocation_handle, void *process, bool &read_only)
+{
+    AV_SCOPE("DeviceTable::open_access");
+    platform_.require_irql_at_most(Irql::passive, "DeviceTable::open_access");
+    void        *data = nullptr;
+    void        *release_handle = nullptr;
+    const Status acquired = dxgkrnl_.acquire_open_data(allocation_handle, data, release_handle);
+    if (acquired != Status::ok) return acquired;
+    const ScopeExit released([this, release_handle] { dxgkrnl_.release_handle_data(release_handle); });
+    MutexGuard      lock(mutex_);
+    const DeviceAllocation *const open = opens_.find(data);
+    if (open == nullptr || process == nullptr || open->device().process() != process) return Status::not_found;
+    read_only = open->read_only();
     return Status::ok;
 }
 

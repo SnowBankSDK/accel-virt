@@ -123,7 +123,7 @@ public:
     bool on_DestroyObject(uint32_t object) override;
     bool on_CreateResource(uint32_t resource, const d3dproto::ResourceDesc &desc, uint64_t shared_key, uint64_t memory,
                            uint32_t row_pitch) override;
-    bool on_OpenResource(uint32_t resource, uint64_t shared_key, uint32_t &found,
+    bool on_OpenResource(uint32_t resource, uint64_t shared_key, uint32_t read_only, uint32_t &found,
                          d3dproto::ResourceDesc &desc) override;
     bool on_CreateShaderResourceView(uint32_t view, const d3dproto::ViewDesc &desc) override;
     bool on_CreateRenderTargetView(uint32_t view, const d3dproto::ViewDesc &desc) override;
@@ -216,6 +216,9 @@ public:
 
 private:
     bool refused_shader(const char *why) const;
+    // E_ACCESSDENIED, which the host's Direct3D headers do not name.
+    static constexpr uint32_t access_denied = 0x80070005u;
+    bool drops_write(uint32_t id);
     bool refused_view(uint32_t id, HRESULT result);
     bool dynamic_buffer(ID3D11Resource *resource) const;
     bool detach_buffer_slice(uint32_t resource, uint64_t offset, uint64_t bytes);
@@ -305,6 +308,7 @@ private:
     RowCopies               row_copies_;
     MappedRows             *rows_;
     uint64_t                missed_key_;
+    uint32_t                dropped_write_;
     D3dBatchCounter         batches_;
     QueueDrain              queue_drain_;
     GpuWorkWindow           work_window_;

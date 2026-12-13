@@ -46,8 +46,9 @@ namespace av::d3dproto {
 // the other adapter's device opens over the very same memory.
 [[nodiscard]] bool av_d3d_CreateResource(::av::ClientTransport& t, uint32_t resource, const ResourceDesc& desc, uint64_t shared_key, uint64_t memory, uint32_t row_pitch);
 // A resource another session made with this shared_key, under this session's id. found is 0 when no
-// session shares one by that key, and then the id names nothing.
-[[nodiscard]] bool av_d3d_OpenResource(::av::ClientTransport& t, uint32_t resource, uint64_t shared_key, uint32_t* found, ResourceDesc* desc);
+// session shares one by that key, and then the id names nothing. read_only is 1 when Windows opened it for reading
+// only: the host then drops what this id is asked to write and makes no view of it that writes.
+[[nodiscard]] bool av_d3d_OpenResource(::av::ClientTransport& t, uint32_t resource, uint64_t shared_key, uint32_t read_only, uint32_t* found, ResourceDesc* desc);
 [[nodiscard]] bool av_d3d_CreateShaderResourceView(::av::ClientTransport& t, uint32_t view, const ViewDesc& desc);
 [[nodiscard]] bool av_d3d_CreateRenderTargetView(::av::ClientTransport& t, uint32_t view, const ViewDesc& desc);
 [[nodiscard]] bool av_d3d_CreateDepthStencilView(::av::ClientTransport& t, uint32_t view, const ViewDesc& desc);

@@ -1,3 +1,4 @@
+#include "proto/escape/open_access_record.hpp"
 #include "core/platform/block_source.hpp"
 #include "core/log/log_line.hpp"
 #include "icd/d3d/shader_code_extent.hpp"
@@ -258,6 +259,23 @@ void D3d11Device::publish_shared(const ResourceRecord &resource)
         .write();
 }
 
+bool D3d11Device::opened_read_only(D3DKMT_HANDLE allocation)
+{
+    AV_SCOPE("D3d11Device::opened_read_only");
+    uint8_t record[OpenAccessRecord::encoded_size] = {};
+    OpenAccessRecord answer;
+    if (OpenAccessRecord(allocation).encode(record, sizeof record) != Status::ok) return false;
+    const Status asked = session_.escape(record, sizeof record);
+    if (asked == Status::ok && answer.decode(record, sizeof record) == Status::ok) return answer.read_only();
+    if (lines_.first("an open the miniport did not describe", static_cast<int64_t>(asked)))
+        LogLine(lines_)
+            .text("the miniport did not say how a shared resource was opened, status ")
+            .number(static_cast<uint32_t>(asked))
+            .text("; it is taken as writable")
+            .write();
+    return false;
+}
+
 VOID D3d11Device::open_resource(const D3D10DDIARG_OPENRESOURCE *args, D3D10DDI_HRESOURCE handle,
                                 D3D10DDI_HRTRESOURCE runtime)
 {
@@ -280,6 +298,7 @@ VOID D3d11Device::open_resource(const D3D10DDIARG_OPENRESOURCE *args, D3D10DDI_H
         opened.open(args->pPrivateDriverData, args->PrivateDriverDataSize, args->pOpenAllocationInfo2[0].pPrivateDriverData,
                     args->pOpenAllocationInfo2[0].PrivateDriverDataSize) == Status::ok;
     const uint64_t key = surface ? opened.key() : 0u;
+    const bool reads_only = key != 0u && opened_read_only(args->pOpenAllocationInfo2[0].hAllocation);
     uint32_t found = 0u;
     d3dproto::ResourceDesc desc = {};
     if (key == 0u && open_cross_adapter(resource, *args)) return;
@@ -287,7 +306,7 @@ VOID D3d11Device::open_resource(const D3D10DDIARG_OPENRESOURCE *args, D3D10DDI_H
     constexpr uint32_t open_attempts = 64u;
     bool sent = key != 0u;
     for (uint32_t attempt = 0u; sent && found == 0u && attempt < open_attempts; attempt++)
-        sent = d3dproto::av_d3d_OpenResource(wire(), resource.stamp.id(), key, &found, &desc);
+        sent = d3dproto::av_d3d_OpenResource(wire(), resource.stamp.id(), key, reads_only ? 1u : 0u, &found, &desc);
     if (!sent || found == 0u) {
         LogLine line(lines_);
         line.text("a shared resource no Direct3D session on the host made: key ")

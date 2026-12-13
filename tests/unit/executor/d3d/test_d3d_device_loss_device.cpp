@@ -1472,12 +1472,12 @@ TEST(d3d_device_loss_device, what_was_shared_before_the_loss_opens_after_it)
     CHECK(av_d3d_CreateDevice11(opening, 1u, 0u, 0u, &hresult, &level));
     std::uint32_t found = 0u;
     ResourceDesc  opened = {};
-    CHECK(av_d3d_OpenResource(opening, 5u, surface_key, &found, &opened));
+    CHECK(av_d3d_OpenResource(opening, 5u, surface_key, 0u, &found, &opened));
     CHECK_EQ(found, 1u);
     CHECK_EQ(opened.width, size);
     CHECK_EQ(read_target(opening, texel, 5u), 0u);
     CHECK_EQ(texel, 0xff00ffffu);
-    CHECK(av_d3d_OpenResource(opening, 6u, buffer_key, &found, &opened));
+    CHECK(av_d3d_OpenResource(opening, 6u, buffer_key, 0u, &found, &opened));
     CHECK_EQ(found, 1u);
     CHECK_EQ(opened.width, 256u);
     CHECK_EQ(opening.refused(), 0u);
