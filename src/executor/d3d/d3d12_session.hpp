@@ -299,6 +299,7 @@ private:
     D3d12RootBindings      roots_;
     D3d12QueryHeaps        queries_;
     D3dRefusedCreates    refused_creates_;
+    bool                 refused_use_noted_;
     D3d12ViewWriter        views_;
     D3d12PipelineBuilder   pipelines_;
     D3d12PipelineCompiles  compiles_;

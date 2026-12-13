@@ -149,7 +149,7 @@ D3d12Session::D3d12Session(const GuestBytes &guest, D3dObjectTable &objects, Lea
                            EventfdWake &fence_wake, WatchedBlocks &blocks, DriverLog &lines)
     : d3d12proto::ServerDispatch(guest), imports_(nullptr), source_(nullptr), placing_(false), device_(nullptr), shown_by_(nullptr), shares_(nullptr), tenant_(tenant),
       joined_(false), left_lost_(false), surfaces_(nullptr), objects_(objects), leased_(leased), blocks_(blocks), addresses_(blocks), indirect_table_(addresses_),
-      progress_(fence_wake, blocks), block_heaps_(blocks, progress_, lines), holds_(blocks), descriptors_(blocks, holds_), allocators_(blocks), roots_(blocks), queries_(blocks), refused_creates_(blocks), views_(objects_, addresses_),
+      progress_(fence_wake, blocks), block_heaps_(blocks, progress_, lines), holds_(blocks), descriptors_(blocks, holds_), allocators_(blocks), roots_(blocks), queries_(blocks), refused_creates_(blocks), refused_use_noted_(false), views_(objects_, addresses_),
       pipelines_(objects_), compiles_(blocks), presentation_(lines), tile_update_(), retained_(), state_builder_(blocks, objects_), inputs_(blocks, addresses_), sizes_(blocks), removed_(0u), lines_(lines), refusal_(lines_), clock_(), hang_ns_(hung_after), commands_(0u), polled_at_(0u), drain_commands_(0u), drain_mark_(0u), drain_marked_(false), oversized_heaps_(), refused_heaps_()
 {
     AV_SCOPE("D3d12Session::D3d12Session");
@@ -199,6 +199,7 @@ void D3d12Session::shut_down()
     roots_.clear();
     queries_.clear();
     refused_creates_.clear();
+    refused_use_noted_ = false;
     presentation_.bind(nullptr, nullptr, nullptr);
     progress_.clear();
     addresses_.clear();
@@ -253,8 +254,22 @@ bool D3d12Session::run(uint32_t command_id, WireReader &payload, WireWriter &rep
     commands_++;
     block_heaps_.reclaim();
     if (commands_ - polled_at_ >= poll_every) refresh_progress();
+    objects_.forget_miss();
     const bool ran = d3d12proto::dispatch_command(*this, command_id, payload, reply, arena);
     if (ran) return true;
+    // The guest hears that a resource was not made after it sent what follows the creation: a share of it, a
+    // name for it. Those are the host's refusal showing, not a guest naming what it never made.
+    if (refused_creates_.holds(objects_.missed())) {
+        if (!refused_use_noted_)
+            LogLine(lines_)
+                .text(d3d12proto::command_name(command_id))
+                .text(" names ")
+                .number(objects_.missed())
+                .text(", which the host refused to make: the command is dropped, as every later one naming it is")
+                .write();
+        refused_use_noted_ = true;
+        return true;
+    }
     if (!refusal_.removes(d3d12proto::command_name(command_id), only_device, removed_ != 0u)) return false;
     if (removed_ == 0u) removed_ = blocks_.refusal(static_cast<uint32_t>(DXGI_ERROR_DRIVER_INTERNAL_ERROR));
     return true;
@@ -841,8 +856,8 @@ bool D3d12Session::on_CreateCommittedResource12(uint32_t resource, const d3d12pr
                                                 uint64_t address, uint32_t &hresult)
 {
     AV_SCOPE("D3d12Session::on_CreateCommittedResource12");
-    const bool ran = create_committed(resource, properties, heap_flags, desc, state, clear, address, hresult);
-    return ran;
+    if (!create_committed(resource, properties, heap_flags, desc, state, clear, address, hresult)) return false;
+    return hresult == static_cast<uint32_t>(S_OK) || refused_creates_.note(resource, hresult);
 }
 
 bool D3d12Session::on_CreateCommittedResourceAsync12(uint32_t resource, const d3d12proto::HeapProperties &properties,
@@ -862,6 +877,7 @@ bool D3d12Session::create_committed(uint32_t resource, const d3d12proto::HeapPro
 {
     AV_SCOPE("D3d12Session::create_committed");
     hresult = static_cast<uint32_t>(S_OK);
+    refused_creates_.forget(resource);
     if (device_ == nullptr || properties.type != heap_default || !resource_holds(desc) ||
         D3d12HeapFlags(heap_flags).refused())
         return false;

@@ -2687,6 +2687,55 @@ TEST(d3d12_session_device, a_buffer_and_heap_destroyed_before_the_list_that_read
     backend.shut_down();
 }
 
+// The guest sends the share of a committed texture with its creation, before it hears whether the host made it.
+TEST(d3d12_session_device, a_share_of_a_texture_the_host_made_none_of_is_dropped_and_the_device_keeps_rendering)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    make_frame(wire);
+    constexpr std::uint32_t unmade = 61u, format_bc1_no_device_renders_to = 71u;
+    ResourceDesc texture = {};
+    texture.width = 16u;
+    texture.dimension = dimension_texture2d;
+    texture.height = 16u;
+    texture.depth_or_array = 1u;
+    texture.mip_levels = 1u;
+    texture.format = format_bc1_no_device_renders_to;
+    texture.sample_count = 1u;
+    texture.flags = flag_render_target;
+    std::uint32_t hresult = 0u;
+    CHECK(av_d3d12_CreateCommittedResource12(wire, unmade, heap_of(heap_default), heap_flag_shared, texture,
+                                              state_render_target, ClearValue{}, 0u, &hresult));
+    CHECK(hresult != 0u);
+    CHECK(av_d3d12_ShareResource12(wire, unmade, shown_key));
+    CHECK(rig.sink.holding("which the host refused to make") != 0u);
+    CHECK(av_d3d12_Destroy12(wire, unmade));
+    make_triangle(wire, false);
+    draw_triangle(wire);
+    read_frame(wire);
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+
+    texture.format = format_b8g8r8a8;
+    CHECK(av_d3d12_CreateCommittedResource12(wire, unmade, heap_of(heap_default), heap_flag_shared, texture,
+                                              state_render_target, ClearValue{}, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d12_ShareResource12(wire, unmade, shown_key));
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+}
+
     backend.shut_down();
 }
 
