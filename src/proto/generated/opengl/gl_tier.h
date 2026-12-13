@@ -421,6 +421,7 @@ inline constexpr const char* kCarriedExtensions[] = {
     "GL_KHR_blend_equation_advanced",
     "GL_KHR_blend_equation_advanced_coherent",
     "GL_KHR_context_flush_control",
+    "GL_KHR_debug",
     "GL_KHR_no_error",
     "GL_KHR_parallel_shader_compile",
     "GL_KHR_robust_buffer_access_behavior",

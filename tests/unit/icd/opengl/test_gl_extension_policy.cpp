@@ -41,7 +41,7 @@ namespace {
 
 constexpr Row carried_rows[] = {
     {"GL_ARB_texture_float", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
-    {"GL_KHR_debug", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_NV_vdpau_interop", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
     {"GL_ARB_debug_output", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
 };
 constexpr Row one_row[] = {
@@ -91,7 +91,7 @@ TEST(gl_extension_policy, reports_what_rows_the_tier_and_the_host_share)
   made.rig.host().gl_integer(5);
   made.rig.host().gl_string("GL_ARB_debug_output");
   made.rig.host().gl_string("GL_ARB_debug_output");
-  made.rig.host().gl_string("GL_KHR_debug");
+  made.rig.host().gl_string("GL_NV_vdpau_interop");
   made.rig.host().gl_string("GL_EXT_host_only");
   made.rig.host().gl_string("GL_ARB_texture_float");
   const std::uint32_t before = made.rig.kmt().commands();
@@ -239,6 +239,11 @@ TEST(gl_extension_policy_invariants, fail_for_rows_of_the_wrong_kind_or_a_string
 
 TEST(gl_extension_policy, the_tier_carries_every_command_of_nv_conservative_raster)
 { CHECK(av::glproto::extension_is_carried("GL_NV_conservative_raster")); }
+
 TEST(gl_extension_policy, the_tier_carries_every_command_of_nv_mesh_shader)
 { CHECK(av::glproto::extension_is_carried("GL_NV_mesh_shader")); }
 
+// The registry lists the extension's OpenGL ES spellings (glDebugMessageCallbackKHR) beside the desktop ones;
+// only the desktop ones are what a desktop context has to carry.
+TEST(gl_extension_policy, the_tier_carries_khr_debug_by_its_desktop_commands)
+{ CHECK(av::glproto::extension_is_carried("GL_KHR_debug")); }

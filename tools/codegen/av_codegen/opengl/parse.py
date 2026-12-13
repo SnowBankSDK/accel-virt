@@ -94,6 +94,10 @@ def _read(path: Path, api: str, reg: RawRegistry) -> None:
         name = extension.get("name") or ""
         wanted = set()
         for req in extension.findall("require"):
+            # An extension both APIs have names its OpenGL ES commands apart (GL_KHR_debug's
+            # glDebugMessageCallbackKHR): they are no part of what a desktop context offers.
+            if (req.get("api") or "gl") not in ("gl", "glcore"):
+                continue
             for c in req.findall("command"):
                 wanted.add(c.get("name") or "")
         if name:

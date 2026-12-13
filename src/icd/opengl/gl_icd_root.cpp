@@ -106,6 +106,8 @@ constexpr GlExtensionPolicy::Row reported_extensions[] = {
     {"GL_ARB_bindless_texture", 1u, "manual_calls.a_bindless_handle_is_used_only_after_this_share_group_was_given_it"},
     {"GL_NV_conservative_raster", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
     {"GL_NV_mesh_shader", 1u, "opengl_dispatch.a_mesh_task_draw_reads_its_arguments_only_from_bound_buffers"},
+    {"GL_KHR_debug", 1u,
+     "debug_delivery_transport.an_async_call_reaches_the_host_and_then_the_message_log_is_read"},
 };
 constexpr uint32_t reported_count = sizeof reported_extensions / sizeof reported_extensions[0];
 constexpr GlExtensionPolicy::Row reported_wgl_extensions[] = {
