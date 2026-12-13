@@ -418,6 +418,84 @@ TEST(d3d_backend_device, a_box_of_one_block_at_the_edge_of_a_compressed_level_th
                                         2u * block));
 }
 
+TEST(d3d_backend_device, a_yuy2_texture_holds_what_is_written_to_it_whole_in_a_box_and_by_a_copy)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t first = 1u, second = 2u, view = 3u, format_yuy2 = 107u, format_r8g8b8a8 = 28u;
+    constexpr std::uint32_t width = 34u, height = 18u, row = width * 2u, pair = 4u;
+
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    ResourceDesc desc = {};
+    desc.dimension = 3u;
+    desc.width = width;
+    desc.height = height;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 1u;
+    desc.format = format_yuy2;
+    desc.sample_count = 1u;
+    desc.bind_flags = 8u;
+    CHECK(av_d3d_CreateResource(wire, first, desc, 0u, 0u, 0u));
+    CHECK(av_d3d_CreateResource(wire, second, desc, 0u, 0u, 0u));
+    ViewDesc bytes_view = {};
+    bytes_view.resource = first;
+    bytes_view.format = format_r8g8b8a8;
+    bytes_view.dimension = 4u;
+    bytes_view.args[1] = 1u;
+    CHECK(av_d3d_CreateShaderResourceView(wire, view, bytes_view));
+
+    std::uint8_t model[row * height];
+    for (std::uint32_t at = 0u; at < sizeof model; at++) model[at] = static_cast<std::uint8_t>(at * 37u + 11u);
+    CHECK(av_d3d_UpdateSubresource(wire, first, 0u, 0u, Box{}, row, sizeof model, 0u, model, sizeof model));
+
+    // Columns 6 to 10 of row 3 are two pairs: the box names YUY2 columns, and a pair is four bytes.
+    std::uint8_t two_pairs[2u * pair];
+    for (std::uint32_t at = 0u; at < sizeof two_pairs; at++) two_pairs[at] = static_cast<std::uint8_t>(0xc0u + at);
+    Box boxed = {};
+    boxed.left = 6u;
+    boxed.top = 3u;
+    boxed.right = 10u;
+    boxed.bottom = 4u;
+    boxed.back = 1u;
+    CHECK(av_d3d_UpdateSubresource(wire, first, 0u, 1u, boxed, sizeof two_pairs, sizeof two_pairs, 0u, two_pairs,
+                                   sizeof two_pairs));
+    std::memcpy(model + 3u * row + 6u * 2u, two_pairs, sizeof two_pairs);
+
+    std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t read = 0u;
+    std::memset(read_back, 0, sizeof read_back);
+    hresult = 1u;
+    CHECK(av_d3d_ReadSubresource(wire, first, 0u, &hresult, &row_pitch, &depth_pitch, read_back, sizeof read_back,
+                                 &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK(row_pitch >= row);
+    for (std::uint32_t line = 0u; line < height && row_pitch >= row; line++)
+        CHECK(std::memcmp(read_back + std::uint64_t{line} * row_pitch, model + line * row, row) == 0);
+
+    // The same two pairs copied to columns 20 to 24 of row 5 of a second texture that holds zeros.
+    std::uint8_t zeros[row * height] = {};
+    CHECK(av_d3d_UpdateSubresource(wire, second, 0u, 0u, Box{}, row, sizeof zeros, 0u, zeros, sizeof zeros));
+    CHECK(av_d3d_CopySubresourceRegion(wire, second, 0u, 20u, 5u, 0u, first, 0u, 1u, boxed, 0u));
+    std::memcpy(zeros + 5u * row + 20u * 2u, two_pairs, sizeof two_pairs);
+    std::memset(read_back, 0xee, sizeof read_back);
+    hresult = 1u;
+    CHECK(av_d3d_ReadSubresource(wire, second, 0u, &hresult, &row_pitch, &depth_pitch, read_back, sizeof read_back,
+                                 &read));
+    CHECK_EQ(hresult, 0u);
+    for (std::uint32_t line = 0u; line < height && row_pitch >= row; line++)
+        CHECK(std::memcmp(read_back + std::uint64_t{line} * row_pitch, zeros + line * row, row) == 0);
+    CHECK(!rig.sink.holding("the host made no resource"));
+}
+
 TEST(d3d_backend_device, a_texture_named_where_a_buffer_belongs_never_reaches_the_host_as_a_buffer)
 {
     av::ExecutorLogRig rig;

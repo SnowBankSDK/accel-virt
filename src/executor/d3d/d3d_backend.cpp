@@ -39,6 +39,8 @@
 #include "executor/shim/conversion_target.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/host_memory_types.hpp"
+#include "executor/shim/packed_yuv_storage.hpp"
+#include "executor/shim/paired_columns.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/surface_identity.hpp"
 #include "executor/d3d/shared_surfaces.hpp"
@@ -992,7 +994,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         made = out;
     } else if (desc.dimension == dimension_texture2d) {
         if (desc.width > max_dimension || desc.height > max_dimension || desc.depth_or_array > 2048u) return false;
-        const D3D11_TEXTURE2D_DESC texture = {desc.width,
+        D3D11_TEXTURE2D_DESC texture = {desc.width,
                                               desc.height,
                                               desc.mip_levels,
                                               desc.depth_or_array,
@@ -1002,9 +1004,15 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
                                               desc.bind_flags,
                                               0u,
                                               misc};
+        const bool paired = PackedYuvStorage(*device).store(texture);
         ID3D11Texture2D *out = memory != 0u ? lent_texture(texture, memory, row_pitch) : shareable(texture, desc.misc_flags);
         if (memory != 0u) result = out != nullptr ? S_OK : E_FAIL;
         else result = out != nullptr ? S_OK : device->CreateTexture2D(&texture, nullptr, &out);
+        if (paired && out != nullptr && !PairedColumns(out).pair()) {
+            out->Release();
+            out = nullptr;
+            result = E_FAIL;
+        }
         made = out;
     } else if (desc.dimension == dimension_texture3d) {
         if (desc.width > 2048u || desc.height > 2048u || desc.depth_or_array > 2048u) return false;
@@ -1947,7 +1955,10 @@ bool D3dBackend::on_CopySubresourceRegion(uint32_t destination, uint32_t destina
     if (drops_write(destination)) return true;
     if (!write_back_constants(destination, to) || !write_back_constants(source, from)) return true;
     if ((copy_flags & D3D11_COPY_DISCARD) != 0u) drop_slice(destination);
-    const D3D11_BOX region = {box.left, box.top, box.front, box.right, box.bottom, box.back};
+    const PairedColumns source_columns(from);
+    const D3D11_BOX region = {source_columns.column(box.left), box.top,    box.front,
+                              source_columns.column(box.right), box.bottom, box.back};
+    x = PairedColumns(to).column(x);
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     from->GetType(&dimension);
     if (dimension == D3D11_RESOURCE_DIMENSION_BUFFER && y == 0u && z == 0u) {
@@ -2109,7 +2120,7 @@ bool D3dBackend::on_CopyStructureCount(uint32_t destination, uint32_t offset, ui
 }
 
 bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, uint32_t has_box,
-                                      const d3dproto::Box &box, uint32_t row_pitch, uint32_t depth_pitch,
+                                      const d3dproto::Box &guest_box, uint32_t row_pitch, uint32_t depth_pitch,
                                       uint32_t copy_flags, const uint8_t *data, uint64_t data_size)
 {
     AV_SCOPE("D3dBackend::on_UpdateSubresource");
@@ -2118,6 +2129,10 @@ bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, u
     if (drops_write(resource)) return true;
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
+    const PairedColumns columns(found);
+    d3dproto::Box       box = guest_box;
+    box.left = columns.column(guest_box.left);
+    box.right = columns.column(guest_box.right);
     const DxgiFormatLayout layout(format);
     // A box of a block-compressed level ends on a block, which lies past a level whose size is not whole blocks;
     // the host takes the box up to the level's own edge.

@@ -194,7 +194,8 @@ public:
     bool on_CopyStructureCount(uint32_t destination, uint32_t offset, uint32_t source_view) override;
     bool update_dynamic_buffer(uint32_t id, ID3D11Resource *resource, uint32_t offset, const uint8_t *data, uint64_t bytes,
                                uint32_t copy_flags);
-    bool on_UpdateSubresource(uint32_t resource, uint32_t subresource, uint32_t has_box, const d3dproto::Box &box,
+    bool on_UpdateSubresource(uint32_t resource, uint32_t subresource, uint32_t has_box,
+                              const d3dproto::Box &guest_box,
                               uint32_t row_pitch, uint32_t depth_pitch, uint32_t copy_flags, const uint8_t *data,
                               uint64_t data_size) override;
     bool on_ReadSubresource(uint32_t resource, uint32_t subresource, uint32_t &hresult, uint32_t &row_pitch,

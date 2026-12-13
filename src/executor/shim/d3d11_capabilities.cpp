@@ -3,6 +3,7 @@
 #include "core/trace/function_scope.hpp"
 #include "executor/shim/d3d11_buffer_limit.hpp"
 #include "executor/shim/d3d_headers.hpp"
+#include "executor/shim/packed_yuv_storage.hpp"
 #include "proto/d3d/dxgi_format.hpp"
 
 namespace av {
@@ -103,6 +104,7 @@ void D3d11Capabilities::measure_formats(ID3D11Device5 &device)
         d3dproto::FormatCaps row = {};
         UINT support = 0u;
         if (SUCCEEDED(device.CheckFormatSupport(static_cast<DXGI_FORMAT>(format), &support))) row.support = support;
+        if (format == DXGI_FORMAT_YUY2) row.support = PackedYuvStorage(device).support();
         D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support2 = {};
         support2.InFormat = static_cast<DXGI_FORMAT>(format);
         if (SUCCEEDED(device.CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support2, sizeof(support2))))
