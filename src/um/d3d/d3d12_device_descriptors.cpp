@@ -32,7 +32,10 @@ HRESULT D3d12Device::create_descriptor_heap(const D3D12DDIARG_CREATE_DESCRIPTOR_
 {
     AV_SCOPE("D3d12Device::create_descriptor_heap");
     if (args == nullptr || handle.pDrvPrivate == nullptr) return E_INVALIDARG;
-    if (!DescriptorHeapRules(static_cast<uint32_t>(args->Type), args->NumDescriptors).admits()) return E_INVALIDARG;
+    // The runtime hands a heap type it does not know straight to the driver, and removes the device with
+    // DXGI_ERROR_DRIVER_INTERNAL_ERROR on any failure of this entry but E_OUTOFMEMORY: a program's bad argument must
+    // cost it the one heap, not its device.
+    if (!DescriptorHeapRules(static_cast<uint32_t>(args->Type), args->NumDescriptors).admits()) return E_OUTOFMEMORY;
     DescriptorHeapRecord &heap = *static_cast<DescriptorHeapRecord *>(handle.pDrvPrivate);
     heap = DescriptorHeapRecord{};
     stamp(heap.header, DescriptorHeapRecord::tag, next_id());
