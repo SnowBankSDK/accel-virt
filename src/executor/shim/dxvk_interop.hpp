@@ -63,6 +63,7 @@ MIDL_INTERFACE("4f0b8a51-7d1e-4c8a-9b0e-6a2c3f5d8e17")
 ID3D11VkExtContext2 : public ID3D11VkExtContext1 {
     virtual HRESULT STDMETHODCALLTYPE BindBufferStorage(ID3D11Buffer *pBuffer, VkBuffer Storage, VkDeviceSize Offset,
                                                         VkDeviceSize Length, void *pMapPtr) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ReclaimReleasedMemory() = 0;
 };
 
 __CRT_UUID_DECL(ID3D11VkExtContext, 0xfd0bca13, 0x5cb6, 0x4c3a, 0x98, 0x7e, 0x47, 0x50, 0xde, 0x2c, 0xa7, 0x91);

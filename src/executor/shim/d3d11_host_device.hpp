@@ -116,6 +116,7 @@ public:
     [[nodiscard]] bool import_to_draw(OwnedFd &descriptor, uint64_t bytes, VulkanBuffer &buffer) override;
     [[nodiscard]] bool bind_storage(ID3D11Buffer *buffer, const VulkanBuffer &storage, uint64_t offset,
                                     uint64_t bytes, void *host);
+    [[nodiscard]] bool reclaim_released();
     DxvkVulkanDevice  &vulkan();
     HostFormatConverter &converter();
 

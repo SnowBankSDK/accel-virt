@@ -77,6 +77,7 @@ constexpr uint32_t known_bind_flags = D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDE
                                       D3D11_BIND_STREAM_OUTPUT | D3D11_BIND_RENDER_TARGET |
                                       D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS;
 constexpr uint32_t max_dimension = 16384u;
+constexpr uint32_t creation_attempts = 2u;
 constexpr uint32_t mebibyte_shift = 20u;
 constexpr uint32_t no_stream = 0xffffffffu;
 constexpr uint32_t dxgi_b8g8r8a8_unorm = 87u;
@@ -972,58 +973,62 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
     ID3D11Device5 *const device = device11_->device();
     IUnknown *made = nullptr;
     HRESULT result = E_INVALIDARG;
-    if (desc.dimension == dimension_buffer) {
-        if (desc.width > (uint64_t{device11_->capabilities().caps().max_buffer_mebibytes} << mebibyte_shift)) return false;
-        constexpr uint32_t ddi_usage_dynamic = 2u;
-        constexpr uint32_t not_dynamic = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_STREAM_OUTPUT;
-        const bool dynamic = desc.usage == ddi_usage_dynamic && (desc.bind_flags & not_dynamic) == 0u &&
-                             (misc & D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS) == 0u;
-        const D3D11_BUFFER_DESC buffer = {desc.width, dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT,
-                                          desc.bind_flags, dynamic ? static_cast<UINT>(D3D11_CPU_ACCESS_WRITE) : 0u,
-                                          misc, desc.structure_stride};
-        ID3D11Buffer *out = nullptr;
-        result = device->CreateBuffer(&buffer, nullptr, &out);
-        made = out;
-    } else if (desc.dimension == dimension_texture1d) {
-        if (desc.width > max_dimension || desc.depth_or_array > 2048u) return false;
-        const D3D11_TEXTURE1D_DESC texture = {desc.width, desc.mip_levels, desc.depth_or_array,
-                                              static_cast<DXGI_FORMAT>(desc.format), D3D11_USAGE_DEFAULT,
-                                              desc.bind_flags, 0u, misc};
-        ID3D11Texture1D *out = nullptr;
-        result = device->CreateTexture1D(&texture, nullptr, &out);
-        made = out;
-    } else if (desc.dimension == dimension_texture2d) {
-        if (desc.width > max_dimension || desc.height > max_dimension || desc.depth_or_array > 2048u) return false;
-        D3D11_TEXTURE2D_DESC texture = {desc.width,
-                                              desc.height,
-                                              desc.mip_levels,
-                                              desc.depth_or_array,
-                                              static_cast<DXGI_FORMAT>(desc.format),
-                                              {desc.sample_count == 0u ? 1u : desc.sample_count, desc.sample_quality},
-                                              D3D11_USAGE_DEFAULT,
-                                              desc.bind_flags,
-                                              0u,
-                                              misc};
-        const bool paired = texture.Format == DXGI_FORMAT_YUY2 && PackedYuvStorage(*device).store(texture);
-        ID3D11Texture2D *out = memory != 0u ? lent_texture(texture, memory, row_pitch) : shareable(texture, desc.misc_flags);
-        if (memory != 0u) result = out != nullptr ? S_OK : E_FAIL;
-        else result = out != nullptr ? S_OK : device->CreateTexture2D(&texture, nullptr, &out);
-        if (paired && out != nullptr && !PairedColumns(out).pair()) {
-            out->Release();
-            out = nullptr;
-            result = E_FAIL;
+    // What the host has no memory for it may have once the memory of what the guest destroyed before is taken back.
+    for (uint32_t attempt = 0u; attempt < creation_attempts; attempt++) {
+        if (desc.dimension == dimension_buffer) {
+            if (desc.width > (uint64_t{device11_->capabilities().caps().max_buffer_mebibytes} << mebibyte_shift)) return false;
+            constexpr uint32_t ddi_usage_dynamic = 2u;
+            constexpr uint32_t not_dynamic = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_STREAM_OUTPUT;
+            const bool dynamic = desc.usage == ddi_usage_dynamic && (desc.bind_flags & not_dynamic) == 0u &&
+                                 (misc & D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS) == 0u;
+            const D3D11_BUFFER_DESC buffer = {desc.width, dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT,
+                                              desc.bind_flags, dynamic ? static_cast<UINT>(D3D11_CPU_ACCESS_WRITE) : 0u,
+                                              misc, desc.structure_stride};
+            ID3D11Buffer *out = nullptr;
+            result = device->CreateBuffer(&buffer, nullptr, &out);
+            made = out;
+        } else if (desc.dimension == dimension_texture1d) {
+            if (desc.width > max_dimension || desc.depth_or_array > 2048u) return false;
+            const D3D11_TEXTURE1D_DESC texture = {desc.width, desc.mip_levels, desc.depth_or_array,
+                                                  static_cast<DXGI_FORMAT>(desc.format), D3D11_USAGE_DEFAULT,
+                                                  desc.bind_flags, 0u, misc};
+            ID3D11Texture1D *out = nullptr;
+            result = device->CreateTexture1D(&texture, nullptr, &out);
+            made = out;
+        } else if (desc.dimension == dimension_texture2d) {
+            if (desc.width > max_dimension || desc.height > max_dimension || desc.depth_or_array > 2048u) return false;
+            D3D11_TEXTURE2D_DESC texture = {desc.width,
+                                                  desc.height,
+                                                  desc.mip_levels,
+                                                  desc.depth_or_array,
+                                                  static_cast<DXGI_FORMAT>(desc.format),
+                                                  {desc.sample_count == 0u ? 1u : desc.sample_count, desc.sample_quality},
+                                                  D3D11_USAGE_DEFAULT,
+                                                  desc.bind_flags,
+                                                  0u,
+                                                  misc};
+            const bool paired = texture.Format == DXGI_FORMAT_YUY2 && PackedYuvStorage(*device).store(texture);
+            ID3D11Texture2D *out = memory != 0u ? lent_texture(texture, memory, row_pitch) : shareable(texture, desc.misc_flags);
+            if (memory != 0u) result = out != nullptr ? S_OK : E_FAIL;
+            else result = out != nullptr ? S_OK : device->CreateTexture2D(&texture, nullptr, &out);
+            if (paired && out != nullptr && !PairedColumns(out).pair()) {
+                out->Release();
+                out = nullptr;
+                result = E_FAIL;
+            }
+            made = out;
+        } else if (desc.dimension == dimension_texture3d) {
+            if (desc.width > 2048u || desc.height > 2048u || desc.depth_or_array > 2048u) return false;
+            const D3D11_TEXTURE3D_DESC texture = {desc.width,         desc.height, desc.depth_or_array,
+                                                  desc.mip_levels,    static_cast<DXGI_FORMAT>(desc.format),
+                                                  D3D11_USAGE_DEFAULT, desc.bind_flags, 0u, misc};
+            ID3D11Texture3D *out = nullptr;
+            result = device->CreateTexture3D(&texture, nullptr, &out);
+            made = out;
+        } else {
+            return false;
         }
-        made = out;
-    } else if (desc.dimension == dimension_texture3d) {
-        if (desc.width > 2048u || desc.height > 2048u || desc.depth_or_array > 2048u) return false;
-        const D3D11_TEXTURE3D_DESC texture = {desc.width,         desc.height, desc.depth_or_array,
-                                              desc.mip_levels,    static_cast<DXGI_FORMAT>(desc.format),
-                                              D3D11_USAGE_DEFAULT, desc.bind_flags, 0u, misc};
-        ID3D11Texture3D *out = nullptr;
-        result = device->CreateTexture3D(&texture, nullptr, &out);
-        made = out;
-    } else {
-        return false;
+        if (result != E_OUTOFMEMORY || attempt + 1u == creation_attempts || !device11_->reclaim_released()) break;
     }
     if (FAILED(result) || made == nullptr) {
         if (refused_creates_.note(id, static_cast<uint32_t>(result)))

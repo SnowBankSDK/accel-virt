@@ -1801,6 +1801,61 @@ TEST(d3d_backend_device, what_the_host_has_no_memory_for_is_out_of_memory_to_the
     }
 }
 
+TEST(d3d_backend_device, memory_of_textures_just_destroyed_is_there_for_the_textures_made_next)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    av::VramLedger *ledger = nullptr;
+    for (std::uint32_t index = 0u; index < apis.gpu_count(); index++)
+        if (apis.d3d11_device(index) == device) ledger = apis.vram_ledger(index);
+    if (ledger == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t format_r8g8b8a8 = 28u, side = 4096u, render_target_bind = 0x20u, rounds = 6u;
+    constexpr std::uint64_t texture_bytes = std::uint64_t{side} * side * 4u, pair = 2u;
+
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    ResourceDesc desc = {};
+    desc.dimension = 3u;
+    desc.width = side;
+    desc.height = side;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 1u;
+    desc.format = format_r8g8b8a8;
+    desc.sample_count = 1u;
+    desc.bind_flags = render_target_bind;
+    ViewDesc rtv = {};
+    rtv.format = format_r8g8b8a8;
+    rtv.dimension = rtv_texture2d;
+
+    // Room for the pair and half a texture more: a second pair fits only once the first one's memory is back.
+    av::VramBudgetSource *const followed = ledger->follow(nullptr);
+    const std::uint64_t room = pair * texture_bytes + texture_bytes / 2u;
+    const std::uint64_t held_back = ledger->admissible() > room ? ledger->admissible() - room : 0u;
+    const bool          squeezed = held_back != 0u && ledger->take(held_back);
+    CHECK(squeezed);
+    for (std::uint32_t round = 0u; round < rounds && squeezed; round++) {
+        const std::uint32_t first = 100u + round * 4u;
+        for (std::uint32_t at = 0u; at < pair; at++) {
+            CHECK(av_d3d_CreateResource(wire, first + at * 2u, desc, 0u, 0u, 0u));
+            rtv.resource = first + at * 2u;
+            CHECK(av_d3d_CreateRenderTargetView(wire, first + at * 2u + 1u, rtv));
+            CHECK(av_d3d_ClearRenderTargetView(wire, first + at * 2u + 1u, Float4{{0.0f, 1.0f, 0.0f, 1.0f}}));
+        }
+        for (std::uint32_t at = 0u; at < pair * 2u; at++) CHECK(av_d3d_DestroyObject(wire, first + at));
+    }
+    CHECK_EQ(rig.sink.holding("the host made no resource"), 0u);
+    if (squeezed) ledger->give(held_back);
+    static_cast<void>(ledger->follow(followed));
+}
+
 TEST(d3d_backend_device, a_resource_the_host_cannot_create_is_destroyed_without_removing_the_device)
 {
     av::ExecutorLogRig rig;

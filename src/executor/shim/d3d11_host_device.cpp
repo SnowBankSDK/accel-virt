@@ -969,4 +969,12 @@ bool D3d11HostDevice::bind_storage(ID3D11Buffer *buffer, const VulkanBuffer &sto
     return SUCCEEDED(slices_->BindBufferStorage(buffer, storage.buffer(), offset, bytes, host));
 }
 
+// A resource the guest destroyed keeps its memory until the commands that used it have run and the runtime has reset
+// their command list; only the runtime can wait for that.
+bool D3d11HostDevice::reclaim_released()
+{
+    AV_SCOPE("D3d11HostDevice::reclaim_released");
+    return slices_ != nullptr && SUCCEEDED(slices_->ReclaimReleasedMemory());
+}
+
 }
