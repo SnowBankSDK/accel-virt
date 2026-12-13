@@ -1004,7 +1004,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
                                               desc.bind_flags,
                                               0u,
                                               misc};
-        const bool paired = PackedYuvStorage(*device).store(texture);
+        const bool paired = texture.Format == DXGI_FORMAT_YUY2 && PackedYuvStorage(*device).store(texture);
         ID3D11Texture2D *out = memory != 0u ? lent_texture(texture, memory, row_pitch) : shareable(texture, desc.misc_flags);
         if (memory != 0u) result = out != nullptr ? S_OK : E_FAIL;
         else result = out != nullptr ? S_OK : device->CreateTexture2D(&texture, nullptr, &out);
