@@ -353,12 +353,14 @@ TEST(opencl_backend_device, the_device_s_extensions_are_the_host_s_with_external
   CHECK(answered[0] != ' ' && answered[std::strlen(answered) - 1u] != ' ' && std::strstr(answered, "  ") == nullptr);
   CHECK(each_word_is_in(answered, host_list, "cl_khr_external_memory"));
   CHECK(each_word_is_in(host_list, answered, "cl_khr_external_memory"));
-  const bool shares = opencl_shares_with_egl(*hosts.device(0u), *hosts.display(0u));
+  // A host whose context shares GL objects without carrying their bytes is given copies, and imports nothing.
+  const bool shares = opencl_shares_with_egl(*hosts.device(0u), *hosts.display(0u)) &&
+                      lines.sink.holding("GL objects are copied") == 0u;
   CHECK_EQ(lists_word(answered, "cl_khr_external_memory"), shares);
   CHECK_EQ(lists_word(answered, "cl_khr_gl_sharing"), lists_word(host_list, "cl_khr_gl_sharing"));
   if (std::strstr(host_list, "cl_khr_gl_sharing") == nullptr)
       std::fprintf(stderr, "this host's OpenCL lists no cl_khr_gl_sharing\n");
-  if (!shares) std::fprintf(stderr, "this host's OpenCL makes no context against an EGL context: it imports nothing\n");
+  if (!shares) std::fprintf(stderr, "this host's OpenCL shares no GL object's bytes with an EGL context: it imports nothing\n");
   Exported written;
   if (guest_context(backend, *hosts.device(0u)) != nullptr && written.make(hosts.uuid(0u))) {
       std::uint64_t shared = 0u;

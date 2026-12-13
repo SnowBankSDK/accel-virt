@@ -11,6 +11,7 @@
 #include "core/support/growable_array.hpp"
 
 #include "core/log/driver_log.hpp"
+#include "executor/opencl/gl_sharing_proof.hpp"
 #include "executor/sharing/shared_image_shape.hpp"
 #include "executor/sharing/shared_payload.hpp"
 
@@ -392,7 +393,7 @@ bool OpenClBackend::declared_argument(cl_kernel kernel, cl_uint index, clproto::
     return module != nullptr && argument_kinds_.kind(module, count, name.begin(), index, argument);
 }
 
-bool OpenClBackend::shares_with_gl(const GlDisplay &display) const
+bool OpenClBackend::shares_with_gl(const GlDisplay &display)
 {
     AV_SCOPE("OpenClBackend::shares_with_gl");
     const cl_context_properties named[] = {
@@ -406,8 +407,12 @@ bool OpenClBackend::shares_with_gl(const GlDisplay &display) const
     if (!hold.held()) return false;
     cl_context const asked = ::clCreateContext(named, 1u, &one, nullptr, nullptr, &made);
     if (asked == nullptr) { AV_UNTESTABLE("no host beside a test here refuses a GL-sharing context; OpenClBackendProbe takes the copy path on one that shares"); return false; }
+    // A context that is made says nothing of what it shares: Intel's driver shares the storage a GL object had
+    // when it was shared, not the object.
+    GlSharingProof proof(vehicle_, object_bytes_);
+    const bool     carries = proof.holds(asked, one, lines_);
     static_cast<void>(::clReleaseContext(asked));
-    return true;
+    return carries;
 }
 
 void *OpenClBackend::acquire_queue()

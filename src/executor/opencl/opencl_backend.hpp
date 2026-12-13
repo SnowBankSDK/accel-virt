@@ -289,7 +289,7 @@ private:
     cl_int capped_device_info(cl_device_id device, cl_device_info param_name, size_t param_value_size,
                               void *param_value, size_t *param_value_size_ret);
 
-    [[nodiscard]] bool shares_with_gl(const GlDisplay &display) const;
+    [[nodiscard]] bool shares_with_gl(const GlDisplay &display);
     [[nodiscard]] bool copy_gl_objects();
     void               close_vehicle();
     void *acquire_queue();
