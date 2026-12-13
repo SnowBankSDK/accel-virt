@@ -374,14 +374,17 @@ foreach(src ${AV_UNIT_TESTS})
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES
     ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/${name}.profraw;MESA_SHADER_CACHE_DISABLE=true")
-  if(name STREQUAL "test_d3d_backend_device" OR name STREQUAL "test_d3d_tir_device" OR
+  if(name STREQUAL "test_d3d_backend" OR name STREQUAL "test_d3d_backend_device" OR name STREQUAL "test_d3d_tir_device" OR
      name STREQUAL "test_d3d_line_coverage_device" OR name STREQUAL "test_d3d12_sample_shading_device" OR name STREQUAL "test_d3d12_indirect_state_device" OR
      name STREQUAL "test_d3d12_session_device" OR
      name STREQUAL "test_d3d12_session_features_device" OR name STREQUAL "test_d3d12_session_tiles_device" OR
+     name STREQUAL "test_d3d12_session_raytracing_device" OR name STREQUAL "test_d3d12_lane_order_device" OR
+     name STREQUAL "test_d3d_slot_ranges_device" OR name STREQUAL "test_constant_ring" OR
+     name STREQUAL "test_query_result_publisher" OR
      name STREQUAL "test_d3d_gl_interop_device" OR name STREQUAL "test_d3d_cl_interop_device" OR
      name STREQUAL "test_frame_write_device" OR name STREQUAL "test_buffer_slice_device" OR
      name STREQUAL "test_d3d_external_export_device" OR
-     name STREQUAL "test_d3d9_session_device" OR
+     name STREQUAL "test_d3d9_session_device" OR name STREQUAL "test_d3d9_line_ends" OR name STREQUAL "test_d3d9_frame_pool" OR
      name STREQUAL "test_d3d_vulkan_interop_device" OR name STREQUAL "test_d3d_device_loss_device" OR
      name MATCHES "^test_fullstack_" OR name STREQUAL "test_vulkan_backend" OR
      name STREQUAL "test_compositor_memory_device" OR name STREQUAL "test_executor_root" OR
