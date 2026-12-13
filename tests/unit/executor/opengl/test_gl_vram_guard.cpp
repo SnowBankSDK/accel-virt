@@ -39,6 +39,8 @@ Bindings bindings;
 
 std::uint32_t texture_target_of[16] = {};
 std::uint32_t sparse_texture = 0u;
+std::uint32_t sparse_asked = 0u;
+bool          host_lists_sparse = true;
 std::uint32_t pending_error = 0u;
 std::int32_t  unit_texture[8] = {};
 
@@ -56,7 +58,7 @@ Described described[16];
 
 GLint parameter_of(std::uint32_t texture, GLenum pname)
 { switch (pname) {
-  case texture_sparse: return texture == sparse_texture ? 1 : 0;
+  case texture_sparse: sparse_asked++; return texture == sparse_texture ? 1 : 0;
   case 0x912Fu: return described[texture].immutable ? 1 : 0;
   case 0x813Cu: return described[texture].base;
   case 0x813Du: return described[texture].top;
@@ -95,8 +97,13 @@ void bind(std::uint32_t binding, std::int32_t name)
 
 void fake_get_integerv(GLenum pname, GLint *data)
 { *data = 0;
+  if (pname == 0x821Du) { *data = host_lists_sparse ? 2 : 1; return; }
   for (std::uint32_t i = 0u; i < bindings.used; i++)
       if (bindings.binding[i] == pname) *data = bindings.name[i]; }
+
+const GLubyte *fake_get_stringi(GLenum, GLuint index)
+{ const char *const name = index == 0u ? "GL_ARB_sparse_buffer" : "GL_ARB_sparse_texture";
+  return reinterpret_cast<const GLubyte *>(name); }
 
 void fake_tex_parameter(GLenum target, GLenum pname, GLint *value)
 { GLint bound = 0;
@@ -125,8 +132,11 @@ public:
       for (std::int32_t &texture : unit_texture) texture = 0;
       for (Described &texture : described) texture = Described{};
       sparse_texture = 0u;
+      sparse_asked = 0u;
+      host_lists_sparse = true;
       pending_error = 0u;
       gl_.glGetIntegerv = fake_get_integerv;
+      gl_.glGetStringi = fake_get_stringi;
       gl_.glGetTexParameteriv = fake_tex_parameter;
       gl_.glActiveTexture = fake_active_texture;
       gl_.glGetTextureParameteriv = fake_texture_parameter;
@@ -632,6 +642,20 @@ TEST(gl_vram_guard, a_texture_is_sparse_only_when_the_driver_says_so_as_its_stor
   sparse_texture = 5u;
   CHECK(rig.run(kVram_glTextureStorage2DEXT, {5, texture_2d, 1, rgba8, 1024, 1024}));
   CHECK_EQ(rig.ledger().used(), 68 * mib + 256u * 256u * 4u);
+  CHECK_EQ(pending_error, 0u);
+  CHECK(rig.guard().invariants_hold()); }
+
+TEST(gl_vram_guard, a_host_without_sparse_textures_is_never_asked_whether_a_texture_is_sparse)
+{ Rig rig;
+  host_lists_sparse = false;
+  texture_target_of[3] = texture_2d;
+  sparse_texture = 3u;
+  CHECK(rig.run(kVram_glTextureStorage2D, {3, 1, rgba8, 4096, 4096}));
+  CHECK_EQ(rig.ledger().used(), 64 * mib);
+  texture_target_of[4] = texture_2d;
+  CHECK(rig.run(kVram_glTextureStorage2D, {4, 1, rgba8, 4096, 4096}));
+  CHECK_EQ(rig.ledger().used(), 128 * mib);
+  CHECK_EQ(sparse_asked, 0u);
   CHECK_EQ(pending_error, 0u);
   CHECK(rig.guard().invariants_hold()); }
 

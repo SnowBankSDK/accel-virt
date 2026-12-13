@@ -9,6 +9,8 @@
 #include "executor/opengl/gl_texture_targets.hpp"
 #include "executor/byte_ledger.hpp"
 
+#include <string.h>
+
 namespace av {
 
 namespace {
@@ -22,6 +24,9 @@ constexpr uint32_t gl_cube_face_first = 0x8515u, gl_cube_face_last = 0x851Au;
 constexpr uint32_t gl_renderbuffer_binding = 0x8CA7u;
 constexpr GLenum   gl_active_texture = 0x84E0u;
 constexpr GLenum   gl_texture_sparse = 0x91A6u;
+constexpr GLenum   gl_num_extensions = 0x821Du;
+constexpr GLenum   gl_extensions = 0x1F03u;
+constexpr char     sparse_extension[] = "GL_ARB_sparse_texture";
 constexpr uint32_t whole_storage = 0xFFu;
 constexpr int64_t  largest_region = int64_t{1} << 31u;
 constexpr uint64_t unknown_texel_bytes = 4u;
@@ -133,7 +138,7 @@ GlVramGuard::GlVramGuard(BlockSource &blocks, glproto::RealGl &gl, GlBufferBindi
                          GlTextureTargets &targets, GlStoreBook &stores)
     : gl_(gl), bindings_(bindings), errors_(errors), targets_(targets), stores_(stores), own_(blocks), solo_(own_),
       group_(&solo_), books_(&own_), pending_(),
-      vram_(nullptr), host_(nullptr)
+      vram_(nullptr), host_(nullptr), sparse_host_(SparseHost::unasked)
 {
     AV_SCOPE("GlVramGuard::GlVramGuard");
     static_cast<void>(own_.enter(nullptr, nullptr));
@@ -281,8 +286,27 @@ bool GlVramGuard::level_state(const Call &call, uint32_t name, uint32_t target, 
 bool GlVramGuard::sparse(const Call &call, uint32_t name, uint32_t target)
 {
     AV_SCOPE("GlVramGuard::sparse");
+    if (sparse_host_ == SparseHost::unasked) sparse_host_ = host_lists_sparse() ? SparseHost::listed : SparseHost::absent;
+    if (sparse_host_ == SparseHost::absent) return false;
     GLint answer = 0;
     return texture_state(call, name, target, gl_texture_sparse, answer) && answer != 0;
+}
+
+// A driver without sparse textures answers the question with an error, which the guest would read in its debug
+// log beside its own messages.
+bool GlVramGuard::host_lists_sparse()
+{
+    AV_SCOPE("GlVramGuard::host_lists_sparse");
+    if (gl_.glGetIntegerv == nullptr || gl_.glGetStringi == nullptr) return false;
+    errors_.collect();
+    GLint count = 0;
+    gl_.glGetIntegerv(gl_num_extensions, &count);
+    bool listed = false;
+    for (GLint at = 0; at < count && !listed; at++) {
+        const GLubyte *const name = gl_.glGetStringi(gl_extensions, static_cast<GLuint>(at));
+        listed = name != nullptr && strcmp(reinterpret_cast<const char *>(name), sparse_extension) == 0;
+    }
+    return errors_.drain() == 0u && listed;
 }
 
 bool GlVramGuard::buffer_bytes(uint32_t name, uint64_t size, bool resident)

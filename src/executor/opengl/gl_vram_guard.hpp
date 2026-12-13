@@ -42,6 +42,7 @@ public:
 
 private:
     using Kind = GlVramBooks::Kind;
+    enum class SparseHost { unasked, listed, absent };
 
     // One charged command's arguments, read through the layout the generator gave its command.
     class Call {
@@ -71,6 +72,7 @@ private:
     bool               level_state(const Call &call, uint32_t name, uint32_t target, uint32_t level, uint32_t pname,
                                    GLint &value);
     bool               sparse(const Call &call, uint32_t name, uint32_t target);
+    bool               host_lists_sparse();
     bool               buffer(const Call &call, uint32_t name, bool resident);
     bool               level_image(const Call &call, uint32_t binding, uint32_t &name, uint32_t &slot);
     bool               image(const Call &call);
@@ -94,6 +96,7 @@ private:
     GlPendingCharges pending_;
     ByteLedger      *vram_;
     ByteLedger      *host_;
+    SparseHost       sparse_host_;
 };
 
 }
