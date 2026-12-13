@@ -1239,6 +1239,61 @@ TEST(d3d12_session_device, a_heap_is_its_own_memory_and_outlives_the_guest_s_hol
     backend.shut_down();
 }
 
+TEST(d3d12_session_device, a_copy_that_reads_what_an_earlier_copy_of_the_list_wrote_to_the_same_buffer_reads_it)
+{
+    constexpr std::uint32_t copied_into = 600u, word_count = 256u;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    av::D3dBackend    backend(rig.log);
+    av::SessionShares session;
+    const bool native = device12->exports_heaps() && std::getenv("AV_TEST_IMPORTED_HEAPS") == nullptr;
+    const HostPlacedHeaps placement(native);
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12, nullptr, nullptr,
+                             native ? source : nullptr));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    make_frame(wire, native);
+    std::uint8_t       *written = nullptr;
+    const std::uint64_t memory = native ? 0u : wire.open_memory(upload_memory, heap_bytes);
+    if (native) {
+        CHECK(place_heap(wire, upload_heap, heap_upload, written));
+    } else {
+        CHECK(memory != 0u);
+        written = wire.memory(memory);
+        CHECK(av_d3d12_CreateHeap12(wire, upload_heap, heap_of(heap_upload), 0u, heap_bytes, 0u, memory, 0u));
+    }
+    std::uint32_t words[word_count];
+    for (std::uint32_t at = 0u; at < word_count; at++) words[at] = at * 2654435761u;
+    std::memcpy(written, words, sizeof words);
+    CHECK(av_d3d12_CreatePlacedResource12(wire, vertices, upload_heap, 0u, buffer_of(sizeof words), state_generic_read,
+                                           ClearValue{}, upload_address));
+    CHECK(av_d3d12_CreateCommittedResource12(wire, copied_into, heap_of(heap_default), 0u, buffer_of(sizeof words),
+                                              state_copy_dest, ClearValue{}, upload_address + 0x100000ull));
+    CHECK(av_d3d12_CopyBufferRegion12(wire, list, copied_into, 0u, vertices, 512u, 256u));
+    CHECK(av_d3d12_CopyBufferRegion12(wire, list, copied_into, 256u, vertices, 0u, 128u));
+    CHECK(av_d3d12_CopyBufferRegion12(wire, list, copied_into, 400u, vertices, 700u, 12u));
+    CHECK(av_d3d12_CopyBufferRegion12(wire, list, copied_into, 512u, copied_into, 0u, 128u));
+    CHECK(av_d3d12_CopyBufferRegion12(wire, list, readback, 0u, copied_into, 0u, 640u));
+    CHECK(av_d3d12_CloseCommandList12(wire, list));
+    const std::uint32_t lists[1] = {list};
+    CHECK(av_d3d12_ExecuteCommandLists12(wire, queue, 1u, lists));
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    const std::uint8_t *const read = native ? readback_native : wire.memory(heaps.readback);
+    CHECK_EQ(std::memcmp(read, &words[128], 256u), 0);
+    CHECK_EQ(std::memcmp(read + 256u, &words[0], 128u), 0);
+    CHECK_EQ(std::memcmp(read + 400u, &words[175], 12u), 0);
+    CHECK_EQ(std::memcmp(read + 512u, &words[128], 128u), 0);
+    CHECK_EQ(wire.refused(), 0u);
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
 TEST(d3d12_session_device, a_sampler_heap_past_what_the_host_runtime_reports_is_made_with_what_it_reports)
 {
     av::ExecutorLogRig rig;
