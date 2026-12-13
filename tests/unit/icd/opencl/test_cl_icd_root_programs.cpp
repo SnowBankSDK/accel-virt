@@ -424,6 +424,24 @@ TEST(cl_icd_root_programs, a_host_that_makes_more_kernels_than_there_is_room_for
   CHECK_EQ(rig.kmt().queued_answers(), 0u);
   CHECK(rig.root().invariants_hold()); }
 
+TEST(cl_icd_root_programs, a_source_without_an_include_that_enables_an_extension_the_device_does_not_report_is_not_built)
+{ ClIcdRig     rig;
+  ClRunningRig run(rig);
+  CHECK(run.made());
+  if (!run.made()) return;
+  const char *source = "#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n__kernel void k(__global half *a) { a[0] = a[0]; }\n";
+  rig.host().cl_handle(host_other_program, CL_SUCCESS);
+  cl_int error = CL_SUCCESS;
+  const cl_program program = rig.root().create_program(run.context(), 1u, &source, nullptr, &error);
+  CHECK(program != nullptr);
+  if (program == nullptr) return;
+  const char listed[] = "cl_khr_fp64";
+  rig.host().cl_info(CL_SUCCESS, listed, sizeof listed);
+  rig.host().cl_info(CL_INVALID_VALUE, nullptr, 0u);
+  CHECK_EQ(rig.root().build_program(program, 0u, nullptr, ""), CL_BUILD_PROGRAM_FAILURE);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
 TEST(cl_icd_root_programs, a_build_with_an_include_directory_reads_the_headers_here_and_reads_back_the_options_as_given)
 { ClIcdRig     rig;
   ClRunningRig run(rig);

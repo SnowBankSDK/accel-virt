@@ -17,6 +17,7 @@
 #include "icd/opencl/cl_build_options.hpp"
 #include "icd/opencl/cl_info_request.hpp"
 #include "icd/opencl/cl_mem_flags.hpp"
+#include "icd/opencl/cl_pragma_judge.hpp"
 
 #include "guest/transport/host_allocation.hpp"
 #include "proto/resources/cl_blob_backing.hpp"
@@ -1012,7 +1013,15 @@ cl_program ClIcdRoot::create_program(cl_context context, cl_uint count, const ch
     void *const made = wrap(*wire, ClObject::Kind::program, program, held->context(), held, error);
     if (made == nullptr) return nullptr;
     ClObject *const object = static_cast<ClObject *>(made);
-    object->keep_traits(ClObject::program_from_source);
+    uint32_t traits = ClObject::program_from_source;
+    for (cl_uint index = 0u; index < count; ++index) {
+        const char *const text = sources[index];
+        if (text == nullptr) continue;
+        const ClPragmaJudge judge(text, lengths != nullptr && lengths[index] != 0u ? lengths[index] : __builtin_strlen(text));
+        if (judge.enables("cl_khr_fp16")) traits |= ClObject::program_enables_fp16;
+        if (judge.enables("cl_khr_fp64")) traits |= ClObject::program_enables_fp64;
+    }
+    object->keep_traits(traits);
     const cl_int replicated = replicate_program(*object, count, sources, lengths);
     if (replicated != CL_SUCCESS) {
         static_cast<void>(release(made, ClObject::Kind::program));

@@ -66,6 +66,8 @@ public:
     static constexpr uint32_t mem_from_gl = 128u;
     static constexpr uint32_t queue_gated = 256u;
     static constexpr uint32_t queue_poisoned = 512u;
+    static constexpr uint32_t program_enables_fp16 = 1024u;
+    static constexpr uint32_t program_enables_fp64 = 2048u;
     static constexpr uint32_t mem_touched = 1024u;
 
     void            keep_source(ClProgramSource *source);

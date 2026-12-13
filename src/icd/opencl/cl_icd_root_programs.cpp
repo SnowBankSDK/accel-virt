@@ -7,7 +7,6 @@
 #include "icd/opencl/cl_build_options.hpp"
 #include "icd/opencl/cl_include_inliner.hpp"
 #include "icd/opencl/cl_option_judge.hpp"
-#include "icd/opencl/cl_pragma_judge.hpp"
 #include "core/support/extension_words.hpp"
 #include "icd/opencl/cl_device.hpp"
 #include "icd/opencl/cl_info_request.hpp"
@@ -100,7 +99,7 @@ cl_int ClIcdRoot::build_program(cl_program program, cl_uint num_devices, const c
         const cl_int inlined = build_with_includes(*held, *wire, options);
         if (inlined != CL_SUCCESS) return inlined;
     }
-    if (held->source() != nullptr && source_needs_unreported_extension(*held)) {
+    if (source_needs_unreported_extension(*held)) {
         held->keep_traits(held->traits() | ClObject::program_failed);
         notify.tell(program);
         return CL_BUILD_PROGRAM_FAILURE;
@@ -145,15 +144,20 @@ bool ClIcdRoot::source_needs_unreported_extension(ClObject &program)
     GuestClContext *const context = program.context();
     ClDevice *const       device = context != nullptr ? devices_.running(*context) : nullptr;
     if (device == nullptr) return false;
-    const ClPragmaJudge judge(program.source()->text(), program.source()->text_bytes());
-    static const char *const gated[] = {"cl_khr_fp16", "cl_khr_fp64"};
-    ExtensionWords           host(memory_, Pool::paged);
-    bool                     listed = false;
-    for (const char *const name : gated) {
-        if (!judge.enables(name)) continue;
+    // What the source enables is read when the program is made: the text of a program without an include is not kept.
+    struct Gate {
+        const char *name_;
+        uint32_t    trait_;
+    };
+    static const Gate gated[] = {{"cl_khr_fp16", ClObject::program_enables_fp16},
+                                 {"cl_khr_fp64", ClObject::program_enables_fp64}};
+    ExtensionWords    host(memory_, Pool::paged);
+    bool              listed = false;
+    for (const Gate &gate : gated) {
+        if ((program.traits() & gate.trait_) == 0u) continue;
         if (!listed && host_extensions(*device, host) != CL_SUCCESS) return false;
         listed = true;
-        if (!device->extensions().reports(host, name)) return true;
+        if (!device->extensions().reports(host, gate.name_)) return true;
     }
     return false;
 }
@@ -340,7 +344,7 @@ cl_int ClIcdRoot::compile_program(cl_program program, cl_uint num_devices, const
     if (listed != CL_SUCCESS) return listed;
     ClientTransport *const wire = wire_of(*held);
     if (wire == nullptr) return CL_OUT_OF_RESOURCES;
-    if (held->source() != nullptr && source_needs_unreported_extension(*held)) {
+    if (source_needs_unreported_extension(*held)) {
         notify.tell(program);
         return CL_COMPILE_PROGRAM_FAILURE;
     }
