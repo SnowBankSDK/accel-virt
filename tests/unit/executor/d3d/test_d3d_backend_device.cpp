@@ -354,6 +354,70 @@ void create_target(av::D3dLoopback &wire, const ReadTarget &target, std::uint32_
 
 }
 
+TEST(d3d_backend_device, a_box_of_one_block_at_the_edge_of_a_compressed_level_that_is_not_whole_blocks_is_written)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t texture = 1u, second_level = 1u, format_bc1 = 71u, block = 8u, blocks_a_side = 3u;
+
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    ResourceDesc desc = {};
+    desc.dimension = 3u;
+    desc.width = 20u;
+    desc.height = 20u;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 2u;
+    desc.format = format_bc1;
+    desc.sample_count = 1u;
+    CHECK(av_d3d_CreateResource(wire, texture, desc, 0u, 0u, 0u));
+
+    // The second level is 10 texels a side: three blocks, the last of them two texels of the level and two past it.
+    std::uint8_t model[blocks_a_side * blocks_a_side * block];
+    for (std::uint32_t at = 0u; at < sizeof model; at++) model[at] = static_cast<std::uint8_t>(at * 13u + 5u);
+    CHECK(av_d3d_UpdateSubresource(wire, texture, second_level, 0u, Box{}, blocks_a_side * block, sizeof model, 0u,
+                                   model, sizeof model));
+    std::uint8_t last[block];
+    for (std::uint32_t at = 0u; at < block; at++) last[at] = static_cast<std::uint8_t>(0xa0u + at);
+    Box edge = {};
+    edge.left = 8u;
+    edge.top = 8u;
+    edge.right = 12u;
+    edge.bottom = 12u;
+    edge.back = 1u;
+    CHECK(av_d3d_UpdateSubresource(wire, texture, second_level, 1u, edge, block, block, 0u, last, sizeof last));
+    std::memcpy(model + (blocks_a_side * blocks_a_side - 1u) * block, last, block);
+
+    std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t read = 0u;
+    std::memset(read_back, 0, sizeof read_back);
+    hresult = 1u;
+    CHECK(av_d3d_ReadSubresource(wire, texture, second_level, &hresult, &row_pitch, &depth_pitch, read_back,
+                                 sizeof read_back, &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK(row_pitch >= blocks_a_side * block);
+    for (std::uint32_t row = 0u; row < blocks_a_side && row_pitch >= blocks_a_side * block; row++)
+        CHECK(std::memcmp(read_back + std::uint64_t{row} * row_pitch, model + row * blocks_a_side * block,
+                          blocks_a_side * block) == 0);
+
+    Box past_the_level = edge;
+    past_the_level.left = 12u;
+    past_the_level.right = 16u;
+    CHECK(!backend.on_UpdateSubresource(texture, second_level, 1u, past_the_level, block, block, 0u, last, sizeof last));
+    Box a_block_too_far = edge;
+    a_block_too_far.right = 16u;
+    CHECK(!backend.on_UpdateSubresource(texture, second_level, 1u, a_block_too_far, 2u * block, 2u * block, 0u, model,
+                                        2u * block));
+}
+
 TEST(d3d_backend_device, a_texture_named_where_a_buffer_belongs_never_reaches_the_host_as_a_buffer)
 {
     av::ExecutorLogRig rig;

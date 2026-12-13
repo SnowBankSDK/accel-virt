@@ -2087,20 +2087,27 @@ bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, u
     if (!ready() || found == nullptr || data == nullptr) return false;
     uint32_t width = 0u, height = 0u, depth = 0u, format = 0u;
     if (!extent_of(found, subresource, width, height, depth, format)) return false;
+    const DxgiFormatLayout layout(format);
+    // A box of a block-compressed level ends on a block, which lies past a level whose size is not whole blocks;
+    // the host takes the box up to the level's own edge.
+    const uint32_t level_width = width, level_height = height;
     if (has_box != 0u) {
-        if (box.right <= box.left || box.bottom <= box.top || box.back <= box.front || box.right > width ||
-            box.bottom > height || box.back > depth)
+        const uint64_t blocks_wide = (uint64_t{width} + layout.element_width() - 1u) / layout.element_width();
+        const uint64_t blocks_tall = (uint64_t{height} + layout.element_height() - 1u) / layout.element_height();
+        if (box.right <= box.left || box.bottom <= box.top || box.back <= box.front ||
+            box.right > blocks_wide * layout.element_width() || box.bottom > blocks_tall * layout.element_height() ||
+            box.left >= width || box.top >= height || box.back > depth)
             return false;
         width = box.right - box.left;
         height = box.bottom - box.top;
         depth = box.back - box.front;
     }
-    const DxgiFormatLayout layout(format);
     const uint64_t         row = layout.copied_row_bytes(width);
     if (!PitchedExtent(row, layout.rows(height), depth, row_pitch, depth_pitch).within(data_size)) return false;
     if (update_dynamic_buffer(resource, found, has_box != 0u ? box.left : 0u, data, row, copy_flags)) return true;
     if ((copy_flags & D3D11_COPY_DISCARD) != 0u) drop_slice(resource);
-    const D3D11_BOX region = {box.left, box.top, box.front, box.right, box.bottom, box.back};
+    const D3D11_BOX region = {box.left, box.top, box.front, box.right < level_width ? box.right : level_width,
+                              box.bottom < level_height ? box.bottom : level_height, box.back};
     const D3D11_BOX whole = has_box != 0u ? region : D3D11_BOX{0u, 0u, 0u, width, height, depth};
     if (update_in_pieces(found, subresource, whole, layout, row_pitch, depth_pitch, copy_flags, data)) return true;
     device11_->context()->UpdateSubresource1(found, subresource, has_box != 0u ? &region : nullptr, data, row_pitch,
