@@ -2,6 +2,8 @@
 
 #include "core/trace/function_scope.hpp"
 
+#include <stdint.h>
+
 namespace av::clicd {
 
 namespace {
@@ -42,13 +44,20 @@ ClPragmaJudge::ClPragmaJudge(const char *source, size_t bytes) : source_(source)
 bool ClPragmaJudge::enables(const char *extension) const
 {
     AV_SCOPE("ClPragmaJudge::enables");
+    // Only a pragma outside every conditional block is one the compiler is sure to see: a program that asks
+    // "#ifdef cl_khr_fp16" before it enables the extension is written to run without it.
+    uint32_t conditions = 0u;
     for (size_t line = 0u; line < bytes_;) {
         size_t at = line;
         if (at < bytes_ && source_[skip(source_, at, bytes_)] == '#') {
             at = skip(source_, at, bytes_) + 1u;
             size_t cursor = at;
-            if (word(source_, cursor, bytes_, "pragma") && word(source_, cursor, bytes_, "OPENCL") &&
-                word(source_, cursor, bytes_, "EXTENSION") && word(source_, cursor, bytes_, extension)) {
+            if (word(source_, cursor, bytes_, "if")) {
+                ++conditions;
+            } else if (word(source_, cursor, bytes_, "endif")) {
+                if (conditions != 0u) --conditions;
+            } else if (conditions == 0u && word(source_, cursor, bytes_, "pragma") && word(source_, cursor, bytes_, "OPENCL") &&
+                       word(source_, cursor, bytes_, "EXTENSION") && word(source_, cursor, bytes_, extension)) {
                 size_t after = skip(source_, cursor, bytes_);
                 if (after < bytes_ && source_[after] == ':') {
                     ++after;

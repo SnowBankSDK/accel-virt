@@ -26,3 +26,10 @@ TEST(cl_pragma_judge, what_is_not_an_enable_of_that_extension_is_not_one)
   CHECK(!enables("#pragma unroll\n", "cl_khr_fp16"));
   CHECK(!enables("", "cl_khr_fp16"));
   CHECK(!ClPragmaJudge(nullptr, 4u).enables("cl_khr_fp16")); }
+
+TEST(cl_pragma_judge, an_enable_inside_a_conditional_block_is_not_one_the_compiler_is_sure_to_see)
+{ CHECK(!enables("#ifdef cl_khr_fp16\n#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n#endif\n", "cl_khr_fp16"));
+  CHECK(!enables("#if defined(cl_khr_fp64)\n# ifndef X\n#pragma OPENCL EXTENSION cl_khr_fp64 : enable\n# endif\n#endif\n", "cl_khr_fp64"));
+  CHECK(!enables("#ifndef A\n#else\n#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n#endif\n", "cl_khr_fp16"));
+  CHECK(enables("#ifdef A\nint x;\n#endif\n#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n", "cl_khr_fp16"));
+  CHECK(enables("#endif\n#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n", "cl_khr_fp16")); }
