@@ -1,0 +1,19 @@
+From: accel-virt
+Subject: [PATCH] hull shaders that hand their control points through convert again
+
+A hull shader whose control point function only returns its input is compiled with no entry function, only a patch constant function, and the converter builds the copy itself. The check that refuses a declared function with no body also refused this missing one, so every such hull shader failed with "Entry point function 'unknown' is declared but has no definition" and the pipeline was refused.
+---
+diff --git a/dxil_converter.cpp b/dxil_converter.cpp
+--- a/dxil_converter.cpp
++++ b/dxil_converter.cpp
+@@ -9290,7 +9290,9 @@
+ 	spirv_module.set_instruction_instrumentation_info(options.instruction_instrumentation);
+ 
+ 	llvm::Function *func = get_entry_point_function(entry_point_meta);
+-	if (!func || func->empty())
++	// A hull shader that hands its control points through has no entry function, only a patch constant function.
++	const bool hands_through = !func && get_execution_model(module, entry_point_meta) == spv::ExecutionModelTessellationControl;
++	if (!hands_through && (!func || func->empty()))
+ 	{
+ 		LOGE("Entry point function '%s' is declared but has no definition.\n",
+ 		     func ? get_function_name(func).c_str() : "unknown");
