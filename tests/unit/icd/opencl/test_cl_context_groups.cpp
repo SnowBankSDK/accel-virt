@@ -466,6 +466,36 @@ void CL_CALLBACK count_free(cl_command_queue, cl_uint, void *[], void *)
 
 }
 
+// The scratch buffer of a read that does not block is made in the session of the queue that reads: the host of the
+// second device knows no context of the first, and refuses the whole batch that names one.
+TEST(cl_context_groups, a_read_that_does_not_block_makes_its_scratch_buffer_in_the_session_of_its_queue)
+{ ClIcdRig rig;
+  Group    group(rig);
+  CHECK(group.made());
+  if (!group.made()) return;
+  rig.host().cl_handle(host_buffer, CL_SUCCESS);
+  cl_int       error = CL_INVALID_VALUE;
+  const cl_mem buffer = rig.loader().create_buffer(group.context(), CL_MEM_READ_WRITE, 64u, &error);
+  CHECK(buffer != nullptr);
+  if (buffer == nullptr) return;
+  unsigned char into[8] = {};
+  const std::uint32_t sent = rig.kmt().commands();
+  rig.host().cl_handle(host_buffer + 1u, CL_SUCCESS);
+  rig.host().cl_result(CL_SUCCESS);
+  rig.host().cl_handle(host_buffer + 2u, CL_SUCCESS);
+  rig.host().cl_enqueued(CL_SUCCESS, host_event + 0x60u);
+  CHECK_EQ(rig.root().enqueue_read(group.queue(1u), buffer, CL_FALSE, 0u, sizeof into, into, nullptr), CL_SUCCESS);
+  std::uint32_t made = 0u;
+  for (std::uint32_t index = sent; index < rig.kmt().commands(); ++index) {
+      if (rig.kmt().command_id(index) != av::clproto::kCmd_clCreateBuffer) continue;
+      ++made;
+      CHECK(carries_handle(rig.kmt(), index, host_context + 1u));
+      CHECK(!carries_handle(rig.kmt(), index, host_context));
+  }
+  CHECK_EQ(made, 2u);
+  CHECK_EQ(rig.kmt().queued_answers(), 0u);
+  CHECK(rig.root().invariants_hold()); }
+
 TEST(cl_context_groups, an_svm_free_is_gated_by_a_user_event_of_its_own_queues_session)
 { ClIcdRig rig;
   Group    group(rig);

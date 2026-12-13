@@ -1244,8 +1244,9 @@ cl_int ClIcdRoot::enqueue_read(cl_command_queue queue, cl_mem buffer, cl_bool bl
     if (blocking != CL_TRUE && bytes <= snapshot_limit && has_room) {
         held->busy();
         cl_int         made = CL_SUCCESS;
-        const uint64_t scratch = av::clproto::av_clCreateBuffer(*wire, held->nearest(ClObject::Kind::context)->wire(),
-                                                                CL_MEM_READ_WRITE, bytes, nullptr, &made);
+        const uint64_t scratch =
+            av::clproto::av_clCreateBuffer(*wire, host_context_of(*held->context(), *held->nearest(ClObject::Kind::context)),
+                                           CL_MEM_READ_WRITE, bytes, nullptr, &made);
         if (scratch != 0u) {
             icd::UnansweredTransport unanswered(*wire);
             const cl_int copied = av::clproto::av_clEnqueueCopyBuffer(

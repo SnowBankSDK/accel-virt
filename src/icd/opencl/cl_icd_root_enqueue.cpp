@@ -540,7 +540,7 @@ cl_int ClIcdRoot::svm_from_guest(ClientTransport &wire, ClObject &queue, uint64_
     ClObject *const       owner = queue.nearest(ClObject::Kind::context);
     cl_int                made = CL_SUCCESS;
     const uint64_t        through =
-        av::clproto::av_clCreateBuffer(wire, owner->wire(), CL_MEM_READ_WRITE, bytes, nullptr, &made);
+        av::clproto::av_clCreateBuffer(wire, host_context_of(*context, *owner), CL_MEM_READ_WRITE, bytes, nullptr, &made);
     if (through == 0u) return made != CL_SUCCESS ? made : CL_OUT_OF_RESOURCES;
     ClTransferChunks chunks(wire, queue.wire(), context->staging());
     cl_int           moved = chunks.write(through, 0u, bytes, from);
@@ -569,7 +569,7 @@ cl_int ClIcdRoot::svm_to_guest(ClientTransport &wire, ClObject &queue, void *to,
     ClObject *const       owner = queue.nearest(ClObject::Kind::context);
     cl_int                made = CL_SUCCESS;
     const uint64_t        through =
-        av::clproto::av_clCreateBuffer(wire, owner->wire(), CL_MEM_READ_WRITE, bytes, nullptr, &made);
+        av::clproto::av_clCreateBuffer(wire, host_context_of(*context, *owner), CL_MEM_READ_WRITE, bytes, nullptr, &made);
     if (through == 0u) return made != CL_SUCCESS ? made : CL_OUT_OF_RESOURCES;
     cl_int         map_error = CL_SUCCESS;
     const uint64_t mapped = av::clproto::av_clEnqueueMapBuffer(wire, queue.wire(), through, CL_TRUE,
