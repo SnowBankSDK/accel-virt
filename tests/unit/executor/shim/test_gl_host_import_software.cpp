@@ -1,3 +1,4 @@
+#include "core/support/object_storage.hpp"
 #include "device/abi/av_executor.h"
 #include "executor/opengl/gl_context_attributes.hpp"
 #include "executor/sharing/driver_uuids.hpp"
@@ -115,8 +116,10 @@ const SoftwareOnly software_only;
 
 av::SoftwareGl &software()
 {
-    static av::SoftwareGl display;
-    return display;
+    static av::ObjectStorage<av::SoftwareGl> display;
+    static const av::Status made = display.construct();
+    static_cast<void>(made);
+    return display.object();
 }
 
 constexpr unsigned gl_driver_uuid = 0x9598u;
