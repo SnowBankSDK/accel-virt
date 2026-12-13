@@ -36,7 +36,8 @@ bool admitted(std::uint32_t version, std::initializer_list<std::uint32_t> instru
 TEST(d3d9_operand_rules, every_register_an_operand_names_is_in_the_models_register_file)
 {
     CHECK(admitted(ps_2_0, {sized(0x01u, 2u), 0x800f000bu, v0}));
-    CHECK(!admitted(ps_2_0, {sized(0x01u, 2u), 0x800f000cu, v0}));
+    CHECK(admitted(ps_2_0, {sized(0x01u, 2u), 0x800f001fu, v0}));
+    CHECK(!admitted(ps_2_0, {sized(0x01u, 2u), 0x800f0020u, v0}));
     CHECK(!admitted(ps_2_0, {sized(0x01u, 2u), r0, 0x900f0002u}));
     CHECK(admitted(vs_2_0, {sized(0x01u, 2u), opos, v0}));
     CHECK(!admitted(vs_3_0, {sized(0x01u, 2u), opos, v0}));

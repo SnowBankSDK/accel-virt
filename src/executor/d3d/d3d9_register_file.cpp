@@ -19,15 +19,17 @@ enum Model : uint32_t { vs_1, vs_2, vs_2_x, vs_3, ps_1, ps_1_4, ps_2, ps_2_x, ps
 // Columns are the register types: r, v, c, a or t, oPos/oFog/oPts, oD, oT or o, i, oC, oDepth, s, the three upper
 // constant banks (software vertex processing only, which the host never creates), b, aL, half temps, vPos/vFace,
 // l and p. Constant counts are DXVK's caps (MaxFloatConstantsVS, MaxSM1/2/3FloatConstantsPS, MaxOtherConstants);
-// temps of the 2_x models are D3DVS20_MAX_NUMTEMPS and D3DPS20_MAX_NUMTEMPS, which DXVK reports.
+// temps of every model 2 shader are D3DVS20_MAX_NUMTEMPS and D3DPS20_MAX_NUMTEMPS, which DXVK reports: the shader
+// Direct3D 9 writes for the fixed-function pipeline is a 2_0 one that uses as many as the device reports (r12 for
+// indexed vertex blending), and DXVK's converter takes a temp of any number.
 constexpr uint16_t file_counts[models][file_types] = {
     {12u, 16u, 256u, 1u, 3u, 2u, 8u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-    {12u, 16u, 256u, 1u, 3u, 2u, 8u, 16u, 0u, 0u, 0u, 0u, 0u, 0u, 16u, 1u, 0u, 0u, 16u, 0u},
+    {32u, 16u, 256u, 1u, 3u, 2u, 8u, 16u, 0u, 0u, 0u, 0u, 0u, 0u, 16u, 1u, 0u, 0u, 16u, 0u},
     {32u, 16u, 256u, 1u, 3u, 2u, 8u, 16u, 0u, 0u, 0u, 0u, 0u, 0u, 16u, 1u, 0u, 0u, 16u, 1u},
     {32u, 16u, 256u, 1u, 0u, 0u, 12u, 16u, 0u, 0u, 4u, 0u, 0u, 0u, 16u, 1u, 0u, 0u, 2048u, 1u},
     {2u, 2u, 8u, 4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
     {6u, 2u, 8u, 6u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-    {12u, 2u, 32u, 8u, 0u, 0u, 0u, 0u, 4u, 1u, 16u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
+    {32u, 2u, 32u, 8u, 0u, 0u, 0u, 0u, 4u, 1u, 16u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
     {32u, 2u, 32u, 8u, 0u, 0u, 0u, 16u, 4u, 1u, 16u, 0u, 0u, 0u, 16u, 0u, 0u, 0u, 16u, 1u},
     {32u, 10u, 224u, 0u, 0u, 0u, 0u, 16u, 4u, 1u, 16u, 0u, 0u, 0u, 16u, 1u, 0u, 2u, 2048u, 1u},
 };

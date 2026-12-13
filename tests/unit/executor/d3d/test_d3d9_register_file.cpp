@@ -31,7 +31,7 @@ TEST(d3d9_register_file, a_vertex_shader_has_the_registers_of_its_model_and_no_m
     CHECK(holds_exactly(vs_1_1, integer, 0u));
     CHECK(holds_exactly(vs_1_1, sampler, 0u));
     const D3d9RegisterFile vs_2_0(0xfffe0200u);
-    CHECK(holds_exactly(vs_2_0, temp, 12u));
+    CHECK(holds_exactly(vs_2_0, temp, 32u));
     CHECK(holds_exactly(vs_2_0, boolean, 16u));
     CHECK(holds_exactly(vs_2_0, label, 16u));
     CHECK(holds_exactly(vs_2_0, predicate, 0u));
@@ -57,7 +57,7 @@ TEST(d3d9_register_file, a_pixel_shader_has_the_registers_of_its_model_and_no_mo
     CHECK(holds_exactly(ps_1_4, temp, 6u));
     CHECK(holds_exactly(ps_1_4, address, 6u));
     const D3d9RegisterFile ps_2_0(0xffff0200u);
-    CHECK(holds_exactly(ps_2_0, temp, 12u));
+    CHECK(holds_exactly(ps_2_0, temp, 32u));
     CHECK(holds_exactly(ps_2_0, constant, 32u));
     CHECK(holds_exactly(ps_2_0, address, 8u));
     CHECK(holds_exactly(ps_2_0, sampler, 16u));
