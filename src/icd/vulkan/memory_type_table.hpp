@@ -29,6 +29,7 @@ public:
                                 const VkPhysicalDeviceMemoryBudgetPropertiesEXT &hosted) const;
     bool                 host_visible(uint32_t type) const;
     bool                 placed(uint32_t type) const;
+    bool                 holds(uint32_t type, uint64_t bytes) const;
     uint32_t             lendable_types() const;
 
     bool invariants_hold() const;

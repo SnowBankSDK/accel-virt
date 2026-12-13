@@ -44,6 +44,10 @@ VkResult DeviceMemory::allocate(VkPhysicalDevice physical, VkDevice device, cons
     for (auto *link = static_cast<const VkBaseInStructure *>(info.pNext); link != nullptr; link = link->pNext)
         if (link->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT)
             return lend(device, info, *reinterpret_cast<const VkImportMemoryHostPointerInfoEXT *>(link), memory);
+    if (!types_.holds(info.memoryTypeIndex, info.allocationSize)) {
+        lines_.note("vkAllocateMemory: more than the whole heap of memory type", info.memoryTypeIndex);
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
     if (placing_ && types_.placed(info.memoryTypeIndex)) return place(device, info, allocator, memory);
     if (!types_.host_visible(info.memoryTypeIndex)) return allocate_leased(device, info, allocator, memory);
     if (info.allocationSize == 0u) return refusal();

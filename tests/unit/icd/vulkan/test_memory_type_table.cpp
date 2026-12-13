@@ -176,6 +176,25 @@ TEST(memory_type_table, a_host_visible_heap_is_no_larger_than_the_adapters_share
   CHECK_EQ(answer.memoryHeaps[0].size, 1024u * mib);
   CHECK_EQ(answer.memoryHeaps[0].flags, static_cast<VkMemoryHeapFlags>(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)); }
 
+TEST(memory_type_table, holds_an_allocation_up_to_the_size_it_reports_for_the_heap_of_its_type_and_no_larger)
+{ TableRig rig;
+  rig.kmt().set_segment_sizes(1024u * mib, 0u, 512u * mib);
+  MemoryTypeTable table(rig.kmt(), rig.adapter());
+  for (std::uint32_t type = 0u; type < VK_MAX_MEMORY_TYPES; type++) CHECK(!table.holds(type, 1u));
+  CHECK_STATUS(table.build(nvidia()), Status::ok);
+  const VkPhysicalDeviceMemoryProperties answer = answered(table);
+  for (std::uint32_t type = 0u; type < answer.memoryTypeCount; type++) {
+      const std::uint64_t size = answer.memoryHeaps[answer.memoryTypes[type].heapIndex].size;
+      CHECK(table.holds(type, 0u));
+      CHECK(table.holds(type, size));
+      CHECK(!table.holds(type, size + 1u));
+      CHECK(!table.holds(type, UINT64_MAX)); }
+  CHECK_EQ(answer.memoryHeaps[1].size, 512u * mib);
+  CHECK(!table.holds(answer.memoryTypeCount, 1u));
+  CHECK(!table.holds(VK_MAX_MEMORY_TYPES, 0u));
+  MemoryTypeTableProbe::properties(table).memoryTypes[0].heapIndex = answer.memoryHeapCount;
+  CHECK(!table.holds(0u, 1u)); }
+
 TEST(memory_type_table, the_budget_of_each_heap_is_its_size_unless_the_adapter_budget_is_lower)
 { TableRig      rig;
   MemoryTypeTable table(rig.kmt(), rig.adapter());

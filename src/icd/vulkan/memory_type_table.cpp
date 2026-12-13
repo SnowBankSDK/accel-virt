@@ -100,6 +100,16 @@ bool MemoryTypeTable::placed(uint32_t type) const
     return type < properties_.memoryTypeCount && (placed_ & (1u << type)) != 0u;
 }
 
+// The heap a program reads may be smaller than the host's (the adapter's shared segment caps it), so the host would
+// grant an allocation larger than the whole heap the program was told about.
+bool MemoryTypeTable::holds(uint32_t type, uint64_t bytes) const
+{
+    AV_SCOPE("MemoryTypeTable::holds");
+    if (type >= properties_.memoryTypeCount) return false;
+    const uint32_t heap = properties_.memoryTypes[type].heapIndex;
+    return heap < properties_.memoryHeapCount && bytes <= properties_.memoryHeaps[heap].size;
+}
+
 uint32_t MemoryTypeTable::lendable_types() const
 {
     AV_SCOPE("MemoryTypeTable::lendable_types");
