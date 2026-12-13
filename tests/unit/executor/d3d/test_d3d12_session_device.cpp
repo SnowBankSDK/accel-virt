@@ -34,6 +34,7 @@
 #include "harness/framework/test_registry.hpp"
 #include "proto/generated/d3d/d3d_dispatch_client.h"
 #include "proto/generated/d3d12/d3d12_dispatch_client.h"
+#include "proto/d3d/descriptor_heap_rules.hpp"
 #include "proto/d3d/heap_slice_support.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/resources/surface_point.hpp"
@@ -234,7 +235,7 @@ void make_frame(av::D3dLoopback &wire, bool native = false)
     CHECK(formats_size != 0u);
     CHECK(caps.max_gpu_va_bits_per_resource >= 31u && caps.max_gpu_va_bits_per_resource <= 64u);
     CHECK(caps.max_view_heap_size >= 1000000u);
-    CHECK(caps.max_sampler_heap_size >= 2048u);
+    CHECK(caps.max_sampler_heap_size >= av::DescriptorHeapRules::runtime_fewest_samplers);
     CHECK(caps.max_sampler_heap_size_with_static_samplers >= 2048u);
     CHECK_EQ(caps.no_output_sample_counts & av::DescriptorHeapRules::runtime_no_output_sample_counts,
              av::DescriptorHeapRules::runtime_no_output_sample_counts);
@@ -1238,7 +1239,7 @@ TEST(d3d12_session_device, a_heap_is_its_own_memory_and_outlives_the_guest_s_hol
     backend.shut_down();
 }
 
-TEST(d3d12_session_device, a_sampler_heap_past_2048_is_made_with_2048)
+TEST(d3d12_session_device, a_sampler_heap_past_what_the_host_runtime_reports_is_made_with_what_it_reports)
 {
     av::ExecutorLogRig rig;
     av::LoaderHostApis apis(rig.log);
@@ -1247,7 +1248,24 @@ TEST(d3d12_session_device, a_sampler_heap_past_2048_is_made_with_2048)
     av::HostShares      *shares = nullptr;
     av::HostMemorySource *source = nullptr;
     if (!host_devices(apis, device11, device12, shares, source)) return;
-    constexpr std::uint32_t descriptors_sampler = 1u, shader_visible = 1u, reported = 4000u, made = 2048u;
+    constexpr std::uint32_t descriptors_sampler = 1u, shader_visible = 1u, past = 1000u;
+    std::uint32_t made = 0u;
+    {
+        av::D3dBackend backend(rig.log);
+        av::SessionShares session;
+        CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+        av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+        std::uint32_t hresult = 1u;
+        CHECK(av_d3d12_OpenDevice12(wire, 0u, &hresult));
+        Caps12        caps = {};
+        std::uint8_t  formats[4096] = {};
+        std::uint64_t formats_size = 0u;
+        CHECK(av_d3d12_QueryCaps12(wire, &hresult, &caps, formats, sizeof formats, &formats_size));
+        made = caps.max_sampler_heap_size;
+        backend.shut_down();
+    }
+    CHECK(made >= av::DescriptorHeapRules::runtime_fewest_samplers);
+    const std::uint32_t reported = made + past;
     const std::uint32_t indices[2] = {made - 1u, made};
     for (const std::uint32_t index : indices) {
         av::D3dBackend backend(rig.log);

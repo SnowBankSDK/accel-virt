@@ -236,7 +236,9 @@ HRESULT D3d12HostCaps::answer(const D3D12DDIARG_GETCAPS &args) const
     case D3D12DDICAPS_TYPE_OPTIONS_0102: {
         D3D12DDI_OPTIONS_DATA_0102 answer = {};
         answer.SupportedSampleCountsWithNoOutputs = caps_.no_output_sample_counts;
-        answer.MaxSamplerDescriptorHeapSize = caps_.max_sampler_heap_size;
+        answer.MaxSamplerDescriptorHeapSize = caps_.max_sampler_heap_size > DescriptorHeapRules::runtime_fewest_samplers
+                                                  ? caps_.max_sampler_heap_size
+                                                  : DescriptorHeapRules::runtime_fewest_samplers;
         answer.MaxSamplerDescriptorHeapSizeWithStaticSamplers = caps_.max_sampler_heap_size_with_static_samplers;
         answer.MaxViewDescriptorHeapSize = caps_.max_view_heap_size < DescriptorHeapRules::most_descriptors
                                                ? caps_.max_view_heap_size

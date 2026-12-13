@@ -1094,7 +1094,7 @@ bool D3d12Session::on_CreateDescriptorHeap12(uint32_t heap, uint32_t type, uint3
 {
     AV_SCOPE("D3d12Session::on_CreateDescriptorHeap12");
     if (device_ == nullptr || count == 0u || !DescriptorHeapRules(type, count).admits()) return false;
-    constexpr uint32_t visible_samplers = 2048u;
+    const uint32_t     visible_samplers = device_->capabilities().caps().max_sampler_heap_size;
     const bool         capped = type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER &&
                         (flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0u && count > visible_samplers;
     D3D12_DESCRIPTOR_HEAP_DESC desc = {};
