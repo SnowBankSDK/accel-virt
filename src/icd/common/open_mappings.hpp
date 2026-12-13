@@ -25,6 +25,8 @@ class OpenMappings {
 public:
     explicit OpenMappings(BlockSource &memory);
     ~OpenMappings();
+    static constexpr size_t alignment = 4096u;
+
     OpenMappings(const OpenMappings &) = delete;
     OpenMappings &operator=(const OpenMappings &) = delete;
 
@@ -47,6 +49,8 @@ public:
 
 private:
     [[nodiscard]] Status open(const Mapping &mapping, uint8_t *at, StagedMapping::Memory memory, Mapping *&opened);
+    uint8_t             *aligned_copy(size_t bytes);
+    void                 release_copy(uint8_t *copy);
     uint64_t             pointer_key(const void *pointer) const;
     uint32_t             slot_of(const Mapping &mapping) const;
     void                 close_slot(uint32_t slot);
@@ -91,12 +95,38 @@ Status OpenMappings<Mapping>::stage(const Mapping &mapping, Mapping *&opened)
     if constexpr (sizeof(size_t) < sizeof(uint64_t))
         if (mapping.bytes() > static_cast<uint64_t>(~size_t{0})) return Status::invalid_parameter;
     const size_t   bytes = static_cast<size_t>(mapping.bytes());
-    uint8_t *const copy = static_cast<uint8_t *>(memory_.allocate(bytes, Pool::paged));
+    uint8_t *const copy = aligned_copy(bytes);
     if (copy == nullptr) return Status::no_memory;
     __builtin_memset(copy, 0, bytes);
     const Status made = open(mapping, copy, StagedMapping::Memory::copy, opened);
-    if (made != Status::ok) memory_.release(copy);
+    if (made != Status::ok) release_copy(copy);
     return made;
+}
+
+// A program is promised an aligned pointer by every API a copy stands in for (OpenCL's CL_DEVICE_MEM_BASE_ADDR_ALIGN,
+// OpenGL's GL_MIN_MAP_BUFFER_ALIGNMENT, Direct3D's 16 bytes), and the block source promises none. The block's own
+// address is kept in the word below the copy.
+template <typename Mapping>
+uint8_t *OpenMappings<Mapping>::aligned_copy(size_t bytes)
+{
+    AV_SCOPE("OpenMappings::aligned_copy");
+    constexpr size_t slack = alignment + sizeof(void *);
+    if (bytes > ~size_t{0} - slack) return nullptr;
+    uint8_t *const block = static_cast<uint8_t *>(memory_.allocate(bytes + slack, Pool::paged));
+    if (block == nullptr) return nullptr;
+    const uintptr_t first = reinterpret_cast<uintptr_t>(block) + sizeof(void *);
+    uint8_t *const  copy = reinterpret_cast<uint8_t *>((first + (alignment - 1u)) & ~static_cast<uintptr_t>(alignment - 1u));
+    __builtin_memcpy(copy - sizeof(void *), &block, sizeof(void *));
+    return copy;
+}
+
+template <typename Mapping>
+void OpenMappings<Mapping>::release_copy(uint8_t *copy)
+{
+    AV_SCOPE("OpenMappings::release_copy");
+    void *block = nullptr;
+    __builtin_memcpy(&block, copy - sizeof(void *), sizeof(void *));
+    memory_.release(block);
 }
 
 template <typename Mapping>
@@ -255,7 +285,7 @@ void OpenMappings<Mapping>::close_slot(uint32_t slot)
     unindex(objects_, mapping.object(), slot, [](const Mapping &other) { return other.object(); });
     unindex(pointers_, pointer_key(mapping.at()), slot,
             [this](const Mapping &other) { return pointer_key(other.at()); });
-    if (mapping.copied()) memory_.release(mapping.at());
+    if (mapping.copied()) release_copy(mapping.at());
     rows_.erase_slot(slot);
 }
 

@@ -118,6 +118,31 @@ TEST(open_mappings, a_staged_map_owns_zeroed_memory_and_a_lent_map_only_names_th
   CHECK_EQ(platform.live_allocations(), tables);
   CHECK(maps.invariants_hold()); }
 
+TEST(open_mappings, every_staged_copy_is_page_aligned_whatever_its_size_and_gives_its_whole_block_back)
+{
+    MockPlatform platform;
+    {
+        OpenMappings<StagedMapping> maps(platform);
+        const std::uint64_t sizes[] = {1u, 31u, 4096u, 4097u};
+        std::uint32_t       tables_only = 0u;
+        for (std::uint32_t round = 0u; round < 2u; round++) {
+            for (const std::uint64_t size : sizes) {
+                StagedMapping *opened = nullptr;
+                CHECK(maps.stage(StagedMapping(size, 0u, 0u, size, 0u), opened) == Status::ok);
+                CHECK(opened != nullptr);
+                CHECK_EQ(reinterpret_cast<std::uintptr_t>(opened->at()) % OpenMappings<StagedMapping>::alignment, 0u);
+                opened->at()[0] = 0x5au;
+                opened->at()[size - 1u] = 0xa5u;
+            }
+            CHECK(maps.invariants_hold());
+            CHECK_EQ(platform.live_allocations(), (round == 0u ? platform.live_allocations() : tables_only + 4u));
+            maps.close_all();
+            if (round == 0u) tables_only = platform.live_allocations();
+        }
+        CHECK_EQ(platform.live_allocations(), tables_only);
+    }
+}
+
 TEST(open_mappings, a_pointer_answers_only_for_the_object_whose_memory_it_points_into)
 { MockPlatform platform;
   Maps maps(platform);
