@@ -558,6 +558,26 @@ TEST(opengl_dispatch, a_draw_follows_no_offset_and_reads_no_array_without_a_buff
   CHECK(!send(session, av::glproto::kCmd_glDrawElements, elements));
   CHECK_EQ(session.gl().strays(), 0u); }
 
+TEST(opengl_dispatch, a_mesh_task_draw_reads_its_arguments_only_from_bound_buffers)
+{ GlSession session;
+  constexpr std::uint64_t draw_indirect_buffer = 0x8F3Fu, parameter_buffer = 0x80EEu;
+  const Frame one = Frame().pod64(16u);
+  const Frame many = Frame().pod64(16u).varint(2u).varint(8u);
+  const Frame counted = Frame().pod64(16u).varint(0u).varint(2u).varint(8u);
+  CHECK(send(session, av::glproto::kCmd_glDrawMeshTasksNV, Frame().varint(0u).varint(1u)));
+  CHECK(!send(session, av::glproto::kCmd_glDrawMeshTasksIndirectNV, one));
+  CHECK(!send(session, av::glproto::kCmd_glMultiDrawMeshTasksIndirectNV, many));
+  CHECK(!send(session, av::glproto::kCmd_glMultiDrawMeshTasksIndirectCountNV, counted));
+  CHECK_EQ(session.gl().calls(), 1u);
+  session.set(av::glproto::kCmd_glBindBuffer, draw_indirect_buffer, 2u);
+  CHECK(send(session, av::glproto::kCmd_glDrawMeshTasksIndirectNV, one));
+  CHECK(send(session, av::glproto::kCmd_glMultiDrawMeshTasksIndirectNV, many));
+  CHECK(!send(session, av::glproto::kCmd_glMultiDrawMeshTasksIndirectCountNV, counted));
+  session.set(av::glproto::kCmd_glBindBuffer, parameter_buffer, 3u);
+  CHECK(send(session, av::glproto::kCmd_glMultiDrawMeshTasksIndirectCountNV, counted));
+  CHECK_EQ(session.gl().calls(), 4u);
+  CHECK_EQ(session.gl().strays(), 0u); }
+
 TEST(opengl_dispatch, a_draw_reads_no_client_array_on_any_texture_unit)
 { GlSession session;
   const Frame arrays = Frame().varint(triangles).varint(0u).varint(3u);

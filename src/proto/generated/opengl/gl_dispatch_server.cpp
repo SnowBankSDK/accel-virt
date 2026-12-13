@@ -39004,6 +39004,72 @@ static bool decode_glSubpixelPrecisionBiasNV(const RealGl& av_gl, ::av::WireRead
     return true;
 }
 
+static bool decode_glDrawMeshTasksNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
+    AV_SCOPE("server:glDrawMeshTasksNV");
+    (void)av_arena; (void)av_reply; (void)av_r;
+    GLuint first{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      first = static_cast<GLuint>(av_v); }
+    GLuint count{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      count = static_cast<GLuint>(av_v); }
+    if (av_gl.glDrawMeshTasksNV == nullptr) return false;
+    av_gl.glDrawMeshTasksNV(first, count);
+    return true;
+}
+
+static bool decode_glDrawMeshTasksIndirectNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
+    AV_SCOPE("server:glDrawMeshTasksIndirectNV");
+    (void)av_arena; (void)av_reply; (void)av_r;
+    const void* indirect = nullptr;
+    { uint64_t av_v = 0; if (!av_r.read_pod(av_v)) return false;
+      indirect = reinterpret_cast<const void*>(static_cast<uintptr_t>(av_v)); }
+    if (!buffer_bound(av_gl, 0x8F43)) return false;
+    if (av_gl.glDrawMeshTasksIndirectNV == nullptr) return false;
+    av_gl.glDrawMeshTasksIndirectNV(static_cast<GLintptr>(reinterpret_cast<intptr_t>(indirect)));
+    return true;
+}
+
+static bool decode_glMultiDrawMeshTasksIndirectNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
+    AV_SCOPE("server:glMultiDrawMeshTasksIndirectNV");
+    (void)av_arena; (void)av_reply; (void)av_r;
+    const void* indirect = nullptr;
+    { uint64_t av_v = 0; if (!av_r.read_pod(av_v)) return false;
+      indirect = reinterpret_cast<const void*>(static_cast<uintptr_t>(av_v)); }
+    GLsizei drawcount{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      drawcount = static_cast<GLsizei>(av_v); }
+    GLsizei stride{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      stride = static_cast<GLsizei>(av_v); }
+    if (!buffer_bound(av_gl, 0x8F43)) return false;
+    if (av_gl.glMultiDrawMeshTasksIndirectNV == nullptr) return false;
+    av_gl.glMultiDrawMeshTasksIndirectNV(static_cast<GLintptr>(reinterpret_cast<intptr_t>(indirect)), drawcount, stride);
+    return true;
+}
+
+static bool decode_glMultiDrawMeshTasksIndirectCountNV(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
+    AV_SCOPE("server:glMultiDrawMeshTasksIndirectCountNV");
+    (void)av_arena; (void)av_reply; (void)av_r;
+    const void* indirect = nullptr;
+    { uint64_t av_v = 0; if (!av_r.read_pod(av_v)) return false;
+      indirect = reinterpret_cast<const void*>(static_cast<uintptr_t>(av_v)); }
+    GLintptr drawcount{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      drawcount = static_cast<GLintptr>(av_v); }
+    GLsizei maxdrawcount{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      maxdrawcount = static_cast<GLsizei>(av_v); }
+    GLsizei stride{};
+    { uint64_t av_v = 0; if (!av_r.read_varint(av_v)) return false;
+      stride = static_cast<GLsizei>(av_v); }
+    if (!buffer_bound(av_gl, 0x8F43)) return false;
+    if (!buffer_bound(av_gl, 0x80EF)) return false;
+    if (av_gl.glMultiDrawMeshTasksIndirectCountNV == nullptr) return false;
+    av_gl.glMultiDrawMeshTasksIndirectCountNV(static_cast<GLintptr>(reinterpret_cast<intptr_t>(indirect)), drawcount, maxdrawcount, stride);
+    return true;
+}
+
 static bool decode_glBlendBarrierKHR(const RealGl& av_gl, ::av::WireReader& av_r, ::av::WireWriter& av_reply, ::av::WireArena& av_arena) {
     AV_SCOPE("server:glBlendBarrierKHR");
     (void)av_arena; (void)av_reply; (void)av_r;
@@ -53901,6 +53967,10 @@ bool dispatch_command(const RealGl& av_gl, uint32_t cmd_id,
         case kCmd_glGetVertexAttribivARB: return decode_glGetVertexAttribivARB(av_gl, av_r, av_reply, av_arena);
         case kCmd_glIsProgramARB: return decode_glIsProgramARB(av_gl, av_r, av_reply, av_arena);
         case kCmd_glSubpixelPrecisionBiasNV: return decode_glSubpixelPrecisionBiasNV(av_gl, av_r, av_reply, av_arena);
+        case kCmd_glDrawMeshTasksNV: return decode_glDrawMeshTasksNV(av_gl, av_r, av_reply, av_arena);
+        case kCmd_glDrawMeshTasksIndirectNV: return decode_glDrawMeshTasksIndirectNV(av_gl, av_r, av_reply, av_arena);
+        case kCmd_glMultiDrawMeshTasksIndirectNV: return decode_glMultiDrawMeshTasksIndirectNV(av_gl, av_r, av_reply, av_arena);
+        case kCmd_glMultiDrawMeshTasksIndirectCountNV: return decode_glMultiDrawMeshTasksIndirectCountNV(av_gl, av_r, av_reply, av_arena);
         case kCmd_glBlendBarrierKHR: return decode_glBlendBarrierKHR(av_gl, av_r, av_reply, av_arena);
         case kCmd_glDeleteObjectARB: return decode_glDeleteObjectARB(av_gl, av_r, av_reply, av_arena);
         case kCmd_glGetHandleARB: return decode_glGetHandleARB(av_gl, av_r, av_reply, av_arena);

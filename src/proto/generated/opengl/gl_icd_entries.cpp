@@ -8946,6 +8946,37 @@ void APIENTRY Wrap_glSubpixelPrecisionBiasNV(GLuint xbits, GLuint ybits) {
     ::av::glproto::av_glSubpixelPrecisionBiasNV(*av_t, xbits, ybits);
 }
 
+void APIENTRY Wrap_glDrawMeshTasksNV(GLuint first, GLuint count) {
+    AV_SCOPE("glDrawMeshTasksNV");
+    auto* av_t = ::av::glicd::wire();
+    if (av_t == nullptr) return;
+    ::av::glproto::av_glDrawMeshTasksNV(*av_t, first, count);
+}
+
+void APIENTRY Wrap_glDrawMeshTasksIndirectNV(const void* indirect) {
+    AV_SCOPE("glDrawMeshTasksIndirectNV");
+    auto* av_t = ::av::glicd::wire();
+    if (av_t == nullptr) return;
+    if (::av::glicd::refuse_client_arrays()) return;
+    ::av::glproto::av_glDrawMeshTasksIndirectNV(*av_t, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(indirect)));
+}
+
+void APIENTRY Wrap_glMultiDrawMeshTasksIndirectNV(const void* indirect, GLsizei drawcount, GLsizei stride) {
+    AV_SCOPE("glMultiDrawMeshTasksIndirectNV");
+    auto* av_t = ::av::glicd::wire();
+    if (av_t == nullptr) return;
+    if (::av::glicd::refuse_client_arrays()) return;
+    ::av::glproto::av_glMultiDrawMeshTasksIndirectNV(*av_t, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(indirect)), drawcount, stride);
+}
+
+void APIENTRY Wrap_glMultiDrawMeshTasksIndirectCountNV(const void* indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride) {
+    AV_SCOPE("glMultiDrawMeshTasksIndirectCountNV");
+    auto* av_t = ::av::glicd::wire();
+    if (av_t == nullptr) return;
+    if (::av::glicd::refuse_client_arrays()) return;
+    ::av::glproto::av_glMultiDrawMeshTasksIndirectCountNV(*av_t, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(indirect)), drawcount, maxdrawcount, stride);
+}
+
 void APIENTRY Wrap_glBlendBarrierKHR(void) {
     AV_SCOPE("glBlendBarrierKHR");
     auto* av_t = ::av::glicd::wire();

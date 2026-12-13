@@ -1338,6 +1338,10 @@ struct RealGl {
     void (*glGetVertexAttribivARB)(GLuint, GLenum, GLint*) = nullptr;
     GLboolean (*glIsProgramARB)(GLuint) = nullptr;
     void (*glSubpixelPrecisionBiasNV)(GLuint, GLuint) = nullptr;
+    void (*glDrawMeshTasksNV)(GLuint, GLuint) = nullptr;
+    void (*glDrawMeshTasksIndirectNV)(GLintptr) = nullptr;
+    void (*glMultiDrawMeshTasksIndirectNV)(GLintptr, GLsizei, GLsizei) = nullptr;
+    void (*glMultiDrawMeshTasksIndirectCountNV)(GLintptr, GLintptr, GLsizei, GLsizei) = nullptr;
     void (*glBlendBarrierKHR)(void) = nullptr;
     void (*glDeleteObjectARB)(GLhandleARB) = nullptr;
     GLhandleARB (*glGetHandleARB)(GLenum) = nullptr;
@@ -3881,6 +3885,14 @@ inline size_t load_real_gl(RealGl& gl, GlLoader load, void* user) {
     if (gl.glIsProgramARB != nullptr) ++found;
     gl.glSubpixelPrecisionBiasNV = reinterpret_cast<void (*)(GLuint, GLuint)>(load("glSubpixelPrecisionBiasNV", user));
     if (gl.glSubpixelPrecisionBiasNV != nullptr) ++found;
+    gl.glDrawMeshTasksNV = reinterpret_cast<void (*)(GLuint, GLuint)>(load("glDrawMeshTasksNV", user));
+    if (gl.glDrawMeshTasksNV != nullptr) ++found;
+    gl.glDrawMeshTasksIndirectNV = reinterpret_cast<void (*)(GLintptr)>(load("glDrawMeshTasksIndirectNV", user));
+    if (gl.glDrawMeshTasksIndirectNV != nullptr) ++found;
+    gl.glMultiDrawMeshTasksIndirectNV = reinterpret_cast<void (*)(GLintptr, GLsizei, GLsizei)>(load("glMultiDrawMeshTasksIndirectNV", user));
+    if (gl.glMultiDrawMeshTasksIndirectNV != nullptr) ++found;
+    gl.glMultiDrawMeshTasksIndirectCountNV = reinterpret_cast<void (*)(GLintptr, GLintptr, GLsizei, GLsizei)>(load("glMultiDrawMeshTasksIndirectCountNV", user));
+    if (gl.glMultiDrawMeshTasksIndirectCountNV != nullptr) ++found;
     gl.glBlendBarrierKHR = reinterpret_cast<void (*)(void)>(load("glBlendBarrierKHR", user));
     if (gl.glBlendBarrierKHR != nullptr) ++found;
     gl.glDeleteObjectARB = reinterpret_cast<void (*)(GLhandleARB)>(load("glDeleteObjectARB", user));

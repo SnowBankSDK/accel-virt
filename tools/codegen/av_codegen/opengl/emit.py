@@ -1727,7 +1727,7 @@ def _refusals(cmd: Command) -> list[str]:
             unbound = "pointer != nullptr && " if n == "pointer" else ""
             for binding in OFFSET_BINDINGS[n]:
                 out.append(f"    if ({unbound}!buffer_bound(av_gl, {binding})) return false;")
-            if cmd.name.endswith("IndirectCount"):
+            if cmd.name.endswith(("IndirectCount", "IndirectCountNV")):
                 out.append(f"    if (!buffer_bound(av_gl, {GL_PARAMETER_BUFFER_BINDING})) return false;")
     if cmd.name.startswith(DRAWS_FROM_ARRAYS):
         late.append("    if (!arrays_verified(av_gl)) return false;")
@@ -1939,7 +1939,9 @@ def emit_server(reg: Registry, out_dir: Path) -> None:
         call_args = ", ".join(
             (f"static_cast<{p.type.cpp()}>({p.name})"
              if p.role is Role.PIXELS_OUT and p.type.base != "void"
-             else (f"({p.name}_packs ? {p.name}_packed : {p.name})" if p in packed else p.name))
+             else (f"({p.name}_packs ? {p.name}_packed : {p.name})" if p in packed
+                   else (f"static_cast<{p.type.cpp()}>(reinterpret_cast<intptr_t>({p.name}))"
+                         if p.role is Role.BUFFER_OFFSET and "*" not in p.type.cpp() else p.name)))
             for p in cmd.params)
         c.extend(_server_framebuffer_names(cmd))
         c.extend(_server_buffer_names(cmd))
@@ -2536,7 +2538,8 @@ REFUSE_CLIENT_ARRAYS = {
     "glMultiDrawArraysIndirectCount", "glMultiDrawElementsIndirect",
     "glMultiDrawElementsIndirectCount", "glDrawTransformFeedback",
     "glDrawTransformFeedbackInstanced", "glDrawTransformFeedbackStream",
-    "glDrawTransformFeedbackStreamInstanced",
+    "glDrawTransformFeedbackStreamInstanced", "glDrawMeshTasksIndirectNV",
+    "glMultiDrawMeshTasksIndirectNV", "glMultiDrawMeshTasksIndirectCountNV",
 }
 
 

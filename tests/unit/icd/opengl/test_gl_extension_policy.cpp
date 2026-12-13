@@ -239,3 +239,6 @@ TEST(gl_extension_policy_invariants, fail_for_rows_of_the_wrong_kind_or_a_string
 
 TEST(gl_extension_policy, the_tier_carries_every_command_of_nv_conservative_raster)
 { CHECK(av::glproto::extension_is_carried("GL_NV_conservative_raster")); }
+TEST(gl_extension_policy, the_tier_carries_every_command_of_nv_mesh_shader)
+{ CHECK(av::glproto::extension_is_carried("GL_NV_mesh_shader")); }
+

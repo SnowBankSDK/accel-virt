@@ -1099,6 +1099,10 @@ void av_glGetVertexAttribfvARB(::av::ClientTransport& av_t, GLuint index, GLenum
 void av_glGetVertexAttribivARB(::av::ClientTransport& av_t, GLuint index, GLenum pname, GLint* params);
 GLboolean av_glIsProgramARB(::av::ClientTransport& av_t, GLuint program);
 void av_glSubpixelPrecisionBiasNV(::av::ClientTransport& av_t, GLuint xbits, GLuint ybits);
+void av_glDrawMeshTasksNV(::av::ClientTransport& av_t, GLuint first, GLuint count);
+void av_glDrawMeshTasksIndirectNV(::av::ClientTransport& av_t, uint64_t indirect);
+void av_glMultiDrawMeshTasksIndirectNV(::av::ClientTransport& av_t, uint64_t indirect, GLsizei drawcount, GLsizei stride);
+void av_glMultiDrawMeshTasksIndirectCountNV(::av::ClientTransport& av_t, uint64_t indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
 void av_glBlendBarrierKHR(::av::ClientTransport& av_t);
 void av_glDeleteObjectARB(::av::ClientTransport& av_t, GLhandleARB obj);
 GLhandleARB av_glGetHandleARB(::av::ClientTransport& av_t, GLenum pname);

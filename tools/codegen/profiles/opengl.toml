@@ -17,6 +17,8 @@ extra = [
     "glGetProgramivARB", "glGetProgramStringARB", "glGetVertexAttribdvARB", "glGetVertexAttribfvARB",
     "glGetVertexAttribivARB", "glGetVertexAttribPointervARB", "glIsProgramARB",
     "glSubpixelPrecisionBiasNV",
+    "glDrawMeshTasksNV", "glDrawMeshTasksIndirectNV", "glMultiDrawMeshTasksIndirectNV",
+    "glMultiDrawMeshTasksIndirectCountNV",
     "glGetString", "glGetStringi", "glGetError",
     "glGetIntegerv", "glGetFloatv", "glGetBooleanv",
 
@@ -705,6 +707,15 @@ role = "ignored"
 role = "buffer_offset"
 
 [params."glMultiDrawElementsIndirect.indirect"]
+role = "buffer_offset"
+
+[params."glDrawMeshTasksIndirectNV.indirect"]
+role = "buffer_offset"
+
+[params."glMultiDrawMeshTasksIndirectNV.indirect"]
+role = "buffer_offset"
+
+[params."glMultiDrawMeshTasksIndirectCountNV.indirect"]
 role = "buffer_offset"
 
 [params."glBitmap.bitmap"]

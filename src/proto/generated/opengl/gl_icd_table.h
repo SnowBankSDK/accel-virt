@@ -1125,6 +1125,10 @@ inline const NamedEntry kNamedEntries[] = {
     {"glGetVertexAttribivARB", reinterpret_cast<GlProc>(&Wrap_glGetVertexAttribivARB)},
     {"glIsProgramARB", reinterpret_cast<GlProc>(&Wrap_glIsProgramARB)},
     {"glSubpixelPrecisionBiasNV", reinterpret_cast<GlProc>(&Wrap_glSubpixelPrecisionBiasNV)},
+    {"glDrawMeshTasksNV", reinterpret_cast<GlProc>(&Wrap_glDrawMeshTasksNV)},
+    {"glDrawMeshTasksIndirectNV", reinterpret_cast<GlProc>(&Wrap_glDrawMeshTasksIndirectNV)},
+    {"glMultiDrawMeshTasksIndirectNV", reinterpret_cast<GlProc>(&Wrap_glMultiDrawMeshTasksIndirectNV)},
+    {"glMultiDrawMeshTasksIndirectCountNV", reinterpret_cast<GlProc>(&Wrap_glMultiDrawMeshTasksIndirectCountNV)},
     {"glBlendBarrierKHR", reinterpret_cast<GlProc>(&Wrap_glBlendBarrierKHR)},
     {"glDeleteObjectARB", reinterpret_cast<GlProc>(&Wrap_glDeleteObjectARB)},
     {"glGetHandleARB", reinterpret_cast<GlProc>(&Wrap_glGetHandleARB)},
@@ -1984,6 +1988,6 @@ inline const NamedEntry kNamedEntries[] = {
     {"glWindowPos3svMESA", reinterpret_cast<GlProc>(&Wrap_glWindowPos3sv)},
 };
 
-inline constexpr uint32_t kNamedEntryCount = 1608u;
+inline constexpr uint32_t kNamedEntryCount = 1612u;
 
 }  // namespace av::glicd::generated

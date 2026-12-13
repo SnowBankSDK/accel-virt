@@ -1096,6 +1096,10 @@ const char* cmd_id_to_string(uint32_t cmd_id) noexcept {
         case kCmd_glGetVertexAttribivARB: return "glGetVertexAttribivARB";
         case kCmd_glIsProgramARB: return "glIsProgramARB";
         case kCmd_glSubpixelPrecisionBiasNV: return "glSubpixelPrecisionBiasNV";
+        case kCmd_glDrawMeshTasksNV: return "glDrawMeshTasksNV";
+        case kCmd_glDrawMeshTasksIndirectNV: return "glDrawMeshTasksIndirectNV";
+        case kCmd_glMultiDrawMeshTasksIndirectNV: return "glMultiDrawMeshTasksIndirectNV";
+        case kCmd_glMultiDrawMeshTasksIndirectCountNV: return "glMultiDrawMeshTasksIndirectCountNV";
         case kCmd_glBlendBarrierKHR: return "glBlendBarrierKHR";
         case kCmd_glDeleteObjectARB: return "glDeleteObjectARB";
         case kCmd_glGetHandleARB: return "glGetHandleARB";
@@ -2520,6 +2524,10 @@ bool knows_command(uint32_t cmd_id) noexcept {
         case kCmd_glGetVertexAttribivARB:
         case kCmd_glIsProgramARB:
         case kCmd_glSubpixelPrecisionBiasNV:
+        case kCmd_glDrawMeshTasksNV:
+        case kCmd_glDrawMeshTasksIndirectNV:
+        case kCmd_glMultiDrawMeshTasksIndirectNV:
+        case kCmd_glMultiDrawMeshTasksIndirectCountNV:
         case kCmd_glBlendBarrierKHR:
         case kCmd_glDeleteObjectARB:
         case kCmd_glGetHandleARB:

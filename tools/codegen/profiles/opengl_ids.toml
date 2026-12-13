@@ -1463,3 +1463,7 @@
 "glGetVertexAttribivARB" = 198065
 "glIsProgramARB" = 198066
 "glSubpixelPrecisionBiasNV" = 198067
+"glDrawMeshTasksNV" = 198068
+"glDrawMeshTasksIndirectNV" = 198069
+"glMultiDrawMeshTasksIndirectNV" = 198070
+"glMultiDrawMeshTasksIndirectCountNV" = 198071

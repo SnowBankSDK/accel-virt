@@ -478,6 +478,7 @@ inline constexpr const char* kCarriedExtensions[] = {
     "GL_NV_image_formats",
     "GL_NV_instanced_arrays",
     "GL_NV_light_max_exponent",
+    "GL_NV_mesh_shader",
     "GL_NV_multisample_coverage",
     "GL_NV_multisample_filter_hint",
     "GL_NV_non_square_matrices",

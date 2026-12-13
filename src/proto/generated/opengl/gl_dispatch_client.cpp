@@ -31295,6 +31295,64 @@ void av_glSubpixelPrecisionBiasNV(::av::ClientTransport& av_t, GLuint xbits, GLu
     (void)av_t.send_async(kCmd_glSubpixelPrecisionBiasNV, av_b);
 }
 
+void av_glDrawMeshTasksNV(::av::ClientTransport& av_t, GLuint first, GLuint count) {
+    AV_SCOPE("av_glDrawMeshTasksNV");
+    ::av::WireWriter av_b = av_t.request_writer();
+    av_b.write_varint(static_cast<uint64_t>(first));
+    av_b.write_varint(static_cast<uint64_t>(count));
+    if (av_b.status() != ::av::Status::ok) {
+        ::av::icd::payload_dropped("gl", "glDrawMeshTasksNV",
+                                       av_b.offset());
+        av_t.end_call();
+        return;
+    }
+    (void)av_t.send_async(kCmd_glDrawMeshTasksNV, av_b);
+}
+
+void av_glDrawMeshTasksIndirectNV(::av::ClientTransport& av_t, uint64_t indirect) {
+    AV_SCOPE("av_glDrawMeshTasksIndirectNV");
+    ::av::WireWriter av_b = av_t.request_writer();
+    av_b.write_pod<uint64_t>(indirect);
+    if (av_b.status() != ::av::Status::ok) {
+        ::av::icd::payload_dropped("gl", "glDrawMeshTasksIndirectNV",
+                                       av_b.offset());
+        av_t.end_call();
+        return;
+    }
+    (void)av_t.send_async(kCmd_glDrawMeshTasksIndirectNV, av_b);
+}
+
+void av_glMultiDrawMeshTasksIndirectNV(::av::ClientTransport& av_t, uint64_t indirect, GLsizei drawcount, GLsizei stride) {
+    AV_SCOPE("av_glMultiDrawMeshTasksIndirectNV");
+    ::av::WireWriter av_b = av_t.request_writer();
+    av_b.write_pod<uint64_t>(indirect);
+    av_b.write_varint(static_cast<uint64_t>(drawcount));
+    av_b.write_varint(static_cast<uint64_t>(stride));
+    if (av_b.status() != ::av::Status::ok) {
+        ::av::icd::payload_dropped("gl", "glMultiDrawMeshTasksIndirectNV",
+                                       av_b.offset());
+        av_t.end_call();
+        return;
+    }
+    (void)av_t.send_async(kCmd_glMultiDrawMeshTasksIndirectNV, av_b);
+}
+
+void av_glMultiDrawMeshTasksIndirectCountNV(::av::ClientTransport& av_t, uint64_t indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride) {
+    AV_SCOPE("av_glMultiDrawMeshTasksIndirectCountNV");
+    ::av::WireWriter av_b = av_t.request_writer();
+    av_b.write_pod<uint64_t>(indirect);
+    av_b.write_varint(static_cast<uint64_t>(drawcount));
+    av_b.write_varint(static_cast<uint64_t>(maxdrawcount));
+    av_b.write_varint(static_cast<uint64_t>(stride));
+    if (av_b.status() != ::av::Status::ok) {
+        ::av::icd::payload_dropped("gl", "glMultiDrawMeshTasksIndirectCountNV",
+                                       av_b.offset());
+        av_t.end_call();
+        return;
+    }
+    (void)av_t.send_async(kCmd_glMultiDrawMeshTasksIndirectCountNV, av_b);
+}
+
 void av_glBlendBarrierKHR(::av::ClientTransport& av_t) {
     AV_SCOPE("av_glBlendBarrierKHR");
     ::av::WireWriter av_b = av_t.request_writer();

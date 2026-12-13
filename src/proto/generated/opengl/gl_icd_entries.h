@@ -1096,6 +1096,10 @@ void APIENTRY Wrap_glGetVertexAttribfvARB(GLuint index, GLenum pname, GLfloat* p
 void APIENTRY Wrap_glGetVertexAttribivARB(GLuint index, GLenum pname, GLint* params);
 GLboolean APIENTRY Wrap_glIsProgramARB(GLuint program);
 void APIENTRY Wrap_glSubpixelPrecisionBiasNV(GLuint xbits, GLuint ybits);
+void APIENTRY Wrap_glDrawMeshTasksNV(GLuint first, GLuint count);
+void APIENTRY Wrap_glDrawMeshTasksIndirectNV(const void* indirect);
+void APIENTRY Wrap_glMultiDrawMeshTasksIndirectNV(const void* indirect, GLsizei drawcount, GLsizei stride);
+void APIENTRY Wrap_glMultiDrawMeshTasksIndirectCountNV(const void* indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
 void APIENTRY Wrap_glBlendBarrierKHR(void);
 void APIENTRY Wrap_glDeleteObjectARB(GLhandleARB obj);
 GLhandleARB APIENTRY Wrap_glGetHandleARB(GLenum pname);

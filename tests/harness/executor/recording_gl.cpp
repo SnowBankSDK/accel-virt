@@ -135,6 +135,10 @@ void multi_draw_elements(GLenum, const GLsizei *counts, GLenum, const void *cons
 }
 
 void draw_arrays_indirect(GLenum, const void *) { live->draw_indirect(); }
+void draw_mesh_tasks(GLuint, GLuint) { live->draw(false); }
+void draw_mesh_tasks_indirect(GLintptr) { live->draw_indirect(); }
+void multi_draw_mesh_tasks_indirect(GLintptr, GLsizei, GLsizei) { live->draw_indirect(); }
+void multi_draw_mesh_tasks_indirect_count(GLintptr, GLintptr, GLsizei, GLsizei) { live->draw_indirect(); }
 
 void vertex_attrib_pointer(GLuint index, GLint, GLenum, GLboolean, GLsizei, const void *pointer)
 {
@@ -229,6 +233,10 @@ RecordingGl::RecordingGl(const std::uint8_t *block, const WireArena &arena)
     table_.glDrawArrays = draw_arrays;
     table_.glMultiDrawElements = multi_draw_elements;
     table_.glDrawArraysIndirect = draw_arrays_indirect;
+    table_.glDrawMeshTasksNV = draw_mesh_tasks;
+    table_.glDrawMeshTasksIndirectNV = draw_mesh_tasks_indirect;
+    table_.glMultiDrawMeshTasksIndirectNV = multi_draw_mesh_tasks_indirect;
+    table_.glMultiDrawMeshTasksIndirectCountNV = multi_draw_mesh_tasks_indirect_count;
     table_.glVertexAttribPointer = vertex_attrib_pointer;
     table_.glEnableVertexAttribArray = enable_attribute;
     table_.glDisableVertexAttribArray = disable_attribute;
