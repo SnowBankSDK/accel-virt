@@ -23,7 +23,7 @@ public:
     static constexpr std::size_t   command_bytes = 1u << 20u;
     static constexpr std::size_t   reply_bytes = 64u * 1024u;
     static constexpr std::size_t   arena_bytes = 4u << 20u;
-    static constexpr std::uint32_t max_memories = 8u;
+    static constexpr std::uint32_t max_memories = 64u;
     static constexpr std::uint32_t domain = 1u;
 
     D3dLoopback(D3dBackend &backend, ImportTable &imports, HostMemorySource *source = nullptr,

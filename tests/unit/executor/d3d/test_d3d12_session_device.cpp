@@ -45,6 +45,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 #include <unistd.h>
 
@@ -184,6 +185,28 @@ ResourceDesc buffer_of(std::uint64_t bytes)
     return desc;
 }
 
+// Asks the executor for heaps the host places for as long as one test runs: the setting and the views of
+// those heaps are the process's, and a later test must find neither.
+class HostPlacedHeaps {
+public:
+    explicit HostPlacedHeaps(bool wanted) : set_(wanted)
+    {
+        if (set_) setenv("AV_HEAP_PLACEMENT", "native", 1);
+    }
+    ~HostPlacedHeaps()
+    {
+        if (!set_) return;
+        unsetenv("AV_HEAP_PLACEMENT");
+        readback_native = nullptr;
+        upload_native = nullptr;
+    }
+    HostPlacedHeaps(const HostPlacedHeaps &) = delete;
+    HostPlacedHeaps &operator=(const HostPlacedHeaps &) = delete;
+
+private:
+    bool set_;
+};
+
 bool place_heap(av::D3dLoopback &wire, std::uint32_t id, std::uint32_t type, std::uint8_t *&view)
 {
     std::uint32_t hresult = 1u;
@@ -213,7 +236,8 @@ void make_frame(av::D3dLoopback &wire, bool native = false)
     CHECK(caps.max_view_heap_size >= 1000000u);
     CHECK(caps.max_sampler_heap_size >= 2048u);
     CHECK(caps.max_sampler_heap_size_with_static_samplers >= 2048u);
-    CHECK((caps.no_output_sample_counts & 1u) != 0u);
+    CHECK_EQ(caps.no_output_sample_counts & av::DescriptorHeapRules::runtime_no_output_sample_counts,
+             av::DescriptorHeapRules::runtime_no_output_sample_counts);
     CHECK(caps.execute_indirect_tier >= 10u);
     CHECK(av_d3d12_CreateCommandQueue12(wire, queue, 0u, 0u, 0u));
     CHECK(av_d3d12_CreateCommandAllocator12(wire, allocator, 0u));
@@ -2131,6 +2155,465 @@ TEST(d3d12_session_device, each_kind_of_resource_the_host_holds_is_copied_throug
         }
     CHECK_EQ(wire.refused(), 0u);
     CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
+namespace {
+
+constexpr std::uint32_t volume_edge = 16u;
+constexpr std::uint32_t volume_depth = 8u;
+constexpr std::uint32_t volume_slice_bytes = row_pitch * volume_edge;
+constexpr std::uint32_t volume_bytes = volume_slice_bytes * volume_depth;
+constexpr std::uint32_t volume_untouched = 0xff808080u;
+
+std::uint32_t volume_texel(std::uint32_t x, std::uint32_t y, std::uint32_t z)
+{
+    return 0xff000000u | (z << 16u) | (y << 8u) | x;
+}
+
+ResourceDesc volume_of()
+{
+    constexpr std::uint32_t dimension_texture3d = 4u;
+    constexpr std::uint32_t format_r8g8b8a8 = 28u;
+    ResourceDesc desc = {};
+    desc.dimension = dimension_texture3d;
+    desc.width = volume_edge;
+    desc.height = volume_edge;
+    desc.depth_or_array = volume_depth;
+    desc.mip_levels = 1u;
+    desc.format = format_r8g8b8a8;
+    desc.sample_count = 1u;
+    return desc;
+}
+
+CopyLocation volume_rows_in(std::uint32_t buffer, std::uint64_t offset)
+{
+    constexpr std::uint32_t format_r8g8b8a8 = 28u;
+    CopyLocation rows = {};
+    rows.offset = offset;
+    rows.resource = buffer;
+    rows.type = 1u;
+    rows.format = format_r8g8b8a8;
+    rows.width = volume_edge;
+    rows.height = volume_edge;
+    rows.depth = volume_depth;
+    rows.row_pitch = row_pitch;
+    return rows;
+}
+
+}
+
+TEST(d3d12_session_device, a_box_of_a_volume_copied_into_another_volume_lands_where_it_was_placed_and_nowhere_else)
+{
+    constexpr std::uint32_t access_copy_dest = 0x400u;
+    constexpr std::uint32_t access_copy_source = 0x800u;
+    constexpr std::uint32_t access_none = 0x80000000u;
+    constexpr std::uint32_t sync_copy = 0x200u;
+    constexpr std::uint32_t copy_queue = 300u, copy_allocator = 301u, copy_list = 302u, pixels = 303u, from = 304u,
+                            to = 305u, read = 306u;
+    constexpr Box           box = {2u, 3u, 1u, 12u, 13u, 6u};
+    constexpr std::uint32_t at_x = 1u, at_y = 2u, at_z = 2u;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    av::D3dBackend    backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    make_frame(wire);
+    heaps.upload = wire.open_memory(upload_memory, heap_bytes);
+    CHECK(heaps.upload != 0u);
+    CHECK(av_d3d12_CreateHeap12(wire, upload_heap, heap_of(heap_upload), 0u, heap_bytes, 0u, heaps.upload, 0u));
+    for (std::uint32_t z = 0u; z < volume_depth; z++)
+        for (std::uint32_t y = 0u; y < volume_edge; y++)
+            for (std::uint32_t x = 0u; x < volume_edge; x++) {
+                const std::uint64_t at = std::uint64_t{z} * volume_slice_bytes + y * row_pitch + x * 4u;
+                const std::uint32_t texel = volume_texel(x, y, z);
+                std::memcpy(wire.memory(heaps.upload, at), &texel, 4u);
+                std::memcpy(wire.memory(heaps.upload, volume_bytes + at), &volume_untouched, 4u);
+            }
+    std::memset(wire.memory(heaps.readback), 0xcd, heap_bytes);
+    CHECK(av_d3d12_CreatePlacedResource12(wire, pixels, upload_heap, 0u, buffer_of(heap_bytes), state_generic_read,
+                                           ClearValue{}, upload_address));
+    CHECK(av_d3d12_Destroy12(wire, readback));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, read, readback_heap, 0u, buffer_of(volume_bytes), state_copy_dest,
+                                           ClearValue{}, readback_address));
+    std::uint32_t hresult = 1u;
+    for (const std::uint32_t volume : {from, to}) {
+        CHECK(av_d3d12_CreateCommittedResource12(wire, volume, heap_of(heap_default), 0u, volume_of(), 0u, ClearValue{},
+                                                  0u, &hresult));
+        CHECK_EQ(hresult, 0u);
+    }
+    CHECK(av_d3d12_CreateCommandQueue12(wire, copy_queue, 0u, 0u, 0u));
+    CHECK(av_d3d12_CreateCommandAllocator12(wire, copy_allocator, 0u));
+    CHECK(av_d3d12_CreateCommandList12(wire, copy_list, copy_allocator, 0u, 0u));
+    CopyLocation source_volume = {};
+    source_volume.resource = from;
+    CopyLocation destination_volume = {};
+    destination_volume.resource = to;
+    const LayoutBarrier into[2] = {copy_barrier(from, 0u, access_none, access_copy_dest),
+                                   copy_barrier(to, 0u, access_none, access_copy_dest)};
+    CHECK(av_d3d12_Barrier12(wire, copy_list, 2u, into));
+    CHECK(av_d3d12_CopyTextureRegion12(wire, copy_list, source_volume, 0u, 0u, 0u, volume_rows_in(pixels, 0u), 0u,
+                                        Box{}));
+    CHECK(av_d3d12_CopyTextureRegion12(wire, copy_list, destination_volume, 0u, 0u, 0u,
+                                        volume_rows_in(pixels, volume_bytes), 0u, Box{}));
+    const LayoutBarrier filled = copy_barrier(from, sync_copy, access_copy_dest, access_copy_source);
+    CHECK(av_d3d12_Barrier12(wire, copy_list, 1u, &filled));
+    CHECK(av_d3d12_CopyTextureRegion12(wire, copy_list, destination_volume, at_x, at_y, at_z, source_volume, 1u, box));
+    const LayoutBarrier written = copy_barrier(to, sync_copy, access_copy_dest, access_copy_source);
+    CHECK(av_d3d12_Barrier12(wire, copy_list, 1u, &written));
+    CHECK(av_d3d12_CopyTextureRegion12(wire, copy_list, volume_rows_in(read, 0u), 0u, 0u, 0u, destination_volume, 0u,
+                                        Box{}));
+    CHECK(av_d3d12_CloseCommandList12(wire, copy_list));
+    const std::uint32_t lists[1] = {copy_list};
+    CHECK(av_d3d12_ExecuteCommandLists12(wire, copy_queue, 1u, lists));
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    std::uint32_t wrong = 0u;
+    for (std::uint32_t z = 0u; z < volume_depth; z++)
+        for (std::uint32_t y = 0u; y < volume_edge; y++)
+            for (std::uint32_t x = 0u; x < volume_edge; x++) {
+                const bool copied = x >= at_x && x < at_x + (box.right - box.left) && y >= at_y &&
+                                    y < at_y + (box.bottom - box.top) && z >= at_z && z < at_z + (box.back - box.front);
+                const std::uint32_t expected = copied ? volume_texel(x - at_x + box.left, y - at_y + box.top,
+                                                                     z - at_z + box.front)
+                                                      : volume_untouched;
+                std::uint32_t value = 0u;
+                std::memcpy(&value, wire.memory(heaps.readback, std::uint64_t{z} * volume_slice_bytes + y * row_pitch + x * 4u),
+                            sizeof value);
+                wrong += value != expected ? 1u : 0u;
+            }
+    CHECK_EQ(wrong, 0u);
+    for (const std::uint32_t id : {copy_list, copy_allocator, copy_queue, from, to, read, pixels})
+        CHECK(av_d3d12_Destroy12(wire, id));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
+namespace {
+
+constexpr std::uint32_t legacy_copy_source = 0x80000000u;
+constexpr std::uint32_t legacy_copy_dest = 0x80000001u;
+constexpr std::uint32_t legacy_pixel_shader_resource = 0x80000003u;
+constexpr std::uint32_t sync_pixel_shading = 0x10u;
+constexpr std::uint32_t sync_copying = 0x200u;
+constexpr std::uint32_t access_shader_resource = 0x80u;
+constexpr std::uint32_t access_copy_to = 0x400u;
+constexpr std::uint32_t access_copy_from = 0x800u;
+constexpr std::uint32_t untouched_texel = 0xff808080u;
+
+LayoutBarrier whole_texture(std::uint32_t resource, std::uint32_t sync_before, std::uint32_t sync_after,
+                            std::uint32_t access_before, std::uint32_t access_after, std::uint32_t layout_before,
+                            std::uint32_t layout_after)
+{
+    LayoutBarrier barrier = {};
+    barrier.type = 1u;
+    barrier.sync_before = sync_before;
+    barrier.sync_after = sync_after;
+    barrier.access_before = access_before;
+    barrier.access_after = access_after;
+    barrier.layout_before = layout_before;
+    barrier.layout_after = layout_after;
+    barrier.resource = resource;
+    barrier.first_mip = 0xffffffffu;
+    return barrier;
+}
+
+// What the Direct3D 12 runtime has the guest send for one write of a texture: a heap, a buffer in it, an allocator
+// and a list of their own, all destroyed as soon as the list is handed to the queue.
+void fill_texture(av::D3dLoopback &wire, std::uint32_t copy_queue, std::uint32_t texture, std::uint32_t base,
+                  std::uint64_t address, bool volume_content, bool destroyed_first = false, bool native = false)
+{
+    const std::uint32_t heap = base, buffer = base + 1u, allocator_id = base + 2u, list_id = base + 3u;
+    const std::uint64_t memory = native ? 0u : wire.open_memory(upload_memory, row_pitch * size);
+    std::uint8_t       *view = nullptr;
+    if (native) {
+        CHECK(place_heap(wire, heap, heap_upload, view));
+    } else {
+        CHECK(memory != 0u);
+        view = wire.memory(memory);
+        CHECK(av_d3d12_CreateHeap12(wire, heap, heap_of(heap_upload), 0u, row_pitch * size, 0u, memory, 0u));
+    }
+    for (std::uint32_t y = 0u; y < size; y++)
+        for (std::uint32_t x = 0u; x < size; x++) {
+            const std::uint32_t texel = volume_content ? volume_texel(x, y, 0u) : untouched_texel;
+            std::memcpy(view + y * row_pitch + x * 4u, &texel, 4u);
+        }
+    CHECK(av_d3d12_CreatePlacedResource12(wire, buffer, heap, 0u, buffer_of(row_pitch * size), state_generic_read,
+                                           ClearValue{}, address));
+    CHECK(av_d3d12_CreateCommandAllocator12(wire, allocator_id, 0u));
+    CHECK(av_d3d12_CreateCommandList12(wire, list_id, allocator_id, 0u, 0u));
+    const LayoutBarrier into = whole_texture(texture, sync_pixel_shading, sync_copying, access_shader_resource,
+                                             access_copy_to, legacy_pixel_shader_resource, legacy_copy_dest);
+    CHECK(av_d3d12_Barrier12(wire, list_id, 1u, &into));
+    CopyLocation written = {};
+    written.resource = texture;
+    CopyLocation rows = rows_in(buffer);
+    rows.format = 28u;
+    CHECK(av_d3d12_CopyTextureRegion12(wire, list_id, written, 0u, 0u, 0u, rows, 0u, Box{}));
+    const LayoutBarrier back = whole_texture(texture, sync_copying, sync_pixel_shading, access_copy_to,
+                                             access_shader_resource, legacy_copy_dest, legacy_pixel_shader_resource);
+    CHECK(av_d3d12_Barrier12(wire, list_id, 1u, &back));
+    CHECK(av_d3d12_CloseCommandList12(wire, list_id));
+    const std::uint32_t lists[1] = {list_id};
+    if (destroyed_first) {
+        for (const std::uint32_t id : {buffer, heap}) CHECK(av_d3d12_Destroy12(wire, id));
+        if (!native) wire.close_memory(memory);
+    }
+    CHECK(av_d3d12_ExecuteCommandLists12(wire, copy_queue, 1u, lists));
+    for (const std::uint32_t id : {list_id, allocator_id}) CHECK(av_d3d12_Destroy12(wire, id));
+    if (destroyed_first) return;
+    for (const std::uint32_t id : {buffer, heap}) CHECK(av_d3d12_Destroy12(wire, id));
+    if (!native) wire.close_memory(memory);
+}
+
+// One guest process's work on a device: its own session, textures written through helpers that are destroyed as soon
+// as their list is handed to the queue, and two boxes copied into one texture.
+void copy_boxes_in_a_session(av::D3d11HostDevice *device11, av::D3d12HostDevice *device12, av::HostShares *shares,
+                             av::HostMemorySource *source, std::uint32_t session_id, std::uint32_t rounds, bool native)
+{
+    constexpr std::uint32_t copy_queue = 300u, from = 304u, to = 305u, allocator_id = 330u, list_id = 331u,
+                            read_heap = 340u, read_buffer = 341u, read_allocator = 342u, read_list = 343u;
+    struct Placed {
+        Box           box;
+        std::uint32_t x, y;
+    };
+    constexpr Placed placed[2] = {{{5u, 7u, 0u, 41u, 29u, 1u}, 13u, 19u}, {{0u, 0u, 0u, 9u, 9u, 1u}, 50u, 2u}};
+    av::ExecutorLogRig rig;
+    av::D3dBackend     backend(rig.log);
+    av::SessionShares  session;
+    session.bind(*shares, session_id, backend);
+    CHECK(backend.initialize(session, rig.imports, device11, device12, nullptr, nullptr, native ? source : nullptr));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    std::uint32_t   opened = 1u;
+    CHECK(av_d3d12_OpenDevice12(wire, 0u, &opened));
+    CHECK_EQ(opened, 0u);
+    CHECK(av_d3d12_CreateCommandQueue12(wire, copy_queue, 0u, 0u, 0u));
+    ResourceDesc plain = texture_of(false);
+    plain.flags = 0u;
+    plain.format = 28u;
+    for (std::uint32_t round = 0u; round < rounds; round++) {
+        const std::uint64_t at = upload_address + round * 0x100000ull;
+        CHECK(av_d3d12_CreateCommittedResourceAsync12(wire, from, heap_of(heap_default), 0u, plain, 0u, ClearValue{}, 0u));
+        fill_texture(wire, copy_queue, from, 310u, at, true, false, native);
+        CHECK(av_d3d12_CreateCommittedResourceAsync12(wire, to, heap_of(heap_default), 0u, plain, 0u, ClearValue{}, 0u));
+        fill_texture(wire, copy_queue, to, 320u, at + 0x10000ull, false, false, native);
+        CHECK(av_d3d12_CreateCommandAllocator12(wire, allocator_id, 0u));
+        CHECK(av_d3d12_CreateCommandList12(wire, list_id, allocator_id, 0u, 0u));
+        const LayoutBarrier read_from = whole_texture(from, sync_pixel_shading, sync_copying, access_shader_resource,
+                                                      access_copy_from, legacy_pixel_shader_resource, legacy_copy_source);
+        CHECK(av_d3d12_Barrier12(wire, list_id, 1u, &read_from));
+        const LayoutBarrier write_to = whole_texture(to, sync_pixel_shading, sync_copying, access_shader_resource,
+                                                     access_copy_to, legacy_pixel_shader_resource, legacy_copy_dest);
+        CHECK(av_d3d12_Barrier12(wire, list_id, 1u, &write_to));
+        CopyLocation source_texture = {};
+        source_texture.resource = from;
+        CopyLocation destination_texture = {};
+        destination_texture.resource = to;
+        for (const Placed &one : placed)
+            CHECK(av_d3d12_CopyTextureRegion12(wire, list_id, destination_texture, one.x, one.y, 0u, source_texture, 1u,
+                                                one.box));
+        CHECK(av_d3d12_CloseCommandList12(wire, list_id));
+        const std::uint32_t lists[1] = {list_id};
+        CHECK(av_d3d12_ExecuteCommandLists12(wire, copy_queue, 1u, lists));
+        for (const std::uint32_t id : {list_id, allocator_id}) CHECK(av_d3d12_Destroy12(wire, id));
+        const std::uint64_t memory = native ? 0u : wire.open_memory(readback_memory, row_pitch * size);
+        std::uint8_t       *view = nullptr;
+        if (native) {
+            CHECK(place_heap(wire, read_heap, heap_readback, view));
+        } else {
+            CHECK(memory != 0u);
+            view = wire.memory(memory);
+            CHECK(av_d3d12_CreateHeap12(wire, read_heap, heap_of(heap_readback), 0u, row_pitch * size, 0u, memory, 0u));
+        }
+        std::memset(view, 0xcd, row_pitch * size);
+        CHECK(av_d3d12_CreatePlacedResource12(wire, read_buffer, read_heap, 0u, buffer_of(row_pitch * size),
+                                               state_copy_dest, ClearValue{}, at + 0x20000ull));
+        CHECK(av_d3d12_CreateCommandAllocator12(wire, read_allocator, 0u));
+        CHECK(av_d3d12_CreateCommandList12(wire, read_list, read_allocator, 0u, 0u));
+        const LayoutBarrier written = whole_texture(to, sync_copying, sync_copying, access_copy_to, access_copy_from,
+                                                    legacy_copy_dest, legacy_copy_source);
+        CHECK(av_d3d12_Barrier12(wire, read_list, 1u, &written));
+        CopyLocation rows = rows_in(read_buffer);
+        rows.format = 28u;
+        CHECK(av_d3d12_CopyTextureRegion12(wire, read_list, rows, 0u, 0u, 0u, destination_texture, 0u, Box{}));
+        const LayoutBarrier restored = whole_texture(to, sync_copying, sync_copying, access_copy_from, access_copy_to,
+                                                     legacy_copy_source, legacy_copy_dest);
+        CHECK(av_d3d12_Barrier12(wire, read_list, 1u, &restored));
+        CHECK(av_d3d12_CloseCommandList12(wire, read_list));
+        const std::uint32_t reads[1] = {read_list};
+        CHECK(av_d3d12_ExecuteCommandLists12(wire, copy_queue, 1u, reads));
+        std::uint32_t removed = 1u;
+        if (round % 2u == 1u) {
+            for (const std::uint32_t id : {read_list, read_allocator, read_buffer, read_heap, to, from})
+                CHECK(av_d3d12_Destroy12(wire, id));
+            if (!native) wire.close_memory(memory);
+            continue;
+        }
+        CHECK(av_d3d12_Finish12(wire, &removed));
+        CHECK_EQ(removed, 0u);
+        std::uint32_t wrong = 0u;
+        for (std::uint32_t y = 0u; y < size; y++)
+            for (std::uint32_t x = 0u; x < size; x++) {
+                std::uint32_t expected = untouched_texel;
+                for (const Placed &one : placed)
+                    if (x >= one.x && x < one.x + (one.box.right - one.box.left) && y >= one.y &&
+                        y < one.y + (one.box.bottom - one.box.top))
+                        expected = volume_texel(x - one.x + one.box.left, y - one.y + one.box.top, 0u);
+                std::uint32_t value = 0u;
+                std::memcpy(&value, view + y * row_pitch + x * 4u, sizeof value);
+                wrong += value != expected ? 1u : 0u;
+            }
+        CHECK_EQ(wrong, 0u);
+        for (const std::uint32_t id : {read_list, read_allocator, read_buffer, read_heap, to, from})
+            CHECK(av_d3d12_Destroy12(wire, id));
+        if (!native) wire.close_memory(memory);
+    }
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
+}
+
+TEST(d3d12_session_device, two_boxes_copied_into_one_texture_land_where_each_was_placed_with_every_helper_destroyed_at_once)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    const bool native = device12->exports_heaps() && std::getenv("AV_TEST_IMPORTED_HEAPS") == nullptr;
+    const HostPlacedHeaps placement(native);
+    copy_boxes_in_a_session(device11, device12, shares, source, 1u, 8u, native);
+}
+
+// Each guest process is a session of the one host device, made and torn down around its work.
+TEST(d3d12_session_device, sessions_that_follow_each_other_on_one_device_each_read_their_own_boxes)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    const bool native = device12->exports_heaps() && std::getenv("AV_TEST_IMPORTED_HEAPS") == nullptr;
+    const HostPlacedHeaps placement(native);
+    for (std::uint32_t process = 0u; process < 48u; process++)
+        copy_boxes_in_a_session(device11, device12, shares, source, 1u + process % 3u, 1u, native);
+    CHECK_EQ(device12->device()->GetDeviceRemovedReason(), S_OK);
+}
+
+// Guest processes are sessions of one host device and run at once.
+TEST(d3d12_session_device, sessions_copying_at_once_on_one_device_each_read_their_own_boxes_and_the_device_stays)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    const bool native = device12->exports_heaps() && std::getenv("AV_TEST_IMPORTED_HEAPS") == nullptr;
+    const HostPlacedHeaps placement(native);
+    std::thread workers[4];
+    std::uint32_t session_id = 1u;
+    for (std::thread &worker : workers)
+        worker = std::thread(copy_boxes_in_a_session, device11, device12, shares, source, session_id++, 16u, native);
+    for (std::thread &worker : workers) worker.join();
+    CHECK_EQ(device12->device()->GetDeviceRemovedReason(), S_OK);
+}
+
+// The guest sends a queue's lists on the queue's own ring and everything else on the session's, so the destroy of
+// an upload buffer can reach the host before the list that reads it runs.
+TEST(d3d12_session_device, a_buffer_and_heap_destroyed_before_the_list_that_reads_them_runs_stay_until_it_ran)
+{
+    constexpr std::uint32_t copy_queue = 300u, to = 305u, read_heap = 340u, read_buffer = 341u, read_allocator = 342u,
+                            read_list = 343u;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    av::D3dBackend    backend(rig.log);
+    av::SessionShares session;
+    const bool native = device12->exports_heaps() && std::getenv("AV_TEST_IMPORTED_HEAPS") == nullptr;
+    const HostPlacedHeaps placement(native);
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12, nullptr, nullptr,
+                             native ? source : nullptr));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    make_frame(wire, native);
+    CHECK(av_d3d12_CreateCommandQueue12(wire, copy_queue, 0u, 0u, 0u));
+    ResourceDesc plain = texture_of(false);
+    plain.flags = 0u;
+    plain.format = 28u;
+    // The loopback maps a few placed heaps only, and each round takes two.
+    const std::uint32_t rounds = native ? 1u : 8u;
+    for (std::uint32_t round = 0u; round < rounds; round++) {
+        const std::uint64_t at = upload_address + round * 0x100000ull;
+        CHECK(av_d3d12_CreateCommittedResourceAsync12(wire, to, heap_of(heap_default), 0u, plain, 0u, ClearValue{}, 0u));
+        fill_texture(wire, copy_queue, to, 320u, at, true, true, native);
+        const std::uint64_t memory = native ? 0u : wire.open_memory(readback_memory, row_pitch * size);
+        std::uint8_t       *view = nullptr;
+        if (native) {
+            CHECK(place_heap(wire, read_heap, heap_readback, view));
+        } else {
+            CHECK(memory != 0u);
+            view = wire.memory(memory);
+            CHECK(av_d3d12_CreateHeap12(wire, read_heap, heap_of(heap_readback), 0u, row_pitch * size, 0u, memory, 0u));
+        }
+        std::memset(view, 0xcd, row_pitch * size);
+        CHECK(av_d3d12_CreatePlacedResource12(wire, read_buffer, read_heap, 0u, buffer_of(row_pitch * size),
+                                               state_copy_dest, ClearValue{}, at + 0x20000ull));
+        CHECK(av_d3d12_CreateCommandAllocator12(wire, read_allocator, 0u));
+        CHECK(av_d3d12_CreateCommandList12(wire, read_list, read_allocator, 0u, 0u));
+        const LayoutBarrier read = whole_texture(to, sync_pixel_shading, sync_copying, access_shader_resource,
+                                                 access_copy_from, legacy_pixel_shader_resource, legacy_copy_source);
+        CHECK(av_d3d12_Barrier12(wire, read_list, 1u, &read));
+        CopyLocation rows = rows_in(read_buffer);
+        rows.format = 28u;
+        CopyLocation texture = {};
+        texture.resource = to;
+        CHECK(av_d3d12_CopyTextureRegion12(wire, read_list, rows, 0u, 0u, 0u, texture, 0u, Box{}));
+        CHECK(av_d3d12_CloseCommandList12(wire, read_list));
+        const std::uint32_t reads[1] = {read_list};
+        CHECK(av_d3d12_ExecuteCommandLists12(wire, copy_queue, 1u, reads));
+        std::uint32_t removed = 1u;
+        CHECK(av_d3d12_Finish12(wire, &removed));
+        CHECK_EQ(removed, 0u);
+        std::uint32_t wrong = 0u;
+        for (std::uint32_t y = 0u; y < size; y++)
+            for (std::uint32_t x = 0u; x < size; x++) {
+                std::uint32_t value = 0u;
+                std::memcpy(&value, view + y * row_pitch + x * 4u, sizeof value);
+                wrong += value != volume_texel(x, y, 0u) ? 1u : 0u;
+            }
+        CHECK_EQ(wrong, 0u);
+        for (const std::uint32_t id : {read_list, read_allocator, read_buffer, read_heap, to})
+            CHECK(av_d3d12_Destroy12(wire, id));
+        if (!native) wire.close_memory(memory);
+    }
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
     backend.shut_down();
 }
 
