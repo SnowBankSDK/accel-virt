@@ -518,8 +518,22 @@ HRESULT D3d12Device::open_host_object(const D3D12DDIARG_OPENHEAP_0003 &args, uin
     heap.runtime_object = runtime.handle;
     heap.key = key;
     if (kind == shared_heap_kind) {
+        // The host keeps the heap under the id the open named, and every buffer placed in it lands in the range
+        // reserved here, so a heap larger than its kernel description says has no place in this address space.
+        stamp(heap.header, HeapRecord::tag, object);
         heap.made = 1u;
-        if (resource != nullptr) *resource = ResourceRecord{};
+        if (size > heap.size) {
+            lines_.write("a shared heap larger than its kernel description");
+            static_cast<void>(sent(d3d12proto::av_d3d12_Destroy12(wire(), object), "Destroy12"));
+            addresses_.release(heap.address, heap.size);
+            heap = HeapRecord{};
+            return E_INVALIDARG;
+        }
+        if (resource == nullptr) return S_OK;
+        const HRESULT spanned = span_heap(heap, *resource);
+        if (FAILED(spanned)) return spanned;
+        resource->allocation = args.pOpenAllocationInfo[0].hAllocation;
+        resource->runtime_resource = runtime.handle;
         return S_OK;
     }
     if (resource == nullptr) return E_INVALIDARG;
@@ -589,6 +603,13 @@ HRESULT D3d12Device::open_existing(const D3D12DDIARG_OPENHEAP_0003 &args, HeapRe
         return sent_heap;
     }
     heap.made = 1u;
+    return span_heap(heap, resource);
+}
+
+// The runtime names an opened heap by a buffer over all of it, and places in the heap through that buffer.
+HRESULT D3d12Device::span_heap(HeapRecord &heap, ResourceRecord &resource)
+{
+    AV_SCOPE("D3d12Device::span_heap");
     D3D12DDIARG_CREATERESOURCE_0109 spanning = {};
     spanning.ResourceType = D3D12DDI_RT_BUFFER;
     spanning.Width = heap.size;
@@ -649,7 +670,10 @@ HRESULT D3d12Device::allocate_heap(HeapRecord &heap, D3D12DDI_HRTRESOURCE runtim
 {
     AV_SCOPE("D3d12Device::allocate_heap");
     if (heap.size == 0u) return S_OK;
-    const uint32_t  object = resource != nullptr ? resource->header.stamp.id() : heap.header.stamp.id();
+    // A heap the host made is what an opener places its own resources in; the buffer over it is only the runtime's
+    // name for it. A committed resource has no heap on the host and is itself what is shared.
+    const uint32_t  object = resource != nullptr && heap.made == 0u ? resource->header.stamp.id()
+                                                                    : heap.header.stamp.id();
     d3d::KernelHeap kernel(heap.size, object);
     if (kernel.make() != Status::ok) return E_INVALIDARG;
     D3D12DDI_ALLOCATION_INFO_0022 info = {};

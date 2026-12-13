@@ -95,6 +95,7 @@ private:
                                               HeapRecord &heap, ResourceRecord *resource, D3D12DDI_HRTRESOURCE runtime);
     HRESULT                  open_existing(const D3D12DDIARG_OPENHEAP_0003 &args, HeapRecord &heap,
                                            ResourceRecord &resource);
+    HRESULT                  span_heap(HeapRecord &heap, ResourceRecord &resource);
     HRESULT                  adopt_lent_image(const SurfaceLayout &surface, uint32_t format, uint64_t memory,
                                               HeapRecord &heap, ResourceRecord &resource);
     HRESULT                  make_resource(const D3D12DDIARG_CREATERESOURCE_0109 &args, const D3D12DDI_CLEAR_VALUES *clear,

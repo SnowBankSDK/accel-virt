@@ -1792,6 +1792,66 @@ TEST(d3d12_session_device, a_heap_and_a_committed_buffer_shared_in_one_session_o
     device11->retire_shares();
 }
 
+// What the guest sends when a program opens its own shared heap on the device that made it: the heap itself under
+// a second id, a buffer over all of it as the runtime's name for it, and placed buffers at the opened heap's own
+// addresses. A buffer made right after the opened heap's range must not meet it.
+TEST(d3d12_session_device, a_shared_heap_opened_again_in_its_own_session_takes_placed_buffers_at_its_second_address)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    constexpr std::uint64_t key_heap = 0x5eed00000000b0f5ull;
+    constexpr std::uint32_t made_heap = 70u, made_span = 71u, opened_heap = 72u, opened_span = 73u, writer = 74u,
+                            reader = 75u, after = 76u;
+    constexpr std::uint64_t heap_size = 1048576u, at = 65536u, bytes = 262144u;
+    constexpr std::uint64_t made_address = 0x100100000ull, opened_address = 0x100200000ull;
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d12_OpenDevice12(wire, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    hresult = 1u;
+    CHECK(av_d3d12_CreateHeap12(wire, made_heap, heap_of(heap_default), heap_flag_shared, heap_size, 65536u, 0u, 0u,
+                                &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d12_CreatePlacedResource12(wire, made_span, made_heap, 0u, buffer_of(heap_size), state_copy_dest,
+                                          ClearValue{}, made_address));
+    CHECK(av_d3d12_ShareObject12(wire, made_heap, key_heap));
+    std::uint32_t kind = 9u, dimension = 0u, height = 0u, depth = 0u, mips = 0u, format = 0u, samples = 0u, flags = 0u;
+    std::uint64_t opened_width = 0u, opened_size = 0u;
+    CHECK(av_d3d12_OpenObject12(wire, opened_heap, key_heap, opened_address, &kind, &dimension, &height, &depth, &mips,
+                                &format, &samples, &flags, &opened_width, &opened_size));
+    CHECK_EQ(kind, 2u);
+    CHECK_EQ(opened_size, heap_size);
+    CHECK(av_d3d12_CreatePlacedResource12(wire, opened_span, opened_heap, 0u, buffer_of(heap_size), state_copy_dest,
+                                          ClearValue{}, opened_address));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, writer, made_heap, at, buffer_of(bytes), state_copy_dest, ClearValue{},
+                                          made_address + at));
+    CHECK(av_d3d12_CreatePlacedResource12(wire, reader, opened_heap, at, buffer_of(bytes), state_copy_dest,
+                                          ClearValue{}, opened_address + at));
+    hresult = 1u;
+    CHECK(av_d3d12_CreateCommittedResource12(wire, after, heap_of(heap_default), 0u, buffer_of(bytes), state_copy_dest,
+                                              ClearValue{}, opened_address + heap_size, &hresult));
+    CHECK_EQ(hresult, 0u);
+    CHECK(av_d3d12_Destroy12(wire, reader));
+    CHECK(av_d3d12_Destroy12(wire, opened_span));
+    CHECK(av_d3d12_Destroy12(wire, opened_heap));
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    CHECK_EQ(rig.sink.holding("kept nowhere"), 0u);
+    backend.shut_down();
+    shares->release(1u, key_heap);
+    device11->retire_shares();
+}
+
 TEST(d3d12_session_device, a_texture_direct3d11_shares_opens_in_direct3d12_over_the_same_memory)
 {
     av::ExecutorLogRig rig;

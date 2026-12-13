@@ -371,6 +371,13 @@ bool D3d12Session::place(uint32_t id, IUnknown *made, uint64_t address, uint64_t
         LogLine(lines_).text("a buffer's address kept nowhere: id ").number(id).text(named ? " is in use" : " overlaps")
             .text(" at guest address ").hex(address, 16u).text(" over ").number(width).text(" bytes, status ")
             .number(static_cast<uint32_t>(registered)).text(", ").number(addresses_.count()).text(" ranges held").write();
+        uint64_t       into = 0u;
+        const uint32_t holder = registering ? addresses_.owner(address, into) : 0u;
+        uint64_t       into_end = 0u;
+        const uint32_t end_holder = registering && width != 0u ? addresses_.owner(address + width - 1u, into_end) : 0u;
+        if (holder != 0u || end_holder != 0u)
+            LogLine(lines_).text("the range is held by id ").number(holder).text(" from ").number(into)
+                .text(" bytes in, and its end by id ").number(end_holder).text(" from ").number(into_end).text(" bytes in").write();
         made->Release();
         return false;
     }
