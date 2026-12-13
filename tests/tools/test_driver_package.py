@@ -192,6 +192,17 @@ class Provisioning(unittest.TestCase):
         self.assertIn("Avgpu.NTamd64.10.0...26100", script)
         self.assertIn(re.search(r"\$AdapterNames = '([^']+)'", script).group(1), INF.read_text())
 
+    def test_names_the_host_gpus_of_the_adapter_list_that_are_not_attached_yet(self):
+        script = (ROOT / "tools" / "guest" / "provision.ps1").read_text()
+        listed = script[script.index("function ListedHardwareIds {"):script.index("function AvHardwareIds {")]
+        self.assertIn("Get-Content $AdapterNames", listed)
+        self.assertIn('"PCI\\VEN_$($fields[0])&DEV_$($fields[1])&SUBSYS_52561AF4".ToUpperInvariant()', listed)
+        self.assertIn("-match $AvHardwareId", listed)
+        named = script[script.index("function AvHardwareIds {"):script.index("function AdapterName(")]
+        self.assertIn("$present + (ListedHardwareIds) | Sort-Object -Unique", named)
+        models = script[script.index("function WriteModels("):script.index("function RaiseDriverVer(")]
+        self.assertIn("foreach ($id in AvHardwareIds)", models)
+
     def test_offers_exactly_the_stages_the_runner_calls(self):
         script = (ROOT / "tools" / "guest" / "provision.ps1").read_text()
         offered = re.search(r"ValidateSet\(([^)]*)\)", script, re.S).group(1)

@@ -89,9 +89,18 @@ function AvDevice {
     AvDevices | Select-Object -First 1
 }
 
+function ListedHardwareIds {
+    if (-not (Test-Path $AdapterNames)) { return @() }
+    @(Get-Content $AdapterNames -Encoding UTF8 | ForEach-Object {
+        $fields = $_ -split "`t", 4
+        if ($fields.Count -ge 2) { "PCI\VEN_$($fields[0])&DEV_$($fields[1])&SUBSYS_52561AF4".ToUpperInvariant() }
+    } | Where-Object { $_ -match $AvHardwareId })
+}
+
 function AvHardwareIds {
-    @(AvDevices | ForEach-Object { $_.HardwareID } | Where-Object { $_ -match $AvHardwareId } |
-        ForEach-Object { $_.ToUpperInvariant() } | Sort-Object -Unique)
+    $present = @(AvDevices | ForEach-Object { $_.HardwareID } | Where-Object { $_ -match $AvHardwareId } |
+        ForEach-Object { $_.ToUpperInvariant() })
+    @($present + (ListedHardwareIds) | Sort-Object -Unique)
 }
 
 function AdapterName($Vendor, $Device) {
