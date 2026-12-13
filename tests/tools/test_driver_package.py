@@ -203,6 +203,18 @@ class Provisioning(unittest.TestCase):
         models = script[script.index("function WriteModels("):script.index("function RaiseDriverVer(")]
         self.assertIn("foreach ($id in AvHardwareIds)", models)
 
+    def test_the_signed_version_passes_every_staged_package_not_only_the_running_one(self):
+        script = (ROOT / "tools" / "guest" / "provision.ps1").read_text()
+        staged = script[script.index("function StagedDriverVersions {"):script.index("function RaiseDriverVer(")]
+        self.assertIn("pnputil.exe /enum-drivers", staged)
+        self.assertIn("avgpu\\.inf", staged)
+        raised = script[script.index("function RaiseDriverVer("):script.index("function PackageMatchesManifest")]
+        self.assertIn("$known = @(StagedDriverVersions)", raised)
+        self.assertIn("foreach ($device in AvDevices)", raised)
+        self.assertIn("$highest = @($known | Sort-Object)[-1]", raised)
+        self.assertIn("-gt $highest", raised)
+        self.assertIn("$highest.Build + 1", raised)
+
     def test_offers_exactly_the_stages_the_runner_calls(self):
         script = (ROOT / "tools" / "guest" / "provision.ps1").read_text()
         offered = re.search(r"ValidateSet\(([^)]*)\)", script, re.S).group(1)

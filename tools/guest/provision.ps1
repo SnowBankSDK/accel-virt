@@ -307,23 +307,33 @@ function WriteModels($Inf, $Versions) {
     Set-Content -Path $Inf -Value $lines -Encoding Unicode
 }
 
+function StagedDriverVersions {
+    $text = (& pnputil.exe /enum-drivers 2>&1) -join "`n"
+    foreach ($block in ($text -split "`n\s*`n")) {
+        if ($block -notmatch '(?im):\s*avgpu\.inf\s*$') { continue }
+        $match = [regex]::Match($block, '(?m)\s(\d+\.\d+\.\d+\.\d+)\s*$')
+        if ($match.Success) { [version]$match.Groups[1].Value }
+    }
+}
+
 function RaiseDriverVer($Inf) {
-    $device = AvDevice
-    if (-not $device) { return }
-    $provider = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_DriverProvider).Data
-    $running = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data
-    if ($provider -ne 'accel-virt' -or -not $running) { return }
+    $known = @(StagedDriverVersions)
+    foreach ($device in AvDevices) {
+        $provider = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_DriverProvider).Data
+        $running = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data
+        if ($provider -eq 'accel-virt' -and $running) { $known += [version]$running }
+    }
+    if ($known.Count -eq 0) { return }
+    $highest = @($known | Sort-Object)[-1]
     $lines = @(Get-Content $Inf)
     for ($at = 0; $at -lt $lines.Count; $at++) {
         $match = [regex]::Match($lines[$at], '^DriverVer\s*=\s*([0-9/]+),([0-9.]+)\s*$')
         if (-not $match.Success) { continue }
-        if ([version]$match.Groups[2].Value -gt [version]$running) { return }
-        $parts = $running.Split('.')
-        $parts[2] = [string]([int]$parts[2] + 1)
-        $version = $parts -join '.'
+        if ([version]$match.Groups[2].Value -gt $highest) { return }
+        $version = "$($highest.Major).$($highest.Minor).$($highest.Build + 1).$($highest.Revision)"
         $lines[$at] = "DriverVer   = $($match.Groups[1].Value),$version"
         Set-Content -Path $Inf -Value $lines -Encoding Unicode
-        Write-Output "sign: DriverVer $version, past the running $running"
+        Write-Output "sign: DriverVer $version, past $highest, the highest of the running and staged packages"
         return
     }
 }
