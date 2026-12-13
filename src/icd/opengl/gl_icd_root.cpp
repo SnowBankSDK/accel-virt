@@ -108,6 +108,16 @@ constexpr GlExtensionPolicy::Row reported_extensions[] = {
     {"GL_NV_mesh_shader", 1u, "opengl_dispatch.a_mesh_task_draw_reads_its_arguments_only_from_bound_buffers"},
     {"GL_KHR_debug", 1u,
      "debug_delivery_transport.an_async_call_reaches_the_host_and_then_the_message_log_is_read"},
+    // A context below the version that made these core (NVIDIA gives a program exactly the 3.2 it asks for) still
+    // runs their commands on the host, so it has to say so.
+    {"GL_ARB_compute_shader", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_tessellation_shader", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_buffer_storage", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_texture_storage", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_texture_view", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_clear_buffer_object", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_shader_image_load_store", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
+    {"GL_ARB_direct_state_access", 1u, "gl_extension_policy.reports_what_rows_the_tier_and_the_host_share"},
 };
 constexpr uint32_t reported_count = sizeof reported_extensions / sizeof reported_extensions[0];
 constexpr GlExtensionPolicy::Row reported_wgl_extensions[] = {
