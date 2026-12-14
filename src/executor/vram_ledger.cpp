@@ -8,7 +8,8 @@
 
 namespace av {
 
-VramLedger::VramLedger() : total_(0u), policy_(), source_(nullptr), host_(nullptr), stamp_(0u)
+VramLedger::VramLedger()
+    : total_(0u), policy_(), source_(nullptr), host_(nullptr), stamp_(0u), driver_budget_(0u), driver_usage_(0u)
 {
     AV_SCOPE("VramLedger::VramLedger");
 }
@@ -130,6 +131,8 @@ void VramLedger::refresh()
         set_cap(policy);
         return;
     }
+    __atomic_store_n(&driver_budget_, budget, __ATOMIC_RELAXED);
+    __atomic_store_n(&driver_usage_, usage, __ATOMIC_RELAXED);
     const uint64_t mine = used();
     // The budget is expected to shrink with free memory: a fixed one with no usage lets the cap grow with what is held.
     // Only charged bytes are added back: the driver counts a reservation's idle room free, so adding it back too
@@ -144,6 +147,18 @@ uint64_t VramLedger::advertised() const
 {
     AV_SCOPE("VramLedger::advertised");
     return policy_cap();
+}
+
+uint64_t VramLedger::driver_budget() const
+{
+    AV_SCOPE("VramLedger::driver_budget");
+    return __atomic_load_n(&driver_budget_, __ATOMIC_RELAXED);
+}
+
+uint64_t VramLedger::driver_usage() const
+{
+    AV_SCOPE("VramLedger::driver_usage");
+    return __atomic_load_n(&driver_usage_, __ATOMIC_RELAXED);
 }
 
 uint64_t VramLedger::total() const

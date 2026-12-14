@@ -29,6 +29,8 @@ public:
     uint64_t advertised() const override;
     uint64_t admissible() const override;
     bool     shares_host_ram() const;
+    uint64_t driver_budget() const;
+    uint64_t driver_usage() const;
 
     bool invariants_hold() const;
 
@@ -43,6 +45,8 @@ private:
     VramBudgetSource *source_;
     HostRamLedger    *host_;
     uint64_t   stamp_;
+    uint64_t   driver_budget_;
+    uint64_t   driver_usage_;
 };
 
 }

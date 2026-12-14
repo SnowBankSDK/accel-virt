@@ -105,6 +105,7 @@ public:
     bool invariants_hold() const;
 
 private:
+    void            log_unextended(ContextSession *session, uint32_t kind, uint64_t bytes, uint64_t least);
     friend struct ExecutorRootProbe;
     friend class WatcherExit;
 

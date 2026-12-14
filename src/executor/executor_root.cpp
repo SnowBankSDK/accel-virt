@@ -817,16 +817,7 @@ uint64_t ExecutorRoot::extend_lease(ContextSession *session, uint32_t kind, uint
 {
     AV_SCOPE("ExecutorRoot::extend_lease");
     const uint64_t granted = owns(session) ? session->lease().extend(kind, bytes, least) : 0u;
-    if (granted == 0u && bytes != 0u)
-        LogLine(log_.sessions())
-            .text("a session's lease was not extended: kind ")
-            .number(kind)
-            .text(" asked ")
-            .number(bytes)
-            .text(" least ")
-            .number(least)
-            .text(owns(session) ? ", refused by its ledger" : ", the session is not this executor's")
-            .write();
+    if (granted == 0u && bytes != 0u) log_unextended(session, kind, bytes, least);
     return granted;
 }
 
@@ -840,6 +831,29 @@ uint32_t ExecutorRoot::lose_device(ContextSession *session)
 {
     AV_SCOPE("ExecutorRoot::lose_device");
     return owns(session) ? session->lose_device() : AV_UNKNOWN;
+}
+
+void ExecutorRoot::log_unextended(ContextSession *session, uint32_t kind, uint64_t bytes, uint64_t least)
+{
+    AV_SCOPE("ExecutorRoot::log_unextended");
+    const uint32_t slot = owns(session) ? slot_of(session) : max_sessions;
+    if (slot == max_sessions) {
+        LogLine(log_.sessions()).text("a lease was asked for a session that is not this executor's").write();
+        return;
+    }
+    VramLedger *const    vram = apis_->vram_ledger(gpus_of_[slot]);
+    HostRamLedger *const host = apis_->host_ram_ledger();
+    LogLine line(log_.sessions());
+    line.text("a session's lease was not extended: kind ").number(kind).text(" asked ").number(bytes).text(" least ")
+        .number(least);
+    if (vram != nullptr)
+        line.text("; video memory cap ").number(vram->cap()).text(" used ").number(vram->used()).text(" reserved ")
+            .number(vram->reserved()).text(", the driver's budget ").number(vram->driver_budget()).text(" usage ")
+            .number(vram->driver_usage());
+    if (host != nullptr)
+        line.text("; host RAM used ").number(host->used()).text(" admissible ").number(host->admissible())
+            .text(" unseen ").number(host->unseen());
+    line.write();
 }
 
 void ExecutorRoot::report(StateWriter &writer)
@@ -884,6 +898,8 @@ void ExecutorRoot::report(StateWriter &writer)
             writer.number("vram_reserved_bytes", vram->reserved());
             writer.number("vram_admissible_bytes", vram->admissible());
             writer.number("vram_refusals", vram->refusals());
+            writer.number("vram_driver_budget_bytes", vram->driver_budget());
+            writer.number("vram_driver_usage_bytes", vram->driver_usage());
         }
         D3d11HostDevice *const  device = apis_->d3d11_device(index);
         HostMemorySource *const source = apis_->memory_source(index);

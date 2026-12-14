@@ -148,6 +148,18 @@ TEST(vram_ledger, the_followed_cap_keeps_the_ledgers_own_memory_when_the_hosts_u
   CHECK_EQ(ledger.cap(), gib + (768ull << 20));
   CHECK(!ledger.take(gib + (1ull << 20))); }
 
+TEST(vram_ledger, the_ledger_keeps_the_budget_and_usage_its_driver_last_reported)
+{ VramLedger ledger;
+  ledger.learn(8 * gib);
+  FixedSource driver(6 * gib, 2 * gib);
+  CHECK(ledger.follow(&driver) == nullptr);
+  CHECK_EQ(ledger.driver_budget(), 0u);
+  CHECK_EQ(ledger.driver_usage(), 0u);
+  CHECK(ledger.take(gib));
+  CHECK_EQ(ledger.driver_budget(), 6 * gib);
+  CHECK_EQ(ledger.driver_usage(), 2 * gib);
+  CHECK_EQ(ledger.cap(), 4 * gib); }
+
 TEST(vram_ledger_uma, a_uma_gpus_take_is_refused_by_the_host_ram_floor)
 { av::HostRamLedger   host;
   av::FakeMemoryGauge gauge;
