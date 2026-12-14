@@ -816,8 +816,18 @@ void ExecutorRoot::set_signal(ContextSession *session, void (*signal)(void *cont
 uint64_t ExecutorRoot::extend_lease(ContextSession *session, uint32_t kind, uint64_t bytes, uint64_t least)
 {
     AV_SCOPE("ExecutorRoot::extend_lease");
-    if (!owns(session)) return 0u;
-    return session->lease().extend(kind, bytes, least);
+    const uint64_t granted = owns(session) ? session->lease().extend(kind, bytes, least) : 0u;
+    if (granted == 0u && bytes != 0u)
+        LogLine(log_.sessions())
+            .text("a session's lease was not extended: kind ")
+            .number(kind)
+            .text(" asked ")
+            .number(bytes)
+            .text(" least ")
+            .number(least)
+            .text(owns(session) ? ", refused by its ledger" : ", the session is not this executor's")
+            .write();
+    return granted;
 }
 
 void ExecutorRoot::return_lease(ContextSession *session, uint32_t kind, uint64_t bytes)
@@ -848,6 +858,9 @@ void ExecutorRoot::report(StateWriter &writer)
         writer.number("host_ram_floor_bytes", host_ram->floor());
         writer.number("host_ram_tight_refusals", host_ram->tight_refusals());
         writer.number("host_ram_credit_bytes", host_ram->credit());
+        writer.number("host_ram_reserved_bytes", host_ram->reserved());
+        writer.number("host_ram_admissible_bytes", host_ram->admissible());
+        writer.number("host_ram_unseen_bytes", host_ram->unseen());
     }
     gpus_.report(writer);
     domains_.report(writer);
@@ -864,6 +877,14 @@ void ExecutorRoot::report(StateWriter &writer)
     }
     for (uint32_t index = 0u; index < gpus_.count(); index++) {
         writer.open("gpu_shares", index);
+        VramLedger *const vram = apis_->vram_ledger(index);
+        if (vram != nullptr) {
+            writer.number("vram_cap_bytes", vram->cap());
+            writer.number("vram_used_bytes", vram->used());
+            writer.number("vram_reserved_bytes", vram->reserved());
+            writer.number("vram_admissible_bytes", vram->admissible());
+            writer.number("vram_refusals", vram->refusals());
+        }
         D3d11HostDevice *const  device = apis_->d3d11_device(index);
         HostMemorySource *const source = apis_->memory_source(index);
         apis_->shares(index)->report(writer);

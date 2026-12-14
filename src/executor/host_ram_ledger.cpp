@@ -63,6 +63,12 @@ uint64_t HostRamLedger::tight_refusals() const
     return __atomic_load_n(&tight_refusals_, __ATOMIC_RELAXED);
 }
 
+uint64_t HostRamLedger::unseen() const
+{
+    AV_SCOPE("HostRamLedger::unseen");
+    return __atomic_load_n(&unseen_, __ATOMIC_RELAXED);
+}
+
 uint64_t HostRamLedger::admissible() const
 {
     AV_SCOPE("HostRamLedger::admissible");

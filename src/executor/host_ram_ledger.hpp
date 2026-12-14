@@ -30,6 +30,7 @@ public:
     uint64_t available() const;
     uint64_t credit() const;
     uint64_t tight_refusals() const;
+    uint64_t unseen() const;
 
 private:
     static constexpr uint64_t never = UINT64_MAX;

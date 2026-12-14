@@ -248,7 +248,9 @@ HRESULT D3d12Device::charge_heap(HeapRecord &heap)
     }
     if (!session_.lease().take(heap.size)) {
         commitment_.release(heap.size);
-        LogLine(lines_).text("a heap of ").number(heap.size).text(" bytes is past what the host can lease").write();
+        LogLine(lines_).text("a heap of ").number(heap.size).text(" bytes is past what the host can lease: ")
+            .number(session_.lease().left()).text(" left after ").number(session_.lease().extensions())
+            .text(" extensions").write();
         return E_OUTOFMEMORY;
     }
     heap.charged = heap.size;
