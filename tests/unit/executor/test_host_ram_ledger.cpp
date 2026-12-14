@@ -2,6 +2,7 @@
 #include "executor/vram_account.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/context/host_ram_policy.hpp"
 
 #include <cstdint>
 #include <thread>
@@ -344,3 +345,29 @@ TEST(host_ram_ledger_floor, an_account_takes_session_memory_through_a_tight_host
   CHECK_EQ(account.held(), gib);
   CHECK_EQ(account.close(), gib);
   CHECK_EQ(ledger.used(), 0u); }
+
+TEST(host_ram_ledger, half_of_the_hosts_free_swap_is_room_for_evicted_memory_and_none_without_a_gauge)
+{ av::HostRamLedger ledger;
+  CHECK_EQ(ledger.swap_room(), 0u);
+  FakeMemoryGauge gauge;
+  gauge.swap_bytes = 8ull << 30;
+  ledger.watch(&gauge);
+  CHECK_EQ(ledger.swap_room(), 4ull << 30);
+  gauge.readable = false;
+  CHECK_EQ(ledger.swap_room(), 0u); }
+
+TEST(host_ram_ledger, video_memory_leaves_the_staging_share_above_the_floor_that_system_memory_may_take)
+{ av::HostRamLedger ledger;
+  FakeMemoryGauge gauge;
+  gauge.free_bytes = 4 * gib;
+  ledger.budget(16 * gib);
+  ledger.floor(2 * gib);
+  ledger.watch(&gauge);
+  CHECK(ledger.take_video(gib));
+  CHECK_EQ(ledger.admissible(), gib);
+  CHECK_EQ(ledger.admissible_video(), gib - av::HostRamPolicy::staging_share);
+  CHECK(!ledger.take_video(gib));
+  CHECK(ledger.take_video(gib - av::HostRamPolicy::staging_share));
+  CHECK(!ledger.take_video(1u << 20u));
+  CHECK(ledger.take(av::HostRamPolicy::staging_share));
+  CHECK(!ledger.take(1u << 20u)); }

@@ -118,7 +118,8 @@ typedef struct AvExecutorOps {
     void *opaque;
     uint32_t (*sub_apis)(void *opaque);
     uint32_t (*open_domain)(void *opaque, const uint8_t *gpu_uuid, uint32_t vram_reserve_mib,
-                            uint64_t host_ram_bytes, uint64_t host_ram_floor_bytes, uint32_t flags);
+                            uint64_t host_ram_bytes, uint64_t host_ram_floor_bytes, uint32_t flags,
+                            uint64_t video_bytes);
     void (*close_domain)(void *opaque, uint32_t domain);
     uint32_t (*shares_memory)(void *opaque, uint32_t domain);
 

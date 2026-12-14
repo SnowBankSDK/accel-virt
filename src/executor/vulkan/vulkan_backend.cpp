@@ -149,6 +149,12 @@ void VulkanBackend::use_vram(ByteLedger *vram, ByteLedger *host)
     vram_.bind(vram, host);
 }
 
+void VulkanBackend::stage_mapped_memory(bool staged)
+{
+    AV_SCOPE("VulkanBackend::stage_mapped_memory");
+    vram_.stage_mapped(staged);
+}
+
 void VulkanBackend::gate_lifecycle(HostLifecycleGate *gate)
 {
     AV_SCOPE("VulkanBackend::gate_lifecycle");
@@ -1435,7 +1441,7 @@ VkResult VulkanBackend::on_vkAllocateMemory(VkDevice device, const VkMemoryAlloc
         LogLine(lines_).text("a memory allocation names guest memory type ").number(pAllocateInfo->memoryTypeIndex).text(" the host has no type for").write();
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
-    const uint32_t heap = types_.heap_of(pAllocateInfo->memoryTypeIndex);
+    const uint32_t heap = vram_.pool_of(types_.heap_of(pAllocateInfo->memoryTypeIndex), allocate.memoryTypeIndex);
     if (!vram_.admit(heap, pAllocateInfo->allocationSize)) {
         LogLine(lines_).text("a memory allocation of ").number(pAllocateInfo->allocationSize).text(" bytes in heap ").number(heap).text(" refused by the ").text(vram_.system(heap) ? "host memory" : "video memory").text(" budget").write();
         return vram_.system(heap) ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_OUT_OF_DEVICE_MEMORY;

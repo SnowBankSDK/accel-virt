@@ -12,6 +12,9 @@ public:
 
     uint64_t total_bytes() const;
     uint64_t available_bytes() const;
+    uint64_t own_resident_bytes() const;
+    uint64_t shared_resident_bytes() const;
+    uint64_t swap_free_bytes() const;
 
 private:
     uint64_t field(const char *key, size_t key_length) const;

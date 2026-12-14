@@ -4,13 +4,14 @@
 #include "core/platform/thread_lock_hold.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "executor/vram_budget_source.hpp"
+#include "proto/context/host_ram_policy.hpp"
 
 #include <time.h>
 
 namespace av {
 
 VramLedger::VramLedger()
-    : total_(0u), policy_(), source_(nullptr), host_(nullptr), stamp_(0u), driver_budget_(0u), driver_usage_(0u),
+    : total_(0u), told_(0u), policy_(), source_(nullptr), host_(nullptr), stamp_(0u), driver_budget_(0u), driver_usage_(0u),
       spill_(nullptr), paged_(0u), spilled_(0u), paging_()
 {
     AV_SCOPE("VramLedger::VramLedger");
@@ -23,10 +24,20 @@ void VramLedger::learn(uint64_t total)
     recompute();
 }
 
+// The video memory the guest was told of a GPU whose memory is the host's RAM, sized by what the host had available
+// when the VM started: the cap is no more than it, so that every API reports and enforces the figure Windows has.
+void VramLedger::tell(uint64_t bytes)
+{
+    AV_SCOPE("VramLedger::tell");
+    told_ = bytes;
+    recompute();
+}
+
 void VramLedger::share_host_ram(HostRamLedger *host)
 {
     AV_SCOPE("VramLedger::share_host_ram");
     host_ = host;
+    spill_ = host;
     recompute();
 }
 
@@ -48,8 +59,9 @@ uint64_t VramLedger::policy_cap() const
     AV_SCOPE("VramLedger::policy_cap");
     if (total_ == 0u) return UINT64_MAX;
     const uint64_t policy = policy_.cap_for(total_);
-    const uint64_t host = host_ != nullptr ? host_->budget() : 0u;
-    return host != 0u && host < policy ? host : policy;
+    const uint64_t host = host_ != nullptr ? HostRamPolicy().video_share_of(host_->budget()) : 0u;
+    const uint64_t cap = host != 0u && host < policy ? host : policy;
+    return host_ != nullptr && told_ != 0u && told_ < cap ? told_ : cap;
 }
 
 void VramLedger::reserve_vram(uint32_t mib)
@@ -99,7 +111,7 @@ bool VramLedger::take_session(uint64_t bytes)
 bool VramLedger::charge_host(uint64_t bytes, bool session)
 {
     AV_SCOPE("VramLedger::charge_host");
-    if (host_ == nullptr || (session ? host_->take_session(bytes) : host_->take(bytes))) return true;
+    if (host_ == nullptr || (session ? host_->take_session(bytes) : host_->take_video(bytes))) return true;
     ByteLedger::give(bytes);
     return false;
 }
@@ -113,9 +125,11 @@ void VramLedger::give(uint64_t bytes)
     static_cast<void>(settle_spill());
 }
 
-// Memory an application evicted stays allocated: its driver moves it to the host's RAM only when the video memory
-// is wanted for something else. So evicted bytes cost no video memory, and cost the host's RAM what the video
-// memory in use and the evicted bytes together exceed the cap by, which is what the driver has to move.
+// Memory an application evicted stays allocated: a discrete GPU's driver moves it to the host's RAM only when the
+// video memory is wanted for something else. So evicted bytes cost no video memory, and cost the host's RAM what
+// the video memory in use and the evicted bytes together exceed the cap by, which is what the driver has to move.
+// Where the video memory is the host's RAM the host moves evicted bytes to its swap, as Windows moves them to its
+// page file: they cost the host's RAM what its swap has no room for.
 void VramLedger::paged_out(uint64_t bytes)
 {
     AV_SCOPE("VramLedger::paged_out");
@@ -146,7 +160,10 @@ bool VramLedger::settle_spill()
     const uint64_t cap = this->cap();
     const uint64_t held_bytes = used();
     const uint64_t all = paged_ > UINT64_MAX - held_bytes ? UINT64_MAX : held_bytes + paged_;
-    const uint64_t target = all > cap ? all - cap : 0u;
+    const uint64_t over = all > cap ? all - cap : 0u;
+    const uint64_t room = host_ != nullptr ? host_->swap_room() : 0u;
+    const uint64_t unswapped = paged_ > room ? paged_ - room : 0u;
+    const uint64_t target = host_ != nullptr ? unswapped : over;
     if (target > spilled_) {
         if (spill_ != nullptr && !spill_->take(target - spilled_)) return false;
         spilled_ = target;
@@ -183,7 +200,7 @@ uint64_t VramLedger::admissible() const
     AV_SCOPE("VramLedger::admissible");
     const uint64_t room = free_bytes();
     if (host_ == nullptr) return room;
-    const uint64_t host = host_->admissible();
+    const uint64_t host = host_->admissible_video();
     return host < room ? host : room;
 }
 

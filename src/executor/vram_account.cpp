@@ -106,9 +106,12 @@ void VramAccount::page_out(uint64_t bytes)
 bool VramAccount::page_in(uint64_t bytes)
 {
     AV_SCOPE("VramAccount::page_in");
-    if (!take(bytes)) return false;
+    // The bytes stop being evicted before they are taken: counted as both, a GPU whose memory is the host's RAM would
+    // charge the host for them twice and refuse memory it has.
     if (ledger_ != nullptr) ledger_->paged_back(bytes);
-    return true;
+    if (take(bytes)) return true;
+    if (ledger_ != nullptr) ledger_->paged_out(bytes);
+    return false;
 }
 
 void VramAccount::drop_paged(uint64_t bytes)

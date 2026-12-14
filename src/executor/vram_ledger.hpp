@@ -25,6 +25,7 @@ public:
 
     void learn(uint64_t total);
     void share_host_ram(HostRamLedger *host);
+    void tell(uint64_t bytes);
     void spill_to(HostRamLedger *host);
     VramBudgetSource *follow(VramBudgetSource *source);
     void reserve_vram(uint32_t mib);
@@ -48,6 +49,7 @@ private:
     uint64_t policy_cap() const;
 
     uint64_t   total_;
+    uint64_t   told_;
     VramPolicy policy_;
     VramBudgetSource *source_;
     HostRamLedger    *host_;

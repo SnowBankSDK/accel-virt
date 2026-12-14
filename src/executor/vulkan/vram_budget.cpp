@@ -5,7 +5,7 @@
 
 namespace av {
 
-VramBudget::VramBudget(BlockSource &blocks) : host_(), account_(), host_account_(), used_{}, allocations_(blocks, Pool::paged)
+VramBudget::VramBudget(BlockSource &blocks) : host_(), account_(), host_account_(), used_{}, staged_(false), allocations_(blocks, Pool::paged)
 {
     AV_SCOPE("VramBudget::VramBudget");
 }
@@ -30,6 +30,23 @@ void VramBudget::learn(const VkPhysicalDeviceMemoryProperties &host)
     host_ = host;
 }
 
+// Where the video memory is the host's RAM a device has one heap, and the memory an application maps there is its
+// staging and readback memory: system memory to it, as on a GPU with memory of its own. Counted as video memory, an
+// application that had filled the video memory was refused the buffer it reads it through.
+void VramBudget::stage_mapped(bool staged)
+{
+    AV_SCOPE("VramBudget::stage_mapped");
+    staged_ = staged;
+}
+
+uint32_t VramBudget::pool_of(uint32_t heap, uint32_t host_type) const
+{
+    AV_SCOPE("VramBudget::pool_of");
+    const bool mapped = host_type < host_.memoryTypeCount &&
+                        (host_.memoryTypes[host_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0u;
+    return staged_ && mapped && capped(heap) ? staging_pool : heap;
+}
+
 bool VramBudget::capped(uint32_t heap) const
 {
     AV_SCOPE("VramBudget::capped");
@@ -39,7 +56,7 @@ bool VramBudget::capped(uint32_t heap) const
 bool VramBudget::system(uint32_t heap) const
 {
     AV_SCOPE("VramBudget::system");
-    return heap < host_.memoryHeapCount && !capped(heap);
+    return heap == staging_pool || (heap < host_.memoryHeapCount && !capped(heap));
 }
 
 void VramBudget::clamp(VkPhysicalDeviceMemoryProperties &answer) const
@@ -118,7 +135,7 @@ void VramBudget::report(VkPhysicalDeviceMemoryBudgetPropertiesEXT &budget) const
 bool VramBudget::admit(uint32_t heap, uint64_t size)
 {
     AV_SCOPE("VramBudget::admit");
-    if (heap >= VK_MAX_MEMORY_HEAPS) return true;
+    if (heap > staging_pool) return true;
     if (capped(heap)) return account_.take(size);
     return !system(heap) || host_account_.take(size);
 }
@@ -126,7 +143,7 @@ bool VramBudget::admit(uint32_t heap, uint64_t size)
 void VramBudget::refund(uint32_t heap, uint64_t size)
 {
     AV_SCOPE("VramBudget::refund");
-    if (heap >= VK_MAX_MEMORY_HEAPS) return;
+    if (heap > staging_pool) return;
     if (capped(heap)) account_.give(size);
     else if (system(heap)) host_account_.give(size);
 }
@@ -134,11 +151,11 @@ void VramBudget::refund(uint32_t heap, uint64_t size)
 Status VramBudget::commit(uint32_t heap, uint64_t memory, uint64_t size)
 {
     AV_SCOPE("VramBudget::commit");
-    if (heap >= VK_MAX_MEMORY_HEAPS) return Status::ok;
+    if (heap > staging_pool) return Status::ok;
     uint32_t       slot = 0u;
     const Status   inserted = allocations_.insert(memory, Allocation{size, heap}, slot);
     if (inserted != Status::ok) return inserted;
-    used_[heap] += size;
+    if (heap < VK_MAX_MEMORY_HEAPS) used_[heap] += size;
     return Status::ok;
 }
 
@@ -147,7 +164,7 @@ void VramBudget::release(uint64_t memory)
     AV_SCOPE("VramBudget::release");
     Allocation gone = {};
     if (!allocations_.take(memory, gone)) return;
-    used_[gone.heap_] -= gone.size_;
+    if (gone.heap_ < VK_MAX_MEMORY_HEAPS) used_[gone.heap_] -= gone.size_;
     refund(gone.heap_, gone.size_);
 }
 

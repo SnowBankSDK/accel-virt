@@ -42,3 +42,14 @@ TEST(mem_info_text, the_available_memory_is_found_apart_from_the_total_and_free_
   CHECK_EQ(MemInfoText(text, std::strlen(text)).available_bytes(), 2048ull * 1024u);
   const char *const none = "MemTotal: 16384 kB\nMemFree: 1 kB\n";
   CHECK_EQ(MemInfoText(none, std::strlen(none)).available_bytes(), 0u); }
+
+TEST(mem_info_text, a_process_status_gives_the_memory_it_has_in_ram)
+{ const char status[] = "Name:\tqemu\nVmPeak:\t 900 kB\nVmRSS:\t   9999 kB\nRssAnon:\t 4096 kB\nRssFile:\t 7 kB\nRssShmem:\t   2048 kB\n";
+  CHECK_EQ(MemInfoText(status, std::strlen(status)).own_resident_bytes(), 4096ull * 1024u);
+  CHECK_EQ(MemInfoText(status, std::strlen(status)).shared_resident_bytes(), 2048ull * 1024u);
+  CHECK_EQ(MemInfoText("Name: x\n", 8u).own_resident_bytes(), 0u); }
+
+TEST(mem_info_text, the_free_swap_is_read_and_is_zero_on_a_host_without_swap)
+{ const char text[] = "MemTotal: 16384 kB\nSwapTotal: 4096 kB\nSwapFree:  2048 kB\n";
+  CHECK_EQ(MemInfoText(text, std::strlen(text)).swap_free_bytes(), 2048ull * 1024u);
+  CHECK_EQ(MemInfoText("MemTotal: 1 kB\n", 15u).swap_free_bytes(), 0u); }

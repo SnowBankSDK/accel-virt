@@ -16,6 +16,7 @@ public:
 
     uint64_t now_ms() override;
     bool     available(uint64_t &bytes) override;
+    bool     swap_free(uint64_t &bytes) override;
     void     relieve() override;
 
 private:

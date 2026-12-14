@@ -35,7 +35,8 @@ public:
 private:
     static constexpr size_t most_line = 320u;
 
-    uint64_t   host_total();
+    uint64_t   host_ram_budget(uint64_t &total, uint64_t &available);
+    uint64_t   guest_ram_owed();
 
     Host      &host_;
     CapsetInfo info_;

@@ -2,6 +2,7 @@
 #include "device/context/device_context_table.hpp"
 #include "device/gpu/device_capset.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/context/host_ram_policy.hpp"
 #include "harness/host/host_violation.hpp"
 #include "device/feasibility/host_feasibility.hpp"
 #include "harness/host/mock_host.hpp"
@@ -110,6 +111,7 @@ TEST(device_capset, describe_is_main_loop_only)
                Status::ok);
   host.join_thread(thread);
   CHECK(host.claim(HostViolation::main_loop_required));
+  CHECK(host.claim(HostViolation::main_loop_required));
   CHECK(host.claim(HostViolation::main_loop_required)); }
 
 TEST(device_capset_resolve_display, the_bit_follows_the_display_and_is_decided_once)
@@ -180,6 +182,26 @@ TEST(device_capset_host_ram, the_guest_is_told_the_hosts_memory_less_its_own_ram
   capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
   CHECK_EQ(capset.info().gpu().shared_memory(), (13ull << 30) + (1ull << 29)); }
 
+TEST(device_capset_host_ram, a_host_with_less_available_than_the_budget_tells_the_guest_what_it_has)
+{ MockHost host;
+  host.add_gpu(GpuIdentity(0x8086u, 0x46A6u, GpuIdentity::integrated_gpu, first, 12ull << 30, 0u, "Intel Iris Xe"));
+  meminfo(host, "MemTotal:       16777216 kB\nMemFree: 1 kB\nMemAvailable:    9961472 kB\n");
+  const char status[] = "Name:\tqemu\nVmRSS:\t 4194304 kB\nRssAnon:\t 2097152 kB\nRssFile:\t 1048576 kB\nRssShmem:\t 1048576 kB\n";
+  host.add_file("/proc/self/status", status, std::strlen(status));
+  host.set_guest_memory_bytes(5ull << 30);
+  DeviceCapset capset(host);
+  capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
+  CHECK_EQ(capset.info().gpu().shared_memory(), 7ull << 30);
+  CHECK_EQ(capset.info().gpu().local_memory(), 3ull << 30);
+  MockHost untouched;
+  untouched.add_gpu(GpuIdentity(0x8086u, 0x46A6u, GpuIdentity::integrated_gpu, first, 12ull << 30, 0u, "Intel Iris Xe"));
+  meminfo(untouched, "MemTotal:       16777216 kB\nMemAvailable:    9961472 kB\n");
+  untouched.set_guest_memory_bytes(5ull << 30);
+  DeviceCapset whole(untouched);
+  whole.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(untouched));
+  CHECK_EQ(whole.info().gpu().shared_memory(), 7ull << 30);
+  CHECK_EQ(whole.info().gpu().local_memory(), 1ull << 29); }
+
 TEST(device_capset_host_ram, an_explicit_reserve_replaces_the_desktop_s_auto_share)
 { MockHost host;
   host.add_gpu(first);
@@ -212,8 +234,8 @@ TEST(device_capset_host_ram, an_integrated_gpu_advertises_no_more_local_memory_t
   host.set_guest_memory_bytes(8ull << 30);
   DeviceCapset integrated(host);
   integrated.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
-  CHECK_EQ(integrated.info().gpu().local_memory(), integrated.info().gpu().shared_memory());
-  CHECK_EQ(integrated.info().gpu().local_memory(), 4ull << 30);
+  CHECK_EQ(integrated.info().gpu().shared_memory(), 4ull << 30);
+  CHECK_EQ(integrated.info().gpu().local_memory(), (4ull << 30) - av::HostRamPolicy::staging_share);
   DeviceCapset discrete(host);
   discrete.describe(1u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
   CHECK(discrete.info().gpu().local_memory() > (4ull << 30)); }

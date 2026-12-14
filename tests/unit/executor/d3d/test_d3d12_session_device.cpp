@@ -1900,18 +1900,13 @@ TEST(d3d12_session_device, evicted_buffers_leave_the_video_memory_count_until_th
     CHECK(av_d3d12_Evict12(wire, 0x7FFu, &evicted));
     CHECK(av_d3d12_Finish12(wire, &removed));
     CHECK_EQ(removed, 0u);
-    if (vram->used() == video) {
-        std::fprintf(stderr, "this GPU's driver pages no device memory out: evicted buffers stay counted as video memory\n");
-        backend.shut_down();
-        return;
-    }
     std::fprintf(stderr, "video memory %llu MiB, %llu MiB once evicted, %llu MiB evicted; host memory %llu MiB, %llu MiB\n",
                  static_cast<unsigned long long>(video >> 20u), static_cast<unsigned long long>(vram->used() >> 20u),
                  static_cast<unsigned long long>(vram->paged() >> 20u),
                  static_cast<unsigned long long>(system >> 20u), static_cast<unsigned long long>(host->used() >> 20u));
     CHECK(vram->used() + count * bytes <= video + slack);
     CHECK(vram->paged() >= count * bytes);
-    CHECK_EQ(vram->spilled(), 0u);
+    if (!vram->shares_host_ram()) CHECK_EQ(vram->spilled(), 0u);
     CHECK(host->used() <= system + slack);
     for (std::uint32_t at = 0u; at < count; at++) {
         hresult = 1u;

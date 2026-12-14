@@ -17,6 +17,9 @@ class SessionLease;
 
 class VramBudget {
 public:
+    // The pool of memory an application maps on a GPU whose video memory is the host's RAM: no heap of the device.
+    static constexpr uint32_t staging_pool = VK_MAX_MEMORY_HEAPS;
+
     explicit VramBudget(BlockSource &blocks);
     VramBudget(const VramBudget &) = delete;
     VramBudget &operator=(const VramBudget &) = delete;
@@ -24,6 +27,8 @@ public:
     void     bind(ByteLedger *vram, ByteLedger *host);
     void     reserve_from(SessionLease *lease);
     void     learn(const VkPhysicalDeviceMemoryProperties &host);
+    void     stage_mapped(bool staged);
+    uint32_t pool_of(uint32_t heap, uint32_t host_type) const;
     void     clamp(VkPhysicalDeviceMemoryProperties &answer) const;
     void     clamp(VkPhysicalDeviceProperties2 &answer) const;
     void     report(VkPhysicalDeviceMemoryBudgetPropertiesEXT &budget) const;
@@ -52,6 +57,7 @@ private:
     VramAccount                      account_;
     VramAccount                      host_account_;
     uint64_t                         used_[VK_MAX_MEMORY_HEAPS];
+    bool                             staged_;
     KeyedSlots<uint64_t, Allocation> allocations_;
 };
 

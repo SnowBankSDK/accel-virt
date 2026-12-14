@@ -26,11 +26,16 @@ void DeviceCapset::describe(uint32_t gpu_index, uint32_t sub_apis, uint64_t feat
     host_.require_main_loop("DeviceCapset::describe");
     if (sub_apis == 0u) return;
     const GpuIdentity gpu = host_.gpu_identity(gpu_index);
-    const uint64_t total = host_total();
+    uint64_t       total = 0u;
+    uint64_t       available = 0u;
+    const uint64_t host_ram = host_ram_budget(total, available);
     const uint32_t type = gpu.device_type() > GpuIdentity::cpu ? GpuIdentity::other_gpu : gpu.device_type();
-    const uint64_t host_ram = HostRamPolicy(host_ram_reserve_mib_).budget_for(total, host_.guest_memory_bytes());
     const uint64_t vram = VramPolicy(vram_reserve_mib_).cap_for(gpu.local_memory());
-    const uint64_t local = type == GpuIdentity::integrated_gpu && host_ram != 0u && host_ram < vram ? host_ram : vram;
+    // The host's RAM budget is a cap the host enforces by what it has available at each request. The video memory of
+    // a GPU whose memory is that RAM is a figure Windows is told once: it is sized by what the host has available now.
+    const HostRamPolicy policy(host_ram_reserve_mib_);
+    const uint64_t      shared = policy.video_share_of(policy.budget_within(host_ram, total, available, guest_ram_owed()));
+    const uint64_t local = type == GpuIdentity::integrated_gpu && host_ram != 0u && shared < vram ? shared : vram;
     info_ = CapsetInfo(ProtocolVersion(ProtocolVersion::current_major, ProtocolVersion::current_minor),
                        sub_apis, DeviceContextTable::max_contexts,
                        RingHeader::lowest_order, RingHeader::highest_order, features,
@@ -41,13 +46,31 @@ void DeviceCapset::describe(uint32_t gpu_index, uint32_t sub_apis, uint64_t feat
     described_ = true;
 }
 
-uint64_t DeviceCapset::host_total()
+uint64_t DeviceCapset::host_ram_budget(uint64_t &total, uint64_t &available)
 {
-    AV_SCOPE("DeviceCapset::host_total");
+    AV_SCOPE("DeviceCapset::host_ram_budget");
     char   text[256] = {};
     size_t length = 0u;
+    total = 0u;
+    available = 0u;
     if (host_.read_file("/proc/meminfo", text, sizeof text, length) != Status::ok) return 0u;
-    return MemInfoText(text, length).total_bytes();
+    const MemInfoText   meminfo(text, length);
+    const HostRamPolicy policy(host_ram_reserve_mib_);
+    total = meminfo.total_bytes();
+    available = meminfo.available_bytes();
+    return policy.budget_for(total, host_.guest_memory_bytes());
+}
+
+// What this process has yet to take from the host, which the host's available memory still counts.
+uint64_t DeviceCapset::guest_ram_owed()
+{
+    AV_SCOPE("DeviceCapset::guest_ram_owed");
+    char           text[2048] = {};
+    size_t         length = 0u;
+    const HostRamPolicy policy(host_ram_reserve_mib_);
+    if (host_.read_file("/proc/self/status", text, sizeof text, length) != Status::ok) return policy.owed_to(host_.guest_memory_bytes(), 0u, 0u);
+    const MemInfoText status(text, length);
+    return policy.owed_to(host_.guest_memory_bytes(), status.own_resident_bytes(), status.shared_resident_bytes());
 }
 
 void DeviceCapset::reserve_host_ram(uint32_t mib)

@@ -132,7 +132,7 @@ uint32_t ExecutorRoot::sub_apis() const
 }
 
 uint32_t ExecutorRoot::open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserve_mib, uint64_t host_ram_bytes,
-                                   uint64_t host_ram_floor_bytes, uint32_t flags)
+                                   uint64_t host_ram_floor_bytes, uint32_t flags, uint64_t video_bytes)
 {
     AV_SCOPE("ExecutorRoot::open_domain");
     const ThreadLockHold held(domain_lock_);
@@ -152,6 +152,7 @@ uint32_t ExecutorRoot::open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserv
     }
     VramLedger *const ledger = apis_->vram_ledger(gpu->index());
     if (ledger != nullptr) ledger->reserve_vram(vram_reserve_mib);
+    if (ledger != nullptr) ledger->tell(video_bytes);
     D3d11HostDevice *const device11 = apis_->d3d11_device(gpu->index());
     if (device11 != nullptr && ledger != nullptr) device11->advertise_video_memory(ledger->advertised());
     if (source != nullptr) source->use_vram_ledger(ledger);
@@ -497,6 +498,7 @@ bool ExecutorRoot::bind(uint32_t slot, uint32_t sub_api, const HostGpu &gpu, con
     }
     default:
         vulkan_[slot].object().use_vram(apis_->vram_ledger(gpu.index()), apis_->host_ram_ledger());
+        vulkan_[slot].object().stage_mapped_memory(apis_->vram_ledger(gpu.index()) != nullptr && apis_->vram_ledger(gpu.index())->shares_host_ram());
         vulkan_[slot].object().gate_lifecycle(apis_->lifecycle_gate(gpu.index()));
         vulkan_[slot].object().initialize(gpu, apis_->memory_source(gpu.index()), sessions_[slot].object().imports());
         started = true;
@@ -504,10 +506,9 @@ bool ExecutorRoot::bind(uint32_t slot, uint32_t sub_api, const HostGpu &gpu, con
     }
     if (started) {
         SessionLease &lease = sessions_[slot].object().lease();
-        // What the host keeps in its RAM for a GPU that has no memory of its own is that GPU's device memory all the same.
-        VramLedger *const device = apis_->vram_ledger(gpu.index());
-        const bool        shared = device != nullptr && device->shares_host_ram();
-        lease.bind(device, shared ? static_cast<ByteLedger *>(device) : apis_->host_ram_ledger());
+        // Staging and readback memory is the host's RAM on every GPU. Counted as video memory where the video memory is
+        // the host's RAM too, an application that had filled the video memory was refused the buffer it reads it through.
+        lease.bind(apis_->vram_ledger(gpu.index()), apis_->host_ram_ledger());
         backend_in(slot, sub_api)->lease_from(&lease);
         if (sub_api == AV_EXECUTOR_SUB_API_D3D) lease.open(LeaseRecord::direct3d_initial_bytes);
         if (sub_api == AV_EXECUTOR_SUB_API_VULKAN) lease.open();

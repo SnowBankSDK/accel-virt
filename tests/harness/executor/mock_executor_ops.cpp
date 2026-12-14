@@ -118,7 +118,7 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
         mock.signal_context_ = context;
     };
     table_.open_domain = [](void *opaque, const std::uint8_t *gpu_uuid, std::uint32_t reserve,
-                              std::uint64_t host_ram, std::uint64_t floor, std::uint32_t flags) -> std::uint32_t {
+                              std::uint64_t host_ram, std::uint64_t floor, std::uint32_t flags, std::uint64_t video) -> std::uint32_t {
         MockExecutorOps &mock = mock_of(opaque);
         Lock             lock(mock.lock_);
         if (mock.refuse_domain_ != 0u && --mock.refuse_domain_ == 0u) return 0u;
@@ -127,6 +127,7 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
         mock.last_host_ram_bytes_ = host_ram;
         mock.last_host_ram_floor_bytes_ = floor;
         mock.last_domain_flags_ = flags;
+        mock.last_video_bytes_ = video;
         return domain_bit | ++mock.domains_opened_;
     };
     table_.shares_memory = [](void *opaque, std::uint32_t domain) -> std::uint32_t {
@@ -488,6 +489,7 @@ void MockExecutorOps::share_no_memory() { Lock lock(lock_); shares_memory_ = fal
 std::uint32_t MockExecutorOps::sharing_questions() { Lock lock(lock_); return sharing_questions_; }
 std::uint32_t MockExecutorOps::last_sharing_domain() { Lock lock(lock_); return last_sharing_domain_; }
 std::uint64_t MockExecutorOps::last_host_ram_floor_bytes() { Lock lock(lock_); return last_host_ram_floor_bytes_; }
+std::uint64_t MockExecutorOps::last_video_bytes() { Lock lock(lock_); return last_video_bytes_; }
 std::uint32_t MockExecutorOps::misuses() { return misuses_.load(); }
 
 bool MockExecutorOps::fires(std::uint32_t &countdown)

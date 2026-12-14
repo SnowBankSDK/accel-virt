@@ -43,6 +43,18 @@ bool ProcMemoryGauge::available(uint64_t &bytes)
     return true;
 }
 
+bool ProcMemoryGauge::swap_free(uint64_t &bytes)
+{
+    AV_SCOPE("ProcMemoryGauge::swap_free");
+    if (fd_ < 0) fd_ = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+    if (fd_ < 0) return false;
+    char          text[4096];
+    const ssize_t length = pread(fd_, text, sizeof text, 0);
+    if (length <= 0) return false;
+    bytes = MemInfoText(text, static_cast<size_t>(length)).swap_free_bytes();
+    return true;
+}
+
 void ProcMemoryGauge::relieve()
 {
     AV_SCOPE("ProcMemoryGauge::relieve");

@@ -7,6 +7,7 @@
 #include "proto/context/vram_policy.hpp"
 #include "executor/vulkan/vulkan_backend.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/context/host_ram_policy.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "harness/platform/failing_blocks.hpp"
 
@@ -546,15 +547,15 @@ TEST(vram_budget, an_integrated_gpus_heap_budget_is_bounded_by_the_host_ram_it_t
   budget.learn(guest_view());
   VkPhysicalDeviceMemoryProperties answer = guest_view();
   budget.clamp(answer);
-  CHECK_EQ(answer.memoryHeaps[0].size, 3 * gib);
+  CHECK_EQ(answer.memoryHeaps[0].size, 3 * gib - av::HostRamPolicy::staging_share);
   CHECK(budget.admit(0u, gib));
   VkPhysicalDeviceMemoryBudgetPropertiesEXT report = {};
   budget.report(report);
-  CHECK_EQ(report.heapBudget[0], 3 * gib);
+  CHECK_EQ(report.heapBudget[0], 3 * gib - av::HostRamPolicy::staging_share);
   gauge.set(4 * gib + gib / 2u, HostRamLedger::refresh_ms);
   CHECK(!budget.admit(0u, gib));
   budget.report(report);
-  CHECK_EQ(report.heapBudget[0], gib + gib / 2u); }
+  CHECK_EQ(report.heapBudget[0], gib + gib / 2u - av::HostRamPolicy::staging_share); }
 
 TEST(vram_budget, an_integrated_gpus_budget_is_what_a_take_is_granted_after_a_reading_that_does_not_show_its_takes)
 { av::FailingBlocks blocks;
@@ -575,7 +576,7 @@ TEST(vram_budget, an_integrated_gpus_budget_is_what_a_take_is_granted_after_a_re
   VkPhysicalDeviceMemoryBudgetPropertiesEXT report = {};
   budget.report(report);
   CHECK_EQ(report.heapUsage[0], 3 * gib);
-  CHECK_EQ(report.heapBudget[0], 6 * gib);
+  CHECK_EQ(report.heapBudget[0], 6 * gib - av::HostRamPolicy::staging_share);
   gauge.now += HostRamLedger::refresh_ms;
   CHECK(!budget.admit(0u, report.heapBudget[0] - report.heapUsage[0] + 1u));
   CHECK(budget.admit(0u, report.heapBudget[0] - report.heapUsage[0]));
@@ -791,3 +792,52 @@ TEST(vram_budget, a_system_heap_allocation_is_refused_while_the_host_is_below_it
   CHECK_EQ(host.used(), std::uint64_t{0});
   gauge.set(20 * gib, HostRamLedger::refresh_ms);
   CHECK(budget.admit(1u, 2 * gib)); }
+
+TEST(vram_budget, memory_an_application_maps_where_video_memory_is_the_hosts_ram_is_system_memory_and_fits_beside_full_video_memory)
+{ av::FailingBlocks blocks;
+  HostRamLedger host;
+  host.budget(4 * gib);
+  VramLedger ledger;
+  ledger.learn(8 * gib);
+  ledger.share_host_ram(&host);
+  VkPhysicalDeviceMemoryProperties one_heap = {};
+  one_heap.memoryHeapCount = 1u;
+  one_heap.memoryHeaps[0].size = 8 * gib;
+  one_heap.memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+  one_heap.memoryTypeCount = 2u;
+  one_heap.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  one_heap.memoryTypes[1].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+  VramBudget budget(blocks);
+  budget.bind(&ledger, &host);
+  budget.learn(one_heap);
+  CHECK_EQ(budget.pool_of(0u, 0u), 0u);
+  CHECK_EQ(budget.pool_of(0u, 1u), 0u);
+  budget.stage_mapped(true);
+  CHECK_EQ(budget.pool_of(0u, 0u), 0u);
+  CHECK_EQ(budget.pool_of(0u, 1u), VramBudget::staging_pool);
+  CHECK_EQ(budget.pool_of(0u, 7u), 0u);
+  CHECK(budget.system(VramBudget::staging_pool));
+  const std::uint64_t video = ledger.cap();
+  CHECK(video < 4 * gib);
+  CHECK(budget.admit(0u, video));
+  CHECK(!budget.admit(0u, 1u << 20u));
+  const std::uint32_t pool = budget.pool_of(0u, 1u);
+  CHECK(budget.admit(pool, 256u << 20u));
+  CHECK_EQ(budget.commit(pool, 0x9000u, 256u << 20u), av::Status::ok);
+  CHECK_EQ(budget.host_held(), 256ull << 20u);
+  CHECK_EQ(budget.held(), video);
+  CHECK_EQ(budget.used(0u), 0u);
+  CHECK(!budget.admit(pool, 4 * gib));
+  budget.release(0x9000u);
+  CHECK_EQ(budget.host_held(), 0u);
+  budget.refund(0u, video);
+  CHECK_EQ(host.used(), 0u);
+  CHECK(budget.invariants_hold()); }
+
+TEST(vulkan_vram_cap, staging_mapped_memory_leaves_memory_that_is_not_mapped_counted_as_video_memory)
+{ Rig rig;
+  rig.backend().stage_mapped_memory(true);
+  static_cast<void>(rig.properties());
+  VkDeviceMemory made = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made)), static_cast<int>(VK_SUCCESS));
+  CHECK_EQ(rig.ledger().used(), gib); }

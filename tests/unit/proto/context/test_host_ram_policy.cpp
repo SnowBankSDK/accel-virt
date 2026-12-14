@@ -61,3 +61,26 @@ TEST(host_ram_policy, an_explicit_floor_is_what_was_asked_and_never_below_half_a
 { CHECK_EQ(HostRamPolicy(2048u).floor_for(30 * gib), 2 * gib);
   CHECK_EQ(HostRamPolicy(16384u).floor_for(30 * gib), 16 * gib);
   CHECK_EQ(HostRamPolicy(1u).floor_for(30 * gib), gib / 2u); }
+
+TEST(host_ram_policy, a_host_that_uses_more_than_its_reserve_has_the_budget_of_what_it_has_available)
+{ const HostRamPolicy policy;
+  const std::uint64_t budget = policy.budget_for(16 * gib, 5 * gib);
+  CHECK_EQ(budget, 7 * gib);
+  CHECK_EQ(policy.budget_within(budget, 16 * gib, 11 * gib, 5 * gib), 4 * gib);
+  CHECK_EQ(policy.budget_within(budget, 16 * gib, 9 * gib + gib / 2u, 0u), 7 * gib);
+  CHECK_EQ(policy.budget_within(budget, 16 * gib, 16 * gib, 5 * gib), budget);
+  CHECK_EQ(policy.budget_within(budget, 16 * gib, 3 * gib, 5 * gib), HostRamPolicy::least_budget);
+  CHECK_EQ(policy.budget_within(budget, 16 * gib, 0u, 5 * gib), budget);
+  CHECK_EQ(policy.budget_within(0u, 16 * gib, 9 * gib, 5 * gib), 0u); }
+
+TEST(host_ram_policy, video_memory_that_is_the_hosts_ram_is_the_budget_less_the_staging_share)
+{ const HostRamPolicy policy;
+  CHECK_EQ(policy.video_share_of(4 * gib), 4 * gib - HostRamPolicy::staging_share);
+  CHECK_EQ(policy.video_share_of(gib), gib / 2u);
+  CHECK_EQ(policy.video_share_of(0u), 0u); }
+
+TEST(host_ram_policy, a_vm_is_owed_the_guest_ram_it_has_not_touched_and_the_stacks_share_it_has_not_taken)
+{ const HostRamPolicy policy;
+  CHECK_EQ(policy.owed_to(5 * gib, 0u, 0u), 5 * gib + HostRamPolicy::stack_share);
+  CHECK_EQ(policy.owed_to(5 * gib, gib, 2 * gib), 3 * gib + HostRamPolicy::stack_share - gib);
+  CHECK_EQ(policy.owed_to(5 * gib, 3 * gib, 6 * gib), 0u); }

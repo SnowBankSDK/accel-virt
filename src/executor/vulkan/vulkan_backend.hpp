@@ -82,6 +82,7 @@ public:
     VulkanBackend(BlockSource &blocks, DriverLog &lines);
 
     void use_vram(ByteLedger *vram, ByteLedger *host);
+    void stage_mapped_memory(bool staged);
     void gate_lifecycle(HostLifecycleGate *gate);
     void initialize(const HostGpu &gpu, HostMemorySource *source, ImportTable &imports);
 

@@ -44,7 +44,7 @@ Status LocalContextPlane::start(const uint8_t *gpu_uuid, const CapsetInfo &capse
         capset.has_feature(CapsetInfo::feature_guest_pat_honoured) ? AV_DOMAIN_GUEST_PAT_HONOURED : 0u;
     if (library_.domain() == 0u) static_cast<void>(library_.open_domain(gpu_uuid, capset.vram_reserve_mib(),
                                                                       capset.gpu().shared_memory(), capset.host_ram_floor(),
-                                                                      flags));
+                                                                      flags, capset.gpu().local_memory()));
     return Status::ok;
 }
 

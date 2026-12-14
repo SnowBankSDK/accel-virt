@@ -18,9 +18,11 @@ public:
 
     [[nodiscard]] bool take(uint64_t bytes) override;
     [[nodiscard]] bool take_session(uint64_t bytes) override;
+    [[nodiscard]] bool take_video(uint64_t bytes);
     void               give(uint64_t bytes) override;
     void               hold(uint64_t bytes) override;
     uint64_t           admissible() const override;
+    uint64_t           admissible_video() const;
 
     void     budget(uint64_t bytes);
     uint64_t budget() const;
@@ -28,6 +30,7 @@ public:
     void     floor(uint64_t bytes);
     uint64_t floor() const;
     uint64_t available() const;
+    uint64_t swap_room();
     uint64_t credit() const;
     uint64_t tight_refusals() const;
     uint64_t unseen() const;
@@ -37,7 +40,8 @@ private:
     static constexpr uint64_t unread = UINT64_MAX - 1u;
     static constexpr uint64_t largest = UINT64_MAX - 2u;
 
-    bool admit(uint64_t bytes);
+    bool admit(uint64_t bytes, uint64_t above);
+    bool take_above(uint64_t bytes, uint64_t above);
     void read_first(uint64_t now);
     void refresh();
     void relieve();

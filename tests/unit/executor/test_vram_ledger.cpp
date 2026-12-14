@@ -4,6 +4,7 @@
 #include "executor/vram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "harness/framework/test_registry.hpp"
+#include "proto/context/host_ram_policy.hpp"
 #include "proto/context/vram_policy.hpp"
 
 #include <cstdint>
@@ -174,7 +175,7 @@ TEST(vram_ledger_uma, a_uma_gpus_take_is_refused_by_the_host_ram_floor)
   CHECK_EQ(host.used(), 0u);
   CHECK(ledger.take(5 * gib));
   CHECK_EQ(host.used(), 5 * gib);
-  CHECK_EQ(ledger.admissible(), gib);
+  CHECK_EQ(ledger.admissible(), gib - av::HostRamPolicy::staging_share);
   ledger.give(5 * gib);
   CHECK_EQ(ledger.used(), 0u);
   CHECK_EQ(host.used(), 0u);
@@ -189,8 +190,8 @@ TEST(vram_ledger_uma, a_uma_gpu_advertises_no_more_than_the_host_ram_budget)
   CHECK_EQ(ledger.advertised(), 14 * gib);
   ledger.share_host_ram(&host);
   CHECK(ledger.shares_host_ram());
-  CHECK_EQ(ledger.advertised(), 3 * gib);
-  CHECK_EQ(ledger.cap(), 3 * gib);
+  CHECK_EQ(ledger.advertised(), 3 * gib - av::HostRamPolicy::staging_share);
+  CHECK_EQ(ledger.cap(), 3 * gib - av::HostRamPolicy::staging_share);
   CHECK(!ledger.take(3 * gib + 1u));
   host.budget(0u);
   ledger.reserve_vram(0u);
@@ -313,6 +314,66 @@ TEST(vram_ledger, evicted_bytes_cost_the_host_only_what_exceeds_the_video_memory
     ledger.paged_back(half);
     CHECK_EQ(ledger.paged(), 0u);
     CHECK(ledger.invariants_hold());
+}
+
+TEST(vram_ledger, evicted_bytes_of_video_memory_that_is_the_hosts_ram_cost_the_host_what_its_swap_has_no_room_for)
+{
+    av::VramLedger      ledger;
+    av::HostRamLedger   host;
+    av::FakeMemoryGauge gauge;
+    host.watch(&gauge);
+    ledger.learn(1024ull << 20u);
+    ledger.share_host_ram(&host);
+    const std::uint64_t cap = ledger.cap();
+    const std::uint64_t half = cap / 2u;
+    const std::uint64_t before = host.used();
+    CHECK(ledger.take(half));
+    CHECK_EQ(host.used(), before + half);
+    ledger.give(half);
+    ledger.paged_out(half);
+    CHECK_EQ(ledger.used(), 0u);
+    CHECK_EQ(ledger.paged(), half);
+    CHECK_EQ(ledger.spilled(), half);
+    CHECK_EQ(host.used(), before + half);
+    ledger.paged_back(half);
+    CHECK_EQ(host.used(), before);
+
+    gauge.swap_bytes = half;
+    ledger.paged_out(half);
+    CHECK_EQ(ledger.spilled(), half - half / 2u);
+    CHECK_EQ(host.used(), before + half - half / 2u);
+    gauge.swap_bytes = 4u * cap;
+    CHECK(ledger.take(cap));
+    CHECK_EQ(ledger.spilled(), 0u);
+    CHECK_EQ(host.used(), before + cap);
+    ledger.give(cap);
+    ledger.paged_back(half);
+    CHECK_EQ(ledger.paged(), 0u);
+    CHECK_EQ(ledger.spilled(), 0u);
+    CHECK_EQ(host.used(), before);
+    CHECK(ledger.invariants_hold());
+}
+
+TEST(vram_ledger, video_memory_that_is_the_hosts_ram_is_capped_at_what_the_guest_was_told)
+{
+    av::VramLedger    ledger;
+    av::HostRamLedger host;
+    host.budget(8ull << 30u);
+    ledger.learn(12ull << 30u);
+    ledger.share_host_ram(&host);
+    const std::uint64_t policy = ledger.cap();
+    ledger.tell(2ull << 30u);
+    CHECK_EQ(ledger.cap(), 2ull << 30u);
+    CHECK_EQ(ledger.advertised(), 2ull << 30u);
+    ledger.tell(64ull << 30u);
+    CHECK_EQ(ledger.cap(), policy);
+    ledger.tell(0u);
+    CHECK_EQ(ledger.cap(), policy);
+    av::VramLedger discrete;
+    discrete.learn(8ull << 30u);
+    const std::uint64_t own = discrete.cap();
+    discrete.tell(1ull << 30u);
+    CHECK_EQ(discrete.cap(), own);
 }
 
 // A base ledger keeps no count of evicted bytes.

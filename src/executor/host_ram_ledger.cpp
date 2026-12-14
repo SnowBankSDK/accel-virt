@@ -1,5 +1,7 @@
 #include "executor/host_ram_ledger.hpp"
 
+#include "proto/context/host_ram_policy.hpp"
+
 #include "core/trace/function_scope.hpp"
 #include "executor/host_memory_gauge.hpp"
 
@@ -69,6 +71,17 @@ uint64_t HostRamLedger::unseen() const
     return __atomic_load_n(&unseen_, __ATOMIC_RELAXED);
 }
 
+// What the host's swap takes of memory an application evicted: half of what is free there, the other half being the
+// host's own. Evicted memory is memory its application does not use, which is what a kernel moves to swap first.
+uint64_t HostRamLedger::swap_room()
+{
+    AV_SCOPE("HostRamLedger::swap_room");
+    HostMemoryGauge *const gauge = __atomic_load_n(&gauge_, __ATOMIC_ACQUIRE);
+    uint64_t               free_now = 0u;
+    if (gauge == nullptr || !gauge->swap_free(free_now)) return 0u;
+    return free_now / 2u;
+}
+
 uint64_t HostRamLedger::admissible() const
 {
     AV_SCOPE("HostRamLedger::admissible");
@@ -83,7 +96,28 @@ uint64_t HostRamLedger::admissible() const
 bool HostRamLedger::take(uint64_t bytes)
 {
     AV_SCOPE("HostRamLedger::take");
-    if (!admit(bytes)) {
+    return take_above(bytes, 0u);
+}
+
+// Video memory that is the host's RAM leaves the staging share above the floor to the system memory of applications.
+bool HostRamLedger::take_video(uint64_t bytes)
+{
+    AV_SCOPE("HostRamLedger::take_video");
+    return take_above(bytes, HostRamPolicy::staging_share);
+}
+
+uint64_t HostRamLedger::admissible_video() const
+{
+    AV_SCOPE("HostRamLedger::admissible_video");
+    const uint64_t room = admissible();
+    if (__atomic_load_n(&gauge_, __ATOMIC_ACQUIRE) == nullptr || __atomic_load_n(&floor_, __ATOMIC_ACQUIRE) == 0u) return room;
+    return room > HostRamPolicy::staging_share ? room - HostRamPolicy::staging_share : 0u;
+}
+
+bool HostRamLedger::take_above(uint64_t bytes, uint64_t above)
+{
+    AV_SCOPE("HostRamLedger::take_above");
+    if (!admit(bytes, above)) {
         __atomic_fetch_add(&tight_refusals_, 1u, __ATOMIC_RELAXED);
         refuse();
         relieve();
@@ -125,12 +159,13 @@ void HostRamLedger::hold(uint64_t bytes)
     }
 }
 
-bool HostRamLedger::admit(uint64_t bytes)
+bool HostRamLedger::admit(uint64_t bytes, uint64_t above)
 {
     AV_SCOPE("HostRamLedger::admit");
     HostMemoryGauge *const gauge = __atomic_load_n(&gauge_, __ATOMIC_ACQUIRE);
-    const uint64_t         lowest = __atomic_load_n(&floor_, __ATOMIC_ACQUIRE);
-    if (gauge == nullptr || lowest == 0u) return true;
+    const uint64_t         floor = __atomic_load_n(&floor_, __ATOMIC_ACQUIRE);
+    if (gauge == nullptr || floor == 0u) return true;
+    const uint64_t lowest = floor + above;
     const uint64_t now = gauge->now_ms();
     uint64_t       left = __atomic_load_n(&available_, __ATOMIC_ACQUIRE);
     if (left == unread) {

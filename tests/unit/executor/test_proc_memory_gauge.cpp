@@ -53,3 +53,9 @@ TEST(proc_memory_gauge, a_ledger_refused_for_its_floor_relieves_the_real_host_an
   ledger.floor(4096u);
   CHECK(ledger.take(4096u));
   CHECK_EQ(ledger.used(), 4096u); }
+
+TEST(proc_memory_gauge, the_host_answers_its_free_swap)
+{ av::ProcMemoryGauge gauge;
+  std::uint64_t swap = UINT64_MAX;
+  CHECK(gauge.swap_free(swap));
+  CHECK(swap != UINT64_MAX); }

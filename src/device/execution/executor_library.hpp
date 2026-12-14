@@ -25,7 +25,7 @@ public:
     uint32_t             sub_apis() const;
 
     [[nodiscard]] Status open_domain(const uint8_t *gpu_uuid, uint32_t vram_reserve_mib, uint64_t host_ram_bytes,
-                                       uint64_t host_ram_floor_bytes, uint32_t flags);
+                                       uint64_t host_ram_floor_bytes, uint32_t flags, uint64_t video_bytes = 0u);
     void                 close_domain();
     uint32_t             domain() const;
     bool                 shares_memory() const;

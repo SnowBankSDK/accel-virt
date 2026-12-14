@@ -40,9 +40,10 @@ TEST(executor_library, the_host_ram_budget_goes_to_the_executor_with_the_domain)
 { MockExecutorOps ops(AV_EXECUTOR_SUB_API_VULKAN);
   ExecutorLibrary library;
   CHECK_STATUS(library.accept(&ops.table()), Status::ok);
-  CHECK_STATUS(library.open_domain(some_gpu, 0u, 13ull << 30, 7ull << 30, 0u), Status::ok);
+  CHECK_STATUS(library.open_domain(some_gpu, 0u, 13ull << 30, 7ull << 30, 0u, 5ull << 30), Status::ok);
   CHECK_EQ(ops.last_host_ram_bytes(), 13ull << 30);
   CHECK_EQ(ops.last_host_ram_floor_bytes(), 7ull << 30);
+  CHECK_EQ(ops.last_video_bytes(), 5ull << 30);
   library.close_domain(); }
 
 TEST(executor_library, the_domain_flags_go_to_the_executor_with_the_domain)
