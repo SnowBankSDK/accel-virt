@@ -1851,6 +1851,102 @@ TEST(d3d12_session_device, buffers_a_session_never_destroyed_give_their_memory_b
     }
 }
 
+// An application evicts what it does not need now to make room for what it does: on a GPU whose driver pages
+// device memory out, the evicted buffers leave the video memory count, cost the host's memory nothing while they
+// still fit beside what is in use, come back when made resident, and are refused that when no video memory is left.
+TEST(d3d12_session_device, evicted_buffers_leave_the_video_memory_count_until_they_are_made_resident_again)
+{
+    constexpr std::uint32_t count = 4u;
+    constexpr std::uint64_t bytes = 64ull << 20u;
+    constexpr std::uint64_t slack = 8ull << 20u;
+    constexpr std::uint32_t out_of_memory = 0x8007000Eu;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    std::uint32_t index = 0u;
+    while (index < apis.gpu_count() && apis.d3d12_device(index) != device12) index++;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    if (vram == nullptr) return;
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    av::D3dBackend backend(rig.log);
+    av::SessionShares session;
+    CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+    av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+    std::uint32_t hresult = 1u;
+    CHECK(av_d3d12_OpenDevice12(wire, 0u, &hresult));
+    CHECK_EQ(hresult, 0u);
+    ResourceDesc desc = {};
+    desc.width = bytes;
+    desc.dimension = dimension_buffer;
+    desc.height = 1u;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 1u;
+    desc.sample_count = 1u;
+    desc.layout = 1u;
+    for (std::uint32_t at = 0u; at < count; at++)
+        CHECK(av_d3d12_CreateCommittedResourceAsync12(wire, 0x600u + at, heap_of(heap_default), 0u, desc,
+                                                       state_copy_dest, ClearValue{}, 0x700000000ull + at * bytes));
+    std::uint32_t removed = 1u;
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    const std::uint64_t video = vram->used();
+    const std::uint64_t system = host->used();
+    for (std::uint32_t at = 0u; at < count; at++) CHECK(av_d3d12_Evict12(wire, 0x600u + at));
+    CHECK(av_d3d12_Evict12(wire, 0x7FFu));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    if (vram->used() == video) {
+        std::fprintf(stderr, "this GPU's driver pages no device memory out: evicted buffers stay counted as video memory\n");
+        backend.shut_down();
+        return;
+    }
+    std::fprintf(stderr, "video memory %llu MiB, %llu MiB once evicted, %llu MiB evicted; host memory %llu MiB, %llu MiB\n",
+                 static_cast<unsigned long long>(video >> 20u), static_cast<unsigned long long>(vram->used() >> 20u),
+                 static_cast<unsigned long long>(vram->paged() >> 20u),
+                 static_cast<unsigned long long>(system >> 20u), static_cast<unsigned long long>(host->used() >> 20u));
+    CHECK(vram->used() + count * bytes <= video + slack);
+    CHECK(vram->paged() >= count * bytes);
+    CHECK_EQ(vram->spilled(), 0u);
+    CHECK(host->used() <= system + slack);
+    for (std::uint32_t at = 0u; at < count; at++) {
+        hresult = 1u;
+        CHECK(av_d3d12_MakeResident12(wire, 0x600u + at, &hresult));
+        CHECK_EQ(hresult, 0u);
+    }
+    CHECK(vram->used() + slack >= video);
+    CHECK_EQ(vram->paged(), 0u);
+    hresult = 1u;
+    CHECK(av_d3d12_MakeResident12(wire, 0x7FFu, &hresult));
+    CHECK_EQ(hresult, 0u);
+
+    CHECK(av_d3d12_Evict12(wire, 0x600u));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    const std::uint64_t room = vram->free_bytes() > bytes / 2u ? vram->free_bytes() - bytes / 2u : 0u;
+    CHECK(room != 0u && vram->take(room));
+    hresult = 0u;
+    CHECK(av_d3d12_MakeResident12(wire, 0x600u, &hresult));
+    CHECK_EQ(hresult, out_of_memory);
+    vram->give(room);
+    hresult = 1u;
+    CHECK(av_d3d12_MakeResident12(wire, 0x600u, &hresult));
+    CHECK_EQ(hresult, 0u);
+
+    CHECK(av_d3d12_Evict12(wire, 0x601u));
+    CHECK(av_d3d12_Destroy12(wire, 0x601u));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    backend.shut_down();
+    device11->retire_shares();
+    CHECK(vram->used() + count * bytes <= video + slack);
+    CHECK_EQ(vram->paged(), 0u);
+    CHECK_EQ(vram->spilled(), 0u);
+    CHECK(host->used() <= system + slack);
+}
+
 // What the guest sends when a program opens its own shared heap on the device that made it: the heap itself under
 // a second id, a buffer over all of it as the runtime's name for it, and placed buffers at the opened heap's own
 // addresses. A buffer made right after the opened heap's range must not meet it.

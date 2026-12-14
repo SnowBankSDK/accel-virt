@@ -282,6 +282,22 @@ another process opens it by. The same host object in every session: nothing is c
 params = ["u32 object", "u64 key"]
 
 [[command]]
+name = "Evict12"
+id = 0x110c
+doc = """The application evicted `object`, a heap or a committed resource: the host stops counting its memory as the
+GPU's video memory and counts it as host memory, where the host has room for it and its driver can page it out.
+An `object` the host holds no memory of its own for is left as it is."""
+params = ["u32 object"]
+
+[[command]]
+name = "MakeResident12"
+id = 0x110d
+doc = """The application made `object` resident again: its memory is counted as the GPU's video memory once more.
+`hresult` is 0, or E_OUTOFMEMORY when the GPU has no video memory left for it and the object stays evicted."""
+params = ["u32 object"]
+reply = ["u32 hresult"]
+
+[[command]]
 name = "OpenObject12"
 id = 0x110a
 doc = """The heap or resource another session shared under `key` becomes `object` in this one. `kind` is 1 for a

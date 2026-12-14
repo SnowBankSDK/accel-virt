@@ -65,6 +65,13 @@ namespace av::d3d12proto {
 // sessions of the host adapter under `key`, the identity the miniport minted over its kernel allocation, which
 // another process opens it by. The same host object in every session: nothing is copied.
 [[nodiscard]] bool av_d3d12_ShareObject12(::av::ClientTransport& t, uint32_t object, uint64_t key);
+// The application evicted `object`, a heap or a committed resource: the host stops counting its memory as the
+// GPU's video memory and counts it as host memory, where the host has room for it and its driver can page it out.
+// An `object` the host holds no memory of its own for is left as it is.
+[[nodiscard]] bool av_d3d12_Evict12(::av::ClientTransport& t, uint32_t object);
+// The application made `object` resident again: its memory is counted as the GPU's video memory once more.
+// `hresult` is 0, or E_OUTOFMEMORY when the GPU has no video memory left for it and the object stays evicted.
+[[nodiscard]] bool av_d3d12_MakeResident12(::av::ClientTransport& t, uint32_t object, uint32_t* hresult);
 // The heap or resource another session shared under `key` becomes `object` in this one. `kind` is 1 for a
 // resource, 2 for a heap and 0 when no session shared `key`; a resource answers its description and is placed at
 // `address` in the guest's space, a heap its size.

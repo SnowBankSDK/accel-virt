@@ -235,6 +235,26 @@ bool av_d3d12_ShareObject12(::av::ClientTransport& t, uint32_t object, uint64_t 
     return t.send_async(kCmd_ShareObject12, b) == ::av::TransportResult::ok;
 }
 
+bool av_d3d12_Evict12(::av::ClientTransport& t, uint32_t object) {
+    AV_SCOPE("av_d3d12_Evict12");
+    ::av::WireWriter b = t.request_writer();
+    b.write_pod<uint32_t>(object);
+    return t.send_async(kCmd_Evict12, b) == ::av::TransportResult::ok;
+}
+
+bool av_d3d12_MakeResident12(::av::ClientTransport& t, uint32_t object, uint32_t* hresult) {
+    AV_SCOPE("av_d3d12_MakeResident12");
+    ::av::WireWriter b = t.request_writer();
+    b.write_pod<uint32_t>(object);
+    const ::av::SyncCallScope call{t};
+    ::av::WireReader r{nullptr, 0u};
+    if (t.send_sync(kCmd_MakeResident12, b, r) != ::av::TransportResult::ok) return false;
+    { uint32_t value{};
+      if (!r.read_pod(value)) return false;
+      if (hresult != nullptr) *hresult = value; }
+    return r.remaining() == 0u;
+}
+
 bool av_d3d12_OpenObject12(::av::ClientTransport& t, uint32_t object, uint64_t key, uint64_t address, uint32_t* kind, uint32_t* dimension, uint32_t* height, uint32_t* depth_or_array, uint32_t* mip_levels, uint32_t* format, uint32_t* sample_count, uint32_t* flags, uint64_t* width, uint64_t* size) {
     AV_SCOPE("av_d3d12_OpenObject12");
     ::av::WireWriter b = t.request_writer();

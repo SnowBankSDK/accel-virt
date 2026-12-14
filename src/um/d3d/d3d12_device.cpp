@@ -264,14 +264,53 @@ HRESULT D3d12Device::make_resident(D3D12DDIARG_MAKERESIDENT_0001 *args)
 {
     AV_SCOPE("D3d12Device::make_resident");
     if (args == nullptr || !residency_.constructed()) return E_INVALIDARG;
-    return residency_.object().make_resident(*args);
+    const HRESULT paged = residency_.object().make_resident(*args);
+    if (FAILED(paged) && paged != E_PENDING) return paged;
+    const HRESULT hosted = host_make_resident(*args);
+    return FAILED(hosted) ? hosted : paged;
 }
 
 HRESULT D3d12Device::evict(const D3D12DDIARG_EVICT *args)
 {
     AV_SCOPE("D3d12Device::evict");
     if (args == nullptr || !residency_.constructed()) return E_INVALIDARG;
-    return residency_.object().evict(*args);
+    const HRESULT evicted = residency_.object().evict(*args);
+    if (FAILED(evicted)) return evicted;
+    for (uint32_t index = 0u; args->pObjects != nullptr && index < args->NumObjects; index++) {
+        const uint32_t object = host_object_of(args->pObjects[index]);
+        if (object != 0u && !sent(d3d12proto::av_d3d12_Evict12(wire(), object), "Evict12"))
+            return DXGI_ERROR_DEVICE_REMOVED;
+    }
+    return S_OK;
+}
+
+// The host's memory is the GPU's own: Windows pages nothing of it, so the host is told which objects the application
+// wants resident, and answers when the GPU has no video memory left for one.
+HRESULT D3d12Device::host_make_resident(const D3D12DDIARG_MAKERESIDENT_0001 &args)
+{
+    AV_SCOPE("D3d12Device::host_make_resident");
+    for (uint32_t index = 0u; args.pObjects != nullptr && index < args.NumObjects; index++) {
+        const uint32_t object = host_object_of(args.pObjects[index]);
+        if (object == 0u) continue;
+        uint32_t hresult = 0u;
+        if (!sent(d3d12proto::av_d3d12_MakeResident12(wire(), object, &hresult), "MakeResident12"))
+            return DXGI_ERROR_DEVICE_REMOVED;
+        if (FAILED(static_cast<HRESULT>(hresult))) return static_cast<HRESULT>(hresult);
+    }
+    return S_OK;
+}
+
+uint32_t D3d12Device::host_object_of(const D3D12DDI_HANDLE_AND_TYPE &object) const
+{
+    AV_SCOPE("D3d12Device::host_object_of");
+    if (object.Handle == nullptr) return 0u;
+    if (object.Type == D3D12DDI_HT_HEAP) {
+        const auto &heap = *static_cast<const HeapRecord *>(object.Handle);
+        return heap.header.stamp.holds(HeapRecord::tag) ? heap.header.stamp.id() : 0u;
+    }
+    if (object.Type != D3D12DDI_HT_0012_RESOURCE) return 0u;
+    const auto &resource = *static_cast<const ResourceRecord *>(object.Handle);
+    return resource.header.stamp.holds(ResourceRecord::tag) ? resource.header.stamp.id() : 0u;
 }
 
 SIZE_T D3d12Device::calc_private_command_queue_size(const D3D12DDIARG_CREATECOMMANDQUEUE_0050 *)

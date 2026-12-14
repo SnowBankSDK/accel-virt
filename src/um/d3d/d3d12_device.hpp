@@ -74,6 +74,8 @@ private:
     uint32_t next_id();
     void     stamp(RecordHeader &header, uint32_t tag, uint32_t id);
     bool     sent(bool sent_ok, const char *what);
+    HRESULT  host_make_resident(const D3D12DDIARG_MAKERESIDENT_0001 &args);
+    uint32_t host_object_of(const D3D12DDI_HANDLE_AND_TYPE &object) const;
     bool     follow(const QueueRecord &queue);
 
     d3d12proto::ResourceDesc resource_desc(const D3D12DDIARG_CREATERESOURCE_0109 &args) const;

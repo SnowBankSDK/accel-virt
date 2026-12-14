@@ -924,6 +924,33 @@ bool D3d12Session::on_ShareObject12(uint32_t object, uint64_t key)
     return shares_->publish_resource(key, shared, ShareOrigin::d3d12) == Status::ok;
 }
 
+// A guest also evicts objects the host made nothing pageable for: a resource placed in a heap, one of a heap the
+// guest's own memory backs, one whose creation was refused. Those are left as they are.
+bool D3d12Session::on_Evict12(uint32_t object)
+{
+    AV_SCOPE("D3d12Session::on_Evict12");
+    D3dObjectKind kind = D3dObjectKind::none;
+    IUnknown *const named = objects_.find_any(object, kind);
+    if (named == nullptr || (kind != D3dObjectKind::resource12 && kind != D3dObjectKind::heap12) || device_ == nullptr)
+        return true;
+    ID3D12Pageable *const pageable = static_cast<ID3D12Pageable *>(named);
+    static_cast<void>(device_->device()->Evict(1u, &pageable));
+    return true;
+}
+
+bool D3d12Session::on_MakeResident12(uint32_t object, uint32_t &hresult)
+{
+    AV_SCOPE("D3d12Session::on_MakeResident12");
+    hresult = static_cast<uint32_t>(S_OK);
+    D3dObjectKind kind = D3dObjectKind::none;
+    IUnknown *const named = objects_.find_any(object, kind);
+    if (named == nullptr || (kind != D3dObjectKind::resource12 && kind != D3dObjectKind::heap12) || device_ == nullptr)
+        return true;
+    ID3D12Pageable *const pageable = static_cast<ID3D12Pageable *>(named);
+    hresult = static_cast<uint32_t>(device_->device()->MakeResident(1u, &pageable));
+    return true;
+}
+
 bool D3d12Session::on_OpenObject12(uint32_t object, uint64_t key, uint64_t address, uint32_t &kind,
                                    uint32_t &dimension, uint32_t &height, uint32_t &depth_or_array,
                                    uint32_t &mip_levels, uint32_t &format, uint32_t &sample_count, uint32_t &flags,
