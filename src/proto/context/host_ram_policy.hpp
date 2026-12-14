@@ -11,7 +11,9 @@ public:
     static constexpr uint64_t auto_floor = 4ull << 30;
     static constexpr uint64_t auto_divisor = 4u;
     static constexpr uint64_t least_reserve = 512ull << 20;
-    static constexpr uint64_t least_floor = 1ull << 30;
+    // A host taken down to 1 GiB available had no free block of 8 kB left and its kernel killed QEMU for a 32 kB
+    // allocation; taken down to 2.3 GiB by the same guest allocation it lost its large blocks for a second and went on.
+    static constexpr uint64_t least_floor = 2ull << 30;
     static constexpr uint64_t floor_divisor = 16u;
     static constexpr uint64_t least_budget = 1ull << 30;
 

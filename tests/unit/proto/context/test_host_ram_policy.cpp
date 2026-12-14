@@ -42,12 +42,14 @@ TEST(host_ram_policy, an_explicit_reserve_replaces_the_auto_one_and_is_never_bel
   CHECK_EQ(HostRamPolicy(2048u).reserve_mib(), 2048u);
   CHECK_EQ(HostRamPolicy().reserve_mib(), 0u); }
 
-TEST(host_ram_policy, the_auto_floor_is_a_sixteenth_of_the_host_and_never_less_than_one_gibibyte_whatever_the_guest_holds)
+TEST(host_ram_policy, the_auto_floor_is_a_sixteenth_of_the_host_and_never_less_than_two_gibibytes_whatever_the_guest_holds)
 { const HostRamPolicy policy;
-  CHECK_EQ(policy.floor_for(30 * gib), gib + gib * 7u / 8u);
+  CHECK_EQ(policy.floor_for(30 * gib), 2 * gib);
+  CHECK_EQ(policy.floor_for(32 * gib), 2 * gib);
+  CHECK_EQ(policy.floor_for(40 * gib), 2 * gib + gib / 2u);
   CHECK_EQ(policy.floor_for(64 * gib), 4 * gib);
-  CHECK_EQ(policy.floor_for(8 * gib), gib);
-  CHECK_EQ(policy.floor_for(16 * gib), gib);
+  CHECK_EQ(policy.floor_for(8 * gib), 2 * gib);
+  CHECK_EQ(policy.floor_for(16 * gib), 2 * gib);
   CHECK_EQ(policy.floor_for(0u), 0u); }
 
 TEST(host_ram_policy, the_auto_floor_of_a_busy_host_stays_below_what_a_fully_touched_guest_leaves_available)
