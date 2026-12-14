@@ -1062,6 +1062,10 @@ bool D3d12Session::on_CreatePlacedResource12(uint32_t resource, uint32_t heap, u
                                              const d3d12proto::ClearValue &clear, uint64_t address)
 {
     AV_SCOPE("D3d12Session::on_CreatePlacedResource12");
+    // A resource placed in a heap the host refused to make was not made either. It is refused with the heap's answer,
+    // so that what names it later, its Destroy12 included, is dropped and not taken for a guest naming what it
+    // never made.
+    if (refused_creates_.holds(heap)) return refused_creates_.note(resource, refused_creates_.hresult_of(heap));
     ID3D12Heap *const in = objects_.find_as<ID3D12Heap>(heap, D3dObjectKind::heap12);
     if (device_ == nullptr || in == nullptr || !resource_holds(desc)) return false;
     const D3D12_HEAP_DESC heap_desc = in->GetDesc();

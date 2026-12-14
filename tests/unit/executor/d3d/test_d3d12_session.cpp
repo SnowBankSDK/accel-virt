@@ -156,9 +156,14 @@ TEST(d3d12_session, a_refused_deferred_create_costs_the_device_only_when_its_id_
   buffer.mip_levels = 1u;
   buffer.sample_count = 1u;
   const ClearValue none = {};
+  CHECK(session.on_CreatePlacedResource12(9u, 5u, 0u, buffer, 0u, none, 0u));
   CHECK(!session.on_CreatePlacedResource12(9u, 5u, 0u, buffer, 0u, none, 0u));
+  CHECK(objects.find(9u, av::D3dObjectKind::resource12) == nullptr);
+  CHECK(session.on_Destroy12(9u));
+  CHECK(!session.on_Destroy12(9u));
   CHECK(session.on_Destroy12(5u));
   CHECK(!session.on_Destroy12(5u));
+  CHECK(!session.on_CreatePlacedResource12(10u, 5u, 0u, buffer, 0u, none, 0u));
   CHECK(session.on_Destroy12(6u)); }
 
 TEST(d3d12_session, refused_creates_are_forgotten_when_the_session_shuts_down)
