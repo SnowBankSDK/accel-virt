@@ -63,6 +63,10 @@ void D3d11BatchProgress::release()
     if (fence_ == nullptr) return;
     fence_->Release();
     fence_ = nullptr;
+    // A deferred mark was issued to the batches that ended since the last signal. Nothing signals it once the fence
+    // is gone, so it is reached here with every mark before it: left unreached, no later batch of the session
+    // completed.
+    if (deferred_) marked_++;
     released_at_ = marked_;
     watched_ = false;
     deferred_ = false;

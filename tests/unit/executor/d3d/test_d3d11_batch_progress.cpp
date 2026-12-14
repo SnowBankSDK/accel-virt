@@ -210,9 +210,13 @@ TEST(d3d11_batch_progress_defer, issues_the_next_mark_until_a_signal_covers_it)
     CHECK(progress.marked() == 2u);
     CHECK(progress.issued() == 2u);
     progress.defer();
+    const auto issued_deferred = progress.issued();
+    CHECK(issued_deferred == 3u);
     progress.release();
     CHECK(!progress.deferred());
-    CHECK(progress.issued() == 2u);
+    CHECK(progress.issued() == issued_deferred);
+    CHECK(progress.reached() == issued_deferred);
+    CHECK(!progress.pending());
     CHECK(progress.invariants_hold()); }
   CHECK_EQ(fence.references, 0u); }
 
