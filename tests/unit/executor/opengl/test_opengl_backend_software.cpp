@@ -106,8 +106,10 @@ namespace {
 
 av::SoftwareGl &software()
 {
-    static av::SoftwareGl display;
-    return display;
+    static av::ObjectStorage<av::SoftwareGl> display;
+    static const av::Status made = display.construct();
+    static_cast<void>(made);
+    return display.object();
 }
 
 struct SoftwareOnly {
@@ -2191,9 +2193,13 @@ void *create_and_close(void *held)
 
 TEST(opengl_backend_software, a_context_create_waits_for_the_gpus_lifecycle_gate_and_is_refused_when_its_holder_stays_inside)
 { if (skipped()) return;
-  constexpr std::uint64_t      wait_ns = 100000000u;
-  static av::HostLifecycleGate gate(wait_ns);
-  static av::GlDisplay         display;
+  constexpr std::uint64_t wait_ns = 100000000u;
+  static av::ObjectStorage<av::HostLifecycleGate> gate_storage;
+  CHECK_STATUS(gate_storage.construct(wait_ns), av::Status::ok);
+  av::HostLifecycleGate &gate = gate_storage.object();
+  static av::ObjectStorage<av::GlDisplay> display_storage;
+  CHECK_STATUS(display_storage.construct(), av::Status::ok);
+  av::GlDisplay &display = display_storage.object();
   CHECK(display.open(software().uuid(), gate));
   CHECK(display.lifecycle() == &gate);
   const std::uint64_t entered = gate.entries();
@@ -2208,9 +2214,13 @@ TEST(opengl_backend_software, a_context_create_waits_for_the_gpus_lifecycle_gate
   CHECK_EQ(gate.entries(), entered + 1u);
   // Two creates at once each wait out the other's create and destroy, which a loaded machine can stretch
   // past the 100 ms the refusal above waits, so they go through a gate that waits long enough.
-  constexpr std::uint64_t      patient_ns = 30000000000u;
-  static av::HostLifecycleGate patient(patient_ns);
-  static av::GlDisplay         shared;
+  constexpr std::uint64_t patient_ns = 30000000000u;
+  static av::ObjectStorage<av::HostLifecycleGate> patient_storage;
+  CHECK_STATUS(patient_storage.construct(patient_ns), av::Status::ok);
+  av::HostLifecycleGate &patient = patient_storage.object();
+  static av::ObjectStorage<av::GlDisplay> shared_storage;
+  CHECK_STATUS(shared_storage.construct(), av::Status::ok);
+  av::GlDisplay &shared = shared_storage.object();
   CHECK(shared.open(software().uuid(), patient));
   const std::uint64_t waited = patient.entries();
   GatedCreate pair[2] = {{&shared, false}, {&shared, false}};

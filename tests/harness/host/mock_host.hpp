@@ -169,6 +169,7 @@ public:
     std::uint64_t peek_clock() const;
     void on_clock_reaching(std::uint64_t at, void (*hook)(void *), void *context);
     bool          next_deadline(std::uint64_t &deadline);
+    bool          deadline_of(void *event, std::uint64_t &deadline);
     bool          wait_for_deadline_after(std::uint64_t after, std::uint32_t milliseconds);
     bool          wait_for_overtaken(std::uint32_t milliseconds);
     void         *find_mapping(bool (*match)(void *context, const void *bytes, std::uint64_t length), void *context);

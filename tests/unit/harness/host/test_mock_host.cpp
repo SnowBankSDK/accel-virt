@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 using av::GpuIdentity;
@@ -46,6 +47,28 @@ void record_first(void *context) { auto *r = static_cast<Rendezvous *>(context);
 void record_second(void *context) { auto *r = static_cast<Rendezvous *>(context); r->order[r->recorded++] = 2u; }
 
 void touch_main_loop_state(void *host) { static_cast<Host *>(host)->require_main_loop("touch_main_loop_state"); }
+
+struct TimedWait {
+    MockHost     *host = nullptr;
+    void         *event = nullptr;
+    std::uint64_t deadline = 0u;
+};
+
+void wait_until_deadline(void *context)
+{
+    auto *const wait = static_cast<TimedWait *>(context);
+    static_cast<void>(wait->host->wait_event_until(wait->event, wait->deadline));
+}
+
+bool deadline_seen(MockHost &host, void *event, std::uint64_t &deadline)
+{
+    const timespec pause = {0, 100000};
+    for (std::uint32_t waited = 0u; waited < 20000u; waited++) {
+        if (host.deadline_of(event, deadline)) return true;
+        nanosleep(&pause, nullptr);
+    }
+    return false;
+}
 
 int memfd(std::uint64_t size)
 {
@@ -93,6 +116,45 @@ TEST(mock_host_events, a_signal_before_the_wait_is_kept_and_many_signals_wake_on
   mock.signal_event(event);
   mock.wait_event(event);
   mock.destroy_event(event); }
+
+TEST(mock_host_events, deadline_of_answers_the_deadline_a_thread_waits_for_on_that_event_and_no_other)
+{ MockHost mock;
+  mock.set_clock(1000u);
+  TimedWait early;
+  TimedWait late;
+  early.host = &mock;
+  late.host = &mock;
+  early.deadline = 2000u;
+  late.deadline = 5000u;
+  CHECK_STATUS(mock.create_event(early.event), Status::ok);
+  CHECK_STATUS(mock.create_event(late.event), Status::ok);
+  std::uint64_t deadline = 0u;
+  CHECK(!mock.deadline_of(early.event, deadline));
+  void *early_thread = nullptr;
+  void *late_thread = nullptr;
+  CHECK_STATUS(mock.start_thread(&wait_until_deadline, &early, early_thread), Status::ok);
+  CHECK(deadline_seen(mock, early.event, deadline));
+  CHECK_STATUS(mock.start_thread(&wait_until_deadline, &late, late_thread), Status::ok);
+  CHECK(deadline_seen(mock, late.event, deadline));
+  CHECK_EQ(deadline, 5000u);
+  CHECK(mock.deadline_of(early.event, deadline));
+  CHECK_EQ(deadline, 2000u);
+  mock.set_clock(2000u);
+  mock.join_thread(early_thread);
+  deadline = 7u;
+  CHECK(!mock.deadline_of(early.event, deadline));
+  CHECK_EQ(deadline, 7u);
+  CHECK(mock.deadline_of(late.event, deadline));
+  CHECK_EQ(deadline, 5000u);
+  mock.signal_event(late.event);
+  mock.join_thread(late_thread);
+  CHECK(!mock.deadline_of(late.event, deadline));
+  mock.destroy_event(early.event);
+  mock.destroy_event(late.event);
+  int stranger = 0;
+  CHECK(!mock.deadline_of(&stranger, deadline));
+  CHECK(mock.claim(HostViolation::unknown_handle));
+  CHECK_EQ(mock.live_threads(), 0u); }
 
 TEST(mock_host_mutexes, lock_and_unlock_and_catch_misuse)
 { MockHost mock;

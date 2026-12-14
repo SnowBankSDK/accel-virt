@@ -39,6 +39,7 @@ constexpr std::int64_t subpixels = 256;
 constexpr std::uint32_t untouched = 0xffff0000u;
 constexpr float unwritten = -1000.0f;
 constexpr double value_tolerance = 0.05;
+constexpr std::uint32_t screen_value = 1u << 1u;
 constexpr std::uint32_t max_triangles = 256u;
 constexpr std::uint32_t forced_counts[] = {2u, 4u, 8u, 16u};
 constexpr std::uint32_t multisample_counts[] = {4u, 8u, 16u};
@@ -47,6 +48,7 @@ constexpr std::uint32_t high_counts[] = {8u, 16u};
 // front of the eye, is rasterized where they snap; one reaching farther is
 // clipped to a guard band first.
 constexpr double rasterizer_range = 32768.0;
+constexpr double guard_band = 65536.0;
 // Within this many pixels of an edge D3D clips to the guard band, or of the
 // near or far plane, a sample goes either way: D3D leaves the guard band's
 // size to the implementation, and its clipper computes the points the
@@ -458,6 +460,23 @@ Scene varyings()
     return scene;
 }
 
+Scene between_subpixels()
+{
+    const Scene source = varyings();
+    Scene scene;
+    for (std::uint32_t t = 0u; t < source.count(); t++) {
+        Vertex v[3];
+        for (std::uint32_t i = 0u; i < 3u; i++) {
+            v[i] = source.triangle(t).v[i];
+            v[i].x += double(int((3u * t + i) % 5u) - 2) * 0.45 / double(subpixels);
+            v[i].y += double(int((7u * t + 2u * i) % 5u) - 2) * 0.45 / double(subpixels);
+            v[i].clip0 *= 4.0;
+        }
+        scene.add(v[0], v[1], v[2]);
+    }
+    return scene;
+}
+
 // Slivers whose plane turns edge-on within a pixel of them: past its short
 // edge the plane is behind the eye, yet D3D covers samples up to the edge.
 Scene horizon()
@@ -594,6 +613,37 @@ Scene past_the_guard_band()
     Scene scene;
     scene.add(Vertex{5.5, 10.25, 1.0, 1.0, 1.0, 0.0}, Vertex{60.1, 20.7, 1.0, 1.0, 1.0, 0.0},
               Vertex{30.0, 1.0e7, 1.0, 1.0, 1.0, 0.0});
+    return scene;
+}
+
+Scene steep_behind_the_eye()
+{
+    Scene scene;
+    scene.add(Vertex{10.25, 30.5, 0.0, 3.0, 1.0, 0.0}, Vertex{54.25, 25.0, 2400.0, 5.0, 2.0, 0.0},
+              Vertex{32.0, 0.0, 600.0, 7.0, -1.0, 0.0});
+    return scene;
+}
+
+Scene steep_past_the_guard_band()
+{
+    Scene scene;
+    scene.add(Vertex{5.5, 10.25, 0.0, 9.0, 1.0, 0.0}, Vertex{60.0, 20.75, 2000.0, 4.0, 1.0, 0.0},
+              Vertex{30.0, 1.0e7, 1000.0, 6.0, 1.0, 0.0});
+    return scene;
+}
+
+Scene in_range_between_subpixels(const Scene &source)
+{
+    Scene scene;
+    Vertex v[3];
+    for (std::uint32_t i = 0u; i < 3u; i++) {
+        v[i] = source.triangle(0u).v[i];
+        if (v[i].w <= 0.0 || std::fabs(v[i].x) >= rasterizer_range || std::fabs(v[i].y) >= rasterizer_range) continue;
+        const double shift = (i == 0u ? 0.45 : -0.45) / double(subpixels);
+        v[i].x += shift;
+        v[i].y -= shift;
+    }
+    scene.add(v[0], v[1], v[2]);
     return scene;
 }
 
@@ -902,10 +952,16 @@ struct Barycentrics {
     Barycentrics(const Triangle &triangle, std::uint32_t px, std::uint32_t py)
     {
         const double cx = double(px) + 0.5, cy = double(py) + 0.5;
-        const Vertex &a = triangle.v[0], &b = triangle.v[1], &c = triangle.v[2];
-        const double area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        weight[0] = ((b.x - cx) * (c.y - cy) - (b.y - cy) * (c.x - cx)) / area;
-        weight[1] = ((c.x - cx) * (a.y - cy) - (c.y - cy) * (a.x - cx)) / area;
+        double x[3], y[3];
+        for (std::uint32_t i = 0u; i < 3u; i++) {
+            const Vertex &v = triangle.v[i];
+            const bool placed = v.w > 0.0 && std::fabs(v.x) < guard_band && std::fabs(v.y) < guard_band;
+            x[i] = placed ? std::nearbyint(v.x * double(subpixels)) / double(subpixels) : v.x;
+            y[i] = placed ? std::nearbyint(v.y * double(subpixels)) / double(subpixels) : v.y;
+        }
+        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+        weight[0] = ((x[1] - cx) * (y[2] - cy) - (y[1] - cy) * (x[2] - cx)) / area;
+        weight[1] = ((x[2] - cx) * (y[0] - cy) - (y[2] - cy) * (x[0] - cx)) / area;
         weight[2] = 1.0 - weight[0] - weight[1];
     }
 
@@ -937,12 +993,36 @@ void expect_varyings(const Triangle &triangle, const Barycentrics &at, double *w
     want[3] = 1.0;
 }
 
+void expect_clipped_varyings(const Triangle &triangle, const Barycentrics &at, double *want)
+{
+    const bool level = triangle.v[0].w == triangle.v[1].w && triangle.v[1].w == triangle.v[2].w;
+    want[0] = at.perspective(triangle, &Vertex::clip0);
+    want[1] = level ? at.screen(triangle, &Vertex::clip0) : std::nan("");
+    want[2] = triangle.v[0].clip1;
+    want[3] = 1.0;
+}
+
 void expect_clip_values(const Triangle &triangle, const Barycentrics &at, double *want)
 {
     want[0] = at.perspective(triangle, &Vertex::clip0);
     want[1] = at.perspective(triangle, &Vertex::clip1);
     want[2] = 0.0;
     want[3] = 1.0;
+}
+
+void judge_value(const char *what, std::uint32_t samples, std::uint32_t px, std::uint32_t py, const double *want,
+                 std::uint32_t &wrong, std::uint32_t unjudged_if_nan = 0u)
+{
+    const float *pixel = &values[4u * (py * size + px)];
+    bool matches = true;
+    for (std::uint32_t i = 0u; i < 4u; i++) {
+        const bool unjudged = (unjudged_if_nan >> i & 1u) != 0u && std::isnan(want[i]);
+        matches = matches && (unjudged || std::fabs(pixel[i] - want[i]) <= value_tolerance);
+    }
+    if (matches) return;
+    if (wrong++ < 4u)
+        std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) is (%g, %g, %g, %g), D3D's (%g, %g, %g, %g)\n", what,
+                     samples, px, py, pixel[0], pixel[1], pixel[2], pixel[3], want[0], want[1], want[2], want[3]);
 }
 
 // Each pixel holds what the last triangle with a sample of the pattern in it
@@ -961,14 +1041,28 @@ std::uint32_t wrong_values(const char *what, const Scene &scene, std::uint32_t s
                 expect(scene.triangle(t), at, want);
                 outside += at.inside() ? 0u : 1u;
             }
-            const float *pixel = &values[4u * (py * size + px)];
-            bool matches = true;
-            for (std::uint32_t i = 0u; i < 4u; i++) matches = matches && std::fabs(pixel[i] - want[i]) <= value_tolerance;
-            if (matches) continue;
-            if (wrong++ < 4u)
-                std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) is (%g, %g, %g, %g), D3D's (%g, %g, %g, %g)\n",
-                             what, samples, px, py, pixel[0], pixel[1], pixel[2], pixel[3], want[0], want[1], want[2],
-                             want[3]);
+            judge_value(what, samples, px, py, want, wrong);
+        }
+    }
+    return wrong;
+}
+
+std::uint32_t wrong_clipped_values(const char *what, const Scene &scene, std::uint32_t samples,
+                                   std::uint32_t &covered_pixels)
+{
+    const Triangle &triangle = scene.triangle(0u);
+    const ClipReference reference(triangle, samples, Depth::clipped);
+    std::uint32_t wrong = 0u;
+    for (std::uint32_t py = 0u; py < size; py++) {
+        for (std::uint32_t px = 0u; px < size; px++) {
+            std::uint32_t covered = 0u, open = 0u;
+            reference.judge(px, py, covered, open);
+            const bool written = values[4u * (py * size + px) + 3u] != unwritten;
+            double want[4] = {unwritten, unwritten, unwritten, unwritten};
+            if (covered != 0u || (open != 0u && written))
+                expect_clipped_varyings(triangle, Barycentrics(triangle, px, py), want);
+            covered_pixels += covered != 0u ? 1u : 0u;
+            judge_value(what, samples, px, py, want, wrong, screen_value);
         }
     }
     return wrong;
@@ -1170,6 +1264,36 @@ TEST(d3d_tir_device, every_covered_pixel_gets_its_inputs_interpolated_as_the_pix
             std::uint32_t outside = 0u;
             CHECK_EQ(wrong_values("varyings", scene, samples, expect_varyings, outside), 0u);
             CHECK(outside > 20u);
+        }
+    });
+}
+
+TEST(d3d_tir_device, inputs_are_interpolated_from_the_vertices_snapped_to_the_rasterizers_fixed_point)
+{
+    const Scene scene = between_subpixels();
+    on_every_gpu([&](TirRig &rig) {
+        for (std::uint32_t samples : high_counts) {
+            rig.draw_values(scene, samples, varying_vs_id, varying_ps_id, values);
+            std::uint32_t outside = 0u;
+            CHECK_EQ(wrong_values("between subpixels", scene, samples, expect_varyings, outside), 0u);
+            CHECK(outside > 20u);
+        }
+    });
+}
+
+TEST(d3d_tir_device, a_triangle_clipped_to_the_guard_band_has_its_inputs_interpolated_from_its_plane)
+{
+    const Scene scenes[4] = {steep_behind_the_eye(), steep_past_the_guard_band(),
+                             in_range_between_subpixels(steep_behind_the_eye()),
+                             in_range_between_subpixels(steep_past_the_guard_band())};
+    on_every_gpu([&](TirRig &rig) {
+        for (const Scene &scene : scenes) {
+            for (std::uint32_t samples : high_counts) {
+                rig.draw_values(scene, samples, varying_vs_id, varying_ps_id, values);
+                std::uint32_t covered = 0u;
+                CHECK_EQ(wrong_clipped_values("clipped varyings", scene, samples, covered), 0u);
+                CHECK(covered > 1024u);
+            }
         }
     });
 }

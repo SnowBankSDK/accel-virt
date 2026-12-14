@@ -19,9 +19,9 @@
 TEST(host_lifecycle_device, a_vulkan_device_loop_and_a_gl_context_loop_on_one_gpu_both_finish_with_every_call_inside_its_gate)
 { av::WidestHostGpu gpu;
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
-  constexpr std::uint32_t   rounds = 24u;
-  static av::HostLifecycleGate gate;
-  static av::GlDisplay         display;
+  constexpr std::uint32_t rounds = 24u;
+  av::HostLifecycleGate   gate;
+  av::GlDisplay           display;
   CHECK(display.open(gpu.uuid(), gate));
   av::RecordingLog sink;
   av::DriverLog    lines(sink, "opengl: ");
@@ -60,13 +60,13 @@ TEST(host_lifecycle_device, gl_batches_that_make_native_fences_and_a_vulkan_devi
 { av::WidestHostGpu gpu;
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
   constexpr std::uint32_t        rounds = 24u, batches = 400u;
-  static av::HostLifecycleGates  gates;
+  av::HostLifecycleGates         gates;
   av::HostLifecycleGate *const   gate =
       gates.add(gpu.uuid(), av::HostDriver(VK_DRIVER_ID_NVIDIA_PROPRIETARY, "taken for the vendor's", "1"));
   CHECK(gate != nullptr);
   CHECK(gate != nullptr && gate->excludes_egl());
   CHECK(av::EglEntryGate::process().needed());
-  static av::GlDisplay display;
+  av::GlDisplay display;
   CHECK(gate != nullptr && display.open(gpu.uuid(), *gate));
   av::RecordingLog sink;
   av::DriverLog    lines(sink, "opengl: ");
@@ -111,11 +111,11 @@ TEST(host_lifecycle_device, gl_worker_threads_that_retire_and_exit_while_vulkan_
 { av::WidestHostGpu gpu;
   if ((gpu.sub_apis() & AV_EXECUTOR_SUB_API_OPENGL) == 0u) return;
   constexpr std::uint32_t       rounds = 24u, workers = 24u;
-  static av::HostLifecycleGates gates;
+  av::HostLifecycleGates        gates;
   av::HostLifecycleGate *const  gate =
       gates.add(gpu.uuid(), av::HostDriver(VK_DRIVER_ID_NVIDIA_PROPRIETARY, "taken for the vendor's", "1"));
   CHECK(gate != nullptr && gate->excludes_egl());
-  static av::GlDisplay display;
+  av::GlDisplay display;
   CHECK(gate != nullptr && display.open(gpu.uuid(), *gate));
   av::EglEntryGate          &egl = av::EglEntryGate::process();
   std::atomic<std::uint32_t> made{0u}, devices{0u};
