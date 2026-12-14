@@ -49,7 +49,9 @@ public:
     static constexpr uint32_t reply_bytes = 1024u * 1024u;
     static constexpr size_t   staging_bytes = 256u * 1024u;
     static constexpr size_t   batch_bytes = 2u * staging_bytes;
-    static constexpr uint64_t arena_bytes = uint64_t{2} << 20u;
+    // The host counts an arena as host RAM from the moment it opens, written or not, so a session starts with the
+    // least and the arena grows with what the program sends.
+    static constexpr uint64_t arena_bytes = uint64_t{1} << 20u;
     static constexpr uint64_t staging_reserve = uint64_t{2} << 20u;
     static constexpr uint64_t blocks_reserve = uint64_t{2} << 20u;
     static constexpr uint64_t blocks_ceiling = uint64_t{256} << 20u;

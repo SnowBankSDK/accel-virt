@@ -12,7 +12,9 @@
 namespace av::d3d9 {
 
 namespace {
-constexpr uint64_t session_arena_bytes = uint64_t{16} << 20u;
+// The host counts an arena as host RAM from the moment it opens, written or not, so a session starts with the
+// least and the arena grows with what the program sends.
+constexpr uint64_t session_arena_bytes = uint64_t{1} << 20u;
 
 }
 

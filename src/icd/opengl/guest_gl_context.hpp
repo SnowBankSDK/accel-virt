@@ -141,7 +141,9 @@ private:
     enum : uint32_t { vendor_row, renderer_row, version_row, shading_row, strings };
     static constexpr uint32_t string_names[strings] = {gl_vendor, gl_renderer, gl_version,
                                                         gl_shading_language_version};
-    static constexpr uint64_t arena_bytes = uint64_t{32} << 20u;
+    // The host counts an arena as host RAM from the moment it opens, written or not, so a session starts with the
+    // least and the arena grows with what the program sends.
+    static constexpr uint64_t arena_bytes = uint64_t{1} << 20u;
 
     [[nodiscard]] Status build();
     [[nodiscard]] Status make_once();
