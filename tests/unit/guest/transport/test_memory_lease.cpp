@@ -138,3 +138,25 @@ TEST(memory_lease, guest_and_host_agree_on_the_lease_through_a_seeded_mix_of_cre
       static_cast<void>(rig.host.close());
       CHECK_EQ(rig.ledger.used(), 0u);
   } }
+
+TEST(memory_lease, a_take_whose_grant_another_thread_of_the_session_drew_asks_the_host_again)
+{ Rig rig(8 * gib);
+  rig.guest.reset(LeaseRecord::direct3d_initial_bytes);
+  const std::uint64_t held = rig.guest.left(device);
+  CHECK_EQ(held, 16 * mib);
+  struct Other {
+      Rig          *rig;
+      std::uint64_t bytes;
+      bool          took;
+  } other{&rig, held, false};
+  rig.transport.during_next_extension(
+      [](void *context) {
+          Other &drawing = *static_cast<Other *>(context);
+          LeaseHostTransport transport(drawing.rig->host);
+          drawing.took = drawing.rig->guest.take(transport, device, drawing.bytes);
+      },
+      &other);
+  CHECK(rig.guest.take(rig.transport, device, 32 * mib));
+  CHECK(other.took);
+  CHECK_EQ(rig.transport.extensions(), 2u);
+  CHECK(rig.guest.invariants_hold()); }

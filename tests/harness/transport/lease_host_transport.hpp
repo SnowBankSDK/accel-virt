@@ -23,6 +23,7 @@ public:
     std::uint64_t returned() const;
     std::uint32_t others() const;
     void          refuse_all(bool refusing);
+    void          during_next_extension(void (*step)(void *), void *context);
 
     WireWriter request_writer() override;
     [[nodiscard]] TransportResult send_async(std::uint32_t command_id, WireWriter &writer) override;
@@ -41,6 +42,8 @@ private:
     std::uint64_t   returned_;
     std::uint32_t   others_;
     bool            refusing_;
+    void          (*step_)(void *);
+    void           *step_context_;
     WireArena       arena_;
     ClientBlobArena blobs_;
 };

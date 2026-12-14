@@ -25,17 +25,20 @@ bool MemoryLease::take(ClientTransport &transport, LeaseRecord::Kind kind, uint6
     AV_SCOPE("MemoryLease::take");
     if (bytes == 0u) return true;
     Pool &taken = pool(kind);
-    if (draw(taken, bytes)) return true;
-    const uint64_t chunk = __atomic_load_n(&taken.chunk_, __ATOMIC_RELAXED);
-    const uint64_t held = __atomic_load_n(&taken.left_, __ATOMIC_ACQUIRE);
-    const uint64_t short_by = bytes > held ? bytes - held : bytes;
-    const uint64_t granted = extend(transport, kind, short_by > chunk ? short_by : chunk, short_by);
-    __atomic_fetch_add(&taken.left_, granted, __ATOMIC_ACQ_REL);
-    const uint64_t doubled = chunk < largest_chunk / 2u ? chunk * 2u : largest_chunk;
-    const uint64_t asked = bytes < largest_chunk ? bytes : largest_chunk;
-    const uint64_t grown = asked > doubled ? asked : doubled;
-    if (granted >= short_by) __atomic_store_n(&taken.chunk_, grown, __ATOMIC_RELAXED);
-    return granted >= short_by && draw(taken, bytes);
+    // Another thread of the session may draw or settle what this one was just granted, so a whole grant that still
+    // leaves the pool short is asked for again; only the host's refusal ends the take.
+    for (;;) {
+        if (draw(taken, bytes)) return true;
+        const uint64_t chunk = __atomic_load_n(&taken.chunk_, __ATOMIC_RELAXED);
+        const uint64_t held = __atomic_load_n(&taken.left_, __ATOMIC_ACQUIRE);
+        const uint64_t short_by = bytes > held ? bytes - held : bytes;
+        const uint64_t granted = extend(transport, kind, short_by > chunk ? short_by : chunk, short_by);
+        __atomic_fetch_add(&taken.left_, granted, __ATOMIC_ACQ_REL);
+        if (granted < short_by) return draw(taken, bytes);
+        const uint64_t doubled = chunk < largest_chunk / 2u ? chunk * 2u : largest_chunk;
+        const uint64_t asked = bytes < largest_chunk ? bytes : largest_chunk;
+        __atomic_store_n(&taken.chunk_, asked > doubled ? asked : doubled, __ATOMIC_RELAXED);
+    }
 }
 
 bool MemoryLease::draw(Pool &taken, uint64_t bytes)
