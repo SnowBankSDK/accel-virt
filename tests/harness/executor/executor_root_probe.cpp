@@ -38,6 +38,14 @@ void ExecutorRootProbe::drop_lock() { root.lock_.release(); }
 
 void ExecutorRootProbe::leak_lost_after(uint64_t nanoseconds) { root.lost_leak_after_ = nanoseconds; }
 
+void ExecutorRootProbe::mark_closing(const ContextSession &session, bool closing)
+{
+    root.lock_.acquire();
+    root.closing_[root.slot_of(&session)] = closing;
+    root.wake_.broadcast();
+    root.lock_.release();
+}
+
 void ExecutorRootProbe::settle()
 {
     const timespec nap = {0, 1000000};

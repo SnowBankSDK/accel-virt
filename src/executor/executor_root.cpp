@@ -557,6 +557,7 @@ void ExecutorRoot::finish_slot(uint32_t slot, TeardownBudget &budget)
     wedged_[slot] = true;
     wedged_since_[slot] = clock_.now_nanoseconds();
     closing_[slot] = false;
+    wake_.broadcast();
     apis_of_[slot] = 0u;
     lock_.release();
     static_cast<void>(note_wedged());
@@ -573,6 +574,7 @@ bool ExecutorRoot::finish(uint32_t slot, TeardownBudget &budget)
     const uint32_t gpu = gpus_of_[slot];
     wedged_[slot] = false;
     closing_[slot] = false;
+    wake_.broadcast();
     apis_of_[slot] = 0u;
     gpus_of_[slot] = 0u;
     release_group(slot);
@@ -819,9 +821,27 @@ void ExecutorRoot::set_signal(ContextSession *session, void (*signal)(void *cont
 uint64_t ExecutorRoot::extend_lease(ContextSession *session, uint32_t kind, uint64_t bytes, uint64_t least)
 {
     AV_SCOPE("ExecutorRoot::extend_lease");
-    const uint64_t granted = owns(session) ? session->lease().extend(kind, bytes, least) : 0u;
+    uint64_t granted = owns(session) ? session->lease().extend(kind, bytes, least) : 0u;
+    if (granted == 0u && bytes != 0u && owns(session)) granted = extend_once_closed(session, kind, bytes, least);
     if (granted == 0u && bytes != 0u) log_unextended(session, kind, bytes, least);
     return granted;
+}
+
+// A guest sees its process gone before this executor has released what the process's sessions held: they are closed
+// by this executor's own threads afterwards. A request that does not fit meanwhile is not refused for memory that
+// nobody uses any more; it waits for the sessions that are closing, for no longer than one may take.
+uint64_t ExecutorRoot::extend_once_closed(ContextSession *session, uint32_t kind, uint64_t bytes, uint64_t least)
+{
+    AV_SCOPE("ExecutorRoot::extend_once_closed");
+    const timespec until = clock_.ahead(teardown_nanoseconds);
+    for (;;) {
+        lock_.acquire();
+        const bool closing = closing_here() != 0u;
+        const bool woken = closing && wake_.wait_until(until);
+        lock_.release();
+        const uint64_t granted = session->lease().extend(kind, bytes, least);
+        if (granted != 0u || !woken) return granted;
+    }
 }
 
 void ExecutorRoot::return_lease(ContextSession *session, uint32_t kind, uint64_t bytes)

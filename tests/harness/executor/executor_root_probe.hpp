@@ -25,6 +25,7 @@ struct ExecutorRootProbe {
     void            hold_lock();
     void            drop_lock();
     void            settle();
+    void            mark_closing(const ContextSession &session, bool closing);
     void            leak_lost_after(uint64_t nanoseconds);
 
     ExecutorRoot &root;

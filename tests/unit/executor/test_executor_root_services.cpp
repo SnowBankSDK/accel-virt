@@ -2,6 +2,7 @@
 #include "device/abi/av_executor.h"
 #include "executor/context_session.hpp"
 #include "executor/executor_root.hpp"
+#include "harness/executor/executor_root_probe.hpp"
 #include "harness/executor/mock_host_apis.hpp"
 #include "harness/executor/root_under_test.hpp"
 #include "harness/framework/test_registry.hpp"
@@ -88,6 +89,48 @@ TEST(executor_root_lease, a_lease_the_ledger_cannot_hold_falls_back_to_the_least
   CHECK_EQ(opened.root().extend_lease(session, LeaseRecord::kinds, mib, 0u), 0u);
   opened.root().return_lease(session, LeaseRecord::kinds, mib);
   CHECK_EQ(opened.apis().ledger().used(), opening + 4 * mib); }
+
+TEST(executor_root_lease, a_lease_that_does_not_fit_waits_for_a_closing_session_to_give_its_memory_back)
+{ Opened opened;
+  ContextSession *const leaving = opened.held().open(AV_EXECUTOR_SUB_API_VULKAN, intel);
+  ContextSession *const asking = opened.held().open(AV_EXECUTOR_SUB_API_VULKAN, intel);
+  CHECK(leaving != nullptr && asking != nullptr);
+  std::uint64_t room = 32 * mib;
+  while (room > mib && opened.root().extend_lease(leaving, device, room, 0u) == 0u) room /= 2u;
+  CHECK(room > mib);
+  av::ExecutorRootProbe probe(opened.root());
+  probe.mark_closing(*leaving, true);
+  std::thread closes([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      opened.root().return_lease(leaving, device, room);
+      probe.mark_closing(*leaving, false);
+  });
+  const auto began = std::chrono::steady_clock::now();
+  CHECK_EQ(opened.root().extend_lease(asking, device, room, room), room);
+  const auto waited = std::chrono::steady_clock::now() - began;
+  closes.join();
+  CHECK(waited >= std::chrono::milliseconds(40));
+  CHECK(waited < std::chrono::milliseconds(900)); }
+
+TEST(executor_root_lease, a_lease_that_does_not_fit_is_refused_at_once_with_no_session_closing_and_after_a_teardowns_time_with_one_that_gives_nothing_back)
+{ Opened opened;
+  ContextSession *const holding = opened.held().open(AV_EXECUTOR_SUB_API_VULKAN, intel);
+  ContextSession *const asking = opened.held().open(AV_EXECUTOR_SUB_API_VULKAN, intel);
+  CHECK(holding != nullptr && asking != nullptr);
+  std::uint64_t room = 32 * mib;
+  while (room > mib && opened.root().extend_lease(holding, device, room, 0u) == 0u) room /= 2u;
+  CHECK(room > mib);
+  auto began = std::chrono::steady_clock::now();
+  CHECK_EQ(opened.root().extend_lease(asking, device, room, room), 0u);
+  CHECK(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(200));
+  av::ExecutorRootProbe probe(opened.root());
+  probe.mark_closing(*holding, true);
+  began = std::chrono::steady_clock::now();
+  CHECK_EQ(opened.root().extend_lease(asking, device, room, room), 0u);
+  const auto waited = std::chrono::steady_clock::now() - began;
+  CHECK(waited >= std::chrono::nanoseconds(ExecutorRoot::teardown_nanoseconds) - std::chrono::milliseconds(50));
+  CHECK(waited < std::chrono::nanoseconds(ExecutorRoot::teardown_nanoseconds) + std::chrono::seconds(1));
+  probe.mark_closing(*holding, false); }
 
 TEST(executor_root_watch, a_watcher_waits_while_there_is_nothing_to_reap_returns_once_the_root_stops_watching_and_one_started_later_returns_at_once)
 { Opened opened;

@@ -136,6 +136,7 @@ private:
     void           retire(uint32_t gpu);
     const OpenGlBackend *sharing(const ContextSession *share, const HostGpu &gpu) const;
     bool owns(const ContextSession *session) const;
+    uint64_t extend_once_closed(ContextSession *session, uint32_t kind, uint64_t bytes, uint64_t least);
     const char *api_name(uint32_t sub_api) const;
 
     HostGpuSet      gpus_;
