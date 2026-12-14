@@ -333,6 +333,20 @@ bool MockHost::next_deadline(std::uint64_t &deadline)
     return found;
 }
 
+bool MockHost::deadline_of(void *event, std::uint64_t &deadline)
+{
+    Event *const slot = event_of(event);
+    if (slot == nullptr) {
+        record(HostViolation::unknown_handle, "MockHost::deadline_of");
+        return false;
+    }
+    pthread_mutex_lock(&slot->lock);
+    const bool timed = slot->timed;
+    if (timed) deadline = slot->deadline;
+    pthread_mutex_unlock(&slot->lock);
+    return timed;
+}
+
 bool MockHost::wait_for_deadline_after(std::uint64_t after, std::uint32_t milliseconds)
 {
     const timespec pause = {0, 100000};
