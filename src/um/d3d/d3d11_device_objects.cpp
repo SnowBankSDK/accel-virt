@@ -164,6 +164,9 @@ VOID D3d11Device::create_resource(const D3D11DDIARG_CREATERESOURCE *args, D3D10D
     const uint64_t leased = ResourceFootprint(desc).leased(0u);
     if (!session_.lease().take(leased)) {
         resource = ResourceRecord{};
+        LogLine(lines_).text("a resource of ").number(leased).text(" bytes is past what the host can lease: ")
+            .number(session_.lease().left()).text(" left after ").number(session_.lease().extensions())
+            .text(" extensions").write();
         set_error(E_OUTOFMEMORY);
         return;
     }
@@ -199,7 +202,11 @@ VOID D3d11Device::create_resource(const D3D11DDIARG_CREATERESOURCE *args, D3D10D
                                   : static_cast<uint8_t *>(memory_.allocate(bytes, Pool::paged));
         resource.shadow_watched = watched ? 1u : 0u;
         resource.shadow_bytes = resource.shadow == nullptr ? 0u : bytes;
-        if (resource.shadow == nullptr) set_error(E_OUTOFMEMORY);
+        if (resource.shadow == nullptr) {
+            LogLine(lines_).text("the process has no memory for the ").number(bytes)
+                .text(" bytes a mapped resource is read and written through").write();
+            set_error(E_OUTOFMEMORY);
+        }
     }
     if (args->pInitialDataUP != nullptr) {
         for (uint32_t sub = 0u; sub < subresource_count(resource); sub++) {
@@ -239,6 +246,8 @@ void D3d11Device::account(ResourceRecord &resource, D3D10DDI_HRTRESOURCE runtime
     D3DKMT_HANDLE allocation = 0u;
     const HRESULT made = allocations_.make_heap(heap, runtime.handle, allocation);
     if (FAILED(made)) {
+        LogLine(lines_).text("Windows made no allocation to count a resource of ").number(bytes).text(" bytes by: ")
+            .hex(static_cast<uint32_t>(made), 8u).write();
         set_error(made);
         return;
     }
