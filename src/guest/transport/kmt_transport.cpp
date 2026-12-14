@@ -962,7 +962,7 @@ BatchMark KmtTransport::newest_mark() const
 {
     AV_SCOPE("KmtTransport::newest_mark");
     const uint32_t fence_object = doorbell_.queue() != 0u ? doorbell_.progress_fence() : 0u;
-    return BatchMark(connection_.device(), context_, fence_object, newest_fence_);
+    return BatchMark(connection_.device(), context_, fence_object, newest_fence_, &watch_);
 }
 
 TransportResult KmtTransport::send_batch(const uint8_t *framed, size_t length, WireReader &reply)
