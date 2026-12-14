@@ -50,8 +50,10 @@ constexpr std::uint32_t topology_triangle_list = 4u, topology_patch_list_3 = 35u
 constexpr std::uint32_t triangles = 24u;
 constexpr std::uint32_t max_triangles = 128u;
 constexpr std::int64_t  subpixels = 256;
+constexpr double        fixed_range = 2097152.0;
 constexpr float         unwritten = -1000.0f;
 constexpr double        value_tolerance = 0.05;
+constexpr std::uint32_t screen_value = 1u << 1u;
 constexpr std::uint32_t forced_counts[] = {2u, 4u, 8u, 16u};
 
 constexpr std::size_t   region_bytes = 8u << 20u;
@@ -107,33 +109,37 @@ struct Readback {
     std::vector<float>         values;
 };
 
-// A device that rasterizes no forced sample count without attachments, so
-// that every count goes through the coverage the pixel shader computes.
-class WithheldSampleCounts {
+class Withheld {
 public:
-    WithheldSampleCounts()
+    explicit Withheld(const char *feature)
     {
         const char *const before = std::getenv("AV_TEST_HOST_WITHOUT");
         had_ = before != nullptr;
         if (had_) std::snprintf(before_, sizeof(before_), "%s", before);
         char features[sizeof(before_) + 48u] = {};
-        std::snprintf(features, sizeof(features), "%s%sframebufferNoAttachmentsSampleCounts", had_ ? before_ : "",
-                      had_ ? "," : "");
+        std::snprintf(features, sizeof(features), "%s%s%s", had_ ? before_ : "", had_ ? "," : "", feature);
         setenv("AV_TEST_HOST_WITHOUT", features, 1);
     }
 
-    ~WithheldSampleCounts()
+    ~Withheld()
     {
         if (had_) setenv("AV_TEST_HOST_WITHOUT", before_, 1);
         else unsetenv("AV_TEST_HOST_WITHOUT");
     }
 
-    WithheldSampleCounts(const WithheldSampleCounts &) = delete;
-    WithheldSampleCounts &operator=(const WithheldSampleCounts &) = delete;
+    Withheld(const Withheld &) = delete;
+    Withheld &operator=(const Withheld &) = delete;
 
 private:
     bool had_ = false;
     char before_[200] = {};
+};
+
+// A device that rasterizes no forced sample count without attachments, so
+// that every count goes through the coverage the pixel shader computes.
+class WithheldSampleCounts : public Withheld {
+public:
+    WithheldSampleCounts() : Withheld("framebufferNoAttachmentsSampleCounts") {}
 };
 
 // The host APIs opened while one lives run under the Khronos validation layer,
@@ -703,12 +709,18 @@ class Barycentrics {
 public:
     Barycentrics(const Triangle &triangle, std::uint32_t px, std::uint32_t py) : triangle_(triangle)
     {
-        const double  cx = double(px) + 0.5, cy = double(py) + 0.5;
-        const Vertex &a = triangle.v[0], &b = triangle.v[1], &c = triangle.v[2];
-        const double  area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        weight_[0] = ((b.x - cx) * (c.y - cy) - (b.y - cy) * (c.x - cx)) / area;
-        weight_[1] = ((c.x - cx) * (a.y - cy) - (c.y - cy) * (a.x - cx)) / area;
-        weight_[2] = 1.0 - weight_[0] - weight_[1];
+        const double cx = double(px) + 0.5, cy = double(py) + 0.5;
+        double       x[3], y[3];
+        for (std::uint32_t i = 0u; i < 3u; i++) {
+            const bool placed = triangle.v[i].w > 0.0 && std::fabs(triangle.v[i].x) < fixed_range &&
+                                std::fabs(triangle.v[i].y) < fixed_range;
+            x[i] = placed ? std::nearbyint(triangle.v[i].x * double(subpixels)) / double(subpixels) : triangle.v[i].x;
+            y[i] = placed ? std::nearbyint(triangle.v[i].y * double(subpixels)) / double(subpixels) : triangle.v[i].y;
+        }
+        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+        weight_[0] = ((x[1] - cx) * (y[2] - cy) - (y[1] - cy) * (x[2] - cx)) / area;
+        weight_[1] = ((x[2] - cx) * (y[0] - cy) - (y[2] - cy) * (x[0] - cx)) / area;
+        weight_[2] = ((x[0] - cx) * (y[1] - cy) - (y[0] - cy) * (x[1] - cx)) / area;
     }
 
     double screen(double Vertex::*input) const
@@ -789,6 +801,33 @@ Scene varyings()
     scene.add(at(34.0, 4.0, 5.0, 3.0, 1.0), at(35.0, 5.5, 15.0, 5.0, 1.0), at(60.0, 30.0, 25.0, 4.0, 4.0));
     scene.add(at(36.5, 36.0, 2.0, 9.0, 2.0), at(60.0, 40.25, 12.0, 8.0, 1.0), at(40.0, 60.0, 30.0, 6.0, 4.0));
     scene.add(at(10.25, 40.25, 1.0, 11.0, 1.0), at(10.875, 42.375, 2.0, 14.0, 1.5), at(12.125, 40.5, 3.0, 12.0, 1.25));
+    return scene;
+}
+
+Scene between_subpixels()
+{
+    const Scene source = varyings();
+    Scene       scene;
+    for (std::uint32_t t = 0u; t < source.count(); t++) {
+        Vertex v[3];
+        for (std::uint32_t i = 0u; i < 3u; i++) {
+            v[i] = source.triangle(t).v[i];
+            v[i].x += double(int((3u * t + i) % 5u) - 2) * 0.45 / double(subpixels);
+            v[i].y += double(int((7u * t + 2u * i) % 5u) - 2) * 0.45 / double(subpixels);
+            v[i].a *= 4.0;
+        }
+        scene.add(v[0], v[1], v[2]);
+    }
+    return scene;
+}
+
+Scene behind_the_eye_between_subpixels()
+{
+    Scene scene;
+    const double w = -1.0e-37;
+    scene.add(Vertex{10.25 + 0.45 / double(subpixels), 30.5 - 0.45 / double(subpixels), 0.0, 3.0, 1.0},
+              Vertex{54.25 - 0.45 / double(subpixels), 25.0 + 0.45 / double(subpixels), 24.0, 5.0, 2.0},
+              Vertex{32.0 * (1.0 + 0.5 / w), 32.0 * (1.0 + 0.5 / w), 6.0, 7.0, w});
     return scene;
 }
 
@@ -884,6 +923,19 @@ void expect_clip_values(const Triangle &, const Barycentrics &at, double *want)
 
 void expect_written(const Triangle &, const Barycentrics &, double *) {}
 
+void judge_value(const char *what, std::uint32_t samples, std::uint32_t px, std::uint32_t py, const float *pixel,
+                 const double *want, std::uint32_t &wrong, std::uint32_t unjudged_if_nan = 0u)
+{
+    bool matches = true;
+    for (std::uint32_t i = 0u; i < 4u; i++) {
+        const bool unjudged = (unjudged_if_nan >> i & 1u) != 0u && std::isnan(want[i]);
+        matches = matches && (unjudged || std::fabs(pixel[i] - want[i]) <= value_tolerance);
+    }
+    if (!matches && wrong++ < 4u)
+        std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) is (%g, %g, %g, %g), D3D's (%g, %g, %g, %g)\n", what,
+                     samples, px, py, pixel[0], pixel[1], pixel[2], pixel[3], want[0], want[1], want[2], want[3]);
+}
+
 // Each pixel counts the samples of the pattern every triangle covers in it.
 // A pixel no triangle covers a sample of runs no pixel shader and keeps its
 // clear value; one a single triangle covers samples of holds what that
@@ -921,12 +973,7 @@ void judge_scene(const char *what, av::D3dLoopback &wire, Rig &rig, const Scene 
             const bool judged = covering == 0u || (covering == 1u && want[3] != unwritten);
             if (!judged) continue;
             judged_values++;
-            bool matches = true;
-            for (std::uint32_t i = 0u; i < 4u; i++) matches = matches && std::fabs(pixel[i] - want[i]) <= value_tolerance;
-            if (!matches && wrong_values++ < 4u)
-                std::fprintf(stderr, "%s at %u samples: pixel (%u, %u) is (%g, %g, %g, %g), D3D's (%g, %g, %g, %g)\n",
-                             what, samples, px, py, pixel[0], pixel[1], pixel[2], pixel[3], want[0], want[1], want[2],
-                             want[3]);
+            judge_value(what, samples, px, py, pixel, want, wrong_values);
         }
     }
     std::fprintf(stderr,
@@ -935,6 +982,40 @@ void judge_scene(const char *what, av::D3dLoopback &wire, Rig &rig, const Scene 
     CHECK(total > 0u);
     CHECK_EQ(wrong_counts, 0u);
     CHECK_EQ(wrong_values, 0u);
+}
+
+bool dilates(av::D3dLoopback &wire)
+{
+    std::uint32_t hresult = 1u;
+    Caps12        caps = {};
+    std::uint64_t formats_size = 0u;
+    CHECK(av_d3d12_QueryCaps12(wire, &hresult, &caps, nullptr, 0u, &formats_size));
+    CHECK_EQ(hresult, 0u);
+    return caps.conservative_rasterization_tier == 0u;
+}
+
+void judge_values_behind_the_eye(av::D3dLoopback &wire, Rig &rig, const Scene &scene, std::uint32_t samples)
+{
+    const std::uint32_t pipeline = pipeline_id(values_kind, samples);
+    CHECK(make_pipeline(wire, pipeline, samples, values_kind));
+    Readback out;
+    CHECK(draw(wire, rig, pipeline, scene.upload(wire, rig), 3u * scene.count(), out));
+    const Triangle &triangle = scene.triangle(0u);
+    std::uint32_t   written = 0u, wrong = 0u;
+    for (std::uint32_t py = 0u; py < size; py++) {
+        for (std::uint32_t px = 0u; px < size; px++) {
+            const float *const pixel = &out.values[4u * (py * size + px)];
+            if (pixel[3] == unwritten) continue;
+            written++;
+            const double want[4] = {Barycentrics(triangle, px, py).perspective(&Vertex::a), std::nan(""),
+                                    triangle.v[0].b, 1.0};
+            judge_value("behind the eye", samples, px, py, pixel, want, wrong, screen_value);
+        }
+    }
+    std::fprintf(stderr, "behind the eye at %u samples: %u pixels written, %u values differ\n", samples, written,
+                 wrong);
+    CHECK(written > 1024u);
+    CHECK_EQ(wrong, 0u);
 }
 
 // Every sample of the pattern in the triangles' union is covered exactly once,
@@ -1089,6 +1170,40 @@ TEST(d3d12_forced_coverage_device, inputs_hold_their_perspective_screen_and_flat
     on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
         for (const std::uint32_t samples : forced_counts)
             judge_scene("varyings", wire, rig, scene, values_kind, samples, expect_varyings);
+    });
+}
+
+TEST(d3d12_forced_coverage_device, inputs_are_interpolated_from_the_vertices_snapped_to_the_rasterizers_fixed_point)
+{
+    const WithheldSampleCounts withheld;
+    const Withheld             dilated("conservativeRasterization");
+    const Scene                scene = between_subpixels();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        CHECK(dilates(wire));
+        for (const std::uint32_t samples : forced_counts)
+            judge_scene("between subpixels", wire, rig, scene, values_kind, samples, expect_varyings);
+    });
+}
+
+TEST(d3d12_forced_coverage_device, inputs_are_interpolated_from_the_snapped_vertices_with_conservative_rasterization_left_to_the_device)
+{
+    const WithheldSampleCounts withheld;
+    const Scene                scene = between_subpixels();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        for (const std::uint32_t samples : forced_counts)
+            judge_scene("between subpixels on the device's own path", wire, rig, scene, values_kind, samples,
+                        expect_varyings);
+    });
+}
+
+TEST(d3d12_forced_coverage_device, a_triangle_reaching_behind_the_eye_keeps_that_vertex_where_it_was_written)
+{
+    const WithheldSampleCounts withheld;
+    const Withheld             dilated("conservativeRasterization");
+    const Scene                scene = behind_the_eye_between_subpixels();
+    on_the_gpu([&scene](av::D3dLoopback &wire, Rig &rig) {
+        CHECK(dilates(wire));
+        for (const std::uint32_t samples : forced_counts) judge_values_behind_the_eye(wire, rig, scene, samples);
     });
 }
 

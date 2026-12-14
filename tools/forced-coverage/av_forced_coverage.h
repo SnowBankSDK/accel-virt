@@ -174,26 +174,25 @@ struct av_fc_layout
     uint32_t end;
 };
 
-/* Where the geometry stage reads the viewport from push data, as its size and then its center, how many steps a
- * pixel has on the rasterizer's subpixel grid, and how far the stage grows each triangle, in pixels, if at all. */
+/* Where the geometry stage reads the viewport from push data, as its size and then its center, and how far the
+ * stage grows each triangle, in pixels, if at all. */
 struct av_fc_viewport
 {
     uint32_t push_offset;
-    float subpixels;
     float dilation;
 };
 
 /* The dilation is half a pixel, which reaches every sample of the standard patterns, and a margin of at least
  * four 1/256 pixels, twice the grid's step, so that every pixel center within reach of a covered sample lies
  * inside the dilated outline however far the rasterizer's grid is from the vertices the stage computes. Both are
- * whole steps of the grid, as the stage snaps the vertices to it and grows the triangle from there. */
+ * whole steps of Direct3D's 16.8 fixed point, as the stage snaps the vertices to it and grows the triangle from
+ * there. */
 static inline void av_fc_plan_viewport(uint32_t subpixel_bits, uint32_t push_offset, int dilates,
         struct av_fc_viewport *viewport)
 {
     uint32_t snap = 2u * (256u >> (subpixel_bits < 8u ? subpixel_bits : 8u));
 
     viewport->push_offset = push_offset;
-    viewport->subpixels = (float)(1u << (subpixel_bits < 16u ? subpixel_bits : 16u));
     viewport->dilation = dilates ? (128.0f + (float)(snap > 4u ? snap : 4u)) / 256.0f : 0.0f;
 }
 
@@ -430,14 +429,6 @@ static inline uint32_t av_fc_round(struct av_fc_geometry *g, uint32_t x)
     operands[1] = AV_FC_GLSL_ROUND_EVEN;
     operands[2] = x;
     return av_lc_value(g->b, AV_LC_OP_EXT_INST, g->f, 3, operands);
-}
-
-/* x on the grid of the given subpixels per pixel, rounded as the rasterizer rounds a vertex to it. */
-static inline uint32_t av_fc_snap(struct av_fc_geometry *g, uint32_t x, float subpixels)
-{
-    return av_lc_binary(g->b, AV_LC_OP_FMUL, g->f,
-            av_fc_round(g, av_lc_binary(g->b, AV_LC_OP_FMUL, g->f, x, av_lc_const_float(g->b, subpixels))),
-            av_lc_const_float(g->b, 1.0f / subpixels));
 }
 
 static inline uint32_t av_fc_const_long(struct av_lc_builder *b, uint32_t type, int64_t value)
@@ -1122,10 +1113,10 @@ static inline void av_fc_viewport_terms(struct av_fc_geometry *g, uint32_t viewp
 
 /* A vertex in the rasterizer's fixed point, from window coordinates computed as the rasterizer computes them, with
  * the same arithmetic wherever the vertex is placed so that every primitive sharing it agrees on it; whether it has a
- * place there, in front of the eye and within reach of 64-bit edge functions; its 1 / w; and its window coordinates
- * on the grid of the given subpixels per pixel, where one is given. */
+ * place there, in front of the eye and within reach of 64-bit edge functions; its 1 / w; and, where asked, its window
+ * coordinates snapped to that fixed point, in pixels. */
 static inline void av_fc_place_vertex(struct av_fc_geometry *g, struct av_lc_words *decorations,
-        const uint32_t scale[2], const uint32_t center[2], uint32_t position, float grid, uint32_t fixed[2],
+        const uint32_t scale[2], const uint32_t center[2], uint32_t position, int snaps, uint32_t fixed[2],
         uint32_t *rcp_w, uint32_t *ok, uint32_t screen[2])
 {
     struct av_lc_builder *b = g->b;
@@ -1143,7 +1134,8 @@ static inline void av_fc_place_vertex(struct av_fc_geometry *g, struct av_lc_wor
                 av_lc_const_float(b, AV_FC_SUBPIXELS))));
         *ok = av_fc_both(b, g->boolean, *ok, av_lc_binary(b, AV_LC_OP_FORD_LESS_THAN, g->boolean,
                 av_fc_fabs(g, rounded[c]), av_lc_const_float(b, AV_FC_LARGEST_FIXED)));
-        screen[c] = grid > 0.0f ? av_fc_snap(g, window, grid) : 0;
+        screen[c] = snaps ? av_lc_binary(b, AV_LC_OP_FMUL, g->f, rounded[c],
+                av_lc_const_float(b, 1.0f / AV_FC_SUBPIXELS)) : 0;
     }
     for (c = 0; c < 2u; c++)
     {
@@ -1205,14 +1197,15 @@ static inline void av_fc_pack_triangle(struct av_fc_geometry *g, uint32_t fixed[
 }
 
 /* The geometry stage's triangle in the rasterizer's fixed point, from the viewport pushed to it, packed for the
- * pixel shader; also its window coordinates on the device's grid for dilation, whether every vertex has a place in
- * fixed point and whether the triangle has no area there. */
+ * pixel shader; also, for dilation, its window coordinates snapped to that fixed point, where each vertex with a
+ * place there is then moved to; whether every vertex has a place in fixed point and whether the triangle has no
+ * area there. */
 static inline void av_fc_place_triangle(struct av_fc_geometry *g, struct av_lc_words *decorations,
         const struct av_fc_viewport *viewport, uint32_t push_var, uint32_t screen[3][2], uint32_t rcp_w[3],
         uint32_t *valid, uint32_t *degenerate)
 {
     struct av_lc_builder *b = g->b;
-    uint32_t fixed[3][2], scale[2], center[2], zero_index = 0, ok, v;
+    uint32_t fixed[3][2], scale[2], center[2], operands[4], zero_index = 0, ok, v, c;
 
     av_fc_viewport_terms(g, av_lc_load(b, g->v4, av_fc_chain(b, av_lc_type_pointer(b, AV_LC_SC_PUSH_CONSTANT, g->v4),
             push_var, 1, &zero_index)), scale, center);
@@ -1220,8 +1213,17 @@ static inline void av_fc_place_triangle(struct av_fc_geometry *g, struct av_lc_w
     for (v = 0; v < 3u; v++)
     {
         av_fc_place_vertex(g, decorations, scale, center, g->positions[v],
-                viewport->dilation > 0.0f ? viewport->subpixels : 0.0f, fixed[v], &rcp_w[v], &ok, screen[v]);
+                viewport->dilation > 0.0f, fixed[v], &rcp_w[v], &ok, screen[v]);
         *valid = av_fc_both(b, g->boolean, *valid, ok);
+        if (viewport->dilation <= 0.0f)
+            continue;
+        for (c = 0; c < 4u; c++)
+            operands[c] = av_lc_extract(b, g->f, g->positions[v], c);
+        for (c = 0; c < 2u; c++)
+            operands[c] = av_fc_select(b, g->f, ok, av_lc_binary(b, AV_LC_OP_FMUL, g->f, av_lc_binary(b, AV_LC_OP_FDIV,
+                    g->f, av_lc_binary(b, AV_LC_OP_FSUB, g->f, screen[v][c], center[c]), scale[c]), operands[3]),
+                    operands[c]);
+        g->positions[v] = av_lc_value(b, AV_LC_OP_COMPOSITE_CONSTRUCT, g->v4, 4, operands);
     }
     av_fc_pack_triangle(g, fixed, *valid, g->triangle, degenerate);
 }
@@ -1235,9 +1237,11 @@ static inline void av_fc_place_triangle(struct av_fc_geometry *g, struct av_lc_w
  * clip distances of NaN and where it has no area in fixed point, as Direct3D does.
  * With a dilation it grows each triangle by that distance to every side so that a rasterizer without
  * conservative rasterization runs the pixel shader on every pixel with a covered sample, extrapolating each
- * input as the pixel shader interpolates it. It snaps the triangle's vertices to the device's subpixel grid as
- * the rasterizer does, so that the dilated points lie on the grid too and their barycentrics and inputs are
- * those of where the rasterizer places them; a triangle with no place in fixed point is passed on as it is. */
+ * input as the pixel shader interpolates it. It snaps each vertex with a place in fixed point to Direct3D's 16.8
+ * fixed point, from which the coverage is decided, and emits every point from the snapped vertices, so that the
+ * dilated points lie on the grid of a device with 8 subpixel bits too and their barycentrics and inputs are those
+ * of the plane through the snapped vertices Direct3D interpolates along; a triangle with no place in fixed point is
+ * passed on undilated, its vertices that have a place snapped. */
 static inline int av_fc_build_geometry_shader(const struct av_lc_varying *varyings, uint32_t count,
         const struct av_fc_pixel_inputs *inputs, const struct av_fc_layout *layout,
         const struct av_fc_viewport *viewport, uint32_t **out_words, size_t *out_count)
@@ -1669,7 +1673,7 @@ static inline int av_fc_place_in_pixel_shader(const struct av_fc_module *module,
     for (v = 0; v < points; v++)
     {
         position = av_lc_load(b, g.v4, av_fc_chain(b, av_lc_type_pointer(b, AV_LC_SC_INPUT, g.v4), input, 1, &v));
-        av_fc_place_vertex(&g, &added, scale, center, position, 0.0f, fixed[v], &rcp_w, &ok, screen);
+        av_fc_place_vertex(&g, &added, scale, center, position, 0, fixed[v], &rcp_w, &ok, screen);
         valid = av_fc_both(b, g.boolean, valid, ok);
     }
     if (vertices->primitive == AV_FC_PRIMITIVE_POINT)

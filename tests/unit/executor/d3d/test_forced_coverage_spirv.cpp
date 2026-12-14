@@ -533,20 +533,15 @@ TEST(forced_coverage_spirv, the_dilation_is_half_a_pixel_and_two_steps_of_the_su
     av_fc_viewport viewport;
     av_fc_plan_viewport(8u, 16u, 1, &viewport);
     CHECK(viewport.dilation == 132.0f / 256.0f);
-    CHECK(viewport.subpixels == 256.0f);
     CHECK_EQ(viewport.push_offset, 16u);
     av_fc_plan_viewport(12u, 0u, 1, &viewport);
     CHECK(viewport.dilation == 132.0f / 256.0f);
-    CHECK(viewport.subpixels == 4096.0f);
     av_fc_plan_viewport(6u, 0u, 1, &viewport);
     CHECK(viewport.dilation == 136.0f / 256.0f);
-    CHECK(viewport.subpixels == 64.0f);
     av_fc_plan_viewport(4u, 0u, 1, &viewport);
     CHECK(viewport.dilation == 160.0f / 256.0f);
-    CHECK(viewport.subpixels == 16.0f);
     av_fc_plan_viewport(20u, 32u, 0, &viewport);
     CHECK(viewport.dilation == 0.0f);
-    CHECK(viewport.subpixels == 65536.0f);
     CHECK_EQ(viewport.push_offset, 32u);
 }
 
