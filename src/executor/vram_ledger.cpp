@@ -117,7 +117,10 @@ void VramLedger::refresh()
 {
     AV_SCOPE("VramLedger::refresh");
     VramBudgetSource *const source = __atomic_load_n(&source_, __ATOMIC_ACQUIRE);
-    if (source == nullptr || total_ == 0u) return;
+    // A GPU whose memory is the host's RAM has that RAM judged by the host RAM ledger, which counts what was given back
+    // and not shown yet and what was taken and not touched yet. Its driver's budget is the host's free memory of this
+    // instant: it refuses a session the room the one before it just gave back, and admits room nothing can back.
+    if (source == nullptr || total_ == 0u || host_ != nullptr) return;
     timespec now = {};
     clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
     const uint64_t ms = static_cast<uint64_t>(now.tv_sec) * 1000u + static_cast<uint64_t>(now.tv_nsec) / 1000000u + 1u;

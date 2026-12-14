@@ -197,6 +197,27 @@ TEST(vram_ledger_uma, a_uma_gpu_advertises_no_more_than_the_host_ram_budget)
   CHECK_EQ(ledger.advertised(), 14 * gib);
   CHECK(ledger.invariants_hold()); }
 
+TEST(vram_ledger_uma, a_uma_gpu_is_bounded_by_the_host_ram_ledger_and_not_by_its_drivers_budget)
+{ av::HostRamLedger   host;
+  av::FakeMemoryGauge gauge;
+  gauge.free_bytes = 10 * gib;
+  host.watch(&gauge);
+  host.floor(gib);
+  VramLedger ledger;
+  ledger.learn(16 * gib);
+  ledger.share_host_ram(&host);
+  AllocatingSource driver(gib);
+  driver.allocate(gib);
+  CHECK(ledger.follow(&driver) == nullptr);
+  CHECK(ledger.take(4 * gib));
+  ledger.give(4 * gib);
+  CHECK(ledger.take(4 * gib));
+  CHECK_EQ(driver.reads(), 0u);
+  CHECK_EQ(ledger.cap(), 14 * gib);
+  CHECK(!ledger.take(6 * gib));
+  CHECK_EQ(host.tight_refusals(), 1u);
+  CHECK(ledger.invariants_hold()); }
+
 TEST(vram_ledger_uma, a_host_ram_refusal_gives_the_video_memory_back)
 { av::HostRamLedger host;
   host.budget(2 * gib);
