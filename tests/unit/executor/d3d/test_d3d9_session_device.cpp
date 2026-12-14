@@ -2069,6 +2069,7 @@ TEST(d3d9_session_device, a_device_the_host_has_no_room_for_is_refused_and_the_s
     CHECK(backend.initialize(unshared, rig.imports, device11, nullptr, nullptr, device9));
     av::D3dLoopback wire(backend, rig.imports);
     std::uint32_t hresult = 0u;
+    const std::uint32_t accounts = apis.vram_gate().live();
     {
         av::LeaseRig lease(apis.vram_ledger(index), apis.host_ram_ledger(), 0u);
         backend.lease_from(&lease.host());
@@ -2076,6 +2077,7 @@ TEST(d3d9_session_device, a_device_the_host_has_no_room_for_is_refused_and_the_s
         CHECK(hresult != 0u);
         backend.lease_from(nullptr);
     }
+    CHECK_EQ(apis.vram_gate().live(), accounts);
     hresult = 1u;
     CHECK(av_d3d9_CreateDevice9(wire, other_device, 0u, &hresult));
     CHECK_EQ(hresult, 0u);
