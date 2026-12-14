@@ -41,19 +41,23 @@ TEST(executor_root_report, names_each_gpu_and_each_live_session)
   CHECK(on_nvidia != nullptr);
   root.close(on_intel);
   av::ExecutorRootProbe(root).settle();
-  char bytes[1024];
+  char bytes[2048];
   StateWriter writer(bytes, sizeof bytes);
   av::StateReporter &reporter = root;
   reporter.report(writer);
   const char *const expected =
       "executor/0 sessions=512 live=1 gpus=2 overflowed=false host_ram_cap_bytes=18446744073709551615 "
-      "host_ram_used_bytes=0 host_ram_refusals=0 host_ram_floor_bytes=0 host_ram_tight_refusals=0 host_ram_credit_bytes=0\n"
+      "host_ram_used_bytes=0 host_ram_refusals=0 host_ram_floor_bytes=0 host_ram_tight_refusals=0 "
+      "host_ram_credit_bytes=0 host_ram_reserved_bytes=0 host_ram_admissible_bytes=18446744073709551615 "
+      "host_ram_unseen_bytes=0\n"
       "executor/0/gpu/0 uuid=8680A6460C0000000002000000000000 sub_apis=0x0000000000000005\n"
       "executor/0/gpu/1 uuid=7B7AD2C542198C80C4FDA64B8775AEDB sub_apis=0x0000000000000001\n"
       "executor/0/domain/1 gpu=0\n"
       "executor/0/domain/2 gpu=1\n"
       "executor/0/session/1 api=vulkan gpu=1 domain=2 wedged=false closing=false\n"
-      "executor/0/gpu_shares/0\n"
+      "executor/0/gpu_shares/0 vram_cap_bytes=18446744073709551615 vram_used_bytes=2097152 "
+      "vram_reserved_bytes=2097152 vram_admissible_bytes=18446744073707454463 vram_refusals=0 "
+      "vram_driver_budget_bytes=0 vram_driver_usage_bytes=0\n"
       "executor/0/gpu_shares/0/shares/0 busy=false live=0";
   CHECK(std::strncmp(writer.dump(), expected, std::strlen(expected)) == 0);
   CHECK(std::strstr(writer.dump(), "executor/0/gpu_shares/1/shares/0 busy=false live=0") != nullptr);
@@ -74,7 +78,7 @@ TEST(executor_root_report, says_the_vms_host_ram_budget_what_is_in_use_and_how_o
   const std::uint32_t domain = root.open_domain(intel, 0u, 1000u, 0u, 0u);
   CHECK(apis.host_ram().take(600u));
   CHECK(!apis.host_ram().take(600u));
-  char bytes[1024];
+  char bytes[2048];
   StateWriter writer(bytes, sizeof bytes);
   root.report(writer);
   CHECK(std::strstr(writer.dump(), "host_ram_cap_bytes=1000 host_ram_used_bytes=600 host_ram_refusals=1 host_ram_floor_bytes=0 host_ram_tight_refusals=0") != nullptr);
@@ -94,7 +98,7 @@ TEST(executor_root_report, names_the_api_of_every_kind_of_session)
     CHECK_STATUS(probe.session_at(slot).initialize(backends[slot], blocks[slot], sizeof blocks[slot]), Status::ok);
     probe.remember(slot, apis_in_slot[slot], 0u);
   }
-  char bytes[1024];
+  char bytes[2048];
   StateWriter writer(bytes, sizeof bytes);
   root.report(writer);
   CHECK(std::strstr(writer.dump(), "\nexecutor/0/session/0 api=opencl gpu=0 domain=0 wedged=false closing=false\n"
@@ -109,7 +113,7 @@ TEST(executor_root_report, a_gpu_s_device_reports_its_exportable_images)
   RootUnderTest held;
   ExecutorRoot &root = *held;
   CHECK_STATUS(root.initialize(apis), Status::ok);
-  char bytes[1024];
+  char bytes[2048];
   StateWriter writer(bytes, sizeof bytes);
   root.report(writer);
   CHECK(std::strstr(writer.dump(), "executor/0/gpu_shares/0/shares/0 busy=false live=0") != nullptr);
