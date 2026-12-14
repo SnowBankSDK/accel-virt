@@ -24,6 +24,10 @@ public:
     // readback buffers it reads that memory through: they are system memory to it, and never refused for video
     // memory being full. This much of the host's RAM video memory leaves them.
     static constexpr uint64_t staging_share = 512ull << 20;
+    // The prediction of what a host can give was up to 1 GiB short of what it then gave. Told less than this, a guest
+    // on a busy host had an adapter of 0.5 GiB that no application could use, while the host had 1.3 GiB to give; told
+    // more than the host has, it is refused at the top by what the host has available at each request.
+    static constexpr uint64_t least_video = 2ull << 30;
 
     HostRamPolicy();
     explicit HostRamPolicy(uint32_t reserve_mib);
@@ -34,6 +38,7 @@ public:
     uint64_t budget_for(uint64_t host_total, uint64_t guest_ram) const;
     uint64_t budget_within(uint64_t budget, uint64_t host_total, uint64_t available, uint64_t owed) const;
     uint64_t video_share_of(uint64_t budget) const;
+    uint64_t video_told(uint64_t budget, uint64_t within) const;
     uint64_t owed_to(uint64_t guest_ram, uint64_t own_resident, uint64_t shared_resident) const;
 
 private:

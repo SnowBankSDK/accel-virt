@@ -84,3 +84,10 @@ TEST(host_ram_policy, a_vm_is_owed_the_guest_ram_it_has_not_touched_and_the_stac
   CHECK_EQ(policy.owed_to(5 * gib, 0u, 0u), 5 * gib + HostRamPolicy::stack_share);
   CHECK_EQ(policy.owed_to(5 * gib, gib, 2 * gib), 3 * gib + HostRamPolicy::stack_share - gib);
   CHECK_EQ(policy.owed_to(5 * gib, 3 * gib, 6 * gib), 0u); }
+
+TEST(host_ram_policy, windows_is_told_the_share_of_what_the_host_has_and_no_less_than_an_application_can_use)
+{ const HostRamPolicy policy;
+  CHECK_EQ(policy.video_told(7 * gib, 4 * gib), 4 * gib - HostRamPolicy::staging_share);
+  CHECK_EQ(policy.video_told(7 * gib, gib), HostRamPolicy::least_video);
+  CHECK_EQ(policy.video_told(2 * gib, gib), 2 * gib - HostRamPolicy::staging_share);
+  CHECK_EQ(policy.video_told(7 * gib, 7 * gib), 7 * gib - HostRamPolicy::staging_share); }

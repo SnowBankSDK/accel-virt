@@ -200,7 +200,7 @@ TEST(device_capset_host_ram, a_host_with_less_available_than_the_budget_tells_th
   DeviceCapset whole(untouched);
   whole.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(untouched));
   CHECK_EQ(whole.info().gpu().shared_memory(), 7ull << 30);
-  CHECK_EQ(whole.info().gpu().local_memory(), 1ull << 29); }
+  CHECK_EQ(whole.info().gpu().local_memory(), av::HostRamPolicy::least_video); }
 
 TEST(device_capset_host_ram, an_explicit_reserve_replaces_the_desktop_s_auto_share)
 { MockHost host;

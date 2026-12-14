@@ -70,6 +70,17 @@ uint64_t HostRamPolicy::video_share_of(uint64_t budget) const
     return budget > 2u * staging_share ? budget - staging_share : budget / 2u;
 }
 
+// The video memory Windows is told of a GPU whose memory is the host's RAM: the share of what the host has now, and
+// no less than the least an application can use where the budget allows it.
+uint64_t HostRamPolicy::video_told(uint64_t budget, uint64_t within) const
+{
+    AV_SCOPE("HostRamPolicy::video_told");
+    const uint64_t whole = video_share_of(budget);
+    const uint64_t measured = video_share_of(within);
+    const uint64_t least = whole < least_video ? whole : least_video;
+    return measured > least ? measured : least;
+}
+
 // What a VM has yet to take from the host's available memory: the guest's RAM it has not touched, which is the shared
 // memory its process does not have in RAM, and the stack's share less what the process already has of its own.
 uint64_t HostRamPolicy::owed_to(uint64_t guest_ram, uint64_t own_resident, uint64_t shared_resident) const
