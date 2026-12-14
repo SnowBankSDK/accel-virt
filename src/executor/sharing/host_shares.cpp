@@ -71,7 +71,10 @@ Status HostShares::open(uint32_t domain, uint64_t id, uint32_t kind, uint64_t si
     AV_SCOPE("HostShares::open");
     handle = 0u;
     Share *const share = pinned(domain, id);
-    if (share == nullptr) return Status::not_found;
+    if (share == nullptr) {
+        lines_.note_hex("a share is not opened, nothing in its domain is published under: id", id, 16u);
+        return Status::not_found;
+    }
     Status               answer = Status::ok;
     uint64_t             bytes = 0u;
     SharedImageShape     shape;
@@ -86,8 +89,14 @@ Status HostShares::open(uint32_t domain, uint64_t id, uint32_t kind, uint64_t si
     }
     uint64_t made = 0u;
     uint64_t detail = 0u;
-    if (answer == Status::ok && !session.import_object(kind, payload, bytes, shape, into, made, detail))
+    if (answer == Status::not_found) lines_.note_hex("a share is not opened, its publisher exported nothing: id", id, 16u);
+    if (answer == Status::invalid_parameter)
+        lines_.note_hex("a share is not opened, it is asked for as another kind or size than it has: id", id, 16u);
+    if (answer == Status::conflict) lines_.note_hex("a share is not opened, its session holds it already: id", id, 16u);
+    if (answer == Status::ok && !session.import_object(kind, payload, bytes, shape, into, made, detail)) {
         answer = Status::not_supported;
+        lines_.note_hex("a share is not opened, the opening session's API could not import it: id", id, 16u);
+    }
     if (answer == Status::ok) {
         const ThreadLockHold locked(lock_);
         ShareHolder *holder = nullptr;

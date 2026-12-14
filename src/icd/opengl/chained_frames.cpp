@@ -10,7 +10,7 @@
 
 namespace av::glicd {
 
-ChainedFrames::ChainedFrames() : slots_(), textures_{}, opened_(false)
+ChainedFrames::ChainedFrames() : slots_(), textures_{}, opened_(false), refusal_("")
 {
     AV_SCOPE("ChainedFrames::ChainedFrames");
 }
@@ -21,17 +21,21 @@ bool ChainedFrames::open(ClientTransport &wire, icd::WindowChains &chains, void 
     AV_SCOPE("ChainedFrames::open");
     delete_textures(wire);
     opened_ = false;
-    if (!slots_.open(wire, chains, window, luid, width, height, icd::SlotLayout::rgba_bottom_up, slot_count, 0u))
+    if (!slots_.open(wire, chains, window, luid, width, height, icd::SlotLayout::rgba_bottom_up, slot_count, 0u)) {
+        refusal_ = slots_.refusal();
         return false;
+    }
     for (uint32_t slot = 0u; slot < slot_count; slot++) {
         if (slots_.memory(slot) <= UINT32_MAX) continue;
         close(&wire);
+        refusal_ = "a slot's memory has no OpenGL name";
         return false;
     }
     glproto::av_glCreateTextures(wire, gl_texture_2d, static_cast<GLsizei>(slot_count), textures_);
     for (uint32_t slot = 0u; slot < slot_count; slot++) {
         if (textures_[slot] == 0u) {
             close(&wire);
+            refusal_ = "the host made no texture for a slot";
             return false;
         }
         glproto::av_glTextureParameteri(wire, textures_[slot], gl_texture_tiling, static_cast<GLint>(gl_linear_tiling));
@@ -39,6 +43,7 @@ bool ChainedFrames::open(ClientTransport &wire, icd::WindowChains &chains, void 
                                               static_cast<GLsizei>(width), static_cast<GLsizei>(height),
                                               static_cast<GLuint>(slots_.memory(slot)), 0u);
     }
+    refusal_ = "";
     opened_ = true;
     return true;
 }
@@ -47,6 +52,12 @@ bool ChainedFrames::opened() const
 {
     AV_SCOPE("ChainedFrames::opened");
     return opened_;
+}
+
+const char *ChainedFrames::refusal() const
+{
+    AV_SCOPE("ChainedFrames::refusal");
+    return refusal_;
 }
 
 bool ChainedFrames::fits(void *window, uint32_t width, uint32_t height) const

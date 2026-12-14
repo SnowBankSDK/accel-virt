@@ -430,7 +430,11 @@ bool BackBufferPresenter::draw_chained(ClientTransport &wire, GlPresentQueue &lo
         settle();
         if (!chained_.open(wire, loop.chains(), window_, luid, width_, height_, format_.srgb())) {
             chain_refused_ = true;
-            lines_.write("a window's frames cannot be presented as host surfaces; they are read back");
+            LogLine(lines_)
+                .text("a window's frames cannot be presented as host surfaces (")
+                .text(chained_.refusal())
+                .text("); they are read back")
+                .write();
             return false;
         }
     }

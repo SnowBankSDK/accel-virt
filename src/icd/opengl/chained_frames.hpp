@@ -28,6 +28,7 @@ public:
     [[nodiscard]] bool open(ClientTransport &wire, icd::WindowChains &chains, void *window, uint64_t luid,
                             uint32_t width, uint32_t height, bool srgb);
     bool               opened() const;
+    const char        *refusal() const;
     bool               fits(void *window, uint32_t width, uint32_t height) const;
     void               draw(ClientTransport &wire, uint32_t source, uint32_t slot);
     void               finish(ClientTransport &wire);
@@ -44,6 +45,7 @@ private:
     icd::ChainSlots slots_;
     uint32_t        textures_[slot_count];
     bool            opened_;
+    const char     *refusal_;
 
     friend struct ChainedFramesProbe;
 };

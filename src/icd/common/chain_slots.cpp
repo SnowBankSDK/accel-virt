@@ -9,7 +9,7 @@ namespace av::icd {
 
 ChainSlots::ChainSlots()
     : chains_(nullptr), window_(nullptr), width_(0u), height_(0u), count_(0u), ids_{}, bytes_{}, memories_{},
-      opened_(false)
+      opened_(false), refusal_("")
 {
     AV_SCOPE("ChainSlots::ChainSlots");
 }
@@ -22,6 +22,7 @@ bool ChainSlots::open(ClientTransport &wire, WindowChains &chains, void *window,
     if (window_ != nullptr && (window_ != window || chains_ != &chains)) close();
     window_ = nullptr;
     chains_ = nullptr;
+    refusal_ = "the window has no chain of host surfaces";
     if (window == nullptr || width == 0u || height == 0u || count == 0u || count > max_slots) return false;
     if (!chains.open(window, luid, width, height, layout, count, ids_, bytes_)) return false;
     chains_ = &chains;
@@ -38,8 +39,10 @@ bool ChainSlots::open(ClientTransport &wire, WindowChains &chains, void *window,
         }
         release(wire);
         close();
+        refusal_ = "the host did not open a slot of the window's chain";
         return false;
     }
+    refusal_ = "";
     opened_ = true;
     return true;
 }
@@ -48,6 +51,12 @@ bool ChainSlots::opened() const
 {
     AV_SCOPE("ChainSlots::opened");
     return opened_;
+}
+
+const char *ChainSlots::refusal() const
+{
+    AV_SCOPE("ChainSlots::refusal");
+    return refusal_;
 }
 
 bool ChainSlots::fits(void *window, uint32_t width, uint32_t height) const

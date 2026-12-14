@@ -24,6 +24,7 @@ public:
     [[nodiscard]] bool open(ClientTransport &wire, WindowChains &chains, void *window, uint64_t luid, uint32_t width,
                             uint32_t height, SlotLayout layout, uint32_t count, uint64_t into);
     bool               opened() const;
+    const char        *refusal() const;
     bool               fits(void *window, uint32_t width, uint32_t height) const;
     uint32_t           count() const;
     uint32_t           width() const;
@@ -47,6 +48,7 @@ private:
     uint64_t      bytes_[max_slots];
     uint64_t      memories_[max_slots];
     bool          opened_;
+    const char   *refusal_;
 
     friend struct ChainSlotsProbe;
 };
