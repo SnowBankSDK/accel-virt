@@ -36,6 +36,7 @@
 #include "proto/generated/d3d9/d3d9_dispatch_client.h"
 #include "proto/resources/surface_point.hpp"
 
+#include <chrono>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -219,7 +220,13 @@ public:
     {
         CHECK_STATUS(storage_.construct(log), av::Status::ok);
     }
-    ~HeldBackend() { storage_.destroy(); }
+    // A session shuts its backend down before it is destroyed. A test that ends without doing so left the host's
+    // device referenced, and its threads running, past the host APIs it was made from.
+    ~HeldBackend()
+    {
+        storage_.object().shut_down();
+        storage_.destroy();
+    }
     HeldBackend(const HeldBackend &) = delete;
     HeldBackend &operator=(const HeldBackend &) = delete;
 
@@ -1854,6 +1861,61 @@ TEST(d3d_backend_device, memory_of_textures_just_destroyed_is_there_for_the_text
     CHECK_EQ(rig.sink.holding("the host made no resource"), 0u);
     if (squeezed) ledger->give(held_back);
     static_cast<void>(ledger->follow(followed));
+}
+
+TEST(d3d_backend_device, a_device_no_session_draws_on_gives_back_the_memory_of_what_was_destroyed)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    av::VramLedger *ledger = nullptr;
+    for (std::uint32_t index = 0u; index < apis.gpu_count(); index++)
+        if (apis.d3d11_device(index) == device) ledger = apis.vram_ledger(index);
+    av::HostRamLedger *const host_ram = apis.host_ram_ledger();
+    if (ledger == nullptr || host_ram == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t format_r8g8b8a8 = 28u, side = 4096u, render_target_bind = 0x20u, textures = 16u;
+    constexpr std::uint64_t texture_bytes = std::uint64_t{side} * side * 4u;
+
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    ResourceDesc desc = {};
+    desc.dimension = 3u;
+    desc.width = side;
+    desc.height = side;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 1u;
+    desc.format = format_r8g8b8a8;
+    desc.sample_count = 1u;
+    desc.bind_flags = render_target_bind;
+    ViewDesc rtv = {};
+    rtv.format = format_r8g8b8a8;
+    rtv.dimension = rtv_texture2d;
+
+    const std::uint64_t before = ledger->used() + host_ram->used();
+    for (std::uint32_t at = 0u; at < textures; at++) {
+        CHECK(av_d3d_CreateResource(wire, 100u + at * 2u, desc, 0u, 0u, 0u));
+        rtv.resource = 100u + at * 2u;
+        CHECK(av_d3d_CreateRenderTargetView(wire, 101u + at * 2u, rtv));
+        CHECK(av_d3d_ClearRenderTargetView(wire, 101u + at * 2u, Float4{{0.0f, 1.0f, 0.0f, 1.0f}}));
+    }
+    CHECK(ledger->used() + host_ram->used() >= before + textures * texture_bytes);
+    for (std::uint32_t at = 0u; at < textures * 2u; at++) CHECK(av_d3d_DestroyObject(wire, 100u + at));
+    CHECK(device->reclaim_released());
+
+    // Nothing is sent from here on. The runtime may keep a few chunks ready for the next session; three quarters of
+    // what the textures took has to come back on its own.
+    const std::uint64_t kept_most = before + textures * texture_bytes / 4u;
+    const auto          patience = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (ledger->used() + host_ram->used() > kept_most && std::chrono::steady_clock::now() < patience)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(ledger->used() + host_ram->used() <= kept_most);
 }
 
 TEST(d3d_backend_device, a_resource_the_host_cannot_create_is_destroyed_without_removing_the_device)
