@@ -61,3 +61,13 @@ TEST(resource_footprint, a_tile_pool_is_leased_for_its_size_and_a_tiled_resource
     CHECK_EQ(ResourceFootprint(buffer_desc(std::uint64_t{1} << 30u, tiled)).leased(0u), std::uint64_t{0});
     CHECK_EQ(ResourceFootprint(buffer_desc(granule, 0u)).leased(1u), std::uint64_t{0});
 }
+
+TEST(resource_footprint, a_staging_resource_is_leased_from_the_hosts_memory_and_every_other_from_the_gpus)
+{
+    av::d3dproto::ResourceDesc desc = buffer_desc(4u * granule, 0u);
+    CHECK(ResourceFootprint(desc).leased_as() == av::LeaseRecord::Kind::device);
+    desc.usage = ResourceFootprint::staging_usage;
+    CHECK(ResourceFootprint(desc).leased_as() == av::LeaseRecord::Kind::host);
+    CHECK_EQ(ResourceFootprint(desc).leased(0u), 4u * granule);
+    CHECK(ResourceFootprint(4u * granule, 0u).leased_as() == av::LeaseRecord::Kind::device);
+}

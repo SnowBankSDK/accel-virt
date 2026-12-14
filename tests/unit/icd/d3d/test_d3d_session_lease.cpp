@@ -222,3 +222,17 @@ TEST(d3d_session_lease, a_refused_extension_takes_nothing_and_sends_no_device_co
     CHECK_EQ(fixture.kmt().command_id(fixture.kmt().commands() - 1u), CommandHeader::extend_lease_id);
     CHECK(!fixture.lock().held());
 }
+
+TEST(d3d_session_lease, a_lease_of_the_hosts_memory_is_extended_and_given_back_apart_from_the_gpus)
+{
+    Fixture fixture(Api::direct3d11, LeaseRecord::direct3d_initial_bytes);
+    const std::uint64_t device_left = fixture.lease().left();
+    fixture.grant(device_bytes);
+    CHECK(fixture.lease().take(LeaseRecord::Kind::host, device_bytes));
+    CHECK_EQ(fixture.lease().extensions(), 1u);
+    CHECK_EQ(fixture.lease().left(), device_left);
+    fixture.lease().give(LeaseRecord::Kind::host, device_bytes);
+    CHECK_EQ(fixture.lease().left(), device_left);
+    fixture.grant(0u);
+    CHECK(!fixture.lease().take(LeaseRecord::Kind::host, std::uint64_t{64} << 30u));
+}

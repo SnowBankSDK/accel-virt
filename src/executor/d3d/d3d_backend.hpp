@@ -296,6 +296,7 @@ private:
     FlipChains              flip_chains_;
     D3dRefusedCreates       refused_creates_;
     LeasedObjects           leased_;
+    LeasedObjects           staging_leased_;
     GuestBytes              guest_;
     GuestRegion             region_;
     ImportTable            *imports_;

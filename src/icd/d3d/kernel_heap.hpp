@@ -16,6 +16,7 @@ public:
 
     KernelHeap();
     KernelHeap(uint64_t bytes, uint64_t host_object);
+    KernelHeap(uint64_t bytes, uint64_t host_object, bool host_ram);
     KernelHeap(const KernelHeap &) = delete;
     KernelHeap &operator=(const KernelHeap &) = delete;
 
@@ -36,6 +37,7 @@ private:
     uint64_t             resource_[2];
     uint64_t             bytes_;
     uint64_t             host_object_;
+    bool                 host_ram_;
 };
 
 }

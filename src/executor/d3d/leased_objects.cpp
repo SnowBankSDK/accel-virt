@@ -5,8 +5,13 @@
 
 namespace av {
 
-LeasedObjects::LeasedObjects(BlockSource &blocks)
-    : charges_(blocks, Pool::paged), lease_(nullptr), drawn_(0u), owed_(0u), pending_(0u)
+LeasedObjects::LeasedObjects(BlockSource &blocks) : LeasedObjects(blocks, LeaseRecord::Kind::device)
+{
+    AV_SCOPE("LeasedObjects::LeasedObjects");
+}
+
+LeasedObjects::LeasedObjects(BlockSource &blocks, LeaseRecord::Kind kind)
+    : charges_(blocks, Pool::paged), lease_(nullptr), kind_(kind), drawn_(0u), owed_(0u), pending_(0u)
 {
     AV_SCOPE("LeasedObjects::LeasedObjects");
 }
@@ -25,7 +30,7 @@ void LeasedObjects::charge(uint64_t bytes)
 {
     AV_SCOPE("LeasedObjects::charge");
     if (lease_ == nullptr || bytes == 0u || charges_.reserve(charges_.count() + 1u) != Status::ok) return;
-    drawn_ += lease_->of(LeaseRecord::Kind::device).draw(UINT64_MAX);
+    drawn_ += lease_->of(kind_).draw(UINT64_MAX);
     pending_ += bytes;
 }
 
@@ -102,7 +107,7 @@ uint64_t LeasedObjects::covered(uint64_t wanted) const
 void LeasedObjects::restore(uint64_t bytes)
 {
     AV_SCOPE("LeasedObjects::restore");
-    if (lease_ != nullptr && bytes != 0u) lease_->of(LeaseRecord::Kind::device).restore(bytes);
+    if (lease_ != nullptr && bytes != 0u) lease_->of(kind_).restore(bytes);
 }
 
 bool LeasedObjects::invariants_hold() const

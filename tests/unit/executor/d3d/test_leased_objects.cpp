@@ -1,3 +1,4 @@
+#include "executor/host_ram_ledger.hpp"
 #include "executor/d3d/leased_objects.hpp"
 #include "executor/session_lease.hpp"
 #include "executor/shim/host_heap.hpp"
@@ -175,4 +176,29 @@ TEST(leased_objects, with_no_lease_or_no_room_to_remember_nothing_is_drawn)
   leased.settle();
   CHECK_EQ(lease.idle(device), 16u * mib);
   leased.draw_from(nullptr);
+  static_cast<void>(lease.close()); }
+
+// A staging resource's bytes are the host's RAM: its charge is drawn from the lease of that kind and leaves the
+// video memory lease alone.
+TEST(leased_objects, objects_of_the_host_kind_draw_from_the_host_lease_only)
+{ av::HostHeap      heap;
+  av::VramLedger    vram;
+  av::HostRamLedger host;
+  av::SessionLease  lease;
+  vram.learn(std::uint64_t{8} << 30u);
+  lease.bind(&vram, &host);
+  CHECK_EQ(lease.extend(0u, 64u * mib, 0u), 64u * mib);
+  CHECK_EQ(lease.extend(1u, 32u * mib, 0u), 32u * mib);
+  av::LeasedObjects staging(heap, av::LeaseRecord::Kind::host);
+  staging.draw_from(&lease);
+  staging.charge(16u * mib);
+  staging.assign(9u);
+  staging.settle();
+  CHECK(staging.invariants_hold());
+  CHECK_EQ(staging.charged(9u), 16u * mib);
+  CHECK_EQ(lease.idle(av::LeaseRecord::Kind::host), 16u * mib);
+  CHECK_EQ(lease.idle(device), 64u * mib);
+  staging.release(9u);
+  CHECK_EQ(lease.idle(av::LeaseRecord::Kind::host), 32u * mib);
+  staging.draw_from(nullptr);
   static_cast<void>(lease.close()); }

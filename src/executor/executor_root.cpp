@@ -504,7 +504,10 @@ bool ExecutorRoot::bind(uint32_t slot, uint32_t sub_api, const HostGpu &gpu, con
     }
     if (started) {
         SessionLease &lease = sessions_[slot].object().lease();
-        lease.bind(apis_->vram_ledger(gpu.index()), apis_->host_ram_ledger());
+        // What the host keeps in its RAM for a GPU that has no memory of its own is that GPU's device memory all the same.
+        VramLedger *const device = apis_->vram_ledger(gpu.index());
+        const bool        shared = device != nullptr && device->shares_host_ram();
+        lease.bind(device, shared ? static_cast<ByteLedger *>(device) : apis_->host_ram_ledger());
         backend_in(slot, sub_api)->lease_from(&lease);
         if (sub_api == AV_EXECUTOR_SUB_API_D3D) lease.open(LeaseRecord::direct3d_initial_bytes);
         if (sub_api == AV_EXECUTOR_SUB_API_VULKAN) lease.open();

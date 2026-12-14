@@ -97,3 +97,12 @@ TEST(kernel_heap, an_open_of_anything_but_this_driver_s_heap_finds_nothing)
                            KernelHeap::allocation_bytes),
                Status::not_found);
   CHECK_EQ(opened.key(), 0u); }
+
+TEST(kernel_heap, a_heap_the_host_keeps_in_its_ram_is_described_as_visible_to_the_cpu)
+{ KernelHeap heap(65536u, 7u, true);
+  CHECK_STATUS(heap.make(), Status::ok);
+  AllocationDescriptor descriptor;
+  CHECK_STATUS(descriptor.decode(heap.allocation_data(), AllocationDescriptor::encoded_size), Status::ok);
+  CHECK(descriptor.kind() == AllocationKind::host_heap);
+  CHECK(descriptor.cpu_visible());
+  CHECK_EQ(descriptor.host_key(), 7u); }

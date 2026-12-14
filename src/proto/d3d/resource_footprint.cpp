@@ -40,12 +40,13 @@ ResourceFootprint::ResourceFootprint(const d3dproto::ResourceDesc &desc)
                         at_least_one(desc.mip_levels), at_least_one(desc.sample_count), desc.misc_flags)
 {
     AV_SCOPE("ResourceFootprint::ResourceFootprint");
+    staging_ = desc.usage == staging_usage;
 }
 
 ResourceFootprint::ResourceFootprint(const TexelLayout &layout, bool buffer, uint64_t width, uint32_t height,
                                      uint32_t depth, uint32_t layers, uint32_t levels, uint32_t samples, uint32_t misc)
     : layout_(layout), buffer_(buffer), width_(width), height_(height), depth_(depth), layers_(layers),
-      levels_(levels), samples_(samples), misc_(misc)
+      levels_(levels), samples_(samples), misc_(misc), staging_(false)
 {
     AV_SCOPE("ResourceFootprint::ResourceFootprint");
 }
@@ -81,6 +82,14 @@ uint64_t ResourceFootprint::bytes() const
         total *= samples_;
     }
     return total > UINT64_MAX - granule ? UINT64_MAX : (total + granule - 1u) & ~(granule - 1u);
+}
+
+// A staging resource is only read and written by the CPU: the host keeps it in its RAM, not in the GPU's video memory,
+// so an application whose video memory is full can still read a resource back.
+LeaseRecord::Kind ResourceFootprint::leased_as() const
+{
+    AV_SCOPE("ResourceFootprint::leased_as");
+    return staging_ ? LeaseRecord::Kind::host : LeaseRecord::Kind::device;
 }
 
 uint64_t ResourceFootprint::leased(uint64_t lent_memory) const
