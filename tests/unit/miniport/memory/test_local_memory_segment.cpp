@@ -73,11 +73,12 @@ TEST(local_memory_segment_describe, is_a_plain_memory_segment_at_the_base_it_is_
   DxgkSegmentDescriptor4Record descriptor;
   std::memset(&descriptor, 0xAB, sizeof descriptor);
   segment.describe(descriptor, 0x1C0000000);
-  CHECK_EQ(descriptor.Flags, 0u);
+  CHECK_EQ(descriptor.Flags, 0x80000u);
   CHECK(descriptor.BaseAddress == 0x1C0000000);
   CHECK(descriptor.Size == radeon_local_memory);
   CHECK(descriptor.CommitLimit == radeon_local_memory);
   DxgkSegmentDescriptor4Record cleared = {};
+  cleared.Flags = 0x80000u;
   cleared.BaseAddress = 0x1C0000000;
   cleared.Size = radeon_local_memory;
   cleared.CommitLimit = radeon_local_memory;

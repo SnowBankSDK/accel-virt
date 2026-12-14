@@ -39,6 +39,7 @@ void LocalMemorySegment::describe(DxgkSegmentDescriptor4Record &descriptor, int6
     AV_SCOPE("LocalMemorySegment::describe");
     platform_.require_irql_at_most(Irql::passive, "LocalMemorySegment::describe");
     descriptor = DxgkSegmentDescriptor4Record{};
+    descriptor.Flags = flags;
     descriptor.BaseAddress = base_address;
     descriptor.Size = size_;
     descriptor.CommitLimit = size_;

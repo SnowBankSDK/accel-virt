@@ -419,7 +419,25 @@ TEST(allocation_report_to, a_client_buffer_follows_vidmm_s_system_memory_past_th
   CHECK_EQ(name_info.PreferredSegment, 3u);
   CHECK_EQ(name_info.SupportedReadSegmentSet, 0x4u); }
 
-TEST(allocation_report_to, a_host_heap_is_accounted_in_vidmm_s_system_memory_at_its_real_size_and_holds_no_pages)
+TEST(allocation_report_to, a_host_heap_stays_in_vidmm_s_system_memory_when_the_host_gives_no_local_segment)
+{ MockPlatform platform;
+  Segments segments(platform);
+  const std::uint64_t bytes = std::uint64_t{1} << 30u;
+  const AllocationDescriptor heap(AllocationKind::host_heap, false, SurfaceLayout(), bytes, ScanoutTarget(), 5u);
+  Allocation allocation(platform, segments.segments(), heap, bytes);
+  DxgkAllocationInfoRecord info = {};
+  allocation.report_to(info);
+  CHECK_EQ(info.PreferredSegment, 2u);
+  CHECK_EQ(info.SupportedReadSegmentSet, 0x2u);
+  segments.offer_local(std::uint64_t{16} << 30u);
+  const AllocationDescriptor seen(AllocationKind::host_heap, true, SurfaceLayout(), 0x10000u, ScanoutTarget(), 6u);
+  Allocation visible(platform, segments.segments(), seen, seen.size());
+  DxgkAllocationInfoRecord visible_info = {};
+  visible.report_to(visible_info);
+  CHECK_EQ(visible_info.PreferredSegment, 3u);
+  CHECK_EQ(visible_info.SupportedWriteSegmentSet, 0x4u); }
+
+TEST(allocation_report_to, a_host_heap_is_accounted_in_the_local_segment_at_its_real_size_and_holds_no_pages)
 { MockPlatform platform;
   Segments segments(platform);
   segments.offer_local(std::uint64_t{16} << 30u);
@@ -429,9 +447,9 @@ TEST(allocation_report_to, a_host_heap_is_accounted_in_vidmm_s_system_memory_at_
   DxgkAllocationInfoRecord info = {};
   allocation.report_to(info);
   CHECK(info.Size == bytes);
-  CHECK_EQ(info.PreferredSegment, 3u);
-  CHECK_EQ(info.SupportedReadSegmentSet, 0x4u);
-  CHECK_EQ(info.SupportedWriteSegmentSet, 0x4u);
+  CHECK_EQ(info.PreferredSegment, 2u);
+  CHECK_EQ(info.SupportedReadSegmentSet, 0x2u);
+  CHECK_EQ(info.SupportedWriteSegmentSet, 0x2u);
   CHECK_EQ(info.Flags, 0u);
   CHECK_EQ(allocation.pages().count(), 0u);
   CHECK_EQ(allocation.host_key(), 5u);

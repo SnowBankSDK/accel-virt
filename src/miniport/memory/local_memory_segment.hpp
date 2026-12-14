@@ -29,6 +29,8 @@ public:
 
 private:
     static constexpr uint64_t page_bytes = 0x1000u;
+    // LocalBudgetGroup: what lives here counts in the adapter's local budget and usage.
+    static constexpr uint32_t flags = 0x80000u;
 
     Platform &platform_;
     uint64_t  size_;

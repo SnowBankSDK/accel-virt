@@ -113,10 +113,12 @@ TEST(memory_segments_count, has_the_local_segment_while_the_capset_gives_one)
   fixture.segments().offer_local(capset(16u * gib));
   CHECK_EQ(fixture.segments().count(), 2u);
   CHECK_EQ(fixture.segments().system_memory_segment_id(), 3u);
+  CHECK_EQ(fixture.segments().host_memory_segment_id(), 2u);
   CHECK(fixture.segments().invariants_hold());
   fixture.segments().forget_local();
   CHECK_EQ(fixture.segments().count(), 1u);
   CHECK_EQ(fixture.segments().system_memory_segment_id(), 2u);
+  CHECK_EQ(fixture.segments().host_memory_segment_id(), 2u);
   fixture.segments().offer_local(capset(0u));
   CHECK_EQ(fixture.segments().count(), 1u); }
 
@@ -138,7 +140,7 @@ TEST(memory_segments_report, describes_the_aperture_and_nothing_past_it)
 
   DxgkSegmentDescriptor4Record aperture = {};
   std::memcpy(&aperture, descriptors.data(), sizeof aperture);
-  CHECK_EQ(aperture.Flags, 0x415u);
+  CHECK_EQ(aperture.Flags, 0x100415u);
   CHECK(aperture.BaseAddress == ApertureSegment::base_address);
   CHECK_EQ(aperture.Size, 4u * gib);
   for (std::size_t byte = vidmm_stride; byte < 2u * vidmm_stride; byte++)
@@ -171,11 +173,11 @@ TEST(memory_segments_report, describes_the_local_segment_after_the_aperture)
 
       DxgkSegmentDescriptor4Record aperture = {};
       std::memcpy(&aperture, descriptors.data(), sizeof aperture);
-      CHECK_EQ(aperture.Flags, 0x415u);
+      CHECK_EQ(aperture.Flags, 0x100415u);
       CHECK(aperture.Size == 4u * gib);
       DxgkSegmentDescriptor4Record local = {};
       std::memcpy(&local, descriptors.data() + stride, sizeof local);
-      CHECK_EQ(local.Flags, 0u);
+      CHECK_EQ(local.Flags, 0x80000u);
       CHECK(local.BaseAddress == ApertureSegment::base_address + static_cast<std::int64_t>(4u * gib));
       CHECK(local.Size == 16u * gib);
       CHECK(local.CommitLimit == 16u * gib);

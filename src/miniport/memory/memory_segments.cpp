@@ -42,6 +42,15 @@ uint32_t MemorySegments::system_memory_segment_id() const
     return count() + 1u;
 }
 
+// What the host holds for the guest has no guest pages behind it. In the system memory segment Windows backs every
+// byte of it with guest commit; in the local segment, when the host's GPU gives one, it costs the guest nothing.
+uint32_t MemorySegments::host_memory_segment_id() const
+{
+    AV_SCOPE("MemorySegments::host_memory_segment_id");
+    platform_.require_irql_at_most(Irql::dispatch, "MemorySegments::host_memory_segment_id");
+    return local_.present() ? LocalMemorySegment::segment_id : system_memory_segment_id();
+}
+
 Status MemorySegments::report(const AdapterInfoQuery &query) const
 {
     AV_SCOPE("MemorySegments::report");

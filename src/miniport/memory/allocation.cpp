@@ -78,8 +78,9 @@ void Allocation::report_to(DxgkAllocationInfoRecord &info)
     const bool scanned_out = descriptor_.kind() == AllocationKind::shared_primary;
     const AllocationKind kind = descriptor_.kind();
     const bool pinned = scanned_out || kind == AllocationKind::surface || kind == AllocationKind::staging;
+    const bool host_only = kind == AllocationKind::host_heap && !descriptor_.cpu_visible();
     const uint32_t segment = pinned ? ApertureSegment::segment_id
-                             : segments_.system_memory_segment_id();
+                             : host_only ? segments_.host_memory_segment_id() : segments_.system_memory_segment_id();
     info.PreferredSegment = segment;
     info.SupportedReadSegmentSet = 1u << (segment - 1u);
     info.SupportedWriteSegmentSet = 1u << (segment - 1u);

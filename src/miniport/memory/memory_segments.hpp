@@ -25,6 +25,7 @@ public:
     void     forget_local();
     uint32_t count() const;
     uint32_t system_memory_segment_id() const;
+    uint32_t host_memory_segment_id() const;
     [[nodiscard]] Status report(const AdapterInfoQuery &query) const;
 
     bool invariants_hold() const;

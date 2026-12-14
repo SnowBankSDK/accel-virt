@@ -33,7 +33,9 @@ public:
     bool invariants_hold() const;
 
 private:
-    static constexpr uint32_t flags = 0x415u;
+    // Aperture, CpuVisible, CacheCoherent, DirectFlip and NonLocalBudgetGroup: with the local segment in a budget
+    // group of its own, the aperture has to name the other one or its usage is counted as local.
+    static constexpr uint32_t flags = 0x100415u;
 
     Platform &platform_;
     uint64_t  size_;
