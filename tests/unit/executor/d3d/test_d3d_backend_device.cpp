@@ -1917,6 +1917,61 @@ TEST(d3d_backend_device, a_session_that_ends_leaves_none_of_its_memory_taken_on_
     CHECK(ledger->used() + host_ram->used() <= kept_most);
 }
 
+TEST(d3d_backend_device, textures_a_copy_read_and_wrote_give_their_memory_back_once_destroyed)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    av::VramLedger *ledger = nullptr;
+    for (std::uint32_t index = 0u; index < apis.gpu_count(); index++)
+        if (apis.d3d11_device(index) == device) ledger = apis.vram_ledger(index);
+    if (ledger == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    constexpr std::uint32_t format_r8g8b8a8 = 28u, width = 2048u, height = 1024u, shader_resource_bind = 0x8u;
+    constexpr std::uint32_t pairs = 96u;
+    constexpr std::uint64_t texture_bytes = std::uint64_t{width} * height * 4u;
+
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK_EQ(hresult, 0u);
+    ResourceDesc desc = {};
+    desc.dimension = 3u;
+    desc.width = width;
+    desc.height = height;
+    desc.depth_or_array = 1u;
+    desc.mip_levels = 1u;
+    desc.format = format_r8g8b8a8;
+    desc.sample_count = 1u;
+    desc.bind_flags = shader_resource_bind;
+
+    // No draw follows any of the copies: the runtime kept each copied texture until one did.
+    const std::uint64_t before = ledger->used();
+    for (std::uint32_t at = 0u; at < pairs; at++) {
+        CHECK(av_d3d_CreateResource(wire, 100u, desc, 0u, 0u, 0u));
+        CHECK(av_d3d_CreateResource(wire, 101u, desc, 0u, 0u, 0u));
+        CHECK(av_d3d_CopyResource(wire, 101u, 100u));
+        CHECK(av_d3d_DestroyObject(wire, 101u));
+        CHECK(av_d3d_DestroyObject(wire, 100u));
+        std::uint32_t removed = 1u;
+        CHECK(av_d3d_Finish11(wire, &removed));
+        CHECK_EQ(removed, 0u);
+    }
+    CHECK_EQ(wire.refused(), 0u);
+    backend.shut_down();
+
+    // The runtime keeps one empty chunk of 256 MiB ready; the rest of the 1.5 GiB comes back.
+    const std::uint64_t kept_most = before + std::uint64_t{pairs} * 2u * texture_bytes / 4u;
+    const auto          patience = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (ledger->used() > kept_most && std::chrono::steady_clock::now() < patience)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(ledger->used() <= kept_most);
+}
+
 TEST(d3d_backend_device, a_resource_the_host_cannot_create_is_destroyed_without_removing_the_device)
 {
     av::ExecutorLogRig rig;
