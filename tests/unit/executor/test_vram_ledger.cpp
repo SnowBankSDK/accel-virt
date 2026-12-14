@@ -283,3 +283,43 @@ TEST(vram_ledger, reserved_room_past_what_is_used_breaks_the_invariant)
   CHECK(ledger.invariants_hold());
   ledger.refill_reserved(gib);
   CHECK(!ledger.invariants_hold()); }
+
+// Evicted bytes cost no video memory, and cost the host's RAM only what no longer fits beside what is in use.
+TEST(vram_ledger, evicted_bytes_cost_the_host_only_what_exceeds_the_video_memory)
+{
+    av::VramLedger    ledger;
+    av::HostRamLedger host;
+    ledger.learn(1024ull << 20u);
+    ledger.spill_to(&host);
+    const std::uint64_t cap = ledger.cap();
+    const std::uint64_t half = cap / 2u;
+    const std::uint64_t before = host.used();
+    CHECK(ledger.take(half));
+    ledger.give(half);
+    ledger.paged_out(half);
+    CHECK_EQ(ledger.used(), 0u);
+    CHECK_EQ(ledger.paged(), half);
+    CHECK_EQ(ledger.spilled(), 0u);
+    CHECK_EQ(host.used(), before);
+    CHECK(ledger.take(cap - half));
+    CHECK_EQ(ledger.spilled(), 0u);
+    ledger.give(cap - half);
+    CHECK(ledger.take(cap));
+    CHECK_EQ(ledger.spilled(), half);
+    CHECK_EQ(host.used(), before + half);
+    ledger.give(cap);
+    CHECK_EQ(ledger.spilled(), 0u);
+    CHECK_EQ(host.used(), before);
+    ledger.paged_back(half);
+    CHECK_EQ(ledger.paged(), 0u);
+    CHECK(ledger.invariants_hold());
+}
+
+// A base ledger keeps no count of evicted bytes.
+TEST(byte_ledger, a_ledger_that_is_not_video_memory_ignores_paging)
+{
+    av::HostRamLedger ledger;
+    ledger.paged_out(4096u);
+    ledger.paged_back(4096u);
+    CHECK_EQ(ledger.used(), 0u);
+}

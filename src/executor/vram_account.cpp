@@ -95,6 +95,28 @@ void VramAccount::give(uint64_t bytes)
     refund(returned);
 }
 
+// Evicted memory leaves what the account holds: it is the ledger's to count until it is made resident or freed.
+void VramAccount::page_out(uint64_t bytes)
+{
+    AV_SCOPE("VramAccount::page_out");
+    give(bytes);
+    if (ledger_ != nullptr) ledger_->paged_out(bytes);
+}
+
+bool VramAccount::page_in(uint64_t bytes)
+{
+    AV_SCOPE("VramAccount::page_in");
+    if (!take(bytes)) return false;
+    if (ledger_ != nullptr) ledger_->paged_back(bytes);
+    return true;
+}
+
+void VramAccount::drop_paged(uint64_t bytes)
+{
+    AV_SCOPE("VramAccount::drop_paged");
+    if (ledger_ != nullptr) ledger_->paged_back(bytes);
+}
+
 uint64_t VramAccount::close()
 {
     AV_SCOPE("VramAccount::close");

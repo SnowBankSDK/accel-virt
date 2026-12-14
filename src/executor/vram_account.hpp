@@ -23,6 +23,9 @@ public:
     [[nodiscard]] bool take(uint64_t bytes);
     [[nodiscard]] bool take_session(uint64_t bytes);
     void               give(uint64_t bytes);
+    void               page_out(uint64_t bytes);
+    [[nodiscard]] bool page_in(uint64_t bytes);
+    void               drop_paged(uint64_t bytes);
     uint64_t           close();
     uint64_t           write_off();
 

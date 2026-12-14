@@ -57,7 +57,7 @@ TEST(executor_root_report, names_each_gpu_and_each_live_session)
       "executor/0/session/1 api=vulkan gpu=1 domain=2 wedged=false closing=false\n"
       "executor/0/gpu_shares/0 vram_cap_bytes=18446744073709551615 vram_used_bytes=2097152 "
       "vram_reserved_bytes=2097152 vram_admissible_bytes=18446744073707454463 vram_refusals=0 "
-      "vram_driver_budget_bytes=0 vram_driver_usage_bytes=0\n"
+      "vram_driver_budget_bytes=0 vram_driver_usage_bytes=0 vram_paged_bytes=0 vram_spilled_bytes=0\n"
       "executor/0/gpu_shares/0/shares/0 busy=false live=0";
   CHECK(std::strncmp(writer.dump(), expected, std::strlen(expected)) == 0);
   CHECK(std::strstr(writer.dump(), "executor/0/gpu_shares/1/shares/0 busy=false live=0") != nullptr);

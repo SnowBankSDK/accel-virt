@@ -60,6 +60,17 @@ void ByteLedger::hold(uint64_t bytes)
     }
 }
 
+// Only a GPU's video memory is paged out by its driver: any other ledger keeps no count of it.
+void ByteLedger::paged_out(uint64_t)
+{
+    AV_SCOPE("ByteLedger::paged_out");
+}
+
+void ByteLedger::paged_back(uint64_t)
+{
+    AV_SCOPE("ByteLedger::paged_back");
+}
+
 // Reserved bytes are room a reservation holds for its session before anything is allocated in it: used like any
 // other, but no driver has allocated them, so what the driver counts used is only the charged part (VramLedger).
 bool ByteLedger::reserve(uint64_t bytes)

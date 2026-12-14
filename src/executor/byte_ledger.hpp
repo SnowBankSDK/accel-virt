@@ -17,6 +17,8 @@ public:
     [[nodiscard]] virtual bool take_session(uint64_t bytes);
     virtual void       give(uint64_t bytes);
     virtual void       hold(uint64_t bytes);
+    virtual void       paged_out(uint64_t bytes);
+    virtual void       paged_back(uint64_t bytes);
     [[nodiscard]] bool reserve(uint64_t bytes);
     void               release(uint64_t bytes);
     void               spend_reserved(uint64_t bytes);

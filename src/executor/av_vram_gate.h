@@ -19,6 +19,9 @@ struct AvVramGate {
     int      (*take_host)(void *account, uint64_t bytes);
     void     (*give_host)(void *account, uint64_t bytes);
     int      (*relief_wanted)(void *account);
+    void     (*page_out)(void *account, uint64_t bytes);
+    int      (*page_in)(void *account, uint64_t bytes);
+    void     (*drop_paged)(void *account, uint64_t bytes);
 };
 
 #ifdef __cplusplus

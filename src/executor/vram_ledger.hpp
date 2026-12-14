@@ -1,6 +1,7 @@
 #ifndef AV_VRAM_LEDGER_HPP
 #define AV_VRAM_LEDGER_HPP
 
+#include "device/shim/posix_lock.hpp"
 #include "executor/byte_ledger.hpp"
 #include "proto/context/vram_policy.hpp"
 
@@ -19,9 +20,12 @@ public:
     [[nodiscard]] bool take_session(uint64_t bytes) override;
     void               give(uint64_t bytes) override;
     void               hold(uint64_t bytes) override;
+    void               paged_out(uint64_t bytes) override;
+    void               paged_back(uint64_t bytes) override;
 
     void learn(uint64_t total);
     void share_host_ram(HostRamLedger *host);
+    void spill_to(HostRamLedger *host);
     VramBudgetSource *follow(VramBudgetSource *source);
     void reserve_vram(uint32_t mib);
 
@@ -31,6 +35,8 @@ public:
     bool     shares_host_ram() const;
     uint64_t driver_budget() const;
     uint64_t driver_usage() const;
+    uint64_t paged() const;
+    uint64_t spilled() const;
 
     bool invariants_hold() const;
 
@@ -38,6 +44,7 @@ private:
     void     recompute();
     void     refresh();
     bool     charge_host(uint64_t bytes, bool session);
+    bool     settle_spill();
     uint64_t policy_cap() const;
 
     uint64_t   total_;
@@ -47,6 +54,10 @@ private:
     uint64_t   stamp_;
     uint64_t   driver_budget_;
     uint64_t   driver_usage_;
+    HostRamLedger    *spill_;
+    uint64_t   paged_;
+    uint64_t   spilled_;
+    mutable PosixLock paging_;
 };
 
 }

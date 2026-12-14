@@ -98,3 +98,21 @@ TEST(vram_account, it_knows_which_ledger_it_is_bound_to)
   CHECK(account.bound_to(&first));
   CHECK(!account.bound_to(&second));
   CHECK(!account.bound_to(nullptr)); }
+
+TEST(vram_account, evicted_bytes_leave_the_account_and_return_or_are_dropped)
+{
+    VramLedger ledger;
+    ledger.learn(16 * gib);
+    VramAccount account(ledger);
+    CHECK(account.take(4096u));
+    account.page_out(4096u);
+    CHECK_EQ(ledger.used(), 0u);
+    CHECK_EQ(ledger.paged(), 4096u);
+    CHECK(account.page_in(4096u));
+    CHECK_EQ(ledger.used(), 4096u);
+    CHECK_EQ(ledger.paged(), 0u);
+    account.page_out(4096u);
+    account.drop_paged(4096u);
+    CHECK_EQ(ledger.paged(), 0u);
+    CHECK_EQ(account.close(), 0u);
+}

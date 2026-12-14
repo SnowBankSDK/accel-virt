@@ -95,6 +95,8 @@ void LoaderHostApis::enumerate()
         if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
             properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
             ledgers_[i].share_host_ram(&host_ram_);
+        else
+            ledgers_[i].spill_to(&host_ram_);
         budgets_[i].bind(devices[at]);
         ledgers_[i].follow(&budgets_[i]);
         if (opencl_devices_[i].find(uuids_[i].raw())) sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENCL;

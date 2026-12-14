@@ -900,6 +900,8 @@ void ExecutorRoot::report(StateWriter &writer)
             writer.number("vram_refusals", vram->refusals());
             writer.number("vram_driver_budget_bytes", vram->driver_budget());
             writer.number("vram_driver_usage_bytes", vram->driver_usage());
+            writer.number("vram_paged_bytes", vram->paged());
+            writer.number("vram_spilled_bytes", vram->spilled());
         }
         D3d11HostDevice *const  device = apis_->d3d11_device(index);
         HostMemorySource *const source = apis_->memory_source(index);

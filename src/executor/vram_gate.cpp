@@ -113,6 +113,24 @@ void gate_give_host(void *account, uint64_t bytes)
     if (account != nullptr) static_cast<GateAccount *>(account)->host().give(bytes);
 }
 
+void gate_page_out(void *account, uint64_t bytes)
+{
+    AV_SCOPE("gate_page_out");
+    if (account != nullptr) static_cast<GateAccount *>(account)->vram().page_out(bytes);
+}
+
+int gate_page_in(void *account, uint64_t bytes)
+{
+    AV_SCOPE("gate_page_in");
+    return account == nullptr || static_cast<GateAccount *>(account)->vram().page_in(bytes) ? 1 : 0;
+}
+
+void gate_drop_paged(void *account, uint64_t bytes)
+{
+    AV_SCOPE("gate_drop_paged");
+    if (account != nullptr) static_cast<GateAccount *>(account)->vram().drop_paged(bytes);
+}
+
 int gate_relief_wanted(void *account)
 {
     AV_SCOPE("gate_relief_wanted");
@@ -136,6 +154,9 @@ VramGate::VramGate(HostApis &apis, BlockSource &blocks, DriverLog &lines)
     abi_.take_host = gate_take_host;
     abi_.give_host = gate_give_host;
     abi_.relief_wanted = gate_relief_wanted;
+    abi_.page_out = gate_page_out;
+    abi_.page_in = gate_page_in;
+    abi_.drop_paged = gate_drop_paged;
 }
 
 const AvVramGate &VramGate::abi() const

@@ -50,7 +50,25 @@ TEST(vram_gate, the_table_tells_the_embedder_its_size_and_every_callback)
   CHECK(abi.self == &rig.gate);
   CHECK(abi.open != nullptr && abi.take != nullptr && abi.give != nullptr && abi.close != nullptr);
   CHECK(abi.free_bytes != nullptr && abi.cap != nullptr);
-  CHECK(abi.take_host != nullptr && abi.give_host != nullptr && abi.relief_wanted != nullptr); }
+  CHECK(abi.take_host != nullptr && abi.give_host != nullptr && abi.relief_wanted != nullptr);
+  CHECK(abi.page_out != nullptr && abi.page_in != nullptr && abi.drop_paged != nullptr); }
+
+TEST(vram_gate, evicted_bytes_leave_a_holders_video_memory_and_come_back_or_are_dropped)
+{ Rig rig;
+  const AvVramGate &abi = rig.gate.abi();
+  void *const holder = abi.open(abi.self, card);
+  CHECK_EQ(abi.take(holder, 2 * gib), 1);
+  const std::uint64_t free_before = abi.free_bytes(holder);
+  abi.page_out(holder, 2 * gib);
+  CHECK_EQ(abi.free_bytes(holder), free_before + 2 * gib);
+  CHECK_EQ(abi.page_in(holder, 2 * gib), 1);
+  CHECK_EQ(abi.free_bytes(holder), free_before);
+  abi.page_out(holder, 2 * gib);
+  abi.drop_paged(holder, 2 * gib);
+  abi.page_out(nullptr, 1u);
+  abi.drop_paged(nullptr, 1u);
+  CHECK_EQ(abi.page_in(nullptr, 1u), 1);
+  abi.close(abi.self, holder); }
 
 TEST(vram_gate, an_account_opens_for_a_known_card_and_not_for_an_unknown_one)
 { Rig rig;

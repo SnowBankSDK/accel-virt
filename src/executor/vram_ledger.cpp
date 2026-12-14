@@ -1,6 +1,7 @@
 #include "executor/vram_ledger.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "core/platform/thread_lock_hold.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "executor/vram_budget_source.hpp"
 
@@ -9,7 +10,8 @@
 namespace av {
 
 VramLedger::VramLedger()
-    : total_(0u), policy_(), source_(nullptr), host_(nullptr), stamp_(0u), driver_budget_(0u), driver_usage_(0u)
+    : total_(0u), policy_(), source_(nullptr), host_(nullptr), stamp_(0u), driver_budget_(0u), driver_usage_(0u),
+      spill_(nullptr), paged_(0u), spilled_(0u), paging_()
 {
     AV_SCOPE("VramLedger::VramLedger");
 }
@@ -26,6 +28,13 @@ void VramLedger::share_host_ram(HostRamLedger *host)
     AV_SCOPE("VramLedger::share_host_ram");
     host_ = host;
     recompute();
+}
+
+// The host's RAM takes what a discrete GPU's driver pages out of its video memory.
+void VramLedger::spill_to(HostRamLedger *host)
+{
+    AV_SCOPE("VramLedger::spill_to");
+    spill_ = host;
 }
 
 bool VramLedger::shares_host_ram() const
@@ -71,14 +80,20 @@ bool VramLedger::take(uint64_t bytes)
 {
     AV_SCOPE("VramLedger::take");
     refresh();
-    return ByteLedger::take(bytes) && charge_host(bytes, false);
+    if (!ByteLedger::take(bytes) || !charge_host(bytes, false)) return false;
+    if (settle_spill()) return true;
+    give(bytes);
+    return false;
 }
 
 bool VramLedger::take_session(uint64_t bytes)
 {
     AV_SCOPE("VramLedger::take_session");
     refresh();
-    return ByteLedger::take(bytes) && charge_host(bytes, true);
+    if (!ByteLedger::take(bytes) || !charge_host(bytes, true)) return false;
+    if (settle_spill()) return true;
+    give(bytes);
+    return false;
 }
 
 bool VramLedger::charge_host(uint64_t bytes, bool session)
@@ -95,6 +110,65 @@ void VramLedger::give(uint64_t bytes)
     const uint64_t held = used();
     ByteLedger::give(bytes);
     if (host_ != nullptr) host_->give(bytes < held ? bytes : held);
+    static_cast<void>(settle_spill());
+}
+
+// Memory an application evicted stays allocated: its driver moves it to the host's RAM only when the video memory
+// is wanted for something else. So evicted bytes cost no video memory, and cost the host's RAM what the video
+// memory in use and the evicted bytes together exceed the cap by, which is what the driver has to move.
+void VramLedger::paged_out(uint64_t bytes)
+{
+    AV_SCOPE("VramLedger::paged_out");
+    {
+        const ThreadLockHold held(paging_);
+        paged_ = bytes > UINT64_MAX - paged_ ? UINT64_MAX : paged_ + bytes;
+    }
+    static_cast<void>(settle_spill());
+}
+
+void VramLedger::paged_back(uint64_t bytes)
+{
+    AV_SCOPE("VramLedger::paged_back");
+    {
+        const ThreadLockHold held(paging_);
+        paged_ -= bytes < paged_ ? bytes : paged_;
+    }
+    static_cast<void>(settle_spill());
+}
+
+// False when the host's RAM has no room for what the driver would have to move there: the caller gives back what it
+// took. Giving back never fails.
+bool VramLedger::settle_spill()
+{
+    AV_SCOPE("VramLedger::settle_spill");
+    const ThreadLockHold held(paging_);
+    if (paged_ == 0u && spilled_ == 0u) return true;
+    const uint64_t cap = this->cap();
+    const uint64_t held_bytes = used();
+    const uint64_t all = paged_ > UINT64_MAX - held_bytes ? UINT64_MAX : held_bytes + paged_;
+    const uint64_t target = all > cap ? all - cap : 0u;
+    if (target > spilled_) {
+        if (spill_ != nullptr && !spill_->take(target - spilled_)) return false;
+        spilled_ = target;
+    } else if (target < spilled_) {
+        if (spill_ != nullptr) spill_->give(spilled_ - target);
+        spilled_ = target;
+    }
+    return true;
+}
+
+uint64_t VramLedger::paged() const
+{
+    AV_SCOPE("VramLedger::paged");
+    const ThreadLockHold held(paging_);
+    return paged_;
+}
+
+uint64_t VramLedger::spilled() const
+{
+    AV_SCOPE("VramLedger::spilled");
+    const ThreadLockHold held(paging_);
+    return spilled_;
 }
 
 void VramLedger::hold(uint64_t bytes)
@@ -140,7 +214,9 @@ void VramLedger::refresh()
     // The budget is expected to shrink with free memory: a fixed one with no usage lets the cap grow with what is held.
     // Only charged bytes are added back: the driver counts a reservation's idle room free, so adding it back too
     // would let another session be admitted into the room the reservation was promised.
-    const uint64_t allocated = charged();
+    // Evicted bytes are still the driver's usage and no longer the ledger's: they are added back with the charged.
+    const uint64_t paged = this->paged();
+    const uint64_t allocated = charged() > UINT64_MAX - paged ? UINT64_MAX : charged() + paged;
     const uint64_t room = budget > usage ? budget - usage + allocated : allocated;
     const uint64_t followed = room < policy ? room : policy;
     set_cap(followed < mine ? mine : followed);
