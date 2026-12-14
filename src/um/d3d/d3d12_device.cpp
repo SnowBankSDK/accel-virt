@@ -277,40 +277,57 @@ HRESULT D3d12Device::evict(const D3D12DDIARG_EVICT *args)
     const HRESULT evicted = residency_.object().evict(*args);
     if (FAILED(evicted)) return evicted;
     for (uint32_t index = 0u; args->pObjects != nullptr && index < args->NumObjects; index++) {
-        const uint32_t object = host_object_of(args->pObjects[index]);
-        if (object != 0u && !sent(d3d12proto::av_d3d12_Evict12(wire(), object), "Evict12"))
+        HeapRecord *const heap = paged_heap_of(args->pObjects[index]);
+        if (heap == nullptr || heap->host_evicted != 0u) continue;
+        uint32_t done = 0u;
+        if (!sent(d3d12proto::av_d3d12_Evict12(wire(), host_name_of(*heap), &done), "Evict12"))
             return DXGI_ERROR_DEVICE_REMOVED;
+        heap->host_evicted = 1u;
     }
     return S_OK;
 }
 
 // The host's memory is the GPU's own: Windows pages nothing of it, so the host is told which objects the application
-// wants resident, and answers when the GPU has no video memory left for one.
+// evicted and wants back, and answers when the GPU has no video memory left for one. Windows also makes each new
+// heap resident, which the host's already is: only an object the host was told to evict is named to it again.
 HRESULT D3d12Device::host_make_resident(const D3D12DDIARG_MAKERESIDENT_0001 &args)
 {
     AV_SCOPE("D3d12Device::host_make_resident");
     for (uint32_t index = 0u; args.pObjects != nullptr && index < args.NumObjects; index++) {
-        const uint32_t object = host_object_of(args.pObjects[index]);
-        if (object == 0u) continue;
+        HeapRecord *const heap = paged_heap_of(args.pObjects[index]);
+        if (heap == nullptr || heap->host_evicted == 0u) continue;
         uint32_t hresult = 0u;
-        if (!sent(d3d12proto::av_d3d12_MakeResident12(wire(), object, &hresult), "MakeResident12"))
+        if (!sent(d3d12proto::av_d3d12_MakeResident12(wire(), host_name_of(*heap), &hresult), "MakeResident12"))
             return DXGI_ERROR_DEVICE_REMOVED;
         if (FAILED(static_cast<HRESULT>(hresult))) return static_cast<HRESULT>(hresult);
+        heap->host_evicted = 0u;
     }
     return S_OK;
 }
 
-uint32_t D3d12Device::host_object_of(const D3D12DDI_HANDLE_AND_TYPE &object) const
+// Only a heap and a committed resource are paged, and Windows names a committed resource by itself or by the heap
+// made with it.
+HeapRecord *D3d12Device::paged_heap_of(const D3D12DDI_HANDLE_AND_TYPE &object) const
 {
-    AV_SCOPE("D3d12Device::host_object_of");
-    if (object.Handle == nullptr) return 0u;
+    AV_SCOPE("D3d12Device::paged_heap_of");
+    if (object.Handle == nullptr) return nullptr;
+    HeapRecord *heap = nullptr;
     if (object.Type == D3D12DDI_HT_HEAP) {
-        const auto &heap = *static_cast<const HeapRecord *>(object.Handle);
-        return heap.header.stamp.holds(HeapRecord::tag) ? heap.header.stamp.id() : 0u;
+        heap = static_cast<HeapRecord *>(object.Handle);
+    } else if (object.Type == D3D12DDI_HT_0012_RESOURCE) {
+        const auto &resource = *static_cast<const ResourceRecord *>(object.Handle);
+        if (resource.header.stamp.holds(ResourceRecord::tag)) heap = resource.placed_in;
     }
-    if (object.Type != D3D12DDI_HT_0012_RESOURCE) return 0u;
-    const auto &resource = *static_cast<const ResourceRecord *>(object.Handle);
-    return resource.header.stamp.holds(ResourceRecord::tag) ? resource.header.stamp.id() : 0u;
+    if (heap == nullptr || !heap->header.stamp.holds(HeapRecord::tag) || host_name_of(*heap) == 0u) return nullptr;
+    return heap;
+}
+
+// The host holds the memory under the heap's name where it made that heap, and under the resource's where the heap
+// exists for Windows only.
+uint32_t D3d12Device::host_name_of(const HeapRecord &heap) const
+{
+    AV_SCOPE("D3d12Device::host_name_of");
+    return heap.made != 0u ? heap.header.stamp.id() : heap.committed;
 }
 
 SIZE_T D3d12Device::calc_private_command_queue_size(const D3D12DDIARG_CREATECOMMANDQUEUE_0050 *)

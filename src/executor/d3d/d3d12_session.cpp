@@ -926,9 +926,10 @@ bool D3d12Session::on_ShareObject12(uint32_t object, uint64_t key)
 
 // A guest also evicts objects the host made nothing pageable for: a resource placed in a heap, one of a heap the
 // guest's own memory backs, one whose creation was refused. Those are left as they are.
-bool D3d12Session::on_Evict12(uint32_t object)
+bool D3d12Session::on_Evict12(uint32_t object, uint32_t &done)
 {
     AV_SCOPE("D3d12Session::on_Evict12");
+    done = 0u;
     D3dObjectKind kind = D3dObjectKind::none;
     IUnknown *const named = objects_.find_any(object, kind);
     if (named == nullptr || (kind != D3dObjectKind::resource12 && kind != D3dObjectKind::heap12) || device_ == nullptr)

@@ -67,8 +67,9 @@ namespace av::d3d12proto {
 [[nodiscard]] bool av_d3d12_ShareObject12(::av::ClientTransport& t, uint32_t object, uint64_t key);
 // The application evicted `object`, a heap or a committed resource: the host stops counting its memory as the
 // GPU's video memory and counts it as host memory, where the host has room for it and its driver can page it out.
-// An `object` the host holds no memory of its own for is left as it is.
-[[nodiscard]] bool av_d3d12_Evict12(::av::ClientTransport& t, uint32_t object);
+// An `object` the host holds no memory of its own for is left as it is. The answer, always 0, is what the guest waits
+// for: the room an eviction makes is asked for next on the session's channel, which is not ordered with this one.
+[[nodiscard]] bool av_d3d12_Evict12(::av::ClientTransport& t, uint32_t object, uint32_t* done);
 // The application made `object` resident again: its memory is counted as the GPU's video memory once more.
 // `hresult` is 0, or E_OUTOFMEMORY when the GPU has no video memory left for it and the object stays evicted.
 [[nodiscard]] bool av_d3d12_MakeResident12(::av::ClientTransport& t, uint32_t object, uint32_t* hresult);

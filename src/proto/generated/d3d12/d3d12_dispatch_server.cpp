@@ -286,8 +286,10 @@ static bool decode_Evict12(ServerDispatch& s, ::av::WireReader& r, ::av::WireWri
     (void)arena;
     uint32_t object{};
     if (!r.read_pod(object)) return false;
+    uint32_t done{};
     if (r.remaining() != 0u) return false;
-    if (!s.on_Evict12(object)) return false;
+    if (!s.on_Evict12(object, done)) return false;
+    reply.write_pod(done);
     return true;
 }
 

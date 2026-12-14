@@ -101,7 +101,7 @@ public:
     bool on_ResourceAllocation12(const d3d12proto::ResourceDesc& desc, uint64_t& size, uint64_t& alignment) override;
     bool on_ShareResource12(uint32_t resource, uint64_t key) override;
     bool on_ShareObject12(uint32_t object, uint64_t key) override;
-    bool on_Evict12(uint32_t object) override;
+    bool on_Evict12(uint32_t object, uint32_t &done) override;
     bool on_MakeResident12(uint32_t object, uint32_t &hresult) override;
     bool on_AdoptLentImage12(uint32_t resource, uint64_t memory, const d3d12proto::ResourceDesc &desc,
                              uint32_t row_pitch, uint32_t &hresult) override;

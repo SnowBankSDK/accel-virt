@@ -286,8 +286,10 @@ name = "Evict12"
 id = 0x110c
 doc = """The application evicted `object`, a heap or a committed resource: the host stops counting its memory as the
 GPU's video memory and counts it as host memory, where the host has room for it and its driver can page it out.
-An `object` the host holds no memory of its own for is left as it is."""
+An `object` the host holds no memory of its own for is left as it is. The answer, always 0, is what the guest waits
+for: the room an eviction makes is asked for next on the session's channel, which is not ordered with this one."""
 params = ["u32 object"]
+reply = ["u32 done"]
 
 [[command]]
 name = "MakeResident12"

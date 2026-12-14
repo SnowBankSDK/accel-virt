@@ -42,6 +42,8 @@ struct HeapRecord {
     D3DKMT_HANDLE            allocation;
     HANDLE                   runtime_object;
     uint64_t                 key;
+    uint32_t                 committed;
+    uint32_t                 host_evicted;
 };
 
 struct ResourceRecord {

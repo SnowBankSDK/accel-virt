@@ -325,6 +325,7 @@ HRESULT D3d12Device::make_resource(const D3D12DDIARG_CREATERESOURCE_0109 &args, 
     uint32_t       hresult = 0u;
     resource.placed_in = &heap;
     resource.heap_offset = offset;
+    if (heap.made == 0u) heap.committed = resource.header.stamp.id();
     if (heap.made == 0u && heap.asked == 0u) {
         made = d3d12proto::av_d3d12_CreateCommittedResourceAsync12(wire(), resource.header.stamp.id(),
                                                                     properties_of(heap_default), heap.flags & heap_shared,

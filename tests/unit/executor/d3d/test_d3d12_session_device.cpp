@@ -1895,8 +1895,9 @@ TEST(d3d12_session_device, evicted_buffers_leave_the_video_memory_count_until_th
     CHECK_EQ(removed, 0u);
     const std::uint64_t video = vram->used();
     const std::uint64_t system = host->used();
-    for (std::uint32_t at = 0u; at < count; at++) CHECK(av_d3d12_Evict12(wire, 0x600u + at));
-    CHECK(av_d3d12_Evict12(wire, 0x7FFu));
+    std::uint32_t       evicted = 1u;
+    for (std::uint32_t at = 0u; at < count; at++) CHECK(av_d3d12_Evict12(wire, 0x600u + at, &evicted));
+    CHECK(av_d3d12_Evict12(wire, 0x7FFu, &evicted));
     CHECK(av_d3d12_Finish12(wire, &removed));
     CHECK_EQ(removed, 0u);
     if (vram->used() == video) {
@@ -1923,7 +1924,7 @@ TEST(d3d12_session_device, evicted_buffers_leave_the_video_memory_count_until_th
     CHECK(av_d3d12_MakeResident12(wire, 0x7FFu, &hresult));
     CHECK_EQ(hresult, 0u);
 
-    CHECK(av_d3d12_Evict12(wire, 0x600u));
+    CHECK(av_d3d12_Evict12(wire, 0x600u, &evicted));
     CHECK(av_d3d12_Finish12(wire, &removed));
     const std::uint64_t room = vram->free_bytes() > bytes / 2u ? vram->free_bytes() - bytes / 2u : 0u;
     CHECK(room != 0u && vram->take(room));
@@ -1935,7 +1936,23 @@ TEST(d3d12_session_device, evicted_buffers_leave_the_video_memory_count_until_th
     CHECK(av_d3d12_MakeResident12(wire, 0x600u, &hresult));
     CHECK_EQ(hresult, 0u);
 
-    CHECK(av_d3d12_Evict12(wire, 0x601u));
+    // A committed resource the guest makes as a heap with a resource placed in it is evicted by its heap.
+    std::uint64_t placed = 0u;
+    hresult = 1u;
+    CHECK(av_d3d12_CreateHeap12(wire, 0x680u, heap_of(heap_default), 0u, bytes, 0u, 0u, 0u, &hresult, &placed));
+    CHECK_EQ(hresult, 0u);
+    const std::uint64_t with_heap = vram->used();
+    CHECK(av_d3d12_Evict12(wire, 0x680u, &evicted));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    std::fprintf(stderr, "a heap: %llu MiB with it, %llu MiB once evicted, %llu MiB evicted\n",
+                 static_cast<unsigned long long>(with_heap >> 20u), static_cast<unsigned long long>(vram->used() >> 20u),
+                 static_cast<unsigned long long>(vram->paged() >> 20u));
+    CHECK(vram->used() + bytes <= with_heap + slack);
+    CHECK(av_d3d12_Destroy12(wire, 0x680u));
+    CHECK(av_d3d12_Finish12(wire, &removed));
+    CHECK_EQ(vram->paged(), 0u);
+
+    CHECK(av_d3d12_Evict12(wire, 0x601u, &evicted));
     CHECK(av_d3d12_Destroy12(wire, 0x601u));
     CHECK(av_d3d12_Finish12(wire, &removed));
     CHECK_EQ(removed, 0u);
