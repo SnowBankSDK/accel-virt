@@ -1,11 +1,10 @@
 #include "device/abi/av_executor.h"
-#include "executor/executor_log.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "executor/source_memory.hpp"
 #include "executor/vulkan/guest_memory_types.hpp"
+#include "harness/executor/executor_log_rig.hpp"
 #include "harness/framework/test_registry.hpp"
-#include "harness/icd/recording_log.hpp"
 #include "proto/resources/host_memory_request.hpp"
 
 #include <cstdint>
@@ -25,12 +24,12 @@ namespace {
 constexpr std::uint32_t domain = 1u;
 constexpr std::uint64_t bytes = 64u * 4096u;
 
-av::LoaderHostApis &opened_host()
-{ static av::RecordingLog sink;
-  static av::ExecutorLog  log(sink);
-  static av::LoaderHostApis host(log);
-  host.open();
-  return host; }
+struct OpenedHost {
+    OpenedHost() : rig(), host(rig.log) { host.open(); }
+
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis host;
+};
 
 bool driver_gpu(av::LoaderHostApis &host, std::uint32_t index, VkPhysicalDeviceProperties &described,
                 VkPhysicalDeviceMemoryProperties &memory)
@@ -158,7 +157,7 @@ void judge_shared(HostMemorySource &source, std::uint64_t key, const AvHostMemor
 }
 
 TEST(compositor_memory_device, every_class_allocates_memory_both_views_share)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   std::uint32_t judged = 0u;
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
@@ -183,7 +182,7 @@ TEST(compositor_memory_device, every_class_allocates_memory_both_views_share)
   if (judged == 0u) std::fprintf(stderr, "no GPU here has a memory source: nothing judged\n"); }
 
 TEST(compositor_memory_device, upload_and_readback_import_back_as_memory_a_cpu_maps)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;
@@ -202,7 +201,7 @@ TEST(compositor_memory_device, upload_and_readback_import_back_as_memory_a_cpu_m
   } }
 
 TEST(compositor_memory_device, every_guest_type_the_guest_maps_is_shared_memory_of_its_host_type_and_the_rest_are_refused)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;
@@ -246,7 +245,7 @@ TEST(compositor_memory_device, every_guest_type_the_guest_maps_is_shared_memory_
   } }
 
 TEST(compositor_memory_device, an_uncached_type_of_an_integrated_gpu_is_never_mapped_while_the_guest_pat_is_not_honoured)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const          source = host.memory_source(index);
       VkPhysicalDeviceProperties       described = {};
@@ -262,7 +261,7 @@ TEST(compositor_memory_device, an_uncached_type_of_an_integrated_gpu_is_never_ma
   } }
 
 TEST(compositor_memory_device, an_import_keeps_the_memory_after_the_device_lets_go)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t index = 0u; index < host.gpu_count(); index++) {
       HostMemorySource *const source = host.memory_source(index);
       if (source == nullptr) continue;

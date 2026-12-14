@@ -2,7 +2,6 @@
 #include "core/support/status.hpp"
 #include "device/abi/av_executor.h"
 #include "executor/vram_ledger.hpp"
-#include "executor/executor_log.hpp"
 #include "executor/owned_fd.hpp"
 #include "executor/vulkan/guest_memory_types.hpp"
 #include "executor/host_gpu.hpp"
@@ -14,6 +13,7 @@
 #include "executor/vulkan/vulkan_backend.hpp"
 #include "executor/opengl/opengl_backend.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
+#include "harness/executor/executor_log_rig.hpp"
 #include "harness/executor/payload_of.hpp"
 #include "executor/sharing/driver_uuids.hpp"
 #include "executor/sharing/shared_payload.hpp"
@@ -376,12 +376,12 @@ private:
     std::uint64_t      device_;
 };
 
-av::LoaderHostApis &opened_host()
-{ static av::RecordingLog   sink;
-  static av::ExecutorLog    log(sink);
-  static av::LoaderHostApis host(log);
-  host.open();
-  return host; }
+struct OpenedHost {
+    OpenedHost() : rig(), host(rig.log) { host.open(); }
+
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis host;
+};
 
 std::uint32_t lowest(std::uint32_t mask)
 { return mask != 0u ? static_cast<std::uint32_t>(__builtin_ctz(mask)) : 0u; }
@@ -421,7 +421,7 @@ void drop_blob(GuestDevice &made, Allocation &allocation, std::uint64_t id)
 }
 
 TEST(vulkan_backend_device, a_guest_s_device_imports_source_memory_and_tears_down)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       VulkanBackend &backend = made.backend();
@@ -462,7 +462,7 @@ TEST(vulkan_backend_device, a_guest_s_device_imports_source_memory_and_tears_dow
 }
 
 TEST(vulkan_backend_device, every_mappable_type_imports_as_itself_and_no_other_is_allocated)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       VulkanBackend &backend = made.backend();
@@ -492,7 +492,7 @@ TEST(vulkan_backend_device, every_mappable_type_imports_as_itself_and_no_other_i
 }
 
 TEST(vulkan_backend_device, memory_with_no_descriptor_to_share_is_not_adopted)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u || made.mappable() == 0u) continue;
@@ -509,7 +509,7 @@ TEST(vulkan_backend_device, memory_with_no_descriptor_to_share_is_not_adopted)
 }
 
 TEST(vulkan_backend_device, a_device_naming_the_extensions_imports_and_a_refused_one_is_not_kept)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   constexpr const char *named[] = {"VK_KHR_external_memory", "VK_KHR_external_memory_fd",
                                    "VK_EXT_external_memory_dma_buf"};
   constexpr const char *bogus[] = {"VK_accel_virt_no_such_extension"};
@@ -535,7 +535,7 @@ TEST(vulkan_backend_device, a_device_naming_the_extensions_imports_and_a_refused
 }
 
 TEST(vulkan_backend_device, the_gpu_copies_between_two_imported_pages_bound_through_the_wire)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u || made.mappable() == 0u) continue;
@@ -640,7 +640,7 @@ TEST(vulkan_backend_device, the_gpu_copies_between_two_imported_pages_bound_thro
 }
 
 TEST(vulkan_backend_device, freeing_memory_that_is_not_an_import_frees_it)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -662,7 +662,7 @@ TEST(vulkan_backend_device, freeing_memory_that_is_not_an_import_frees_it)
 }
 
 TEST(vulkan_backend_device, memory_of_a_placed_type_is_made_natively_exported_once_and_forgotten_when_freed)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u || made.source() == nullptr) continue;
@@ -717,7 +717,7 @@ TEST(vulkan_backend_device, memory_of_a_placed_type_is_made_natively_exported_on
 }
 
 TEST(vulkan_backend_device, shutting_down_destroys_a_device_the_guest_never_did)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -728,7 +728,7 @@ TEST(vulkan_backend_device, shutting_down_destroys_a_device_the_guest_never_did)
 }
 
 TEST(vulkan_backend_device, a_second_instance_and_device_are_the_ones_kept)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   if (host.gpu_count() == 0u) return;
   av::HostGpu gpu;
   gpu.describe(host, 0u);
@@ -773,7 +773,7 @@ TEST(vulkan_backend_device, a_second_instance_and_device_are_the_ones_kept)
 }
 
 TEST(vulkan_backend_device, memory_of_a_device_that_is_gone_is_not_freed_through_it)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u || made.mappable() == 0u) continue;
@@ -791,7 +791,7 @@ TEST(vulkan_backend_device, memory_of_a_device_that_is_gone_is_not_freed_through
 }
 
 TEST(vulkan_backend_device, memory_is_imported_into_the_device_that_asked_and_outlives_a_later_device)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u || made.mappable() == 0u) continue;
@@ -865,7 +865,7 @@ TEST(vulkan_backend_device, memory_is_imported_into_the_device_that_asked_and_ou
 }
 
 TEST(vulkan_backend_device, a_buffer_this_context_made_is_accepted_back)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -902,7 +902,7 @@ TEST(vulkan_backend_device, a_buffer_this_context_made_is_accepted_back)
 }
 
 TEST(vulkan_backend_device, a_buffer_of_a_destroyed_device_is_refused)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1018,7 +1018,7 @@ std::uint32_t wire_image_types(BackendTransport &wire, std::uint64_t device, con
 }
 
 TEST(vulkan_backend_device, buffers_and_images_are_made_for_host_allocation_where_the_driver_imports_them)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1054,7 +1054,7 @@ TEST(vulkan_backend_device, buffers_and_images_are_made_for_host_allocation_wher
 }
 
 TEST(vulkan_backend_device, a_replaced_device_makes_buffers_as_asked_while_its_replacement_imports)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1073,7 +1073,7 @@ TEST(vulkan_backend_device, a_replaced_device_makes_buffers_as_asked_while_its_r
 }
 
 TEST(vulkan_backend_device, a_buffer_with_its_own_chain_is_still_made_for_host_allocation)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1093,7 +1093,7 @@ TEST(vulkan_backend_device, a_buffer_with_its_own_chain_is_still_made_for_host_a
 }
 
 TEST(vulkan_backend_device, an_image_laid_out_by_a_drm_modifier_is_made_without_asking_the_driver_about_it)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       const char *const extensions[] = {"VK_EXT_image_drm_format_modifier"};
       GuestDevice made(host, i, 1u, extensions);
@@ -1158,7 +1158,7 @@ void check_view(const VkPhysicalDeviceMemoryProperties &guest, const VkPhysicalD
 }
 
 TEST(vulkan_backend_device, memory_is_host_visible_to_the_guest_only_where_the_source_maps_it)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   av::MockPlatform       platform;
   av::MockMemoryExporter empty;
   av::HostMemorySource   typeless(empty, platform);
@@ -1210,7 +1210,7 @@ TEST(vulkan_backend_device, memory_is_host_visible_to_the_guest_only_where_the_s
 }
 
 TEST(vulkan_backend_device, a_template_the_device_cannot_track_is_refused_before_the_driver)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       GuestDevice made(host, i);
@@ -1228,7 +1228,7 @@ TEST(vulkan_backend_device, a_template_the_device_cannot_track_is_refused_before
 }
 
 TEST(vulkan_backend_device, a_template_the_device_made_is_sized_until_it_is_destroyed)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       GuestDevice made(host, i);
@@ -1267,7 +1267,7 @@ TEST(vulkan_backend_device, a_template_the_device_made_is_sized_until_it_is_dest
 }
 
 TEST(vulkan_backend_device, no_file_descriptor_crosses_the_wire_in_either_direction)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       const char *const extensions[] = {"VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd",
@@ -1361,7 +1361,7 @@ TEST(vulkan_backend_device, no_file_descriptor_crosses_the_wire_in_either_direct
 }
 
 TEST(vulkan_backend_device, a_device_destroyed_on_the_backend_lets_the_physical_device_make_another)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       GuestDevice made(host, i);
@@ -1379,7 +1379,7 @@ TEST(vulkan_backend_device, a_device_destroyed_on_the_backend_lets_the_physical_
 }
 
 TEST(vulkan_backend_device, shares_memory_as_a_dma_buf)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       const char *const extensions[] = {"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf"};
@@ -1434,7 +1434,7 @@ TEST(vulkan_backend_device, shares_memory_as_a_dma_buf)
 }
 
 TEST(vulkan_backend_device, a_refused_export_and_an_unimportable_descriptor_are_answered_not_invented)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       const char *const extensions[] = {"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf"};
@@ -1485,7 +1485,7 @@ constexpr std::uint32_t unchanged = VK_UUID_SIZE;
 }
 
 TEST(vulkan_backend_device, exports_and_imports_a_fence_as_an_opaque_fd_of_its_own_driver_and_device_only)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u) continue;
       const char *const extensions[] = {"VK_KHR_external_semaphore_fd"};
@@ -1555,7 +1555,7 @@ TEST(vulkan_backend_device, exports_and_imports_a_fence_as_an_opaque_fd_of_its_o
 }
 
 TEST(vulkan_backend_device, a_fence_it_exports_is_taken_by_the_gl_of_its_own_gpu_and_one_of_another_never_reaches_it)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if ((host.sub_apis(i) & AV_EXECUTOR_SUB_API_VULKAN) == 0u || host.gl_display(i) == nullptr) continue;
       const char *const extensions[] = {"VK_KHR_external_semaphore_fd"};
@@ -1703,7 +1703,7 @@ void check_every_spelling(const ImageAnswers &answers, std::uint32_t expected)
 }
 
 TEST(vulkan_backend_device, device_local_memory_the_guest_never_maps_is_the_driver_s_own_allocation)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1749,7 +1749,7 @@ TEST(vulkan_backend_device, device_local_memory_the_guest_never_maps_is_the_driv
 }
 
 TEST(vulkan_backend_device, an_image_not_made_for_the_source_is_offered_no_memory_the_guest_maps)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1787,7 +1787,7 @@ TEST(vulkan_backend_device, an_image_not_made_for_the_source_is_offered_no_memor
 }
 
 TEST(vulkan_backend_device, an_image_made_for_the_source_keeps_the_types_the_source_backs)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       const char *const extensions[] = {"VK_EXT_image_drm_format_modifier"};
       GuestDevice made(host, i, 1u, extensions);
@@ -1817,7 +1817,7 @@ TEST(vulkan_backend_device, an_image_made_for_the_source_keeps_the_types_the_sou
 }
 
 TEST(vulkan_backend_device, a_create_info_query_with_its_create_info_left_out_is_refused)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       const char *const maintenance[] = {"VK_KHR_maintenance5"};
       GuestDevice made(host, i, 1u, maintenance);
@@ -1866,7 +1866,7 @@ TEST(vulkan_backend_device, a_create_info_query_with_its_create_info_left_out_is
 }
 
 TEST(vulkan_backend_device, an_image_s_create_info_queries_answer_what_the_made_image_would)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       const char *const extensions[] = {"VK_KHR_maintenance5"};
       GuestDevice made(host, i, 1u, extensions);
@@ -1916,7 +1916,7 @@ TEST(vulkan_backend_device, an_image_s_create_info_queries_answer_what_the_made_
 }
 
 TEST(vulkan_backend_device, a_required_handle_named_null_is_refused_before_the_driver)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -1941,7 +1941,7 @@ TEST(vulkan_backend_device, a_required_handle_named_null_is_refused_before_the_d
 
 
 TEST(vulkan_backend_device, device_local_memory_freed_after_its_work_ran_is_given_back_to_the_ledger_at_once)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -2015,7 +2015,7 @@ TEST(vulkan_backend_device, device_local_memory_freed_after_its_work_ran_is_give
 
 
 TEST(vulkan_backend_device, allocations_past_the_leased_room_are_refused_up_front_and_the_device_keeps_copying)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   const char *const wanted = std::getenv("AV_TEST_HOST_GPU");
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       if (wanted != nullptr) {
@@ -2142,7 +2142,7 @@ TEST(vulkan_backend_device, allocations_past_the_leased_room_are_refused_up_fron
 }
 
 TEST(vulkan_backend_device, a_bind_that_runs_past_the_end_of_its_memory_is_refused_and_one_inside_it_is_made)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
       GuestDevice made(host, i);
       if (made.device() == 0u) continue;
@@ -2188,7 +2188,7 @@ TEST(vulkan_backend_device, a_bind_that_runs_past_the_end_of_its_memory_is_refus
 }
 
 TEST(vulkan_backend_device, a_window_slot_imported_at_the_size_the_guest_packs_still_holds_its_padded_rows)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   constexpr const char *named[] = {"VK_KHR_external_memory", "VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf",
                                    "VK_KHR_image_format_list", "VK_EXT_image_drm_format_modifier"};
   constexpr std::uint32_t width = 910u;
@@ -2248,7 +2248,7 @@ TEST(vulkan_backend_device, a_window_slot_imported_at_the_size_the_guest_packs_s
 }
 
 TEST(vulkan_backend_device, an_instance_asking_for_version_zero_or_one_zero_is_made)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   if (host.gpu_count() == 0u) return;
   constexpr std::uint32_t allowed[] = {0u, 1u << 22};
   for (const std::uint32_t version : allowed) {
@@ -2262,7 +2262,7 @@ TEST(vulkan_backend_device, an_instance_asking_for_version_zero_or_one_zero_is_m
   } }
 
 TEST(vulkan_backend_device, shutting_down_gives_back_what_the_guest_never_destroyed)
-{ av::LoaderHostApis &host = opened_host();
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
   if (host.gpu_count() == 0u) return;
   av::RecordingLog sink;
   av::DriverLog    lines(sink, "vulkan: ");
