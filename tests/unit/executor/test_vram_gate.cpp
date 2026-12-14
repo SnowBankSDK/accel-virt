@@ -397,7 +397,7 @@ TEST(vram_gate, take_as_answers_what_the_rule_of_the_gpu_answers_for_every_type_
       const AvVramGate &abi = rig.gate.abi();
       void *const account = abi.open(abi.self, card);
       const std::uint32_t pools[2] = {system_pool, video_pool};
-      for (std::uint32_t type = 0u; type <= table.memoryTypeCount; type++)
+      for (std::uint32_t type = 0u; type < table.memoryTypeCount; type++)
           for (const std::uint32_t pool : pools) {
               const av::LeaseRecord::Kind kind = rule.budget(type, static_cast<av::MemoryBudgetRule::Pool>(pool));
               std::uint32_t budget = 7u;
@@ -427,6 +427,31 @@ TEST(vram_gate, a_take_as_for_a_pool_that_names_no_budget_is_refused_charges_not
   CHECK_EQ(rig.sink.lines(), 1u);
   CHECK_EQ(rig.sink.holding("gate: a device's memory account on GPU 0 refused a take for memory pool 0: it names no budget; later refusals of this account are not logged"), 1u);
   abi.close(abi.self, account); }
+
+TEST(vram_gate, a_take_as_for_a_memory_type_the_gpu_does_not_have_is_refused_charges_neither_ledger_and_is_logged_once)
+{ Rig rig;
+  rig.apis.learn_memory(0u, av::GpuMemoryTables::lavapipe());
+  const AvVramGate &abi = rig.gate.abi();
+  void *const account = abi.open(abi.self, card);
+  const std::uint32_t pools[2] = {system_pool, video_pool};
+  const std::uint32_t unknown[3] = {1u, 31u, UINT32_MAX};
+  for (const std::uint32_t type : unknown)
+      for (const std::uint32_t pool : pools) {
+          std::uint32_t budget = host_budget;
+          CHECK_EQ(abi.take_as(account, type, pool, gib, &budget), 0);
+          CHECK_EQ(budget, av::LeaseRecord::kinds);
+      }
+  CHECK_EQ(rig.apis.ledger().used(), 0u);
+  CHECK_EQ(rig.apis.host_ram().used(), 0u);
+  CHECK_EQ(rig.apis.ledger().refusals() + rig.apis.host_ram().refusals(), 0u);
+  CHECK_EQ(rig.sink.lines(), 1u);
+  CHECK_EQ(rig.sink.holding("gate: a device's memory account on GPU 0 refused a take for memory type 1: it names no budget; later refusals of this account are not logged"), 1u);
+  std::uint32_t budget = 7u;
+  CHECK_EQ(abi.take_as(account, 0u, system_pool, gib, &budget), 1);
+  CHECK_EQ(budget, host_budget);
+  abi.give_to(account, budget, gib);
+  abi.close(abi.self, account);
+  CHECK_EQ(rig.gate.leaked() + rig.gate.leaked_host(), 0u); }
 
 TEST(vram_gate, a_give_to_a_budget_take_as_never_names_gives_nothing_back_and_is_logged_once)
 { Rig rig;

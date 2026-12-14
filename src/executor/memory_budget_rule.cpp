@@ -18,10 +18,16 @@ void MemoryBudgetRule::learn(const VkPhysicalDeviceMemoryProperties &gpu)
         if (!device_local_heap(heap)) system_heap_ = true;
 }
 
+bool MemoryBudgetRule::knows(uint32_t type) const
+{
+    AV_SCOPE("MemoryBudgetRule::knows");
+    return type < gpu_.memoryTypeCount;
+}
+
 LeaseRecord::Kind MemoryBudgetRule::budget(uint32_t type, Pool pool) const
 {
     AV_SCOPE("MemoryBudgetRule::budget");
-    if (type >= gpu_.memoryTypeCount) return LeaseRecord::Kind::host;
+    if (!knows(type)) return LeaseRecord::Kind::host;
     return heap_budget(gpu_.memoryTypes[type].heapIndex, pool);
 }
 

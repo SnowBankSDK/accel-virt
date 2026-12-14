@@ -48,6 +48,11 @@ bool GateAccount::take_as(uint32_t type, uint32_t pool, uint64_t bytes, uint32_t
         refuse("a take for memory pool ", pool);
         return false;
     }
+    if (!rule_.knows(type)) {
+        budget = LeaseRecord::kinds;
+        refuse("a take for memory type ", type);
+        return false;
+    }
     const LeaseRecord::Kind kind = rule_.budget(type, static_cast<MemoryBudgetRule::Pool>(pool));
     budget = static_cast<uint32_t>(kind);
     return of(kind).take(bytes);

@@ -66,9 +66,13 @@ TEST(memory_budget_rule, a_type_or_a_heap_past_the_gpu_s_own_is_host_memory)
 {
     MemoryBudgetRule rule;
     rule.learn(GpuMemoryTables::lavapipe());
+    CHECK(rule.knows(0u));
+    CHECK(!rule.knows(1u));
+    CHECK(!rule.knows(UINT32_MAX));
     CHECK(rule.budget(1u, video_pool) == H);
     CHECK(rule.heap_budget(1u, video_pool) == H);
     MemoryBudgetRule unlearned;
+    CHECK(!unlearned.knows(0u));
     CHECK(unlearned.budget(0u, video_pool) == H);
     CHECK(unlearned.heap_budget(0u, video_pool) == H);
 }

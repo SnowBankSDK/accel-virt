@@ -16,6 +16,7 @@ public:
     MemoryBudgetRule();
 
     void              learn(const VkPhysicalDeviceMemoryProperties &gpu);
+    bool              knows(uint32_t type) const;
     LeaseRecord::Kind budget(uint32_t type, Pool pool) const;
     LeaseRecord::Kind heap_budget(uint32_t heap, Pool pool) const;
     uint64_t          video_bytes() const;
