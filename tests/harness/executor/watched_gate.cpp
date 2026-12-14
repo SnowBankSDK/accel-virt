@@ -4,6 +4,8 @@
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/vram_gate.hpp"
 
+#include <cstddef>
+
 namespace av {
 
 WatchedGate::WatchedGate(const D3dRuntime &runtime, const VramGate &gate)
@@ -34,6 +36,15 @@ void WatchedGate::answer(LeaseRecord::Kind system_memory)
     chosen_ = true;
     chosen_budget_ = static_cast<std::uint32_t>(system_memory);
 }
+
+void WatchedGate::name_no_budget()
+{
+    const std::lock_guard<std::mutex> held(lock_);
+    chosen_ = true;
+    chosen_budget_ = LeaseRecord::kinds;
+}
+
+void WatchedGate::drop_take_as_and_give_to() { abi_.size = offsetof(AvVramGate, take_as); }
 
 bool WatchedGate::system_pool(std::uint32_t pool)
 {
@@ -134,10 +145,9 @@ int WatchedGate::took_as(void *account, std::uint32_t type, std::uint32_t pool, 
         answer = gate.chosen_budget_;
     }
     int taken = 0;
-    if (chosen)
-        taken = answer == static_cast<std::uint32_t>(LeaseRecord::Kind::host) ? gate.inner_.take_host(held.inner, bytes)
-                                                                              : gate.inner_.take(held.inner, bytes);
-    else taken = gate.inner_.take_as(held.inner, type, pool, bytes, &answer);
+    if (!chosen) taken = gate.inner_.take_as(held.inner, type, pool, bytes, &answer);
+    else if (answer == static_cast<std::uint32_t>(LeaseRecord::Kind::host)) taken = gate.inner_.take_host(held.inner, bytes);
+    else if (answer == static_cast<std::uint32_t>(LeaseRecord::Kind::device)) taken = gate.inner_.take(held.inner, bytes);
     *budget = answer;
     const std::lock_guard<std::mutex> locked(gate.lock_);
     gate.takes_.push_back({type, pool, bytes, answer, taken != 0});

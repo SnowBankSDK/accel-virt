@@ -34,6 +34,8 @@ public:
     WatchedGate &operator=(const WatchedGate &) = delete;
 
     void answer(LeaseRecord::Kind system_memory);
+    void name_no_budget();
+    void drop_take_as_and_give_to();
 
     static bool system_pool(std::uint32_t pool);
 

@@ -15,6 +15,7 @@
 #include "executor/shim/vulkan_device_table.hpp"
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/av_lifecycle_gates.h"
+#include "executor/av_vram_gate.h"
 #include "executor/host_lifecycle_gates.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/sharing/d3d_shares.hpp"
@@ -23,6 +24,7 @@
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
+#include "harness/executor/dxvk_log.hpp"
 #include "harness/executor/lease_rig.hpp"
 #include "harness/executor/memory_squeeze.hpp"
 #include "harness/executor/slice_filler.hpp"
@@ -41,6 +43,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -4420,6 +4423,108 @@ TEST(d3d_backend_device, memory_is_given_back_to_the_budget_take_as_answered_wha
         CHECK_EQ(vram->used(), vram_at_start);
         CHECK_EQ(host->used(), host_at_start);
     }
+}
+
+TEST(d3d_backend_device, a_device_under_a_gate_table_too_short_for_dxvk_opens_no_account_charges_nothing_and_dxvk_logs_one_error_with_both_sizes)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::DxvkLog log("d3d11");
+    if (!log.kept()) {
+        std::fprintf(stderr, "DXVK_LOG_PATH is none, so DXVK keeps no log: nothing judged\n");
+        return;
+    }
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const av::VramGate      &gate = apis.vram_gate();
+    const WatchedDevice      maker(apis, index);
+    av::WatchedGate          watched(maker.runtime, gate);
+    char                     too_short[256] = {};
+    std::snprintf(too_short, sizeof too_short,
+                  "err:   The embedder's memory gate table is %zu bytes, this DXVK needs %zu: no memory is charged to the "
+                  "guest's video memory cap or the VM's host memory budget",
+                  offsetof(AvVramGate, take_as), sizeof(AvVramGate));
+    log.mark();
+    const std::uint32_t  live_at_start = gate.live();
+    ID3D11DeviceContext *context = nullptr;
+    ID3D11Device        *device = maker.make(context);
+    CHECK_EQ(gate.live(), live_at_start + 1u);
+    if (context != nullptr) context->Release();
+    if (device != nullptr) device->Release();
+    CHECK_EQ(log.lines_with(too_short), 0u);
+    watched.drop_take_as_and_give_to();
+    const std::size_t   takes_at_start = watched.takes().size();
+    const std::uint64_t charged_at_start = vram->used() + host->used();
+    context = nullptr;
+    device = maker.make(context);
+    if (device != nullptr) {
+        CHECK_EQ(gate.live(), live_at_start);
+        ID3D11Buffer *buffer = nullptr;
+        CHECK(SUCCEEDED(device->CreateBuffer(&dedicated_staging, nullptr, &buffer)));
+        CHECK_EQ(vram->used() + host->used(), charged_at_start);
+        CHECK_EQ(watched.takes().size(), takes_at_start);
+        if (buffer != nullptr) buffer->Release();
+        if (context != nullptr) context->Release();
+        device->Release();
+    }
+    CHECK_EQ(log.lines_with(too_short), 1u);
+    CHECK_EQ(gate.live(), live_at_start);
+}
+
+TEST(d3d_backend_device, a_take_the_gate_refuses_for_naming_no_budget_fails_the_create_charges_nothing_and_dxvk_warns_that_the_gate_names_no_budget)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::DxvkLog log("d3d11");
+    if (!log.kept()) {
+        std::fprintf(stderr, "DXVK_LOG_PATH is none, so DXVK keeps no log: nothing judged\n");
+        return;
+    }
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const av::VramGate      &gate = apis.vram_gate();
+    const WatchedDevice      maker(apis, index);
+    av::WatchedGate          watched(maker.runtime, gate);
+    ID3D11DeviceContext     *context = nullptr;
+    ID3D11Device *const      device = maker.make(context);
+    if (device == nullptr) return;
+    log.mark();
+    const std::size_t   takes_at_start = watched.takes().size();
+    const std::uint64_t charged_at_start = vram->used() + host->used();
+    watched.name_no_budget();
+    ID3D11Buffer *buffer = nullptr;
+    CHECK(FAILED(device->CreateBuffer(&dedicated_staging, nullptr, &buffer)));
+    CHECK(buffer == nullptr);
+    CHECK_EQ(vram->used() + host->used(), charged_at_start);
+    const std::vector<av::WatchedGate::Take> takes = watched.takes();
+    std::uint32_t                            allocations = 0u;
+    for (std::size_t at = takes_at_start; at < takes.size(); at++) {
+        const av::WatchedGate::Take &take = takes[at];
+        if (!av::WatchedGate::system_pool(take.pool)) continue;
+        CHECK(!take.taken);
+        CHECK_EQ(take.budget, av::LeaseRecord::kinds);
+        char warning[256] = {};
+        std::snprintf(warning, sizeof warning,
+                      "warn:  Allocation of %llu KiB from memory type %u refused: the embedder's memory gate names no "
+                      "budget for it",
+                      static_cast<unsigned long long>(take.bytes >> 10u), take.type);
+        CHECK(log.lines_with(warning) >= 1u);
+        bool asked_before = false;
+        for (std::size_t before = takes_at_start; before < at; before++)
+            asked_before = asked_before || (takes[before].type == take.type && takes[before].bytes == take.bytes);
+        if (!asked_before) allocations++;
+    }
+    CHECK(allocations >= 1u);
+    CHECK_EQ(log.lines_with("the embedder's memory gate names no budget for it"), allocations);
+    CHECK_EQ(log.lines_with("refused: over the"), 0u);
+    if (context != nullptr) context->Release();
+    device->Release();
+    CHECK_EQ(watched.given(av::LeaseRecord::Kind::device), watched.taken(av::LeaseRecord::Kind::device));
+    CHECK_EQ(watched.given(av::LeaseRecord::Kind::host), watched.taken(av::LeaseRecord::Kind::host));
 }
 
 namespace {
