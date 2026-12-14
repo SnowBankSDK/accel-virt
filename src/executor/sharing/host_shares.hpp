@@ -6,6 +6,7 @@
 #include "core/support/status.hpp"
 #include "core/trace/function_scope.hpp"
 #include "executor/sharing/d3d_retired.hpp"
+#include "executor/sharing/early_releases.hpp"
 #include "executor/sharing/share.hpp"
 #include "executor/sharing/share_holder.hpp"
 #include "executor/sharing/share_index.hpp"
@@ -72,6 +73,7 @@ private:
     ObjectPool<ShareHolder> holders_;
     D3dRetired              retired_;
     ShareIndex              index_;
+    EarlyReleases           early_;
 
     friend struct HostSharesProbe;
 };
@@ -88,6 +90,7 @@ Status HostShares::publish_direct3d(uint32_t domain, uint64_t id, ShareOrigin or
     if (share == nullptr) return Status::no_memory;
     act(*share);
     share->publish_by(&session);
+    free_if_unheld(*share);
     return Status::ok;
 }
 

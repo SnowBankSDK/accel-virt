@@ -1792,6 +1792,65 @@ TEST(d3d12_session_device, a_heap_and_a_committed_buffer_shared_in_one_session_o
     device11->retire_shares();
 }
 
+// A program that exits without releasing anything: its session ends holding committed buffers it shared under
+// their kernel keys, and the kernel then lets go of each key.
+TEST(d3d12_session_device, buffers_a_session_never_destroyed_give_their_memory_back_once_it_ended_and_their_shares_are_released)
+{
+    constexpr std::uint32_t count = 4u;
+    constexpr std::uint64_t bytes = 64ull << 20u;
+    constexpr std::uint64_t first_key = 0x5100u;
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    std::uint32_t index = 0u;
+    while (index < apis.gpu_count() && apis.d3d12_device(index) != device12) index++;
+    av::VramLedger *const vram = apis.vram_ledger(index);
+    if (vram == nullptr) return;
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    std::uint64_t held_before = 0u;
+    for (std::uint32_t round = 0u; round < 2u; round++) {
+        av::D3dBackend backend(rig.log);
+        av::SessionShares session;
+        CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+        av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+        std::uint32_t hresult = 1u;
+        CHECK(av_d3d12_OpenDevice12(wire, 0u, &hresult));
+        CHECK_EQ(hresult, 0u);
+        std::uint32_t settled = 1u;
+        CHECK(av_d3d12_Finish12(wire, &settled));
+        if (round == 0u) held_before = vram->used() + host->used();
+        ResourceDesc desc = {};
+        desc.width = bytes;
+        desc.dimension = dimension_buffer;
+        desc.height = 1u;
+        desc.depth_or_array = 1u;
+        desc.mip_levels = 1u;
+        desc.sample_count = 1u;
+        desc.layout = 1u;
+        for (std::uint32_t at = 0u; at < count; at++) {
+            CHECK(av_d3d12_CreateCommittedResourceAsync12(wire, 0x600u + at, heap_of(heap_default), 0u, desc,
+                                                           state_copy_dest, ClearValue{},
+                                                           0x700000000ull + at * bytes));
+            CHECK(av_d3d12_ShareObject12(wire, 0x600u + at, first_key + at));
+        }
+        std::uint32_t removed = 1u;
+        CHECK(av_d3d12_Finish12(wire, &removed));
+        CHECK_EQ(removed, 0u);
+        CHECK(vram->used() + host->used() >= held_before + count * bytes);
+        backend.shut_down();
+        for (std::uint32_t at = 0u; at < count; at++) shares->release(1u, first_key + at);
+        device11->retire_shares();
+        std::fprintf(stderr, "round %u: held %llu MiB before, %llu MiB after the session ended\n", round,
+                     static_cast<unsigned long long>(held_before >> 20u),
+                     static_cast<unsigned long long>((vram->used() + host->used()) >> 20u));
+        CHECK(vram->used() + host->used() < held_before + bytes);
+    }
+}
+
 // What the guest sends when a program opens its own shared heap on the device that made it: the heap itself under
 // a second id, a buffer over all of it as the runtime's name for it, and placed buffers at the opened heap's own
 // addresses. A buffer made right after the opened heap's range must not meet it.

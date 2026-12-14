@@ -13,7 +13,8 @@
 namespace av {
 
 HostShares::HostShares(BlockSource &blocks, DriverLog &lines)
-    : lines_(lines), reported_(0u), lock_(), shares_(blocks), holders_(blocks), retired_(blocks), index_(blocks)
+    : lines_(lines), reported_(0u), lock_(), shares_(blocks), holders_(blocks), retired_(blocks), index_(blocks),
+      early_()
 {
     AV_SCOPE("HostShares::HostShares");
 }
@@ -62,6 +63,7 @@ Status HostShares::publish(uint32_t domain, uint64_t id, uint32_t kind, uint64_t
     if (share == nullptr) return index_.find(domain, id) != nullptr ? Status::conflict : Status::no_memory;
     share->keep_payload(payload);
     share->publish_by(&session);
+    free_if_unheld(*share);
     return Status::ok;
 }
 
@@ -199,11 +201,15 @@ void HostShares::release(uint32_t domain, uint64_t id)
     const ThreadLockHold locked(lock_);
     if (id != 0u) {
         Share *const share = index_.find(domain, id);
-        if (share == nullptr) return;
+        if (share == nullptr) {
+            early_.note(domain, id);
+            return;
+        }
         share->let_go_by_guest();
         free_if_unheld(*share);
         return;
     }
+    early_.forget_domain(domain);
     shares_.for_each([this, domain](const Share &visited) {
         if (visited.domain() != domain) return;
         Share &share = const_cast<Share &>(visited);
@@ -259,6 +265,9 @@ void HostShares::report(StateWriter &writer)
     writer.number("unindexed", unindexed);
     writer.number("holders", holders_.live());
     writer.number("retiring", retired_.live());
+    writer.number("early_releases_waiting", early_.waiting());
+    writer.number("early_releases_taken", early_.taken());
+    writer.number("early_releases_displaced", early_.displaced());
     shares_.for_each([&writer](const Share &share) {
         writer.open("share", share.id());
         writer.number("domain", share.domain());
@@ -350,6 +359,8 @@ Share *HostShares::make(uint32_t domain, uint64_t id, uint32_t kind, uint64_t si
         lines_.note_hex("a share cannot be indexed, out of memory: id", id, 16u);
         return nullptr;
     }
+    // The guest's kernel already let go of this id: the share lasts only as long as the publishing it is made for.
+    if (early_.take(domain, id)) share->let_go_by_guest();
     const uint32_t live = shares_.live();
     if (live >= first_milestone && live > reported_ && (live & (live - 1u)) == 0u) milestone(live);
     return share;

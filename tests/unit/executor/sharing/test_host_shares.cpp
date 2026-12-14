@@ -403,6 +403,50 @@ TEST(host_shares, a_session_closing_lets_go_of_all_it_held)
   CHECK_EQ(f.shares.live(), 1u);
   CHECK(f.shares.invariants_hold()); }
 
+// The kernel's release travels on its own queue and can be run before the session's command that publishes the id.
+TEST(host_shares, a_resource_published_under_an_id_the_guest_already_released_is_not_kept)
+{ CountedObject resource;
+  Fixture f;
+  f.shares.release(domain, 0x51u);
+  CHECK(reports(f.shares, "early_releases_waiting=1"));
+  CHECK_STATUS(f.d3d.publish_resource(domain, 0x51u, &resource, ShareOrigin::d3d12, f.publisher), Status::ok);
+  CHECK_EQ(f.shares.live(), 0u);
+  CHECK_EQ(f.drained(), 1u);
+  CHECK_EQ(resource.references(), 1u);
+  CHECK(reports(f.shares, "early_releases_waiting=0"));
+  CHECK(reports(f.shares, "early_releases_taken=1"));
+  CHECK_STATUS(f.d3d.publish_resource(domain, 0x51u, &resource, ShareOrigin::d3d12, f.publisher), Status::ok);
+  CHECK_EQ(f.shares.live(), 1u);
+  f.shares.release(domain, 0x51u);
+  CHECK_EQ(f.shares.live(), 0u);
+  CHECK_EQ(f.drained(), 1u);
+  CHECK(f.shares.invariants_hold()); }
+
+TEST(host_shares, an_object_published_under_an_id_the_guest_already_released_is_not_kept)
+{ Fixture f;
+  f.shares.release(domain, 0x52u);
+  f.published(0x52u);
+  CHECK_EQ(f.shares.live(), 0u);
+  std::uint64_t made = 9u;
+  CHECK_STATUS(f.shares.open(domain, 0x52u, kind, size, f.reader, 0u, made), Status::not_found);
+  CHECK(f.shares.invariants_hold()); }
+
+TEST(host_shares, an_early_release_holds_for_its_own_domain_only_and_is_forgotten_when_the_domain_is_released)
+{ CountedObject resource;
+  Fixture f;
+  f.shares.release(domain + 1u, 0x53u);
+  CHECK_STATUS(f.d3d.publish_resource(domain, 0x53u, &resource, ShareOrigin::d3d11, f.publisher), Status::ok);
+  CHECK_EQ(f.shares.live(), 1u);
+  f.shares.release(domain, 0x54u);
+  f.shares.release(domain, 0u);
+  CHECK_EQ(f.shares.live(), 0u);
+  CHECK(reports(f.shares, "early_releases_waiting=1"));
+  CHECK_STATUS(f.d3d.publish_resource(domain, 0x54u, &resource, ShareOrigin::d3d11, f.publisher), Status::ok);
+  CHECK_EQ(f.shares.live(), 1u);
+  f.shares.clear();
+  CHECK_EQ(f.drained(), 2u);
+  CHECK(f.shares.invariants_hold()); }
+
 TEST(host_shares, clearing_forgets_every_share_and_hold)
 { CountedObject resource;
   Fixture f;
