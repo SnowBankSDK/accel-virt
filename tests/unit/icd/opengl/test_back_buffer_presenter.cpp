@@ -102,7 +102,6 @@ struct Rig {
     {
         if (!arena) {
             host().blob_import(1u, 0u);
-            host().blob_import(1u, 0u);
             host().gl_string("vendor");
             host().gl_string("renderer");
             host().gl_string("4.6");
