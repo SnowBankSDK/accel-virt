@@ -440,3 +440,7 @@ TEST(vulkan_descriptor_buffer_bounds, embedded_samplers_bind_only_to_a_set_the_l
                                                                    distant.pipeline_of(&lone, 1u), 0x40000000u);
   CHECK(distant.backend().lost());
   CHECK_EQ(binds.samplers, 0u); }
+
+// The session ends every object a guest left alive; this driver made none of them real.
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorPool(VkDevice, VkDescriptorPool, const VkAllocationCallbacks *) {}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice, VkBuffer, const VkAllocationCallbacks *) {}

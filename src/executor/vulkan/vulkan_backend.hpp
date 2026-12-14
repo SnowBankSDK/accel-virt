@@ -777,6 +777,9 @@ private:
     void     forget_sets(uint64_t pool);
     bool     resolved(const VulkanTemplates::Reference &reference, uint64_t &handle) const;
     void let_go(uint64_t raw, VulkanObjectKind kind);
+    void end_children(uint64_t device);
+    void end_child(uint64_t device, vkproto::HandleKind kind, uint64_t child);
+    void close_books();
     void     end_instance(uint64_t instance);
     void     end_device(uint64_t device);
     uint64_t device_under(uint64_t instance) const;

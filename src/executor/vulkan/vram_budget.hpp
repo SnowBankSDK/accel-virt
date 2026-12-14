@@ -33,6 +33,7 @@ public:
     [[nodiscard]] Status commit(uint32_t heap, uint64_t memory, uint64_t size);
     void     release(uint64_t memory);
     void     close();
+    void     write_off();
     uint64_t used(uint32_t heap) const;
     uint64_t held() const;
     uint64_t host_held() const;

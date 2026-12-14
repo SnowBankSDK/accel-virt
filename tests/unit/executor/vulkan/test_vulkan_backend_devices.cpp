@@ -708,3 +708,6 @@ TEST(vulkan_backend_devices, an_ended_device_leaves_no_entry_point_behind_for_it
   CHECK_EQ(as_number(successor), as_number(ended));
   CHECK_EQ(static_cast<int>(rig.operation_result(successor)), static_cast<int>(VK_ERROR_DEVICE_LOST));
   CHECK_EQ(driver.answers, 1u); }
+
+// The session ends every object a guest left alive; this driver made none of them real.
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *) {}

@@ -257,6 +257,24 @@ TEST(vram_budget, closing_returns_everything_the_backend_held)
   CHECK_EQ(ledger.used(), std::uint64_t{0});
   CHECK_EQ(budget.held(), std::uint64_t{0}); }
 
+// A device that could only be leaked keeps its memory allocated: the ledger keeps counting it.
+TEST(vram_budget, writing_off_keeps_the_ledger_charged_and_forgets_the_allocations)
+{ av::FailingBlocks blocks;
+  VramLedger ledger;
+  ledger.learn(8 * gib);
+  VramBudget budget(blocks);
+  budget.bind(&ledger, nullptr);
+  budget.learn(guest_view());
+  CHECK(budget.admit(0u, 2 * gib));
+  CHECK(budget.commit(0u, 0x10u, 2 * gib) == av::Status::ok);
+  budget.write_off();
+  CHECK_EQ(ledger.used(), 2 * gib);
+  CHECK_EQ(budget.held(), std::uint64_t{0});
+  CHECK_EQ(budget.used(0u), std::uint64_t{0});
+  budget.release(0x10u);
+  CHECK_EQ(ledger.used(), 2 * gib);
+  CHECK(budget.invariants_hold()); }
+
 TEST(vram_budget, closing_forgets_every_allocation_so_a_reused_handle_is_booked_anew_and_releases_only_its_own_bytes)
 { av::FailingBlocks blocks;
   VramLedger ledger;

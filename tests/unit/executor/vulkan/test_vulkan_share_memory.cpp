@@ -330,3 +330,7 @@ TEST(vulkan_share_memory, a_fence_reaches_the_driver_only_from_the_driver_and_de
   CHECK(rig.backend().import_object(AV_SHARED_NATIVE_FENCE, ours, 0u, av::SharedImageShape(), semaphore, made, detail));
   CHECK_EQ(made, semaphore);
   CHECK_EQ(driver.semaphore_imports, 1u); }
+
+// The session ends every object a guest left alive; this driver made none of them real.
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice, VkSemaphore, const VkAllocationCallbacks *) {}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice, VkBuffer, const VkAllocationCallbacks *) {}

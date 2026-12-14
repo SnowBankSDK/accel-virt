@@ -2261,6 +2261,88 @@ TEST(vulkan_backend_device, an_instance_asking_for_version_zero_or_one_zero_is_m
       backend.shut_down();
   } }
 
+// What the driver itself counts allocated by this process in device-local heaps, over every GPU.
+std::uint64_t driver_device_local_usage()
+{ VkApplicationInfo app = {};
+  app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  app.apiVersion = (1u << 22u) | (1u << 12u);
+  VkInstanceCreateInfo create = {};
+  create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  create.pApplicationInfo = &app;
+  VkInstance instance = VK_NULL_HANDLE;
+  if (::vkCreateInstance(&create, nullptr, &instance) != VK_SUCCESS) return 0u;
+  VkPhysicalDevice devices[8] = {};
+  std::uint32_t count = 8u;
+  ::vkEnumeratePhysicalDevices(instance, &count, devices);
+  std::uint64_t usage = 0u;
+  for (std::uint32_t at = 0u; at < count; at++) {
+      VkPhysicalDeviceMemoryBudgetPropertiesEXT reported = {};
+      reported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+      VkPhysicalDeviceMemoryProperties2 properties = {};
+      properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+      properties.pNext = &reported;
+      ::vkGetPhysicalDeviceMemoryProperties2(devices[at], &properties);
+      for (std::uint32_t heap = 0u; heap < properties.memoryProperties.memoryHeapCount; heap++)
+          if ((properties.memoryProperties.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
+              usage += reported.heapUsage[heap];
+  }
+  ::vkDestroyInstance(instance, nullptr);
+  return usage; }
+
+// A guest process that exits holds its memory still: the session's shutdown is the only thing that frees it.
+TEST(vulkan_backend_device, shutting_down_frees_the_device_memory_the_guest_never_freed)
+{ OpenedHost opened; av::LoaderHostApis &host = opened.host;
+  constexpr std::uint64_t each = std::uint64_t{128} << 20u;
+  constexpr std::uint32_t blocks = 4u;
+  for (std::uint32_t i = 0u; i < host.gpu_count(); i++) {
+      const std::uint64_t before = driver_device_local_usage();
+      std::uint64_t during = 0u;
+      bool held = false;
+      { GuestDevice made(host, i);
+        if (made.device() == 0u) continue;
+        av::VramLedger ledger;
+        ledger.learn(uint64_t{8} << 30u);
+        made.backend().use_vram(&ledger, nullptr);
+        BackendTransport wire(made.backend());
+        const VkDevice device = as_handle<VkDevice>(made.device());
+        const VkPhysicalDeviceMemoryProperties guest = wire_memory(wire, made.physical());
+        std::uint32_t local = VK_MAX_MEMORY_TYPES;
+        for (std::uint32_t type = 0u; type < guest.memoryTypeCount; type++)
+            if (local == VK_MAX_MEMORY_TYPES && guest.memoryTypes[type].propertyFlags == VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT})
+                local = type;
+        if (local != VK_MAX_MEMORY_TYPES) {
+            held = true;
+            for (std::uint32_t b = 0u; b < blocks; b++) {
+                VkBufferCreateInfo create = {};
+                create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+                create.size = each;
+                create.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                VkBuffer buffer = VK_NULL_HANDLE;
+                VkDeviceMemory memory = VK_NULL_HANDLE;
+                CHECK_EQ(vkproto::av_vkCreateBuffer(wire, translation, device, &create, nullptr, &buffer), VK_SUCCESS);
+                VkMemoryRequirements requirements = {};
+                vkproto::av_vkGetBufferMemoryRequirements(wire, translation, device, buffer, &requirements);
+                VkMemoryAllocateInfo allocate = {};
+                allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+                allocate.allocationSize = requirements.size;
+                allocate.memoryTypeIndex = local;
+                CHECK_EQ(vkproto::av_vkAllocateMemory(wire, translation, device, &allocate, nullptr, &memory), VK_SUCCESS);
+                CHECK_EQ(vkproto::av_vkBindBufferMemory(wire, translation, device, buffer, memory, 0u), VK_SUCCESS);
+            }
+            made.backend().end_batch();
+            during = driver_device_local_usage();
+        }
+        made.backend().use_vram(nullptr, nullptr); }
+      if (!held) continue;
+      const std::uint64_t after = driver_device_local_usage();
+      std::printf("gpu %u: the driver counts %llu MiB before, %llu MiB held, %llu MiB after the shutdown\n", i,
+                  static_cast<unsigned long long>(before >> 20u), static_cast<unsigned long long>(during >> 20u),
+                  static_cast<unsigned long long>(after >> 20u));
+      CHECK(during >= before + (blocks - 1u) * each);
+      CHECK(after < before + each);
+  }
+}
+
 TEST(vulkan_backend_device, shutting_down_gives_back_what_the_guest_never_destroyed)
 { OpenedHost opened; av::LoaderHostApis &host = opened.host;
   if (host.gpu_count() == 0u) return;

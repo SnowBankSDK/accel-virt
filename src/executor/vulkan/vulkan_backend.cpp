@@ -1288,6 +1288,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     parked_.drop_device(reinterpret_cast<uint64_t>(device));
     forget_recordings_of(reinterpret_cast<uint64_t>(device));
     unstall(device);
+    if (progress_.wait_idle(reinterpret_cast<uint64_t>(device))) end_children(reinterpret_cast<uint64_t>(device));
     const bool idle = guard_.release_all(reinterpret_cast<uint64_t>(device));
     timeline_waits_.forget_device(reinterpret_cast<uint64_t>(device));
     templates_.forget_device(reinterpret_cast<uint64_t>(device));
@@ -1310,6 +1311,7 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     if (ending != nullptr) static_cast<void>(devices_.destroy(ending));
     if (!idle) {
         devices_leaked_ = true;
+        lines_.write("a device was leaked instead of destroyed: its work did not end; its memory stays charged");
         return;
     }
     const HostLifecycleHold hold(lifecycle_);
@@ -1867,7 +1869,7 @@ void VulkanBackend::let_go(uint64_t raw, VulkanObjectKind kind)
 void VulkanBackend::leave_device()
 {
     AV_SCOPE("VulkanBackend::leave_device");
-    vram_.close();
+    close_books();
     heap_.bind(nullptr, UINT64_MAX);
 }
 
@@ -1901,7 +1903,7 @@ void VulkanBackend::shut_down()
     handles_.release_all(release_order, sizeof release_order / sizeof release_order[0],
                          [this](uint64_t raw, VulkanObjectKind kind, uint64_t &, uint32_t) { let_go(raw, kind); });
     buffer_device_ = BufferDevice{};
-    vram_.close();
+    close_books();
     progress_.reset();
     timeline_waits_.clear();
     templates_.clear();

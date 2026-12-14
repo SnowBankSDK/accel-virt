@@ -614,3 +614,10 @@ TEST(vulkan_backend_layouts, an_execution_set_s_shader_layouts_are_held_to_the_s
   sets[0] = set_layout;
   static_cast<void>(execution_set_with(rig, shader, sets, 8u, whole, 1u));
   CHECK_EQ(execution_sets_made, 1u); }
+
+// The session ends every object a guest left alive; this driver made none of them real.
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorPool(VkDevice, VkDescriptorPool, const VkAllocationCallbacks *) {}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice, VkImageView, const VkAllocationCallbacks *) {}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorSetLayout(VkDevice, VkDescriptorSetLayout, const VkAllocationCallbacks *) {}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *) {}
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorUpdateTemplate(VkDevice, VkDescriptorUpdateTemplate, const VkAllocationCallbacks *) {}

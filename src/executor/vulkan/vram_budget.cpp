@@ -161,6 +161,15 @@ void VramBudget::close()
     for (uint64_t &heap : used_) heap = 0u;
 }
 
+void VramBudget::write_off()
+{
+    AV_SCOPE("VramBudget::write_off");
+    static_cast<void>(account_.write_off());
+    static_cast<void>(host_account_.write_off());
+    allocations_.clear();
+    for (uint64_t &heap : used_) heap = 0u;
+}
+
 uint64_t VramBudget::held() const
 {
     AV_SCOPE("VramBudget::held");
