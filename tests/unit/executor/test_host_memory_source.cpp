@@ -1516,3 +1516,38 @@ TEST(host_memory_source_host_ram, where_every_heap_is_device_local_uploads_and_r
   rig.source.free_domain(domain);
   CHECK_EQ(host.used(), 0u);
   CHECK_EQ(video.used(), 0u); }
+
+TEST(host_memory_source_host_ram, where_every_heap_is_device_local_and_the_host_memory_budget_is_0_uploads_and_readbacks_are_refused_once_the_host_is_at_its_floor)
+{ av::HostRamLedger   host;
+  av::VramLedger      video;
+  av::FakeMemoryGauge gauge;
+  Rig rig;
+  const std::uint32_t card = rig.exporter.add_heap(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT, 16ull << 30);
+  rig.exporter.add_type(local | visible | coherent | cached, true, card);
+  rig.learn_the_gpu();
+  host.budget(0u);
+  gauge.free_bytes = 9u * page;
+  host.watch(&gauge);
+  host.floor(4u * page);
+  video.learn(16ull << 30);
+  rig.source.use_host_ram(&host);
+  rig.source.use_vram_ledger(&video);
+  CHECK_EQ(host.cap(), UINT64_MAX);
+  AvHostMemory memory = {};
+  CHECK_STATUS(rig.allocate(1u, upload, memory, 2u * page), Status::ok);
+  CHECK_STATUS(rig.allocate(2u, readback, memory, 3u * page), Status::ok);
+  CHECK_EQ(host.used(), 5u * page);
+  const std::uint32_t asked = rig.exporter.attempts();
+  CHECK_STATUS(rig.allocate(3u, upload, memory, page), Status::no_memory);
+  CHECK_STATUS(rig.allocate(4u, readback, memory, page), Status::no_memory);
+  CHECK_EQ(rig.exporter.attempts(), asked);
+  CHECK_EQ(host.used(), 5u * page);
+  CHECK_EQ(video.used(), 0u);
+  CHECK(host.tight_refusals() >= 2u);
+  gauge.set(64u * page, av::HostRamLedger::refresh_ms);
+  CHECK_STATUS(rig.allocate(5u, upload, memory, page), Status::ok);
+  CHECK_EQ(host.used(), 6u * page);
+  CHECK_EQ(video.used(), 0u);
+  rig.source.free_domain(domain);
+  CHECK_EQ(host.used(), 0u);
+  CHECK_EQ(video.used(), 0u); }
