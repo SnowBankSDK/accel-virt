@@ -1863,7 +1863,7 @@ TEST(d3d_backend_device, memory_of_textures_just_destroyed_is_there_for_the_text
     static_cast<void>(ledger->follow(followed));
 }
 
-TEST(d3d_backend_device, a_device_no_session_draws_on_gives_back_the_memory_of_what_was_destroyed)
+TEST(d3d_backend_device, a_session_that_ends_leaves_none_of_its_memory_taken_on_a_device_nothing_else_draws_on)
 {
     av::ExecutorLogRig rig;
     av::LoaderHostApis apis(rig.log);
@@ -1906,8 +1906,7 @@ TEST(d3d_backend_device, a_device_no_session_draws_on_gives_back_the_memory_of_w
         CHECK(av_d3d_ClearRenderTargetView(wire, 101u + at * 2u, Float4{{0.0f, 1.0f, 0.0f, 1.0f}}));
     }
     CHECK(ledger->used() + host_ram->used() >= before + textures * texture_bytes);
-    for (std::uint32_t at = 0u; at < textures * 2u; at++) CHECK(av_d3d_DestroyObject(wire, 100u + at));
-    CHECK(device->reclaim_released());
+    backend.shut_down();
 
     // Nothing is sent from here on. The runtime may keep a few chunks ready for the next session; three quarters of
     // what the textures took has to come back on its own.

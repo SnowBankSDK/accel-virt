@@ -225,6 +225,10 @@ void D3dBackend::shut_down()
         if (slices_.count() != 0u && !drained_) device11_->vulkan().idle();
         slices_.destroy_all();
         progress11_.release();
+        // The runtime frees what was released only once the commands recorded since the last flush have run. The
+        // host's device is shared: with no flush here the memory of a session that ended stayed taken until some
+        // other session happened to flush.
+        device11_->context()->Flush();
         device11_->unlock();
     }
     static_cast<void>(states_.select(0u));
