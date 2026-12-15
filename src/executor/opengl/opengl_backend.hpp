@@ -74,6 +74,7 @@ public:
     bool lost() const override;
     [[nodiscard]] bool lose_device() override;
     void end_batch() override;
+    void await_batch() override;
     bool drain(TeardownBudget &budget) override;
     bool poll() override;
     void bind_signal(void (*signal)(void *context), void *context) override;

@@ -53,6 +53,7 @@ GuardedExecutorOps::GuardedExecutorOps(MockHost &host, std::uint32_t sub_apis)
     table_.destroy = guarded<&AvExecutorOps::destroy>;
     table_.execute = guarded<&AvExecutorOps::execute>;
     table_.end_batch = guarded<&AvExecutorOps::end_batch>;
+    table_.await_batch = guarded<&AvExecutorOps::await_batch>;
     table_.poll = guarded<&AvExecutorOps::poll>;
     table_.gpu_progress = guarded<&AvExecutorOps::gpu_progress>;
     table_.set_signal = guarded<&AvExecutorOps::set_signal>;

@@ -516,6 +516,11 @@ bool OpenClBackend::settled(cl_command_queue queue, TeardownBudget &budget)
     return drain_markers_.settle(queue, ran_, clock_, budget);
 }
 
+void OpenClBackend::await_batch()
+{
+    AV_SCOPE("OpenClBackend::await_batch");
+}
+
 void OpenClBackend::end_batch()
 {
     AV_SCOPE("OpenClBackend::end_batch");

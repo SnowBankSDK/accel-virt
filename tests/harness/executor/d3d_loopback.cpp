@@ -153,7 +153,10 @@ bool D3dLoopback::run(uint32_t command_id, WireWriter &writer, bool awaited, std
     WireWriter reply(awaited ? reply_ : nullptr, awaited ? reply_bytes : 0u);
     arena_.reset();
     const bool ran = backend_.run(command_id, payload, reply, arena_);
-    if (!batch_open_) backend_.end_batch();
+    if (!batch_open_) {
+        if (awaited_) backend_.await_batch();
+        backend_.end_batch();
+    }
     if (!ran) {
         refused_++;
         return false;
@@ -214,7 +217,13 @@ void D3dLoopback::open_batch()
 void D3dLoopback::close_batch()
 {
     batch_open_ = false;
+    if (awaited_) backend_.await_batch();
     backend_.end_batch();
+}
+
+void D3dLoopback::await_batches()
+{
+    awaited_ = true;
 }
 
 }

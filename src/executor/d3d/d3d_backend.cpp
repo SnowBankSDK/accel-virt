@@ -323,6 +323,12 @@ bool D3dBackend::drain_queue(TeardownBudget &budget)
     return reached;
 }
 
+void D3dBackend::await_batch()
+{
+    AV_SCOPE("D3dBackend::await_batch");
+    must_signal_ = true;
+}
+
 void D3dBackend::end_batch()
 {
     AV_SCOPE("D3dBackend::end_batch");

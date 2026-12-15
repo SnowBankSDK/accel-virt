@@ -332,6 +332,7 @@ void          close_domain(void *, std::uint32_t) {}
 std::uint32_t shares_memory(void *, std::uint32_t domain) { return domain != 0u && domain <= __atomic_load_n(&domains, __ATOMIC_ACQUIRE) ? 1u : 0u; }
 
 void          end_batch(void *, AvExecutor *) {}
+void          await_batch(void *, AvExecutor *) {}
 std::uint32_t poll(void *, AvExecutor *handle)
 {
     return handle != nullptr && executor_of(handle)->lost ? AV_POLL_LOST : AV_POLL_IDLE;
@@ -451,6 +452,7 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               destroy,
                               execute,
                               end_batch,
+                              await_batch,
                               poll,
                               gpu_progress,
                               set_signal,

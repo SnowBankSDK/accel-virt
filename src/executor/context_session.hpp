@@ -51,6 +51,7 @@ public:
     void                 draw_from(HostMemorySource &source, uint32_t domain);
 
     void     end_batch();
+    void     await_batch();
     uint32_t poll();
     void     bind_signal(void (*signal)(void *context), void *context);
     void     gpu_progress(uint64_t &marked, uint64_t &reached) const;

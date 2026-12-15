@@ -39,6 +39,7 @@ public:
     uint32_t    execute(AvExecutor *executor, uint32_t command_id, const uint8_t *payload, size_t size,
                         uint8_t *reply, size_t reply_capacity, size_t &reply_size) const;
     void        end_batch(AvExecutor *executor) const;
+    void        await_batch(AvExecutor *executor) const;
     HostPoll    poll(AvExecutor *executor) const;
     void        gpu_progress(AvExecutor *executor, uint64_t &marked, uint64_t &reached) const;
     void        set_signal(AvExecutor *executor, void (*signal)(void *context), void *context) const;

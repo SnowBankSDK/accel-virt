@@ -27,6 +27,7 @@ public:
     virtual bool lost() const = 0;
     [[nodiscard]] virtual bool lose_device() = 0;
     virtual void end_batch() = 0;
+    virtual void await_batch() = 0;
     [[nodiscard]] virtual bool drain(TeardownBudget &budget) = 0;
     virtual bool poll() = 0;
     virtual void gpu_progress(uint64_t &marked, uint64_t &reached) const = 0;

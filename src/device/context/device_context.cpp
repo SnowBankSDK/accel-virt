@@ -138,6 +138,10 @@ Status DeviceContext::bind(const ContextSetup &setup, const CapsetInfo &capset)
     withdraw.dismiss();
     unbind.dismiss();
     lane_of_ = setup.sub_api() == SubApi::d3d ? setup.options().share_context() : 0u;
+    // A guest kernel packet releases each batch of a lane and completes only when the batch has. The compositor's
+    // batches were seen to reach the host two at a time, the next two only once the two before had completed, so a
+    // lane batch held back for a later one holds the guest's next batches back with it.
+    if (lane_of_ != 0u) executor_.await_batches();
     if (setup.sub_api() == SubApi::d3d) {
         if (lane_of_ == 0u) ring_.order_with(ordering_);
         ordering_.add(ring_, worker_, lane_of_ == 0u);

@@ -28,7 +28,7 @@ bool ExecutorLibrary::complete(const AvExecutorOps &ops) const
     return ops.sub_apis != nullptr && ops.open_domain != nullptr && ops.close_domain != nullptr &&
            ops.shares_memory != nullptr &&
            ops.allocate_memory != nullptr && ops.free_memory != nullptr && ops.alias_memory != nullptr && ops.create != nullptr && ops.destroy != nullptr && ops.execute != nullptr &&
-           ops.end_batch != nullptr && ops.poll != nullptr && ops.gpu_progress != nullptr &&
+           ops.end_batch != nullptr && ops.await_batch != nullptr && ops.poll != nullptr && ops.gpu_progress != nullptr &&
            ops.set_signal != nullptr && ops.import_blob != nullptr && ops.release_blob != nullptr &&
            ops.imported_handle != nullptr && ops.share_object != nullptr && ops.open_object != nullptr &&
            ops.close_object != nullptr && ops.release_shared != nullptr && ops.read_image != nullptr &&
@@ -127,6 +127,12 @@ void ExecutorLibrary::end_batch(AvExecutor *executor) const
 {
     AV_SCOPE("ExecutorLibrary::end_batch");
     ops_->end_batch(ops_->opaque, executor);
+}
+
+void ExecutorLibrary::await_batch(AvExecutor *executor) const
+{
+    AV_SCOPE("ExecutorLibrary::await_batch");
+    ops_->await_batch(ops_->opaque, executor);
 }
 
 HostPoll ExecutorLibrary::poll(AvExecutor *executor) const

@@ -1844,6 +1844,11 @@ bool VulkanBackend::drain(TeardownBudget &budget)
     return guard_.drain(budget);
 }
 
+void VulkanBackend::await_batch()
+{
+    AV_SCOPE("VulkanBackend::await_batch");
+}
+
 void VulkanBackend::end_batch()
 {
     AV_SCOPE("VulkanBackend::end_batch");

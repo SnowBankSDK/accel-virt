@@ -47,6 +47,8 @@ public:
     ClientBlobArena &blobs() override;
 
     uint32_t refused() const;
+    // Every batch from here on is one a guest kernel packet waits for.
+    void     await_batches();
     void     open_batch();
     void     close_batch();
 
@@ -71,6 +73,7 @@ private:
     ClientBlobArena   blobs_;
     uint32_t          refused_;
     bool              batch_open_;
+    bool              awaited_ = false;
     uint64_t          answers_;
     std::uint64_t     next_key_;
     Held              region_;

@@ -980,6 +980,37 @@ TEST(d3d_backend_device, a_flushed_batch_is_signalled_at_once_and_wakes_the_work
     backend.shut_down();
 }
 
+TEST(d3d_backend_device, a_batch_a_guest_kernel_packet_waits_for_is_signalled_at_once_though_nothing_in_it_asks)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend     held(first_backend, rig.log);
+    av::D3dBackend &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    make_triangle(wire);
+    bind_triangle(wire);
+    CHECK(av_d3d_Flush11(wire));
+    CHECK(settles(backend, false));
+    batch_wakes = 0u;
+    backend.bind_signal(&count_batch_wake, &batch_wakes);
+    // The same draw alone stays outstanding until the worker has idled; awaited, it completes with no poll at all.
+    wire.await_batches();
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    CHECK_EQ(wire.refused(), 0u);
+    CHECK(woken_past(0u));
+    std::uint64_t marked = 0u, reached = 0u;
+    backend.gpu_progress(marked, reached);
+    CHECK_EQ(reached, marked);
+    CHECK(backend.invariants_hold());
+    backend.shut_down();
+}
+
 TEST(d3d_backend_device, work_left_unsignalled_past_its_budget_is_signalled_by_the_next_batch)
 {
     av::ExecutorLogRig rig;

@@ -21,7 +21,7 @@ extern "C" void av_session_gate_raised(void *gate);
 
 ContextExecutor::ContextExecutor(Host &host, const ExecutorLibrary &library, ExecutorShares &shares, uint32_t id)
     : host_(host), library_(library), signal_(nullptr), shares_(shares), id_(id), executor_(nullptr), api_(SubApi::vulkan), uuid_(),
-      options_(), configured_(false), own_gate_(host), gate_(nullptr), entered_(false), progress_(nullptr)
+      options_(), configured_(false), own_gate_(host), gate_(nullptr), entered_(false), awaited_(false), progress_(nullptr)
       {
           AV_SCOPE("ContextExecutor::ContextExecutor");
       }
@@ -244,7 +244,15 @@ void ContextExecutor::gpu_progress(uint64_t &marked, uint64_t &reached) const
 void ContextExecutor::end_batch()
 {
     AV_SCOPE("ContextExecutor::end_batch");
-    if (executor_ != nullptr) library_.end_batch(executor_);
+    if (executor_ == nullptr) return;
+    if (awaited_) library_.await_batch(executor_);
+    library_.end_batch(executor_);
+}
+
+void ContextExecutor::await_batches()
+{
+    AV_SCOPE("ContextExecutor::await_batches");
+    awaited_ = true;
 }
 
 Status ContextExecutor::execute(uint32_t command_id, const uint8_t *payload, size_t size, uint8_t *reply,

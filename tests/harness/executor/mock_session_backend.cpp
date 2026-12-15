@@ -73,6 +73,7 @@ void MockSessionBackend::set_losable(bool losable) { losable_ = losable; }
 void MockSessionBackend::lose_elsewhere() { lost_ = true; }
 
 void MockSessionBackend::end_batch() {}
+void MockSessionBackend::await_batch() {}
 
 bool MockSessionBackend::drain(TeardownBudget &)
 {

@@ -308,6 +308,13 @@ void end_batch(void *, AvExecutor *executor)
     if (session != nullptr) session->end_batch();
 }
 
+void await_batch(void *, AvExecutor *executor)
+{
+    AV_SCOPE("await_batch");
+    av::ContextSession *const session = session_of(executor);
+    if (session != nullptr) session->await_batch();
+}
+
 uint32_t poll(void *, AvExecutor *executor)
 {
     AV_SCOPE("poll");
@@ -385,6 +392,7 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               destroy,
                               execute,
                               end_batch,
+                              await_batch,
                               poll,
                               gpu_progress,
                               set_signal,

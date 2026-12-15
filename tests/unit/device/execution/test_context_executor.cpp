@@ -552,3 +552,19 @@ TEST(context_executor_session, a_lane_reaches_only_what_its_session_consumed_and
                Status::ok);
   host.join_thread(thread);
   CHECK_EQ(ops.live(), 0u); }
+
+TEST(context_executor, a_context_whose_batches_are_awaited_tells_the_library_before_each_batch_ends_and_no_other_does)
+{ Fixture fixture;
+  fixture.executor().configure(SubApi::vulkan, uuid, GlContextOptions());
+  fixture.on_worker([](ContextExecutor &executor) {
+      CHECK_STATUS(executor.create(), Status::ok);
+      executor.end_batch();
+  });
+  CHECK_EQ(fixture.ops().awaited_batches(), 0u);
+  fixture.executor().await_batches();
+  fixture.on_worker([](ContextExecutor &executor) {
+      executor.end_batch();
+      executor.end_batch();
+  });
+  CHECK_EQ(fixture.ops().awaited_batches(), 2u);
+  fixture.on_worker([](ContextExecutor &executor) { executor.destroy(); }); }

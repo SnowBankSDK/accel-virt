@@ -479,6 +479,11 @@ void OpenGlBackend::gpu_progress(uint64_t &marked, uint64_t &reached) const
     reached = progress_.reached();
 }
 
+void OpenGlBackend::await_batch()
+{
+    AV_SCOPE("OpenGlBackend::await_batch");
+}
+
 void OpenGlBackend::end_batch()
 {
     AV_SCOPE("OpenGlBackend::end_batch");

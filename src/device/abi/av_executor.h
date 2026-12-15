@@ -134,6 +134,10 @@ typedef struct AvExecutorOps {
     uint32_t (*execute)(void *opaque, AvExecutor *executor, uint32_t command_id, const uint8_t *payload,
                         size_t size, uint8_t *reply, size_t reply_capacity, size_t *reply_size);
     void (*end_batch)(void *opaque, AvExecutor *executor);
+    /* The batch being run was released by a guest kernel packet, which completes only when the batch has: the
+       executor reports it complete as soon as the GPU has run it and holds it back for no later batch. Called before
+       end_batch. */
+    void (*await_batch)(void *opaque, AvExecutor *executor);
     uint32_t (*poll)(void *opaque, AvExecutor *executor);
     void (*gpu_progress)(void *opaque, AvExecutor *executor, uint64_t *marked, uint64_t *reached);
     void (*set_signal)(void *opaque, AvExecutor *executor, void (*signal)(void *context), void *context);

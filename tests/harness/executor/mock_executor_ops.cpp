@@ -270,6 +270,7 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
     };
     table_.unmap_surface = [](void *opaque, std::uint32_t, std::uint64_t) { mock_of(opaque).texture_unmaps_++; };
     table_.end_batch = [](void *, AvExecutor *) {};
+    table_.await_batch = [](void *opaque, AvExecutor *) { mock_of(opaque).awaited_batches_++; };
     table_.poll = [](void *opaque, AvExecutor *) -> std::uint32_t {
         return mock_of(opaque).host_lost_.load() ? AV_POLL_LOST : AV_POLL_IDLE;
     };
@@ -743,6 +744,7 @@ void MockExecutorOps::serve_texture(std::uint64_t surface, const AvFrameView &vi
 }
 
 std::uint32_t MockExecutorOps::texture_unmaps() const { return texture_unmaps_; }
+std::uint32_t MockExecutorOps::awaited_batches() const { return awaited_batches_; }
 
 std::uint32_t MockExecutorOps::copies_taken() const { return copies_taken_; }
 std::uint32_t MockExecutorOps::copy_regions_taken() const { return copy_regions_taken_; }

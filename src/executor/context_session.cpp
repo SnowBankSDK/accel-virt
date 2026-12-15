@@ -156,6 +156,12 @@ void ContextSession::gpu_progress(uint64_t &marked, uint64_t &reached) const
     if (backend_ != nullptr) backend_->gpu_progress(marked, reached);
 }
 
+void ContextSession::await_batch()
+{
+    AV_SCOPE("ContextSession::await_batch");
+    if (backend_ != nullptr) backend_->await_batch();
+}
+
 void ContextSession::end_batch()
 {
     AV_SCOPE("ContextSession::end_batch");

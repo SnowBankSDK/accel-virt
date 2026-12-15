@@ -43,6 +43,7 @@ public:
     void set_losable(bool losable);
     void lose_elsewhere();
     void end_batch() override;
+    void await_batch() override;
     [[nodiscard]] bool drain(TeardownBudget &budget) override;
     void          set_drains_in_time(bool in_time);
     void          hold_drains(bool held);

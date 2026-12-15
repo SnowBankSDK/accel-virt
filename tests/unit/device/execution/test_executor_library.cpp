@@ -83,7 +83,7 @@ TEST(executor_library, the_vram_reserve_goes_to_the_executor_with_the_domain)
   library.close_domain(); }
 
 TEST(executor_library_accept, another_abi_version_or_any_missing_operation_is_refused)
-{ for (std::uint32_t broken = 0u; broken <= 31u; broken++) {
+{ for (std::uint32_t broken = 0u; broken <= 32u; broken++) {
       MockExecutorOps ops(AV_EXECUTOR_SUB_API_VULKAN);
       AvExecutorOps  &table = ops.editable();
       switch (broken) {
@@ -118,6 +118,7 @@ TEST(executor_library_accept, another_abi_version_or_any_missing_operation_is_re
       case 28u: table.sync_surface = nullptr; break;
       case 29u: table.map_surface = nullptr; break;
       case 30u: table.shares_memory = nullptr; break;
+      case 32u: table.await_batch = nullptr; break;
       default: table.unmap_surface = nullptr; break;
       }
       ExecutorLibrary library;

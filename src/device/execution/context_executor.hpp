@@ -37,6 +37,7 @@ public:
     void                 destroy();
     void                 withdraw();
     void                 end_batch();
+    void                 await_batches();
     [[nodiscard]] bool   enter(const void *runner);
     void                 leave();
     void                 consumed(uint64_t head);
@@ -88,6 +89,7 @@ private:
     SessionGate            own_gate_;
     SessionGate           *gate_;
     bool                   entered_;
+    bool                   awaited_;
     void                  *progress_;
 
     friend struct ContextExecutorProbe;
