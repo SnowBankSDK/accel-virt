@@ -11,6 +11,8 @@ class Host;
 class RingConsumer;
 class Worker;
 
+class StateWriter;
+
 class D3dOrdering {
 public:
     static constexpr uint32_t capacity = 64u;
@@ -27,6 +29,7 @@ public:
     void                 wait_before(const RingConsumer &ring, uint64_t published_at);
     void                 settle();
     void                 progressed();
+    void                 report(StateWriter &writer);
 
 private:
     struct Member {
@@ -49,6 +52,11 @@ private:
     uint32_t count_;
     void    *waiters_[waiter_capacity];
     uint32_t waiting_;
+    // A reader that waits its whole limit holds a guest present for a quarter of a second.
+    uint64_t settles_;
+    uint64_t settles_waited_;
+    uint64_t settles_given_up_;
+    uint64_t settling_time_;
 };
 
 }

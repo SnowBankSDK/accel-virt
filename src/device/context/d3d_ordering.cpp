@@ -1,6 +1,7 @@
 #include "device/context/d3d_ordering.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "core/trace/state_writer.hpp"
 #include "device/host/host.hpp"
 #include "device/context/ring_consumer.hpp"
 #include "device/threading/worker.hpp"
@@ -17,7 +18,8 @@ constexpr uint64_t settling_nanoseconds = 250000000u;
 
 }
 
-D3dOrdering::D3dOrdering(Host &host) : host_(host), mutex_(nullptr), members_{}, count_(0u), waiters_{}, waiting_(0u)
+D3dOrdering::D3dOrdering(Host &host) : host_(host), mutex_(nullptr), members_{}, count_(0u), waiters_{}, waiting_(0u), settles_(0u),
+      settles_waited_(0u), settles_given_up_(0u), settling_time_(0u)
 {
     AV_SCOPE("D3dOrdering::D3dOrdering");
 }
@@ -167,15 +169,32 @@ void D3dOrdering::settle()
     const RingConsumer *rings[capacity] = {};
     uint64_t            ends[capacity] = {};
     const uint32_t      count = cut(rings, ends);
+    __atomic_fetch_add(&settles_, 1u, __ATOMIC_RELAXED);
     if (count == 0u || !unsettled(rings, ends, count)) return;
     void *event = nullptr;
     if (host_.create_event(event) != Status::ok) return;
     if (enlist(event)) {
-        const uint64_t deadline = host_.monotonic_nanoseconds() + settling_nanoseconds;
+        const uint64_t began = host_.monotonic_nanoseconds();
+        const uint64_t deadline = began + settling_nanoseconds;
         while (unsettled(rings, ends, count) && host_.wait_event_until(event, deadline)) {}
         withdraw(event);
+        __atomic_fetch_add(&settles_waited_, 1u, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&settling_time_, host_.monotonic_nanoseconds() - began, __ATOMIC_RELAXED);
+        if (unsettled(rings, ends, count)) __atomic_fetch_add(&settles_given_up_, 1u, __ATOMIC_RELAXED);
     }
     host_.destroy_event(event);
+}
+
+void D3dOrdering::report(StateWriter &writer)
+{
+    AV_SCOPE("D3dOrdering::report");
+    if (__atomic_load_n(&settles_, __ATOMIC_RELAXED) == 0u) return;
+    writer.open("settling", 0u);
+    writer.number("settles", __atomic_load_n(&settles_, __ATOMIC_RELAXED));
+    writer.number("waited", __atomic_load_n(&settles_waited_, __ATOMIC_RELAXED));
+    writer.number("given_up", __atomic_load_n(&settles_given_up_, __ATOMIC_RELAXED));
+    writer.number("waited_microseconds", __atomic_load_n(&settling_time_, __ATOMIC_RELAXED) / 1000u);
+    writer.close();
 }
 
 }

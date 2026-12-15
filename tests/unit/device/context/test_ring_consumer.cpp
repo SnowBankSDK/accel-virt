@@ -649,6 +649,7 @@ TEST(d3d_ordering, settling_waits_only_for_what_was_published_before_it_began)
   stamp(published.ring(), 32u, 2u);
   published.ring().publish();
   published.consumer().order_with(ordering);
+  published.consumer().announce_to(ordering);
   std::uint64_t waited = 0u;
   started = now_ns();
   std::thread settling([&] { ordering.settle(); waited = now_ns() - started; });
@@ -656,9 +657,37 @@ TEST(d3d_ordering, settling_waits_only_for_what_was_published_before_it_began)
   published.serve();
   settling.join();
   CHECK(waited >= 4000000u);
+  CHECK(waited < 100000000u);
   CHECK(published.consumer().consumed_to(published.consumer().published_end()));
   ordering.remove(published.consumer());
   ordering.remove(drained.consumer()); }
+
+TEST(d3d_ordering, a_reader_waiting_for_a_lane_is_woken_when_the_lane_has_run_its_batch_and_not_at_its_limit)
+{ Fixture session;
+  Fixture lane;
+  av::D3dOrdering ordering(session.host());
+  CHECK_STATUS(ordering.initialize(), Status::ok);
+  session.bind();
+  lane.bind();
+  ordering.add(session.consumer(), session.worker(), true);
+  ordering.add(lane.consumer(), lane.worker(), false);
+  session.consumer().order_with(ordering);
+  session.consumer().announce_to(ordering);
+  lane.consumer().announce_to(ordering);
+  lane.ring().write_batch(1u, 0u);
+  stamp(lane.ring(), 0u, 1u);
+  lane.ring().publish();
+  std::uint64_t waited = 0u;
+  const std::uint64_t started = now_ns();
+  std::thread settling([&] { ordering.settle(); waited = now_ns() - started; });
+  usleep(5000);
+  lane.serve();
+  settling.join();
+  CHECK(waited >= 4000000u);
+  CHECK(waited < 100000000u);
+  CHECK(lane.consumer().consumed_to(lane.consumer().published_end()));
+  ordering.remove(lane.consumer());
+  ordering.remove(session.consumer()); }
 
 TEST(ring_consumer_announce_awake, writes_the_flag_the_process_reads_once_attached)
 { Fixture fixture;

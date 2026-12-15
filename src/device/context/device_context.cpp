@@ -144,6 +144,8 @@ Status DeviceContext::bind(const ContextSetup &setup, const CapsetInfo &capset)
     if (lane_of_ != 0u) executor_.await_batches();
     if (setup.sub_api() == SubApi::d3d) {
         if (lane_of_ == 0u) ring_.order_with(ordering_);
+        // A reader of a surface waits for lanes too, so a lane says when it has run a batch.
+        ring_.announce_to(ordering_);
         ordering_.add(ring_, worker_, lane_of_ == 0u);
     }
     recorder_.record_context_setup(id_, setup);

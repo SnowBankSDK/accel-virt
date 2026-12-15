@@ -47,6 +47,7 @@ public:
     void     announce_awake(bool awake);
     bool     poll();
     void     order_with(D3dOrdering &ordering);
+    void     announce_to(D3dOrdering &ordering);
     uint64_t last_fence() const;
     uint64_t batches() const;
     const BatchTimes &times() const;
@@ -78,6 +79,7 @@ private:
     BatchTimes   times_;
     uint64_t     held_since_;
     D3dOrdering *ordering_;
+    D3dOrdering *announced_;
     void        *wake_;
     bool         clock_pairs_;
     bool         prepared_;

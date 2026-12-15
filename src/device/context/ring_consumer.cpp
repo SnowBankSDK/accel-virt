@@ -33,7 +33,7 @@ uint64_t watchdog_limit()
 }
 
 RingConsumer::RingConsumer(Host &host, FenceReporter &fences, BatchExecutor &batches)
-    : host_(host), fences_(fences), executor_(batches), ring_(), progress_(), held_(), watchdog_(watchdog_limit()), head_(0u), running_end_(0u), last_fence_(0u), batches_(0u), times_(), held_since_(0u), ordering_(nullptr), wake_(nullptr), clock_pairs_(EnvSetting("AV_PERFETTO").on()), prepared_(false),
+    : host_(host), fences_(fences), executor_(batches), ring_(), progress_(), held_(), watchdog_(watchdog_limit()), head_(0u), running_end_(0u), last_fence_(0u), batches_(0u), times_(), held_since_(0u), ordering_(nullptr), announced_(nullptr), wake_(nullptr), clock_pairs_(EnvSetting("AV_PERFETTO").on()), prepared_(false),
       attached_(false), faulted_(false), serving_(false), publishing_(false)
       {
           AV_SCOPE("RingConsumer::RingConsumer");
@@ -186,7 +186,7 @@ Status RingConsumer::consume_next()
     }
     __atomic_store_n(&head_, head_ + batch.span(), __ATOMIC_RELEASE);
     executor_.consumed(head_);
-    if (ordering_ != nullptr) ordering_->progressed();
+    if (announced_ != nullptr) announced_->progressed();
     last_fence_ = batch.fence_id();
     batches_++;
     static_cast<void>(ring_.publish_head(head_));
@@ -349,6 +349,12 @@ void RingConsumer::order_with(D3dOrdering &ordering)
 {
     AV_SCOPE("RingConsumer::order_with");
     ordering_ = &ordering;
+}
+
+void RingConsumer::announce_to(D3dOrdering &ordering)
+{
+    AV_SCOPE("RingConsumer::announce_to");
+    announced_ = &ordering;
 }
 
 void RingConsumer::fault(FaultCode code, const char *reason, uint64_t value)
