@@ -119,7 +119,12 @@ bool VramLedger::take_past_passing(uint64_t bytes, bool session)
 bool VramLedger::charge_host(uint64_t bytes, bool session)
 {
     AV_SCOPE("VramLedger::charge_host");
-    if (host_ == nullptr || (session ? host_->take_session(bytes) : host_->take_video(bytes))) return true;
+    if (host_ == nullptr) return true;
+    if (!session && host_->take_video(bytes)) return true;
+    if (session && host_->take_session(bytes)) {
+        host_->note_video(bytes);
+        return true;
+    }
     ByteLedger::give(bytes);
     return false;
 }
@@ -129,7 +134,10 @@ void VramLedger::give(uint64_t bytes)
     AV_SCOPE("VramLedger::give");
     const uint64_t held = used();
     ByteLedger::give(bytes);
-    if (host_ != nullptr) host_->give(bytes < held ? bytes : held);
+    if (host_ != nullptr) {
+        host_->give(bytes < held ? bytes : held);
+        host_->drop_video(bytes < held ? bytes : held);
+    }
     static_cast<void>(settle_spill());
 }
 
@@ -200,7 +208,9 @@ void VramLedger::hold(uint64_t bytes)
 {
     AV_SCOPE("VramLedger::hold");
     ByteLedger::hold(bytes);
-    if (host_ != nullptr) host_->hold(bytes);
+    if (host_ == nullptr) return;
+    host_->hold(bytes);
+    host_->note_video(bytes);
 }
 
 uint64_t VramLedger::admissible() const

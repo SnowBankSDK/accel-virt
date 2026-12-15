@@ -9,7 +9,7 @@ namespace av {
 
 HostRamLedger::HostRamLedger()
     : budget_(0u), gauge_(nullptr), floor_(0u), stamp_(never), available_(unread), seen_(never), credit_(0u),
-      unseen_(0u), relieved_(never), tight_refusals_(0u)
+      unseen_(0u), relieved_(never), tight_refusals_(0u), video_(0u)
 {
     AV_SCOPE("HostRamLedger::HostRamLedger");
 }
@@ -103,7 +103,9 @@ bool HostRamLedger::take(uint64_t bytes)
 bool HostRamLedger::take_video(uint64_t bytes)
 {
     AV_SCOPE("HostRamLedger::take_video");
-    return take_above(bytes, HostRamPolicy::staging_share);
+    if (!take_above(bytes, staging_kept())) return false;
+    note_video(bytes);
+    return true;
 }
 
 uint64_t HostRamLedger::admissible_video() const
@@ -111,7 +113,40 @@ uint64_t HostRamLedger::admissible_video() const
     AV_SCOPE("HostRamLedger::admissible_video");
     const uint64_t room = admissible();
     if (__atomic_load_n(&gauge_, __ATOMIC_ACQUIRE) == nullptr || __atomic_load_n(&floor_, __ATOMIC_ACQUIRE) == 0u) return room;
-    return room > HostRamPolicy::staging_share ? room - HostRamPolicy::staging_share : 0u;
+    const uint64_t kept = staging_kept();
+    return room > kept ? room - kept : 0u;
+}
+
+// The staging share is room kept for the system memory of applications. What they already hold of it is not kept
+// a second time: an application that has its staging buffers is given the video memory behind them.
+uint64_t HostRamLedger::staging_kept() const
+{
+    AV_SCOPE("HostRamLedger::staging_kept");
+    const uint64_t held = used();
+    const uint64_t video = this->video();
+    const uint64_t other = held > video ? held - video : 0u;
+    return other < HostRamPolicy::staging_share ? HostRamPolicy::staging_share - other : 0u;
+}
+
+void HostRamLedger::note_video(uint64_t bytes)
+{
+    AV_SCOPE("HostRamLedger::note_video");
+    __atomic_fetch_add(&video_, bytes, __ATOMIC_RELAXED);
+}
+
+void HostRamLedger::drop_video(uint64_t bytes)
+{
+    AV_SCOPE("HostRamLedger::drop_video");
+    uint64_t video = __atomic_load_n(&video_, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&video_, &video, bytes > video ? 0u : video - bytes, true, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_RELAXED)) {
+    }
+}
+
+uint64_t HostRamLedger::video() const
+{
+    AV_SCOPE("HostRamLedger::video");
+    return __atomic_load_n(&video_, __ATOMIC_ACQUIRE);
 }
 
 bool HostRamLedger::take_above(uint64_t bytes, uint64_t above)

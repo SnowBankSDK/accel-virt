@@ -1,5 +1,6 @@
 #include "executor/host_ram_ledger.hpp"
 #include "executor/vram_account.hpp"
+#include "executor/vram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "proto/context/host_ram_policy.hpp"
@@ -371,3 +372,42 @@ TEST(host_ram_ledger, video_memory_leaves_the_staging_share_above_the_floor_that
   CHECK(!ledger.take_video(1u << 20u));
   CHECK(ledger.take(av::HostRamPolicy::staging_share));
   CHECK(!ledger.take(1u << 20u)); }
+
+TEST(host_ram_ledger_floor, the_staging_share_is_kept_only_for_what_applications_do_not_already_hold_of_it)
+{ HostRamLedger ledger;
+  FakeMemoryGauge gauge;
+  gauge.free_bytes = 6 * gib;
+  ledger.watch(&gauge);
+  ledger.floor(4 * gib);
+  const std::uint64_t share = av::HostRamPolicy::staging_share;
+  CHECK(ledger.take(share / 2u));
+  CHECK_EQ(ledger.admissible(), 2 * gib - share / 2u);
+  CHECK_EQ(ledger.admissible_video(), 2 * gib - share);
+  CHECK(ledger.take(share));
+  CHECK_EQ(ledger.admissible_video(), 2 * gib - share - share / 2u);
+  CHECK(!ledger.take_video(2 * gib - share - share / 2u + 1u));
+  CHECK(ledger.take_video(2 * gib - share - share / 2u));
+  CHECK_EQ(ledger.video(), 2 * gib - share - share / 2u);
+  CHECK_EQ(ledger.admissible_video(), 0u);
+  ledger.give(share);
+  CHECK_EQ(ledger.admissible_video(), share / 2u);
+  ledger.drop_video(gib);
+  CHECK_EQ(ledger.video(), gib - share - share / 2u);
+  ledger.drop_video(4 * gib);
+  CHECK_EQ(ledger.video(), 0u); }
+
+TEST(host_ram_ledger_floor, video_memory_a_ledger_charges_is_counted_as_video_whichever_way_it_is_taken)
+{ HostRamLedger host;
+  av::VramLedger vram;
+  vram.share_host_ram(&host);
+  vram.learn(64 * gib);
+  CHECK(vram.take(gib));
+  CHECK(vram.take_session(gib));
+  vram.hold(gib);
+  CHECK_EQ(host.video(), 3 * gib);
+  vram.give(2 * gib);
+  CHECK_EQ(host.video(), gib);
+  vram.give(4 * gib);
+  CHECK_EQ(host.video(), 0u);
+  host.note_video(gib);
+  CHECK_EQ(host.video(), gib); }

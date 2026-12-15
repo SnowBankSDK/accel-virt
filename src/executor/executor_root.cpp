@@ -870,13 +870,14 @@ void ExecutorRoot::log_unextended(ContextSession *session, uint32_t kind, uint64
     LogLine line(log_.sessions());
     line.text("a session's lease was not extended: kind ").number(kind).text(" asked ").number(bytes).text(" least ")
         .number(least);
+    if (host != nullptr)
+        line.text("; host RAM used ").number(host->used()).text(" admissible ").number(host->admissible())
+            .text(" unseen ").number(host->unseen()).text(" counted available ").number(host->available())
+            .text(" credit ").number(host->credit());
     if (vram != nullptr)
         line.text("; video memory cap ").number(vram->cap()).text(" used ").number(vram->used()).text(" reserved ")
             .number(vram->reserved()).text(", the driver's budget ").number(vram->driver_budget()).text(" usage ")
             .number(vram->driver_usage());
-    if (host != nullptr)
-        line.text("; host RAM used ").number(host->used()).text(" admissible ").number(host->admissible())
-            .text(" unseen ").number(host->unseen());
     line.write();
 }
 
@@ -899,6 +900,9 @@ void ExecutorRoot::report(StateWriter &writer)
         writer.number("host_ram_reserved_bytes", host_ram->reserved());
         writer.number("host_ram_admissible_bytes", host_ram->admissible());
         writer.number("host_ram_unseen_bytes", host_ram->unseen());
+        writer.number("host_ram_counted_available_bytes", host_ram->available());
+        writer.number("host_ram_video_bytes", host_ram->video());
+        writer.number("host_ram_passing_bytes", host_ram->passing());
     }
     gpus_.report(writer);
     domains_.report(writer);

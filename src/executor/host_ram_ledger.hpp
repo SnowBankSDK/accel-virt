@@ -23,6 +23,9 @@ public:
     void               hold(uint64_t bytes) override;
     uint64_t           admissible() const override;
     uint64_t           admissible_video() const;
+    void               note_video(uint64_t bytes);
+    void               drop_video(uint64_t bytes);
+    uint64_t           video() const;
 
     void     budget(uint64_t bytes);
     uint64_t budget() const;
@@ -47,6 +50,7 @@ private:
     void relieve();
     void     restore(uint64_t bytes);
     uint64_t spend(uint64_t bytes);
+    uint64_t staging_kept() const;
 
     uint64_t         budget_;
     HostMemoryGauge *gauge_;
@@ -58,6 +62,7 @@ private:
     uint64_t         unseen_;
     uint64_t         relieved_;
     uint64_t         tight_refusals_;
+    uint64_t         video_;
 };
 
 }
