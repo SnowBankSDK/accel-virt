@@ -68,7 +68,7 @@ TEST(driver_capabilities_report_driver_caps, claims_wddm_3_2_gpu_mmu_and_what_ea
   expected.WDDMVersion = wddm_version;
   expected.SchedulingCaps = 0x1u;
   expected.MemoryManagementCaps = 0x70u;
-  expected.GpuEngineTopologyNbAsymetricProcessingNodes = 2u;
+  expected.GpuEngineTopologyNbAsymetricProcessingNodes = 9u;
   expected.FlipCaps = 0x2u;
   expected.PresentationCaps = 0x6c804u;
   expected.SupportPerEngineTDR = 1u;
@@ -174,7 +174,7 @@ TEST(driver_capabilities_report_physical_adapter_caps, two_gpu_mmu_nodes_the_fir
   int handle = 0;
   const DxgkargQueryAdapterInfoRecord record = request(&physical_adapter, 4u, &caps, sizeof caps);
   CHECK_STATUS(capabilities.report_physical_adapter_caps(AdapterInfoQuery(platform, record), &handle), Status::ok);
-  CHECK_EQ(caps.NumExecutionNodes, 2u);
+  CHECK_EQ(caps.NumExecutionNodes, 9u);
   CHECK_EQ(caps.PagingNodeIndex, 0u);
   CHECK(caps.DxgkPhysicalAdapterHandle == &handle);
   CHECK_EQ(caps.Flags, 0x2u);

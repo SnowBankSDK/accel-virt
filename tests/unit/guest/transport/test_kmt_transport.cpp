@@ -175,6 +175,25 @@ TEST(kmt_transport, the_newest_batch_is_marked_for_another_thread_to_wait_on)
     transport.teardown();
   } }
 
+TEST(kmt_transport, the_context_is_made_on_the_node_the_kernel_names_and_on_the_first_when_it_does_not_answer)
+{ { Fixture fixture;
+    fixture.kmt().answer_packet_node(5u);
+    CHECK_STATUS(fixture.open(), Status::ok);
+    std::uint8_t transport_staging[staging_bytes] = {};
+    KmtTransport transport(fixture.connection(), SubApi::opengl, 12u, reply_bytes, transport_staging,
+                           sizeof transport_staging);
+    CHECK_STATUS(transport.initialize(), Status::ok);
+    CHECK_EQ(fixture.kmt().last_context_node(), 5u); }
+  { Fixture fixture;
+    fixture.kmt().answer_packet_node(5u);
+    CHECK_STATUS(fixture.open(), Status::ok);
+    fixture.kmt().fail_first(MockKmt::Call::query_adapter_features, 1u, MockKmt::invalid_parameter);
+    std::uint8_t transport_staging[staging_bytes] = {};
+    KmtTransport transport(fixture.connection(), SubApi::opengl, 12u, reply_bytes, transport_staging,
+                           sizeof transport_staging);
+    CHECK_STATUS(transport.initialize(), Status::ok);
+    CHECK_EQ(fixture.kmt().last_context_node(), 0u); } }
+
 TEST(kmt_transport, is_unestablished_until_initialized)
 { Fixture fixture;
   CHECK_STATUS(fixture.open(), Status::ok);

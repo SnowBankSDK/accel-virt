@@ -134,11 +134,41 @@ TEST(context_table_create, accepts_a_gdi_context_with_and_without_gpu_virtual_ad
 TEST(context_table_create, accepts_a_context_on_the_hardware_scheduled_node)
 { Fixture fixture;
   DxgkargCreateContextRecord request = {};
-  request.NodeOrdinal = 1u;
+  request.NodeOrdinal = 8u;
   request.Flags = 0x15u;
   CHECK_STATUS(fixture.contexts().create(fixture.device(), request), Status::ok);
   CHECK(fixture.contexts().invariants_hold());
   CHECK_EQ(fixture.contexts().find(request.hContext)->flags(), 0x15u); }
+
+TEST(context_table_packet_node_for, a_process_keeps_its_node_and_a_new_one_gets_the_node_fewest_contexts_run_on)
+{ Fixture fixture;
+  CHECK_EQ(fixture.contexts().packet_node_for(40u), 0u);
+  DxgkargCreateContextRecord made[10] = {};
+  for (std::uint32_t index = 0u; index < 10u; index++) {
+      const std::uint32_t process = 100u + index;
+      fixture.platform().set_current_process(process, "app.exe");
+      const std::uint32_t node = fixture.contexts().packet_node_for(process);
+      CHECK_EQ(node, index % 8u);
+      made[index].NodeOrdinal = node;
+      CHECK_STATUS(fixture.contexts().create(fixture.device(), made[index]), Status::ok);
+      CHECK_EQ(fixture.contexts().find(made[index].hContext)->process(), process);
+      CHECK_EQ(fixture.contexts().packet_node_for(process), node);
+  }
+  CHECK_EQ(fixture.contexts().packet_node_for(105u), 5u);
+  CHECK_EQ(fixture.contexts().packet_node_for(999u), 2u);
+  CHECK_STATUS(fixture.contexts().destroy(made[5].hContext), Status::ok);
+  CHECK_EQ(fixture.contexts().packet_node_for(999u), 5u);
+  DxgkargCreateContextRecord queued = {};
+  queued.NodeOrdinal = 8u;
+  queued.Flags = 0x15u;
+  fixture.platform().set_current_process(999u, "app.exe");
+  CHECK_STATUS(fixture.contexts().create(fixture.device(), queued), Status::ok);
+  CHECK_EQ(fixture.contexts().packet_node_for(999u), 5u);
+  fixture.platform().set_irql(av::Irql::apc);
+  static_cast<void>(fixture.contexts().packet_node_for(1u));
+  fixture.platform().set_irql(av::Irql::passive);
+  CHECK(fixture.platform().claim(av::Violation::irql_ceiling));
+  while (fixture.platform().claim(av::Violation::irql_ceiling)) {} }
 
 TEST(context_table_create, refuses_what_this_adapter_cannot_run)
 { for (int knob = 0; knob < 8; knob++) {
@@ -146,8 +176,8 @@ TEST(context_table_create, refuses_what_this_adapter_cannot_run)
       DxgkargCreateContextRecord request = {};
       void *device = fixture.device();
       if (knob == 0) device = &fixture;
-      if (knob == 1) request.NodeOrdinal = 1u;
-      if (knob == 7) request.NodeOrdinal = 2u;
+      if (knob == 1) request.NodeOrdinal = 8u;
+      if (knob == 7) request.NodeOrdinal = 9u;
       if (knob == 2) request.EngineAffinity = 2u;
       if (knob == 3) request.Flags = 0x8u;
       if (knob == 4) request.PrivateDriverDataSize = 4u;
@@ -247,8 +277,8 @@ TEST(context_table_report, writes_each_context_and_its_device)
   char expected[512];
   std::snprintf(expected, sizeof expected,
                 "context_table/0 busy=false live=2\n"
-                "context_table/0/context/0 handle=0x%016llX device=0x%016llX node=0 flags=0x0000000000000001 av=false\n"
-                "context_table/0/context/1 handle=0x%016llX device=0x%016llX node=0 flags=0x0000000000000000 av=false",
+                "context_table/0/context/0 handle=0x%016llX device=0x%016llX node=0 process=4 flags=0x0000000000000001 av=false\n"
+                "context_table/0/context/1 handle=0x%016llX device=0x%016llX node=0 process=4 flags=0x0000000000000000 av=false",
                 hex_of(first.hContext), hex_of(fixture.device()), hex_of(second.hContext), hex_of(fixture.device()));
   CHECK(std::strcmp(writer.dump(), expected) == 0);
   fixture.platform().hold_elsewhere(av::LockRank::context_table);

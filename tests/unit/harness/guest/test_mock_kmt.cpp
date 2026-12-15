@@ -294,14 +294,14 @@ TEST(mock_kmt, a_virtual_context_records_its_private_data)
   CHECK_STATUS(kmt.create_device(adapters[0], device), Status::ok);
   const std::uint8_t record[] = {0x41u, 0x56u, 0x54u, 0x00u, 1u, 2u, 3u, 4u};
   std::uint32_t context = 0u;
-  CHECK_STATUS(kmt.create_context_virtual(device, record, sizeof record, context), Status::ok);
+  CHECK_STATUS(kmt.create_context_virtual(device, 0u, record, sizeof record, context), Status::ok);
   CHECK(context != 0u);
   CHECK_EQ(kmt.last_private_size(), static_cast<std::uint32_t>(sizeof record));
   bool same = true;
   for (std::size_t i = 0u; i < sizeof record; i++) same = same && kmt.last_private()[i] == record[i];
   CHECK(same);
   std::uint32_t bad = 0u;
-  CHECK_STATUS(kmt.create_context_virtual(device, nullptr, 0u, bad), Status::invalid_parameter); }
+  CHECK_STATUS(kmt.create_context_virtual(device, 0u, nullptr, 0u, bad), Status::invalid_parameter); }
 
 namespace {
 class AnsweringRig {
@@ -329,7 +329,7 @@ public:
         CHECK_STATUS(AvContextRecord(SubApi::vulkan, 12u, name_, reply_bytes).encode(record, sizeof record),
                      Status::ok);
         std::uint32_t context = 0u;
-        CHECK_STATUS(kmt_.create_context_virtual(device_, record, sizeof record, context), Status::ok);
+        CHECK_STATUS(kmt_.create_context_virtual(device_, 0u, record, sizeof record, context), Status::ok);
         slot_ = kmt_.reply_of(context);
         CHECK(slot_ != nullptr);
         return context;
@@ -423,7 +423,7 @@ TEST(mock_kmt, only_a_record_context_and_a_described_submission_are_answered)
     kmt.answer_waits(answer, sizeof answer);
     const std::uint8_t garbage[AvContextRecord::encoded_size] = {0xFFu};
     std::uint32_t context = 0u;
-    CHECK_STATUS(kmt.create_context_virtual(rig.device(), garbage, sizeof garbage, context), Status::ok);
+    CHECK_STATUS(kmt.create_context_virtual(rig.device(), 0u, garbage, sizeof garbage, context), Status::ok);
     CHECK(kmt.reply_of(context) == nullptr);
     rig.submit_fence(context, 1u);
     CHECK_STATUS(kmt.wait_for_context(rig.device(), context), Status::ok);
@@ -541,7 +541,7 @@ public:
         std::uint8_t record[AvContextRecord::encoded_size] = {};
         CHECK_STATUS(AvContextRecord(SubApi::vulkan, 12u, name_, reply_bytes).encode(record, sizeof record),
                      Status::ok);
-        CHECK_STATUS(kmt.create_context_virtual(device_, record, sizeof record, context_), Status::ok);
+        CHECK_STATUS(kmt.create_context_virtual(device_, 0u, record, sizeof record, context_), Status::ok);
     }
 
     std::uint32_t allocate(av::AllocationKind kind, std::uint64_t bytes)

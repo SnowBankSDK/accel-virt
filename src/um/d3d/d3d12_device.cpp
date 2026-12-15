@@ -36,7 +36,7 @@ uint32_t list_type_of(D3D12DDI_COMMAND_QUEUE_FLAGS flags)
 D3d12Device::D3d12Device(BlockSource &memory, d3d::D3dSession &session, KeyedLog &log,
                          const D3d12HostCaps &caps,
                          void *const &list_table, d3d::D3dCallTrace &trace)
-    : memory_(memory), session_(session), lines_(log), refused_(lines_), caps_(caps), list_table_(list_table), runtime_{}, core_(nullptr), kernel_(nullptr), lender_(session), clock_origin_(session, log), memories_(memory, session, log), follower_(), orders_lock_(), orders_(memory), residency_(), channel_(), addresses_(), commitment_(),
+    : memory_(memory), session_(session), lines_(log), refused_(lines_), caps_(caps), list_table_(list_table), runtime_{}, core_(nullptr), kernel_(nullptr), packet_node_(0u), lender_(session), clock_origin_(session, log), memories_(memory, session, log), follower_(), orders_lock_(), orders_(memory), residency_(), channel_(), addresses_(), commitment_(),
       recorder_(*this), null_resource_{}, loss_(lines_), trace_(trace),
       context_number_(trace.number_context()), placed_heaps_(false)
 {
@@ -69,6 +69,7 @@ HRESULT D3d12Device::initialize(uint32_t adapter, const D3D12DDIARG_CREATEDEVICE
     runtime_ = create.hRTDevice;
     core_ = create.p12UMCallbacks_0050;
     kernel_ = create.pKTCallbacks;
+    packet_node_ = session_.packet_node(adapter);
     lender_.bind(create.pKTCallbacks, runtime_.handle);
     const HRESULT joined = session_.join(adapter);
     if (FAILED(joined)) return joined;
@@ -356,7 +357,7 @@ HRESULT D3d12Device::create_command_queue(const D3D12DDIARG_CREATECOMMANDQUEUE_0
     queue.runtime = runtime;
     queue.type = list_type_of(args->QueueFlags);
     D3DDDICB_CREATECONTEXTVIRTUAL context = {};
-    context.NodeOrdinal = 0u;
+    context.NodeOrdinal = packet_node_;
     context.EngineAffinity = 1u;
     if (FAILED(core_->pfnCreateContextVirtualCb(runtime, &context))) {
         lines_.write("the kernel refused a Direct3D 12 queue's context");

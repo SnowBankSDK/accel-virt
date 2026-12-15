@@ -7,6 +7,7 @@
 #include "core/log/driver_log.hpp"
 #include "core/log/log_line.hpp"
 #include "proto/context/sub_api.hpp"
+#include "proto/escape/umd_adapter_info.hpp"
 #include "guest/kmt/kmt.hpp"
 
 namespace av::d3d {
@@ -40,6 +41,14 @@ HRESULT D3dSession::join(uint32_t adapter)
     }
     members_++;
     return S_OK;
+}
+
+uint32_t D3dSession::packet_node(uint32_t adapter)
+{
+    AV_SCOPE("D3dSession::packet_node");
+    // The kernel names the node this process's packets run on; one that does not answer keeps the first.
+    UmdAdapterInfo info;
+    return connection_.kmt().query_adapter_features(adapter, info) == Status::ok ? info.packet_node() : 0u;
 }
 
 void D3dSession::leave()

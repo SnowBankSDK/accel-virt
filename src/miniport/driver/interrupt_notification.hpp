@@ -19,8 +19,8 @@ public:
     InterruptNotification(const InterruptNotification &) = delete;
     InterruptNotification &operator=(const InterruptNotification &) = delete;
 
-    [[nodiscard]] Status report_completed(uint32_t fence);
-    [[nodiscard]] Status report_preempted(uint32_t preemption_fence, uint32_t last_completed_fence);
+    [[nodiscard]] Status report_completed(uint32_t fence, uint32_t node);
+    [[nodiscard]] Status report_preempted(uint32_t preemption_fence, uint32_t last_completed_fence, uint32_t node);
     [[nodiscard]] Status report_monitored_fence_signaled(uint32_t node, uint32_t engine);
     [[nodiscard]] Status report_vsync(uint32_t target, uint64_t address);
     [[nodiscard]] Status report_multiplane_vsync(uint32_t target, const DxgkMultiplaneOverlayVsyncInfoRecord *layers,

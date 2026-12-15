@@ -42,7 +42,8 @@ Status ContextTable::create(void *device, DxgkargCreateContextRecord &request)
         if (decoded != Status::ok) return Status::invalid_parameter;
     }
     Context *context = nullptr;
-    const Status status = contexts_.create(context, platform_, *owner, geometry_, request.NodeOrdinal, request.Flags);
+    const Status status = contexts_.create(context, platform_, *owner, geometry_, request.NodeOrdinal, request.Flags,
+                                            platform_.current_process_id());
     if (status != Status::ok) return status;
     if (av_context) context->become_av(record);
     context->report_to(request);
@@ -83,6 +84,25 @@ uint32_t ContextTable::live() const
     return contexts_.live();
 }
 
+uint32_t ContextTable::packet_node_for(uint32_t process)
+{
+    AV_SCOPE("ContextTable::packet_node_for");
+    platform_.require_irql_at_most(Irql::passive, "ContextTable::packet_node_for");
+    MutexGuard lock(mutex_);
+    uint32_t   held[packet_nodes] = {};
+    uint32_t   own = packet_nodes;
+    contexts_.for_each([&](const Context &context) {
+        if (context.node() >= packet_nodes) return;
+        held[context.node()]++;
+        if (context.process() == process && own == packet_nodes) own = context.node();
+    });
+    if (own != packet_nodes) return own;
+    uint32_t quietest = 0u;
+    for (uint32_t node = 1u; node < packet_nodes; node++)
+        if (held[node] < held[quietest]) quietest = node;
+    return quietest;
+}
+
 void ContextTable::report(StateWriter &writer)
 {
     AV_SCOPE("ContextTable::report");
@@ -98,6 +118,7 @@ void ContextTable::report(StateWriter &writer)
             writer.address("handle", &context);
             writer.address("device", &context.device());
             writer.number("node", context.node());
+            writer.number("process", context.process());
             writer.hex("flags", context.flags());
             writer.flag("av", context.is_av());
             writer.close();

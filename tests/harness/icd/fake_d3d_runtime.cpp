@@ -44,7 +44,7 @@ __attribute__((no_sanitize("function"))) std::int32_t answer_adapter_info(void *
 {
     auto *const  asked = static_cast<AdapterInfoQuery *>(query);
     std::size_t written = 0u;
-    return UmdAdapterInfo(*static_cast<const std::uint64_t *>(adapter), 0u)
+    return UmdAdapterInfo(*static_cast<const std::uint64_t *>(adapter), 0u, 0u)
                        .encode(static_cast<std::uint8_t *>(asked->private_data), asked->private_bytes, written) ==
                    Status::ok
                ? 0

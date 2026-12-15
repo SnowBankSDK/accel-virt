@@ -43,7 +43,8 @@ namespace {
 
 class Fixture {
 public:
-    Fixture() : dxgkrnl_(platform_, function_), interface_(platform_), notification_(platform_, interface_), node_(platform_)
+    static constexpr std::uint32_t node_ordinal = 5u;
+    Fixture() : dxgkrnl_(platform_, function_), interface_(platform_), notification_(platform_, interface_), node_(platform_, node_ordinal)
     {
         if (interface_.initialize(&dxgkrnl_.record()) != Status::ok)
             av::TestRegistry::instance().record_failure(__FILE__, __LINE__, "interface");
@@ -137,6 +138,8 @@ TEST(execution_node_complete, reports_every_pending_fence_in_order_then_the_curr
   CHECK(fixture.node().invariants_hold());
   CHECK_EQ(fixture.dxgkrnl().interrupts(), 3u);
   CHECK_EQ(fixture.dxgkrnl().interrupt(2u).FenceId, 4u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(2u).Argument1, Fixture::node_ordinal);
+  CHECK(fixture.node().completed() == 3u);
   CHECK_EQ(fixture.node().current_fence(), 4u);
   CHECK_EQ(fixture.node().pending(), 0u);
   CHECK_STATUS(fixture.node().complete(fixture.notification()), Status::ok);
@@ -237,6 +240,7 @@ TEST(execution_node_preempt, the_next_completion_reports_the_preemption_after_th
   CHECK_EQ(fixture.dxgkrnl().interrupt(1u).InterruptType, 2);
   CHECK_EQ(fixture.dxgkrnl().interrupt(1u).FenceId, 9u);
   CHECK_EQ(fixture.dxgkrnl().interrupt(1u).Argument1, 1u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(1u).Argument2, Fixture::node_ordinal);
   CHECK_STATUS(fixture.node().complete(fixture.notification()), Status::ok);
   CHECK_EQ(fixture.dxgkrnl().interrupts(), 2u); }
 
@@ -350,6 +354,7 @@ TEST(execution_node, is_dispatch_at_most_and_allocates_nothing)
   static_cast<void>(fixture.node().submit(1u));
   static_cast<void>(fixture.node().preempt(1u));
   static_cast<void>(fixture.node().current_fence());
+  static_cast<void>(fixture.node().completed());
   static_cast<void>(fixture.node().complete(fixture.notification()));
   fixture.platform().set_irql(Irql::dispatch);
   CHECK(fixture.platform().claim(Violation::irql_ceiling));
@@ -458,11 +463,11 @@ TEST(execution_node_report, writes_the_fences_and_each_pending_packet_in_order)
   fixture.node().report(writer);
   char expected[768];
   std::snprintf(expected, sizeof expected,
-                "execution_node/0 busy=false pending=2 last_submitted=5 last_completed=1"
+                "execution_node/5 busy=false pending=2 last_submitted=5 last_completed=1"
                 " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
                 " completed=1 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
-                "execution_node/0/packet/0 fence=4 owner=0x%016llX awaited=9\n"
-                "execution_node/0/packet/1 fence=5 owner=0x0000000000000000 awaited=0",
+                "execution_node/5/packet/0 fence=4 owner=0x%016llX awaited=9\n"
+                "execution_node/5/packet/1 fence=5 owner=0x0000000000000000 awaited=0",
                 static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&owner)));
   CHECK(std::strcmp(writer.dump(), expected) == 0);
   CHECK(fixture.node().invariants_hold());
@@ -470,7 +475,7 @@ TEST(execution_node_report, writes_the_fences_and_each_pending_packet_in_order)
   fixture.platform().hold_elsewhere(av::LockRank::execution_node);
   av::StateWriter busy(bytes, sizeof bytes);
   fixture.node().report(busy);
-  CHECK(std::strcmp(busy.dump(), "execution_node/0 busy=true") == 0);
+  CHECK(std::strcmp(busy.dump(), "execution_node/5 busy=true") == 0);
   fixture.platform().set_irql(Irql::isr);
   fixture.node().report(busy);
   CHECK(fixture.platform().claim(Violation::irql_ceiling));

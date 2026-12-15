@@ -19,7 +19,7 @@ using av::MockPlatform;
 using av::Violation;
 
 TEST(debug_report_write, lays_out_magic_format_state_features_and_node_progress_little_endian)
-{ MockPlatform platform; GuardedBuffer buffer(DebugReport::report_bytes); ExecutionNode node(platform);
+{ MockPlatform platform; GuardedBuffer buffer(DebugReport::report_bytes); ExecutionNode node(platform, 0u);
   platform.advance_time(0x0102u);
   CHECK_STATUS(node.submit(3u), Status::ok);
   const DebugReport report(platform, true, false, 0x0000000100000018ull, node);
@@ -32,7 +32,7 @@ TEST(debug_report_write, lays_out_magic_format_state_features_and_node_progress_
   CHECK(buffer.guards_intact()); }
 
 TEST(debug_report_write, a_short_buffer_gets_the_whole_fields_that_fit)
-{ MockPlatform platform; ExecutionNode node(platform);
+{ MockPlatform platform; ExecutionNode node(platform, 0u);
   const DebugReport report(platform, false, true, ~0ull, node);
   struct Case { std::size_t capacity; std::size_t written; };
   const Case cases[] = {{0u, 0u}, {3u, 0u}, {4u, 4u}, {5u, 4u}, {6u, 6u}, {7u, 7u}, {8u, 8u},
@@ -47,11 +47,11 @@ TEST(debug_report_write, a_short_buffer_gets_the_whole_fields_that_fit)
   } }
 
 TEST(debug_report_write, a_null_buffer_gets_nothing)
-{ MockPlatform platform; ExecutionNode node(platform);
+{ MockPlatform platform; ExecutionNode node(platform, 0u);
   CHECK_EQ(DebugReport(platform, true, true, 1u, node).write(nullptr, 64u), 0u); }
 
 TEST(debug_report, is_passive_only)
-{ MockPlatform platform; std::uint8_t buffer[DebugReport::report_bytes] = {}; ExecutionNode node(platform);
+{ MockPlatform platform; std::uint8_t buffer[DebugReport::report_bytes] = {}; ExecutionNode node(platform, 0u);
   const DebugReport report(platform, true, true, 1u, node);
   platform.set_irql(Irql::dispatch);
   static_cast<void>(report.write(buffer, sizeof buffer));

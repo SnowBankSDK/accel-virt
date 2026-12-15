@@ -23,7 +23,7 @@ TEST(hw_queue_context, is_the_context_it_runs_on_and_leads_to_the_adapter)
   Adapter adapter(platform, &pdo);
   Device device(platform, adapter, nullptr, 0u, nullptr);
   const GpuMmuGeometry geometry(platform);
-  Context context(platform, device, geometry, 0u, 0x14u);
+  Context context(platform, device, geometry, 0u, 0x14u, 0u);
   std::uint64_t progress = 0u;
   const HwQueue queue(platform, context, &progress);
   CHECK(&queue.context() == &context);

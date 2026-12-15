@@ -11,7 +11,7 @@
 #include "miniport/driver/interrupt_notification.hpp"
 #include "miniport/av_context/av_context_table.hpp"
 #include "miniport/scheduling/hw_queue_submissions.hpp"
-#include "miniport/scheduling/execution_node.hpp"
+#include "miniport/scheduling/execution_nodes.hpp"
 #include "core/support/status.hpp"
 #include "miniport/virtio/virtio_gpu_device.hpp"
 #include "harness/virtio/fake_doorbell_pages.hpp"
@@ -305,7 +305,7 @@ public:
         : aperture_(mapped_.platform()), segments_(mapped_.platform(), aperture_),
           shared_(mapped_.platform()), allocations_(mapped_.platform(), aperture_, segments_, shared_),
           window_(mapped_.platform()), table_(mapped_.platform(), mapped_.interface(), allocations_, window_),
-          notification_(mapped_.platform(), mapped_.interface()), node_(mapped_.platform()),
+          notification_(mapped_.platform(), mapped_.interface()), nodes_(mapped_.platform()),
           queues_(mapped_.platform())
     {
         mapped_.function().add_doorbell_region();
@@ -364,8 +364,8 @@ public:
     void serve()
     {
         mapped_.platform().set_irql(Irql::dispatch);
-        table_.serve(node_, queues_);
-        CHECK_STATUS(node_.complete(notification_), Status::ok);
+        table_.serve(nodes_, queues_);
+        CHECK_STATUS(nodes_.find(0u)->complete(notification_), Status::ok);
         mapped_.platform().set_irql(Irql::passive);
     }
 
@@ -376,7 +376,8 @@ public:
     av::AllocationTable      &allocations() { return allocations_; }
     av::HostWindow           &window() { return window_; }
     AvContextTable          &table() { return table_; }
-    ExecutionNode            &node() { return node_; }
+    ExecutionNode            &node() { return *nodes_.find(0u); }
+    av::ExecutionNodes       &nodes() { return nodes_; }
     av::HwQueueSubmissions   &queues() { return queues_; }
     ProcessAllocation        &ring() { return *name_; }
 
@@ -390,7 +391,7 @@ private:
     av::HostWindow                          window_;
     AvContextTable                         table_;
     av::InterruptNotification               notification_;
-    ExecutionNode                           node_;
+    av::ExecutionNodes                      nodes_;
     av::HwQueueSubmissions                  queues_;
     std::optional<av::VirtioGpuDevice>      device_;
     std::optional<ProcessAllocation>        name_;
@@ -1015,7 +1016,7 @@ TEST(av_context_table, runs_at_the_levels_it_declares)
   fixture.platform().set_irql(Irql::isr);
   std::uint64_t awaited = 0u;
   static_cast<void>(fixture.table().submit(&first_context, nullptr, 0u, awaited));
-  fixture.table().serve(fixture.node(), fixture.queues());
+  fixture.table().serve(fixture.nodes(), fixture.queues());
   fixture.platform().set_irql(Irql::passive);
   while (fixture.platform().claim(Violation::irql_ceiling)) {}
   while (fixture.platform().claim(Violation::allocation_at_dispatch)) {}

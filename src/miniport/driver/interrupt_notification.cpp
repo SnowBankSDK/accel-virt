@@ -18,17 +18,19 @@ Status InterruptNotification::report()
     return dxgkrnl_.synchronize_execution(&AvSynchronizedNotify, this);
 }
 
-Status InterruptNotification::report_completed(uint32_t fence)
+Status InterruptNotification::report_completed(uint32_t fence, uint32_t node)
 {
     AV_SCOPE("InterruptNotification::report_completed");
     platform_.require_irql_at_most(Irql::dispatch, "InterruptNotification::report_completed");
     data_ = DxgkargcbNotifyInterruptDataRecord{};
     data_.InterruptType = dma_completed;
     data_.FenceId = fence;
+    data_.Argument1 = node;
     return report();
 }
 
-Status InterruptNotification::report_preempted(uint32_t preemption_fence, uint32_t last_completed_fence)
+Status InterruptNotification::report_preempted(uint32_t preemption_fence, uint32_t last_completed_fence,
+                                               uint32_t node)
 {
     AV_SCOPE("InterruptNotification::report_preempted");
     platform_.require_irql_at_most(Irql::dispatch, "InterruptNotification::report_preempted");
@@ -36,6 +38,7 @@ Status InterruptNotification::report_preempted(uint32_t preemption_fence, uint32
     data_.InterruptType = dma_preempted;
     data_.FenceId = preemption_fence;
     data_.Argument1 = last_completed_fence;
+    data_.Argument2 = node;
     return report();
 }
 

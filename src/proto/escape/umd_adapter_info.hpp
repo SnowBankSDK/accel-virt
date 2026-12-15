@@ -11,15 +11,17 @@ namespace av {
 class UmdAdapterInfo {
 public:
     static constexpr size_t   base_size = 16u;
-    static constexpr size_t   encoded_size = 24u;
+    static constexpr size_t   features_size = 24u;
+    static constexpr size_t   encoded_size = 32u;
     static constexpr uint64_t feature_present_snapshots = 1u;
     static constexpr uint64_t feature_integrated_gpu = 2u;
 
     UmdAdapterInfo();
-    UmdAdapterInfo(uint64_t luid, uint64_t features);
+    UmdAdapterInfo(uint64_t luid, uint64_t features, uint32_t packet_node);
 
     uint64_t luid() const;
     bool     offers(uint64_t feature) const;
+    uint32_t packet_node() const;
 
     [[nodiscard]] Status encode(uint8_t *bytes, size_t capacity, size_t &written) const;
     [[nodiscard]] Status decode(const uint8_t *bytes, size_t length);
@@ -29,6 +31,7 @@ private:
 
     uint64_t luid_;
     uint64_t features_;
+    uint32_t packet_node_;
 };
 
 }

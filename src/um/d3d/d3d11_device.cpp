@@ -81,7 +81,7 @@ HRESULT D3d11Device::initialize(uint32_t adapter, const D3D10DDIARG_CREATEDEVICE
     lender_.bind(create.pKTCallbacks, runtime_.handle);
     core_ = create.p11UMCallbacks;
     dxgi_ = create.DXGIBaseDDI.pDXGIBaseCallbacks;
-    const HRESULT context = allocations_.make_context(context_);
+    const HRESULT context = allocations_.make_context(context_, session_.packet_node(adapter));
     if (FAILED(context)) return context;
     const uint32_t level = D3D11DDI_EXTRACT_3DPIPELINELEVEL_FROM_FLAGS(create.Flags);
     feature_level_ = level < sizeof(feature_levels) / sizeof(feature_levels[0]) ? feature_levels[level] : 0u;

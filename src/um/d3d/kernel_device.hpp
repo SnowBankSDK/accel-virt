@@ -20,7 +20,7 @@ public:
     const D3DDDI_DEVICECALLBACKS &callbacks() const;
     HANDLE                        runtime() const;
 
-    HRESULT make_context(HANDLE &context);
+    HRESULT make_context(HANDLE &context, uint32_t node);
     void    destroy_context(HANDLE context);
     HRESULT allocate(KernelSurface &surface, HANDLE resource, D3DKMT_HANDLE &allocation);
     HRESULT allocate(KernelHeap &heap, HANDLE resource, D3DKMT_HANDLE &allocation);

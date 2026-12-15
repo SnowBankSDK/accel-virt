@@ -32,7 +32,7 @@ TEST(context, remembers_its_device_node_and_flags)
   Adapter adapter(platform, &pdo);
   Device device(platform, adapter, nullptr, 0u, nullptr);
   const GpuMmuGeometry geometry(platform);
-  const Context context(platform, device, geometry, 0u, 1u);
+  const Context context(platform, device, geometry, 0u, 1u, 0u);
   CHECK(&context.device() == &device);
   CHECK_EQ(context.node(), 0u);
   CHECK_EQ(context.flags(), 1u); }
@@ -42,7 +42,7 @@ TEST(context_report_to, answers_the_context_info_and_the_handle)
   Adapter adapter(platform, &pdo);
   Device device(platform, adapter, nullptr, 0u, nullptr);
   const GpuMmuGeometry geometry(platform);
-  Context context(platform, device, geometry, 0u, 0u);
+  Context context(platform, device, geometry, 0u, 0u, 0u);
   DxgkargCreateContextRecord request;
   std::memset(&request, 0xEE, sizeof request);
   context.report_to(request);
@@ -61,7 +61,7 @@ TEST(context_assign_root, bounds_the_addresses_it_admits)
   Adapter adapter(platform, &pdo);
   Device device(platform, adapter, nullptr, 0u, nullptr);
   const GpuMmuGeometry geometry(platform);
-  Context context(platform, device, geometry, 0u, 0x4u);
+  Context context(platform, device, geometry, 0u, 0x4u, 0u);
   CHECK(context.admits(0x8000000000ull));
   const DxgkargSetRootPageTableRecord root = {&context, 2u, 0u, 0x3000u, 1u, 0u};
   CHECK_STATUS(context.assign_root(root), Status::ok);
@@ -73,7 +73,7 @@ TEST(context, is_legal_up_to_dispatch)
   Adapter adapter(platform, &pdo);
   Device device(platform, adapter, nullptr, 0u, nullptr);
   const GpuMmuGeometry geometry(platform);
-  Context context(platform, device, geometry, 0u, 0u);
+  Context context(platform, device, geometry, 0u, 0u, 0u);
   DxgkargCreateContextRecord request = {};
   platform.set_irql(Irql::dispatch);
   static_cast<void>(context.device());
@@ -91,7 +91,7 @@ TEST(context, becomes_the_guest_half_of_an_av_context)
   Adapter adapter(platform, &pdo);
   Device device(platform, adapter, nullptr, 0u, nullptr);
   const GpuMmuGeometry geometry(platform);
-  Context context(platform, device, geometry, 0u, 4u);
+  Context context(platform, device, geometry, 0u, 4u, 0u);
   CHECK(!context.is_av());
   context.become_av(av::AvContextRecord(av::SubApi::opencl, 14u, 5u, 8192u));
   CHECK(context.is_av());

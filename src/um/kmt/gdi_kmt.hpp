@@ -62,7 +62,7 @@ public:
     Status   create_context(uint32_t device, uint32_t &context) override;
     Status   create_hw_queue_context(uint32_t device, const uint8_t *private_data, uint32_t size,
                                      uint32_t &context) override;
-    Status   create_context_virtual(uint32_t device, const uint8_t *private_data, uint32_t size,
+    Status   create_context_virtual(uint32_t device, uint32_t node, const uint8_t *private_data, uint32_t size,
                                     uint32_t &context) override;
     Status   destroy_context(uint32_t context) override;
     Status   submit(uint32_t context, uint64_t commands, uint64_t length, const uint8_t *private_data,
@@ -86,8 +86,8 @@ public:
     uint32_t last_code() const override;
 
 private:
-    [[nodiscard]] Status make_context(uint32_t device, const uint8_t *private_data, uint32_t size,
-                                      bool hardware_queue, uint32_t &context);
+    [[nodiscard]] Status make_context(uint32_t device, const uint8_t *private_data, uint32_t size, uint32_t node,
+                                      uint32_t &context);
 
     Status answer(int32_t code);
     Status await_event();

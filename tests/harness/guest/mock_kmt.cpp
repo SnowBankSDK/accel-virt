@@ -686,7 +686,7 @@ Status MockKmt::create_context(std::uint32_t device, std::uint32_t &context)
     return succeed();
 }
 
-Status MockKmt::create_context_virtual(std::uint32_t device, const std::uint8_t *private_data,
+Status MockKmt::create_context_virtual(std::uint32_t device, std::uint32_t node, const std::uint8_t *private_data,
                                        std::uint32_t size, std::uint32_t &context)
 {
     context = 0u;
@@ -697,6 +697,7 @@ Status MockKmt::create_context_virtual(std::uint32_t device, const std::uint8_t 
     AvContextRecord    record;
     const bool          decoded = record.decode(private_data, size) == Status::ok;
     if (!zeroed(Call::create_context_virtual)) context = open(Kind::context, device, 0u, 0u);
+    context_node_ = node;
     Object *const created = find(Kind::context, context);
     if (created != nullptr && decoded) {
         created->ring = record.ring();
@@ -711,7 +712,7 @@ Status MockKmt::create_hw_queue_context(std::uint32_t device, const std::uint8_t
     context = 0u;
     if (!begin(Call::create_hw_queue_context)) return refuse(last_code_);
     if (!hardware_scheduling_) return refuse(not_supported);
-    const Status created = create_context_virtual(device, private_data, size, context);
+    const Status created = create_context_virtual(device, 0u, private_data, size, context);
     Object *const object = find(Kind::context, context);
     if (object != nullptr) object->hardware_scheduled = true;
     return created == Status::ok ? succeed() : created;
@@ -1569,6 +1570,8 @@ std::uint64_t MockKmt::allocation_pages(std::uint32_t allocation)
 
 const std::uint8_t *MockKmt::last_private() const { return private_; }
 std::uint32_t       MockKmt::last_private_size() const { return private_size_; }
+std::uint32_t       MockKmt::last_context_node() const { return context_node_; }
+void                MockKmt::answer_packet_node(std::uint32_t node) { packet_node_ = node; }
 
 Status MockKmt::query_adapter_features(std::uint32_t adapter, UmdAdapterInfo &info)
 {
@@ -1576,7 +1579,8 @@ Status MockKmt::query_adapter_features(std::uint32_t adapter, UmdAdapterInfo &in
     if (!begin(Call::query_adapter_features)) return refuse(last_code_);
     const Object *const object = find(Kind::adapter, adapter);
     const bool          kept = object != nullptr && object->owner < adapter_count_;
-    info = UmdAdapterInfo(kept ? luids_[object->owner] : 0u, kept ? adapter_features_[object->owner] : 0u);
+    info = UmdAdapterInfo(kept ? luids_[object->owner] : 0u, kept ? adapter_features_[object->owner] : 0u,
+                          kept ? packet_node_ : 0u);
     return Status::ok;
 }
 

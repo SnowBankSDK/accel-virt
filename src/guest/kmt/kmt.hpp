@@ -55,7 +55,7 @@ public:
     virtual Status   free_gpu_virtual_address(uint32_t adapter, uint64_t address, uint64_t pages) = 0;
     virtual Status   wait_for_fence(uint32_t device, uint32_t fence_object, uint64_t fence) = 0;
     virtual Status   create_context(uint32_t device, uint32_t &context) = 0;
-    virtual Status   create_context_virtual(uint32_t device, const uint8_t *private_data, uint32_t size,
+    virtual Status   create_context_virtual(uint32_t device, uint32_t node, const uint8_t *private_data, uint32_t size,
                                             uint32_t &context) = 0;
     virtual Status   create_hw_queue_context(uint32_t device, const uint8_t *private_data, uint32_t size,
                                              uint32_t &context) = 0;

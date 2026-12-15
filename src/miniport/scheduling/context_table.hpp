@@ -4,6 +4,7 @@
 #include "core/platform/mutex.hpp"
 #include "core/platform/platform.hpp"
 #include "miniport/scheduling/context.hpp"
+#include "miniport/scheduling/execution_nodes.hpp"
 #include "core/support/object_pool.hpp"
 #include "core/support/status.hpp"
 
@@ -29,6 +30,7 @@ public:
     Context             *find(void *context);
     Context             *followed(const Context &follower, uint32_t ring);
     uint32_t             live() const;
+    uint32_t             packet_node_for(uint32_t process);
 
     void report(StateWriter &writer);
 
@@ -38,8 +40,9 @@ private:
     static constexpr uint32_t known_flags = 0x17u;
     static constexpr uint32_t virtual_addressing = 0x4u;
     static constexpr uint32_t hw_queue_supported = 0x10u;
-    static constexpr uint32_t node_count = 2u;
-    static constexpr uint32_t hardware_queue_node = 1u;
+    static constexpr uint32_t packet_nodes = ExecutionNodes::count;
+    static constexpr uint32_t hardware_queue_node = packet_nodes;
+    static constexpr uint32_t node_count = packet_nodes + 1u;
     static constexpr uint32_t known_engines = 0x1u;
 
     Platform            &platform_;

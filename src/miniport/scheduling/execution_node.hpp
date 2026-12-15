@@ -18,7 +18,7 @@ class ExecutionNode {
 public:
     static constexpr uint32_t capacity = 64u;
 
-    explicit ExecutionNode(Platform &platform);
+    ExecutionNode(Platform &platform, uint32_t ordinal);
     ExecutionNode(const ExecutionNode &) = delete;
     ExecutionNode &operator=(const ExecutionNode &) = delete;
 
@@ -32,6 +32,7 @@ public:
     [[nodiscard]] Status complete(InterruptNotification &notification, uint32_t *returned = nullptr);
     uint32_t             current_fence();
     uint32_t             pending();
+    uint64_t             completed();
     uint32_t             last_submitted();
     uint64_t             progress_time();
     void                 reset();
@@ -48,6 +49,7 @@ private:
     bool take_preemption(uint32_t &fence, uint32_t &last_completed, uint32_t &returned);
 
     Platform &platform_;
+    uint32_t  ordinal_;
     SpinLock  lock_;
     uint32_t  pending_[capacity];
     uint32_t  head_;

@@ -19,7 +19,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     } else if (record.point() != 5u) {
         __builtin_trap();
     }
-    av::UmdAdapterInfo info(6u, 0u);
+    av::UmdAdapterInfo info(6u, 0u, 0u);
     if (info.decode(data, size) != av::Status::ok) {
         if (info.luid() != 6u || info.offers(~std::uint64_t{0})) __builtin_trap();
         return 0;

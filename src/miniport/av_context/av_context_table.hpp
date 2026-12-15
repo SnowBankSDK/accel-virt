@@ -10,7 +10,7 @@
 #include "miniport/av_context/ring_submitter.hpp"
 #include "miniport/av_context/av_context_binding.hpp"
 #include "miniport/av_context/submission_reader.hpp"
-#include "miniport/scheduling/execution_node.hpp"
+#include "miniport/scheduling/execution_nodes.hpp"
 #include "core/support/object_pool.hpp"
 #include "core/support/object_storage.hpp"
 #include "core/support/status.hpp"
@@ -59,7 +59,7 @@ public:
     [[nodiscard]] Status release_shared(uint64_t object_id, VirtioGpuDevice &device);
     [[nodiscard]] Status submit(void *context, const uint8_t *private_data, size_t size, uint64_t &awaited);
     [[nodiscard]] Status release_batch(void *context, const ReleaseRecord &release, uint64_t &awaited);
-    void                 serve(ExecutionNode &node, HwQueueSubmissions &queues);
+    void                 serve(ExecutionNodes &nodes, HwQueueSubmissions &queues);
     void                 adapter_is(uint64_t adapter);
     bool                 completed_already(void *context, uint64_t fence);
     uint64_t             follow(void *context, uint64_t fence);

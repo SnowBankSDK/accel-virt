@@ -83,10 +83,10 @@ HRESULT PresentedAllocations::keep_resident(D3DKMT_HANDLE allocation)
     return resident;
 }
 
-HRESULT PresentedAllocations::make_context(HANDLE &context)
+HRESULT PresentedAllocations::make_context(HANDLE &context, uint32_t node)
 {
     AV_SCOPE("PresentedAllocations::make_context");
-    const HRESULT made = kernel_.make_context(context);
+    const HRESULT made = kernel_.make_context(context, node);
     if (FAILED(made))
         LogLine(lines_).text("the kernel refused the device's context ").hex(static_cast<uint32_t>(made), 8u).write();
     return made;

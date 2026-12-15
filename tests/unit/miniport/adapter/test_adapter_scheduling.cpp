@@ -52,7 +52,7 @@ struct AdapterProbe {
     std::uint32_t bound_av_contexts() const { return adapter.av_contexts_.bound(); }
     std::uint32_t live_contexts() const { return adapter.contexts_.live(); }
     std::uint32_t live_devices() const { return adapter.devices_.devices(); }
-    std::uint32_t pending_packets() { return adapter.node_.pending(); }
+    std::uint32_t pending_packets() { return adapter.nodes_.find(0u)->pending(); }
     std::uint32_t doorbell_of(const void *context) const { return adapter.av_contexts_.doorbell_of(context); }
     Adapter &adapter;
 };

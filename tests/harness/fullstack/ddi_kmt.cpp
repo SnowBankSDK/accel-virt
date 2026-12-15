@@ -603,7 +603,7 @@ Status DdiKmt::create_context(std::uint32_t device, std::uint32_t &context)
     return create_context_on(device, nullptr, 0u, false, context);
 }
 
-Status DdiKmt::create_context_virtual(std::uint32_t device, const std::uint8_t *private_data, std::uint32_t size,
+Status DdiKmt::create_context_virtual(std::uint32_t device, std::uint32_t, const std::uint8_t *private_data, std::uint32_t size,
                                       std::uint32_t &context)
 {
     if (private_data == nullptr && size != 0u) return refuse(Status::invalid_parameter);

@@ -107,7 +107,7 @@ Status LoopbackKmt::close_adapter(std::uint32_t) { return Status::ok; }
 
 Status LoopbackKmt::query_adapter_features(std::uint32_t, UmdAdapterInfo &info)
 {
-    info = UmdAdapterInfo(luid, 0u);
+    info = UmdAdapterInfo(luid, 0u, 0u);
     return Status::ok;
 }
 
@@ -202,7 +202,7 @@ Status LoopbackKmt::create_hw_queue_context(std::uint32_t, const std::uint8_t *,
     return Status::not_supported;
 }
 
-Status LoopbackKmt::create_context_virtual(std::uint32_t, const std::uint8_t *private_data, std::uint32_t size,
+Status LoopbackKmt::create_context_virtual(std::uint32_t, std::uint32_t, const std::uint8_t *private_data, std::uint32_t size,
                                            std::uint32_t &context)
 {
     context = 0u;

@@ -175,7 +175,7 @@ struct AdapterProbe {
         PresentQueueProbe::put_payload(adapter.presents_.object(), 0u, payload);
     }
     void stop_device_object() { static_cast<void>(adapter.device_.object().stop()); }
-    std::uint32_t pending_packets() { return adapter.node_.pending(); }
+    std::uint32_t pending_packets() { return adapter.nodes_.find(0u)->pending(); }
     bool window_offered() const { return adapter.window_.offered(); }
     std::uint64_t scanout(std::uint32_t source) { return adapter.sources_.scanout_address(source); }
     void         *primary(std::uint32_t source) { return adapter.sources_.primary(source); }
@@ -2725,11 +2725,15 @@ TEST(adapter_get_node_metadata, one_3d_node_named_as_basicrender_names_it)
   CHECK_EQ(metadata.Flags, 0u);
   CHECK_EQ(metadata.GpuMmuSupported, 1u);
   CHECK_EQ(metadata.IoMmuSupported, 0u);
-  CHECK_EQ(nt(fixture.adapter().get_node_metadata(1u, &metadata)), success);
-  CHECK_EQ(metadata.EngineType, 1);
-  CHECK_EQ(metadata.GpuMmuSupported, 1u);
-  CHECK_EQ(metadata.Flags, 0u);
-  CHECK_EQ(nt(fixture.adapter().get_node_metadata(2u, &metadata)), invalid_parameter);
+  for (std::uint32_t node = 1u; node <= 8u; node++) {
+      CHECK_EQ(nt(fixture.adapter().get_node_metadata(node, &metadata)), success);
+      CHECK_EQ(metadata.EngineType, 1);
+      CHECK_EQ(metadata.GpuMmuSupported, 1u);
+      CHECK_EQ(metadata.Flags, 0u);
+      CHECK_EQ(metadata.FriendlyName[7], static_cast<unsigned>('0' + node));
+      CHECK_EQ(metadata.FriendlyName[8], 0u);
+  }
+  CHECK_EQ(nt(fixture.adapter().get_node_metadata(9u, &metadata)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().get_node_metadata(0x10000u, &metadata)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().get_node_metadata(0u, nullptr)), invalid_parameter); }
 
@@ -2744,6 +2748,8 @@ TEST(adapter_get_node_metadata, asks_the_os_before_reporting_how_the_node_is_sch
   CHECK_EQ(nt(fixture.adapter().get_node_metadata(0u, &metadata)), success);
   CHECK_EQ(metadata.Flags, 0u);
   CHECK_EQ(nt(fixture.adapter().get_node_metadata(1u, &metadata)), success);
+  CHECK_EQ(metadata.Flags, 0u);
+  CHECK_EQ(nt(fixture.adapter().get_node_metadata(8u, &metadata)), success);
   CHECK_EQ(metadata.Flags & 0x8u, 0u);
   CHECK_EQ(metadata.Flags & 0x1u, 0x1u);
 
@@ -2753,7 +2759,7 @@ TEST(adapter_get_node_metadata, asks_the_os_before_reporting_how_the_node_is_sch
   CHECK_EQ(fences.start(), success);
   CHECK_EQ(fences.dxgkrnl().feature_queries(), 3u);
   CHECK(fences.platform().logged_line("avgpu: user-mode submission status 0x00000000"));
-  CHECK_EQ(nt(fences.adapter().get_node_metadata(1u, &metadata)), success);
+  CHECK_EQ(nt(fences.adapter().get_node_metadata(8u, &metadata)), success);
   CHECK_EQ(metadata.Flags & 0x8u, 0u);
 
   Fixture allowed;
@@ -2763,7 +2769,7 @@ TEST(adapter_get_node_metadata, asks_the_os_before_reporting_how_the_node_is_sch
   CHECK_EQ(allowed.start(), success);
   CHECK_EQ(allowed.dxgkrnl().feature_queries(), 3u);
   CHECK(allowed.platform().logged_line("avgpu: user-mode submission status 0x00000001"));
-  CHECK_EQ(nt(allowed.adapter().get_node_metadata(1u, &metadata)), success);
+  CHECK_EQ(nt(allowed.adapter().get_node_metadata(8u, &metadata)), success);
   CHECK_EQ(metadata.Flags & 0x9u, 0x9u);
   CHECK_EQ(metadata.Flags >> 16u, av::HwQueueSubmissions::capacity);
 
@@ -2864,7 +2870,7 @@ TEST(adapter_reset_engine, aborts_what_the_node_was_executing_and_keeps_it_runni
   fixture.platform().set_irql(Irql::dispatch);
   CHECK_EQ(nt(fixture.adapter().submit_command(&submit)), success);
   fixture.platform().set_irql(Irql::passive);
-  const av::DxgkargResetEngineRecord refused[] = {{2u, 0u, 0u}, {0u, 1u, 0u}};
+  const av::DxgkargResetEngineRecord refused[] = {{9u, 0u, 0u}, {0u, 1u, 0u}};
   for (const av::DxgkargResetEngineRecord &request : refused) {
       av::DxgkargResetEngineRecord copy = request;
       CHECK_EQ(nt(fixture.adapter().reset_engine(&copy)), invalid_parameter);
@@ -2941,12 +2947,12 @@ TEST(adapter_query_engine_status, an_engine_that_stopped_moving_is_admitted)
   status.EngineStatus = 0u;
   CHECK_EQ(nt(fixture.adapter().query_engine_status(&status)), success);
   CHECK_EQ(status.EngineStatus, 0u);
-  av::DxgkargQueryEngineStatusRecord queued = {1u, 0u, 0u};
+  av::DxgkargQueryEngineStatusRecord queued = {8u, 0u, 0u};
   CHECK_EQ(nt(fixture.adapter().query_engine_status(&queued)), success);
   CHECK_EQ(queued.EngineStatus, 1u);
   CHECK_EQ(nt(fixture.adapter().destroy_context(context.hContext)), success);
   CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success);
-  const av::DxgkargQueryEngineStatusRecord refused[] = {{2u, 0u, 0u}, {0u, 1u, 0u}};
+  const av::DxgkargQueryEngineStatusRecord refused[] = {{9u, 0u, 0u}, {0u, 1u, 0u}};
   for (const av::DxgkargQueryEngineStatusRecord &request : refused) {
       av::DxgkargQueryEngineStatusRecord copy = request;
       CHECK_EQ(nt(fixture.adapter().query_engine_status(&copy)), invalid_parameter);
@@ -2959,10 +2965,10 @@ TEST(adapter_query_dependent_engine_group, each_node_depends_on_itself)
   av::DxgkargQueryDependentEngineGroupRecord group = {0u, 0u, 0u};
   CHECK_EQ(nt(fixture.adapter().query_dependent_engine_group(&group)), success);
   CHECK_EQ(group.DependentNodeOrdinalMask, 1u);
-  av::DxgkargQueryDependentEngineGroupRecord hardware = {1u, 0u, 0u};
+  av::DxgkargQueryDependentEngineGroupRecord hardware = {8u, 0u, 0u};
   CHECK_EQ(nt(fixture.adapter().query_dependent_engine_group(&hardware)), success);
-  CHECK_EQ(hardware.DependentNodeOrdinalMask, 2u);
-  const av::DxgkargQueryDependentEngineGroupRecord refused[] = {{2u, 0u, 0u}, {0u, 1u, 0u}};
+  CHECK_EQ(hardware.DependentNodeOrdinalMask, 0x100u);
+  const av::DxgkargQueryDependentEngineGroupRecord refused[] = {{9u, 0u, 0u}, {0u, 1u, 0u}};
   for (const av::DxgkargQueryDependentEngineGroupRecord &request : refused) {
       av::DxgkargQueryDependentEngineGroupRecord copy = request;
       CHECK_EQ(nt(fixture.adapter().query_dependent_engine_group(&copy)), invalid_parameter);
@@ -3716,7 +3722,7 @@ TEST(adapter_escape, the_trace_escape_answers_the_state_of_the_adapter_without_a
   char dump[16u * 1024u + 1u] = {};
   std::memcpy(dump, data + av::TraceEscapeRecord::encoded_size, answer.window());
   const char *const expected =
-      "adapter/0 started=true present=true powering_down=false presented_fence=0 present_rows=0"
+      "adapter/0 started=true present=true powering_down=false completed_seen=0 present_rows=0"
       " presents_unmoved=0 presents_unticketed=0 presents_ticketed=0 presents_parked=0 presents_made=0 presents_refused=0 presents_unpointed=0 last_present_flags=0x0000000000000000 last_present_status=0x0000000000000000 last_present_destination_kind=0 renderkm_calls=0 renderkm_bitblt=0 renderkm_colorfill=0 renderkm_alphablend=0 renderkm_stretchblt=0 renderkm_transparentblt=0 renderkm_cleartypeblend=0 renderkm_escape=0 renderkm_unknown=0 renderkm_last_bitblt_source_kind=0 renderkm_last_bitblt_destination_kind=0 display_changed=0x0000000000000000 aperture_bytes=0x0000000200000000 host_visible=false"
       " host_visible_base=0x0000000000000000 host_visible_bytes=0x0000000000000000 vsync_enables=0 vsync_reported=0\n"
       "adapter/0/device_table/0 busy=false devices=0 opens=0\n"
@@ -3725,6 +3731,27 @@ TEST(adapter_escape, the_trace_escape_answers_the_state_of_the_adapter_without_a
       "adapter/0/context_table/0 busy=false live=0\n"
       "adapter/0/hw_queue_table/0 busy=false live=0\n"
       "adapter/0/execution_node/0 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/1 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/2 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/3 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/4 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/5 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/6 busy=false pending=0 last_submitted=0 last_completed=0"
+      " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+      " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/execution_node/7 busy=false pending=0 last_submitted=0 last_completed=0"
       " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
       " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
       "adapter/0/present_waiters/0 busy=false waiting=0 waits=0 timeouts=0\n"
@@ -4296,7 +4323,7 @@ TEST(adapter_submit_command_virtual, queues_a_context_s_buffer_inside_its_root)
   CHECK_EQ(nt(fixture.adapter().submit_command_virtual(&submit)), invalid_parameter);
   CHECK_EQ(fixture.dxgkrnl().dpcs_queued(), 2u);
   submit.SubmissionFenceId = 3u;
-  submit.NodeOrdinal = 1u;
+  submit.NodeOrdinal = 8u;
   CHECK_EQ(nt(fixture.adapter().submit_command_virtual(&submit)), invalid_parameter);
   submit.NodeOrdinal = 0u;
   submit.hContext = &fixture;
@@ -4478,7 +4505,7 @@ TEST(adapter_hw_queue, a_queue_nobody_can_run_or_record_leaves_nothing_and_a_sta
   CHECK_EQ(nt(fixture.adapter().submit_command_to_hw_queue(&submit)), invalid_parameter);
   submit.hHwQueue = made[0];
   CHECK_EQ(nt(fixture.adapter().submit_command_to_hw_queue(&submit)), success);
-  av::DxgkargResetEngineRecord reset = {1u, 0u, 0xEEu};
+  av::DxgkargResetEngineRecord reset = {8u, 0u, 0xEEu};
   CHECK_EQ(nt(fixture.adapter().reset_engine(&reset)), success);
   CHECK_EQ(reset.LastAbortedFenceId, 0u);
   fixture.adapter().dpc_routine();
@@ -4565,13 +4592,13 @@ TEST(adapter_submit_command, queues_and_asks_for_the_dpc_that_completes_it)
   CHECK_EQ(fixture.dxgkrnl().dpcs_queued(), 1u);
   CHECK_EQ(nt(fixture.adapter().submit_command(&submit)), invalid_parameter);
   submit.SubmissionFenceId = 2u;
-  submit.NodeOrdinal = 1u;
+  submit.NodeOrdinal = 8u;
   CHECK_EQ(nt(fixture.adapter().submit_command(&submit)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().submit_command(nullptr)), invalid_parameter);
   av::DxgkargPreemptCommandRecord preempt = {};
   preempt.PreemptionFenceId = 5u;
   CHECK_EQ(nt(fixture.adapter().preempt_command(&preempt)), success);
-  preempt.NodeOrdinal = 3u;
+  preempt.NodeOrdinal = 8u;
   CHECK_EQ(nt(fixture.adapter().preempt_command(&preempt)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().preempt_command(nullptr)), invalid_parameter);
   fixture.adapter().dpc_routine();
@@ -4581,9 +4608,60 @@ TEST(adapter_submit_command, queues_and_asks_for_the_dpc_that_completes_it)
   av::DxgkargQueryCurrentFenceRecord fence = {};
   CHECK_EQ(nt(fixture.adapter().query_current_fence(&fence)), success);
   CHECK_EQ(fence.CurrentFence, 1u);
-  fence.NodeOrdinal = 1u;
+  fence.NodeOrdinal = 8u;
   CHECK_EQ(nt(fixture.adapter().query_current_fence(&fence)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().query_current_fence(nullptr)), invalid_parameter); }
+
+TEST(adapter_submit_command, each_packet_node_keeps_its_own_fences_and_names_itself_when_it_completes)
+{ Fixture fixture;
+  CHECK_EQ(fixture.start(), success);
+  av::DxgkargSubmitCommandRecord submit = {};
+  submit.SubmissionFenceId = 7u;
+  submit.NodeOrdinal = 5u;
+  fixture.platform().set_irql(Irql::dispatch);
+  CHECK_EQ(nt(fixture.adapter().submit_command(&submit)), success);
+  submit.NodeOrdinal = 2u;
+  CHECK_EQ(nt(fixture.adapter().submit_command(&submit)), success);
+  CHECK_EQ(nt(fixture.adapter().submit_command(&submit)), invalid_parameter);
+  fixture.adapter().dpc_routine();
+  fixture.platform().set_irql(Irql::passive);
+  CHECK_EQ(fixture.dxgkrnl().interrupts(), 2u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).FenceId, 7u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument1, 2u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(1u).FenceId, 7u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(1u).Argument1, 5u);
+  CHECK_EQ(fixture.dxgkrnl().dpc_notifications(), 1u);
+  av::DxgkargQueryCurrentFenceRecord fence = {};
+  fence.NodeOrdinal = 5u;
+  CHECK_EQ(nt(fixture.adapter().query_current_fence(&fence)), success);
+  CHECK_EQ(fence.CurrentFence, 7u);
+  fence.NodeOrdinal = 3u;
+  CHECK_EQ(nt(fixture.adapter().query_current_fence(&fence)), success);
+  CHECK_EQ(fence.CurrentFence, 0u); }
+
+TEST(adapter_query_adapter_info, umd_private_names_the_packet_node_of_the_asking_process)
+{ Fixture fixture;
+  CHECK_EQ(fixture.start(), success);
+  std::uint64_t                 words[4] = {0u, 0u, 0u, 0xEEu};
+  DxgkargQueryAdapterInfoRecord query = {};
+  query.Type = query_umd_private;
+  query.pOutputData = words;
+  query.OutputDataSize = sizeof words;
+  CHECK_EQ(nt(fixture.adapter().query_adapter_info(&query)), success);
+  CHECK_EQ(words[3], 0u);
+  av::DxgkargCreateDeviceRecord device = {};
+  CHECK_EQ(nt(fixture.adapter().create_device(&device)), success);
+  av::DxgkargCreateContextRecord context = {};
+  context.NodeOrdinal = 0u;
+  CHECK_EQ(nt(fixture.adapter().create_context(device.hDevice, &context)), success);
+  fixture.platform().set_current_process(77u, "other.exe");
+  CHECK_EQ(nt(fixture.adapter().query_adapter_info(&query)), success);
+  CHECK_EQ(words[3], 1u);
+  fixture.platform().set_current_process(4u, "app.exe");
+  CHECK_EQ(nt(fixture.adapter().query_adapter_info(&query)), success);
+  CHECK_EQ(words[3], 0u);
+  CHECK_EQ(nt(fixture.adapter().destroy_context(context.hContext)), success);
+  CHECK_EQ(nt(fixture.adapter().destroy_device(device.hDevice)), success); }
 
 TEST(adapter_dpc_routine, a_storm_of_refusals_is_silent_once_the_window_is_spent)
 { Fixture fixture;
@@ -5326,7 +5404,7 @@ TEST(adapter_av_context, a_device_that_is_gone_or_silent_runs_no_record)
   CHECK_EQ(fixture.start(), success);
   AvProcess process(fixture, handles);
   av::DxgkargCreateContextRecord bad_node = {};
-  bad_node.NodeOrdinal = 1u;
+  bad_node.NodeOrdinal = 8u;
   CHECK_EQ(process.create_context(bad_node), invalid_parameter);
   CHECK(bad_node.hContext == nullptr);
   fixture.ignore_capset();

@@ -46,6 +46,7 @@ public:
     D3dSession &operator=(const D3dSession &) = delete;
 
     HRESULT join(uint32_t adapter);
+    uint32_t packet_node(uint32_t adapter);
     [[nodiscard]] Status escape(uint8_t *data, uint32_t size);
     void    leave();
     uint32_t users() const;

@@ -5,6 +5,7 @@
 #include "core/support/untestable.hpp"
 #include "core/trace/function_scope.hpp"
 #include "guest/transport/kmt_blob_arena.hpp"
+#include "proto/escape/umd_adapter_info.hpp"
 #include "proto/escape/context_views_record.hpp"
 #include "proto/escape/tail_publish_record.hpp"
 #include "proto/escape/wake_event_record.hpp"
@@ -153,9 +154,14 @@ Status KmtTransport::open(const GlContextOptions &options, bool lane)
                                                                         sizeof private_data, context_)
                             : Status::not_supported;
     hardware_scheduled_ = made == Status::ok;
+    // The kernel names the node this process's packets run on; one that does not answer keeps the first.
+    UmdAdapterInfo adapter;
+    const uint32_t node = connection_.kmt().query_adapter_features(connection_.adapter(), adapter) == Status::ok
+                              ? adapter.packet_node()
+                              : 0u;
     if (made != Status::ok)
-        made = connection_.kmt().create_context_virtual(connection_.device(), private_data, sizeof private_data,
-                                                        context_);
+        made = connection_.kmt().create_context_virtual(connection_.device(), node, private_data,
+                                                        sizeof private_data, context_);
     if (made != Status::ok) return made;
     if (hardware_scheduled_ &&
         doorbell_.initialize(connection_.device(), context_, allocations_[name_index]) == Status::ok) {
@@ -164,7 +170,7 @@ Status KmtTransport::open(const GlContextOptions &options, bool lane)
         static_cast<void>(connection_.kmt().destroy_context(context_));
         context_ = 0u;
         hardware_scheduled_ = false;
-        const Status plain = connection_.kmt().create_context_virtual(connection_.device(), private_data,
+        const Status plain = connection_.kmt().create_context_virtual(connection_.device(), node, private_data,
                                                                       sizeof private_data, context_);
         if (plain != Status::ok) return plain;
     }

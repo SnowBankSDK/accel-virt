@@ -96,7 +96,7 @@ static_assert(__builtin_offsetof(ShareAttributes, security_quality_of_service) =
 constexpr uint64_t page_bytes = 4096u;
 constexpr size_t   max_descriptor_bytes = 256u;
 constexpr uint32_t timed_out = 0xC00000B5u;
-constexpr uint32_t hardware_queue_node = 1u;
+constexpr uint32_t hardware_queue_node = 8u;
 
 }
 
@@ -620,24 +620,24 @@ Status GdiKmt::create_hw_queue_context(uint32_t device, const uint8_t *private_d
                                        uint32_t &context)
 {
     AV_SCOPE("GdiKmt::create_hw_queue_context");
-    return make_context(device, private_data, size, true, context);
+    return make_context(device, private_data, size, hardware_queue_node, context);
 }
 
-Status GdiKmt::create_context_virtual(uint32_t device, const uint8_t *private_data, uint32_t size,
+Status GdiKmt::create_context_virtual(uint32_t device, uint32_t node, const uint8_t *private_data, uint32_t size,
                                       uint32_t &context)
 {
     AV_SCOPE("GdiKmt::create_context_virtual");
-    return make_context(device, private_data, size, false, context);
+    return make_context(device, private_data, size, node, context);
 }
 
-Status GdiKmt::make_context(uint32_t device, const uint8_t *private_data, uint32_t size, bool hardware_queue,
+Status GdiKmt::make_context(uint32_t device, const uint8_t *private_data, uint32_t size, uint32_t node,
                             uint32_t &context)
 {
     AV_SCOPE("GdiKmt::make_context");
     D3DKMT_CREATECONTEXTVIRTUAL request = {};
-    request.Flags.HwQueueSupported = hardware_queue ? 1u : 0u;
+    request.Flags.HwQueueSupported = node == hardware_queue_node ? 1u : 0u;
     request.hDevice = device;
-    request.NodeOrdinal = hardware_queue ? hardware_queue_node : 0u;
+    request.NodeOrdinal = node;
     request.EngineAffinity = 1u;
     request.ClientHint = D3DKMT_CLIENTHINT_UNKNOWN;
     request.pPrivateDriverData = const_cast<uint8_t *>(private_data);

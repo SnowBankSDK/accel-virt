@@ -9,8 +9,9 @@
 
 namespace av {
 
-Context::Context(Platform &platform, Device &device, const GpuMmuGeometry &geometry, uint32_t node, uint32_t flags)
-    : platform_(platform), device_(device), node_(node), flags_(flags), root_(platform, geometry),
+Context::Context(Platform &platform, Device &device, const GpuMmuGeometry &geometry, uint32_t node, uint32_t flags,
+                 uint32_t process)
+    : platform_(platform), device_(device), node_(node), flags_(flags), process_(process), root_(platform, geometry),
       av_record_(), is_av_(false)
       {
           AV_SCOPE("Context::Context");
@@ -35,6 +36,13 @@ uint32_t Context::flags() const
     AV_SCOPE("Context::flags");
     platform_.require_irql_at_most(Irql::dispatch, "Context::flags");
     return flags_;
+}
+
+uint32_t Context::process() const
+{
+    AV_SCOPE("Context::process");
+    platform_.require_irql_at_most(Irql::dispatch, "Context::process");
+    return process_;
 }
 
 void Context::become_av(const AvContextRecord &record)

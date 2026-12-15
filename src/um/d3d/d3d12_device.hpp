@@ -145,6 +145,7 @@ private:
     D3D12DDI_HRTDEVICE                    runtime_;
     const D3D12DDI_CORELAYER_DEVICECALLBACKS_0050 *core_;
     const D3DDDI_DEVICECALLBACKS                  *kernel_;
+    uint32_t                                       packet_node_;
     d3d::AllocationLender                          lender_;
     D3d12ClockOrigin                      clock_origin_;
     HeapMemories                          memories_;

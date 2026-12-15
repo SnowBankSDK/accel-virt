@@ -30,7 +30,7 @@ public:
     [[nodiscard]] HRESULT make_heap(KernelHeap &heap, HANDLE resource, D3DKMT_HANDLE &allocation);
     void give_back(D3DKMT_HANDLE allocation, HANDLE resource);
     [[nodiscard]] HRESULT keep_resident(D3DKMT_HANDLE allocation);
-    [[nodiscard]] HRESULT make_context(HANDLE &context);
+    [[nodiscard]] HRESULT make_context(HANDLE &context, uint32_t node);
     [[nodiscard]] Hresult make_surface(KernelSurface &surface, void *resource, uint32_t &allocation) override;
     void                  return_surface(uint32_t allocation, void *resource) override;
 

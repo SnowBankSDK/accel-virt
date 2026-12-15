@@ -108,7 +108,7 @@ HRESULT D3d9Device::initialize(uint32_t kmt_adapter, const D3DDDIARG_CREATEDEVIC
     callbacks_ = *create.pCallbacks;
     kernel_.bind(&callbacks_, create.hDevice);
     lender_.bind(&callbacks_, create.hDevice);
-    const HRESULT context = allocations_.make_context(context_);
+    const HRESULT context = allocations_.make_context(context_, session_.packet_node(kmt_adapter));
     if (FAILED(context)) return context;
     const HRESULT joined = session_.join(kmt_adapter);
     if (FAILED(joined)) return joined;

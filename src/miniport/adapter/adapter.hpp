@@ -41,8 +41,7 @@
 #include "miniport/adapter/device_identity.hpp"
 #include "miniport/av_context/av_context_table.hpp"
 #include "miniport/pci/mapped_register_window.hpp"
-#include "miniport/scheduling/engine_progress.hpp"
-#include "miniport/scheduling/execution_node.hpp"
+#include "miniport/scheduling/execution_nodes.hpp"
 #include "miniport/scheduling/hw_queue_contexts.hpp"
 #include "miniport/scheduling/native_fence_table.hpp"
 #include "miniport/scheduling/render_km_tally.hpp"
@@ -319,12 +318,12 @@ private:
     int32_t          vblank_count(const DxgkargEscapeRecord &escape);
     int32_t          open_access(const DxgkargEscapeRecord &escape);
     int32_t          publish_own_tail(const DxgkargEscapeRecord &escape);
-    [[nodiscard]] Status submit_av(const DxgkargSubmitCommandVirtualRecord &request, uint64_t &awaited);
-    [[nodiscard]] Status submit_follow(const Context &context, const FollowRecord &follow, uint32_t fence,
+    [[nodiscard]] Status submit_av(ExecutionNode &node, const DxgkargSubmitCommandVirtualRecord &request, uint64_t &awaited);
+    [[nodiscard]] Status submit_follow(ExecutionNode &node, const Context &context, const FollowRecord &follow, uint32_t fence,
                                        void *&owner, uint64_t &awaited);
-    [[nodiscard]] Status submit_release(const Context &context, const ReleaseRecord &release, uint32_t fence,
+    [[nodiscard]] Status submit_release(ExecutionNode &node, const Context &context, const ReleaseRecord &release, uint32_t fence,
                                         void *&owner, uint64_t &awaited);
-    bool                 submit_present(const DxgkargSubmitCommandVirtualRecord &request, Status &status,
+    bool                 submit_present(ExecutionNode &node, const DxgkargSubmitCommandVirtualRecord &request, Status &status,
                                         void *&owner, uint64_t &awaited);
     void                 remember_device();
     void                 withdraw_window();
@@ -396,12 +395,11 @@ private:
     NativeFenceTable               native_fences_;
     bool                           hardware_scheduling_;
     bool                           user_mode_submission_;
-    ExecutionNode                  node_;
+    ExecutionNodes                 nodes_;
     PresentWaiters                 present_waiters_;
     // Which image of which surface each kernel present moved, and into what: a capture that shows an old frame
     // was moved from an old image.
     FlipLog                        moved_;
-    EngineProgress                 progress_;
     PowerTransition                transition_;
     DeviceIdentity                 identity_;
     AdapterDescription             description_;
@@ -412,7 +410,7 @@ private:
     DeviceVblank                   vsync_;
     HardwareCursor                 cursor_;
     DisplayScanout                 scanout_;
-    uint32_t                       presented_fence_;
+    uint64_t                       completed_seen_;
     uint64_t                       presents_made_;
     uint64_t                       presents_shown_;
     uint32_t                       refreshes_owed_;

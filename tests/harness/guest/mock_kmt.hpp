@@ -167,7 +167,7 @@ public:
     Status        create_context(std::uint32_t device, std::uint32_t &context) override;
     Status        create_hw_queue_context(std::uint32_t device, const std::uint8_t *private_data,
                                           std::uint32_t size, std::uint32_t &context) override;
-    Status        create_context_virtual(std::uint32_t device, const std::uint8_t *private_data, std::uint32_t size,
+    Status        create_context_virtual(std::uint32_t device, std::uint32_t node, const std::uint8_t *private_data, std::uint32_t size,
                                         std::uint32_t &context) override;
     Status        destroy_context(std::uint32_t context) override;
     Status        submit(std::uint32_t context, std::uint64_t commands, std::uint64_t length,
@@ -291,6 +291,8 @@ public:
     std::uint8_t *view_of(std::uint32_t allocation);
     const std::uint8_t *last_private() const;
     std::uint32_t       last_private_size() const;
+    std::uint32_t       last_context_node() const;
+    void                answer_packet_node(std::uint32_t node);
     const std::uint8_t *last_submission() const;
     std::uint32_t       last_submission_size() const;
     std::uint16_t       allocation_kind(std::uint32_t allocation);
@@ -436,6 +438,8 @@ private:
     void         *play_context_;
     std::uint8_t  private_[max_private];
     std::uint32_t private_size_;
+    std::uint32_t context_node_ = 0u;
+    std::uint32_t packet_node_ = 0u;
     std::uint8_t  submission_[max_private];
     std::uint32_t submission_size_;
     SharedHandle  shared_[max_shared];

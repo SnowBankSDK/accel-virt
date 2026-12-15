@@ -18,11 +18,11 @@ void KernelDevice::bind(const D3DDDI_DEVICECALLBACKS *callbacks, HANDLE runtime)
     runtime_ = runtime;
 }
 
-HRESULT KernelDevice::make_context(HANDLE &context)
+HRESULT KernelDevice::make_context(HANDLE &context, uint32_t node)
 {
     AV_SCOPE("KernelDevice::make_context");
     D3DDDICB_CREATECONTEXTVIRTUAL create = {};
-    create.NodeOrdinal = 0u;
+    create.NodeOrdinal = node;
     create.EngineAffinity = 1u;
     const HRESULT made = callbacks_->pfnCreateContextVirtualCb(runtime_, &create);
     if (SUCCEEDED(made)) context = create.hContext;

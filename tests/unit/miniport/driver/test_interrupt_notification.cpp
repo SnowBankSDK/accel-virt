@@ -48,12 +48,12 @@ private:
 TEST(interrupt_notification_report_completed, notifies_dma_completed_at_device_irql)
 { Fixture fixture;
   fixture.platform().set_irql(Irql::dispatch);
-  CHECK_STATUS(fixture.notification().report_completed(7u), Status::ok);
+  CHECK_STATUS(fixture.notification().report_completed(7u, 3u), Status::ok);
   fixture.platform().set_irql(Irql::passive);
   CHECK_EQ(fixture.dxgkrnl().interrupts(), 1u);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).InterruptType, dma_completed);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).FenceId, 7u);
-  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument1, 0u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument1, 3u);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument2, 0u);   }
 
 TEST(interrupt_notification_report_monitored_fence_signaled, names_the_node_and_engine)
@@ -75,17 +75,17 @@ TEST(interrupt_notification_report_monitored_fence_signaled, names_the_node_and_
 
 TEST(interrupt_notification_report_preempted, notifies_the_preemption_and_last_completed_fences)
 { Fixture fixture;
-  CHECK_STATUS(fixture.notification().report_preempted(9u, 5u), Status::ok);
+  CHECK_STATUS(fixture.notification().report_preempted(9u, 5u, 6u), Status::ok);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).InterruptType, dma_preempted);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).FenceId, 9u);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument1, 5u);
-  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument2, 0u);
+  CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument2, 6u);
   CHECK_EQ(fixture.dxgkrnl().interrupt(0u).Argument3, 0u); }
 
 TEST(interrupt_notification_report_completed, a_refused_synchronization_is_returned)
 { Fixture fixture;
   fixture.dxgkrnl().refuse_synchronize(0xC0000017u);
-  CHECK_STATUS(fixture.notification().report_completed(1u), Status::no_memory);
+  CHECK_STATUS(fixture.notification().report_completed(1u, 0u), Status::no_memory);
   CHECK_EQ(fixture.dxgkrnl().interrupts(), 0u); }
 
 TEST(interrupt_notification_notify, is_the_synchronized_routine_and_needs_device_irql_at_most)
@@ -100,8 +100,8 @@ TEST(interrupt_notification_notify, is_the_synchronized_routine_and_needs_device
 TEST(interrupt_notification, reports_are_dispatch_at_most)
 { Fixture fixture;
   fixture.platform().set_irql(Irql::isr);
-  static_cast<void>(fixture.notification().report_completed(1u));
-  static_cast<void>(fixture.notification().report_preempted(1u, 0u));
+  static_cast<void>(fixture.notification().report_completed(1u, 0u));
+  static_cast<void>(fixture.notification().report_preempted(1u, 0u, 0u));
   fixture.platform().set_irql(Irql::passive);
   CHECK(fixture.platform().claim(Violation::irql_ceiling));
   while (fixture.platform().claim(Violation::irql_ceiling)) {} }

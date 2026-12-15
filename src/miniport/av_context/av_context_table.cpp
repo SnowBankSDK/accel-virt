@@ -11,7 +11,7 @@
 #include "core/platform/spin_lock_guard.hpp"
 #include "core/platform/wait_mutex_guard.hpp"
 #include "miniport/av_context/context_pages.hpp"
-#include "miniport/scheduling/execution_node.hpp"
+#include "miniport/scheduling/execution_nodes.hpp"
 #include "miniport/scheduling/stamped_line.hpp"
 #include "core/platform/invariant_scope.hpp"
 #include "core/support/nt_status.hpp"
@@ -650,14 +650,14 @@ bool AvContextTable::completed_already(void *context, uint64_t fence)
     return binding.completed() >= fence;
 }
 
-void AvContextTable::serve(ExecutionNode &node, HwQueueSubmissions &queues)
+void AvContextTable::serve(ExecutionNodes &nodes, HwQueueSubmissions &queues)
 {
     AV_SCOPE("AvContextTable::serve");
     platform_.require_irql_at_most(Irql::dispatch, "AvContextTable::serve");
     SpinLockGuard locked(lock_);
     for (uint32_t slot = 0u; slot < max_contexts; slot++) {
         if (departed_[slot] != nullptr) {
-            node.finish(departed_[slot], UINT64_MAX);
+            nodes.finish(departed_[slot], UINT64_MAX);
             queues.completed_through(departed_[slot], UINT64_MAX);
             departed_[slot] = nullptr;
         }
@@ -667,7 +667,7 @@ void AvContextTable::serve(ExecutionNode &node, HwQueueSubmissions &queues)
         const bool     lost_now = lost(slot);
         const uint64_t completed = lost_now ? UINT64_MAX : binding.completed();
         wake(slot, binding.raised(), lost_now);
-        node.finish(contexts_[slot], completed);
+        nodes.finish(contexts_[slot], completed);
         queues.completed_through(contexts_[slot], completed);
     }
 }

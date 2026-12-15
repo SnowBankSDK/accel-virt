@@ -3,6 +3,7 @@
 
 #include "core/platform/platform.hpp"
 #include "core/support/status.hpp"
+#include "miniport/scheduling/execution_nodes.hpp"
 
 #include <stdint.h>
 
@@ -15,9 +16,9 @@ struct DxgkargControlModeBehaviorRecord;
 class DriverCapabilities {
 public:
     static constexpr uint32_t doorbell_store_bytes = 4u;
-    static constexpr uint32_t node_count = 2u;
-    static constexpr uint32_t packet_node = 0u;
-    static constexpr uint32_t hardware_queue_node = 1u;
+    static constexpr uint32_t packet_nodes = ExecutionNodes::count;
+    static constexpr uint32_t hardware_queue_node = packet_nodes;
+    static constexpr uint32_t node_count = packet_nodes + 1u;
     explicit DriverCapabilities(Platform &platform);
     void                 native_fences_allowed();
     void                 offer(const CapsetInfo &capset);

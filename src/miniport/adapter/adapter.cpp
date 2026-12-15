@@ -151,8 +151,8 @@ Adapter::Adapter(Platform &platform, void *physical_device_object)
       render_km_(platform, devices_),
       av_contexts_(platform, dxgkrnl_, allocations_, window_),
       hw_queues_(platform, contexts_), hw_submissions_(platform), hw_queue_contexts_(platform),
-      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), node_(platform), present_waiters_(platform), moved_(platform), progress_(platform, node_), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
-      cursor_(platform, sources_, device_), scanout_(platform, budget_, device_), presented_fence_(0u), presents_made_(0u), presents_shown_(0u), refreshes_owed_(0u), refreshed_at_(0u), refresh_waiting_(false), present_rows_(0u), presents_unmoved_(0u), presents_unticketed_(0u), presents_ticketed_(0u), presents_parked_(0u), presents_refused_(0u), presents_unpointed_(0u), last_present_flags_(0u), last_present_status_(0), last_present_destination_kind_(0u),
+      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), nodes_(platform), present_waiters_(platform), moved_(platform), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
+      cursor_(platform, sources_, device_), scanout_(platform, budget_, device_), completed_seen_(0u), presents_made_(0u), presents_shown_(0u), refreshes_owed_(0u), refreshed_at_(0u), refresh_waiting_(false), present_rows_(0u), presents_unmoved_(0u), presents_unticketed_(0u), presents_ticketed_(0u), presents_parked_(0u), presents_refused_(0u), presents_unpointed_(0u), last_present_flags_(0u), last_present_status_(0), last_present_destination_kind_(0u),
       display_changed_(0u), display_announced_(0u), scanout_period_(DisplayMode().period()), started_(false), luid_(0u), present_(true)
       {
           AV_SCOPE("Adapter::Adapter");
@@ -448,14 +448,14 @@ void Adapter::dpc_routine()
         platform_.log("avgpu: control queue harvest failed in the DPC");
     if (harvest && device_.object().harvest_cursor(completed) != Status::ok && budget_.allows())
         platform_.log("avgpu: cursor queue harvest failed in the DPC");
-    av_contexts_.serve(node_, hw_submissions_);
+    av_contexts_.serve(nodes_, hw_submissions_);
     if (harvest && presents_.constructed()) {
-        node_.finish(&presents_.object(), presents_.object().completed());
+        nodes_.finish(&presents_.object(), presents_.object().completed());
         present_waiters_.wake();
     }
     void        *overdue_owners[8] = {};
     uint32_t     named = 0u;
-    const uint32_t overdue = node_.release_overdue(now, overdue_owners, 8u, &named);
+    const uint32_t overdue = nodes_.release_overdue(now, overdue_owners, 8u, named);
     if (overdue != 0u && budget_.allows())
         StampedLine(platform_, luid_, "avgpu: a packet whose batch the host had not finished passed its deadline and was let go")
             .number("packets", overdue)
@@ -464,7 +464,7 @@ void Adapter::dpc_routine()
             .number("bound", av_contexts_.holds(overdue_owners[0]) ? 1u : 0u)
             .write();
     uint32_t returned = 0u;
-    if (node_.complete(notification_, &returned) != Status::ok && budget_.allows())
+    if (nodes_.complete(notification_, returned) != Status::ok && budget_.allows())
         StampedLine(platform_, luid_, "avgpu: a completion was refused in the DPC").write();
     if (returned != 0u && budget_.allows())
         StampedLine(platform_, luid_, "avgpu: packets still held went back to the scheduler that asked to preempt")
@@ -473,9 +473,9 @@ void Adapter::dpc_routine()
     if (hw_submissions_.complete(notification_) != Status::ok && budget_.allows())
         platform_.log("avgpu: a progress fence signal was refused in the DPC");
     constexpr uint32_t refreshes_per_present = 2u;
-    const uint32_t     fence = node_.current_fence();
-    const bool         completed_any = fence != presented_fence_;
-    presented_fence_ = fence;
+    const uint64_t     completed_now = nodes_.completed();
+    const bool         completed_any = completed_now != completed_seen_;
+    completed_seen_ = completed_now;
     const uint64_t made = platform_.load_atomic(presents_made_);
     if (made != presents_shown_) {
         presents_shown_ = made;
@@ -652,7 +652,8 @@ Status Adapter::answer_umd_private(const AdapterInfoQuery &request)
     uint8_t        bytes[UmdAdapterInfo::encoded_size] = {};
     size_t         written = 0u;
     const uint32_t room = request.output_size();
-    const Status   encoded = UmdAdapterInfo(luid_, features).encode(bytes, room < sizeof bytes ? room : sizeof bytes,
+    const Status   encoded = UmdAdapterInfo(luid_, features, contexts_.packet_node_for(platform_.current_process_id()))
+                                   .encode(bytes, room < sizeof bytes ? room : sizeof bytes,
                                                                     written);
     if (encoded != Status::ok) return Status::invalid_parameter;
     return request.write_output(bytes, static_cast<uint32_t>(written));
@@ -893,7 +894,8 @@ int32_t Adapter::collect_dbg_info(const DxgkargCollectDbgInfoRecord *collect)
         return NtStatus(Status::invalid_parameter).value();
     if (collect->pExtension != nullptr) platform_.zero(collect->pExtension, sizeof *collect->pExtension);
     const bool powered = device_.constructed();
-    const DebugReport report(platform_, started_, powered, powered ? device_.object().features() : 0u, node_);
+    const DebugReport report(platform_, started_, powered, powered ? device_.object().features() : 0u,
+                             *nodes_.find(0u));
     static_cast<void>(report.write(collect->pBuffer, collect->BufferSize));
     return NtStatus(Status::ok).value();
 }
@@ -1082,7 +1084,7 @@ Status Adapter::unbind_av(void *context)
 {
     AV_SCOPE("Adapter::unbind_av");
     const Status status = av_contexts_.unbind(context, answering_device());
-    av_contexts_.serve(node_, hw_submissions_);
+    av_contexts_.serve(nodes_, hw_submissions_);
     static_cast<void>(dxgkrnl_.queue_dpc());
     return status;
 }
@@ -1132,8 +1134,9 @@ int32_t Adapter::submit_command(const DxgkargSubmitCommandRecord *request)
 {
     AV_SCOPE("Adapter::submit_command");
     platform_.require_irql_at_most(Irql::dispatch, "Adapter::submit_command");
-    if (request == nullptr || request->NodeOrdinal != 0u) return NtStatus(Status::invalid_parameter).value();
-    const Status status = node_.submit(request->SubmissionFenceId);
+    ExecutionNode *const node = request != nullptr ? nodes_.find(request->NodeOrdinal) : nullptr;
+    if (node == nullptr) return NtStatus(Status::invalid_parameter).value();
+    const Status status = node->submit(request->SubmissionFenceId);
     if (status == Status::ok) static_cast<void>(dxgkrnl_.queue_dpc());
     return NtStatus(status).value();
 }
@@ -1142,8 +1145,9 @@ int32_t Adapter::preempt_command(const DxgkargPreemptCommandRecord *request)
 {
     AV_SCOPE("Adapter::preempt_command");
     platform_.require_irql_at_most(Irql::dispatch, "Adapter::preempt_command");
-    if (request == nullptr || request->NodeOrdinal != 0u) return NtStatus(Status::invalid_parameter).value();
-    const Status status = node_.preempt(request->PreemptionFenceId);
+    ExecutionNode *const node = request != nullptr ? nodes_.find(request->NodeOrdinal) : nullptr;
+    if (node == nullptr) return NtStatus(Status::invalid_parameter).value();
+    const Status status = node->preempt(request->PreemptionFenceId);
     static_cast<void>(dxgkrnl_.queue_dpc());
     return NtStatus(status).value();
 }
@@ -1152,8 +1156,9 @@ int32_t Adapter::query_current_fence(DxgkargQueryCurrentFenceRecord *request)
 {
     AV_SCOPE("Adapter::query_current_fence");
     platform_.require_irql_at_most(Irql::passive, "Adapter::query_current_fence");
-    if (request == nullptr || request->NodeOrdinal != 0u) return NtStatus(Status::invalid_parameter).value();
-    request->CurrentFence = node_.current_fence();
+    ExecutionNode *const node = request != nullptr ? nodes_.find(request->NodeOrdinal) : nullptr;
+    if (node == nullptr) return NtStatus(Status::invalid_parameter).value();
+    request->CurrentFence = node->current_fence();
     return NtStatus(Status::ok).value();
 }
 
@@ -1171,7 +1176,7 @@ int32_t Adapter::reset_from_timeout()
     AV_SCOPE("Adapter::reset_from_timeout");
     platform_.require_irql_at_most(Irql::passive, "Adapter::reset_from_timeout");
     InvariantScope<Adapter> guard(platform_, *this, "reset_from_timeout");
-    node_.reset();
+    nodes_.reset();
     hw_submissions_.abandon();
     return NtStatus(power_down()).value();
 }
@@ -1183,7 +1188,7 @@ int32_t Adapter::restart_from_timeout()
     InvariantScope<Adapter> guard(platform_, *this, "restart_from_timeout");
     const Status status = started_ ? power_up() : Status::ok;
     if (status != Status::ok) return NtStatus(status).value();
-    node_.restart();
+    nodes_.restart();
     return NtStatus(status).value();
 }
 
@@ -1897,7 +1902,7 @@ int32_t Adapter::query_engine_status(DxgkargQueryEngineStatusRecord *request)
     if (request == nullptr || request->NodeOrdinal >= DriverCapabilities::node_count ||
         request->EngineOrdinal != 0u)
         return NtStatus(Status::invalid_parameter).value();
-    if (request->NodeOrdinal != DriverCapabilities::packet_node || progress_.responsive())
+    if (nodes_.responsive(request->NodeOrdinal))
         request->EngineStatus |= engine_responsive;
     return NtStatus(Status::ok).value();
 }
@@ -1909,12 +1914,13 @@ int32_t Adapter::reset_engine(DxgkargResetEngineRecord *request)
     if (request == nullptr || request->NodeOrdinal >= DriverCapabilities::node_count ||
         request->EngineOrdinal != 0u)
         return NtStatus(Status::invalid_parameter).value();
-    if (request->NodeOrdinal != DriverCapabilities::packet_node) {
+    ExecutionNode *const node = nodes_.find(request->NodeOrdinal);
+    if (node == nullptr) {
         hw_submissions_.abandon();
         request->LastAbortedFenceId = 0u;
         return NtStatus(Status::ok).value();
     }
-    request->LastAbortedFenceId = node_.abort_pending();
+    request->LastAbortedFenceId = node->abort_pending();
     return NtStatus(Status::ok).value();
 }
 
@@ -2107,8 +2113,8 @@ int32_t Adapter::get_node_metadata(uint32_t node_and_adapter, DxgkNodeMetadataRe
     const uint32_t node = node_and_adapter & 0xFFFFu;
     if (metadata == nullptr || (node_and_adapter >> 16u) != 0u || node >= DriverCapabilities::node_count)
         return NtStatus(Status::invalid_parameter).value();
-    static constexpr char names[DriverCapabilities::node_count][9] = {"3DNode00", "3DNode01"};
-    const char *const     name = names[node];
+    char name[9] = "3DNode00";
+    name[7] = static_cast<char>('0' + node);
     *metadata = DxgkNodeMetadataRecord{};
     metadata->EngineType = engine_type_3d;
     metadata->GpuMmuSupported = 1u;
@@ -2117,7 +2123,7 @@ int32_t Adapter::get_node_metadata(uint32_t node_and_adapter, DxgkNodeMetadataRe
                                 (user_mode_submission_ ? node_user_mode_submission : 0u) |
                                 (HwQueueSubmissions::capacity << node_in_flight_hw_queue_buffers_shift)
                           : 0u;
-    for (uint32_t index = 0u; index + 1u < sizeof names[0]; index++)
+    for (uint32_t index = 0u; index + 1u < sizeof name; index++)
         metadata->FriendlyName[index] = static_cast<uint16_t>(name[index]);
     return NtStatus(Status::ok).value();
 }
@@ -2163,7 +2169,8 @@ int32_t Adapter::submit_command_virtual(const DxgkargSubmitCommandVirtualRecord 
 {
     AV_SCOPE("Adapter::submit_command_virtual");
     platform_.require_irql_at_most(Irql::passive, "Adapter::submit_command_virtual");
-    if (request == nullptr || request->NodeOrdinal != 0u) return NtStatus(Status::invalid_parameter).value();
+    ExecutionNode *const node = request != nullptr ? nodes_.find(request->NodeOrdinal) : nullptr;
+    if (node == nullptr) return NtStatus(Status::invalid_parameter).value();
     const Context *context = contexts_.find(request->hContext);
     if (context == nullptr || !context->admits(request->DmaBufferVirtualAddress))
         return NtStatus(Status::invalid_parameter).value();
@@ -2180,16 +2187,16 @@ int32_t Adapter::submit_command_virtual(const DxgkargSubmitCommandVirtualRecord 
         release.decode(static_cast<const uint8_t *>(request->pDmaBufferPrivateData),
                        request->DmaBufferPrivateDataSize) == Status::ok;
     Status       status = Status::ok;
-    const bool   presented = submit_present(*request, status, owner, awaited);
+    const bool   presented = submit_present(*node, *request, status, owner, awaited);
     if (!presented)
-        status = context->is_av() ? submit_av(*request, awaited)
-                 : releases        ? submit_release(*context, release, request->SubmissionFenceId, owner, awaited)
-                 : follows         ? submit_follow(*context, follow, request->SubmissionFenceId, owner, awaited)
-                                   : node_.submit(request->SubmissionFenceId);
+        status = context->is_av() ? submit_av(*node, *request, awaited)
+                 : releases ? submit_release(*node, *context, release, request->SubmissionFenceId, owner, awaited)
+                 : follows  ? submit_follow(*node, *context, follow, request->SubmissionFenceId, owner, awaited)
+                            : node->submit(request->SubmissionFenceId);
     if (status == Status::ok) {
         const bool done = presented ? presents_.object().completed() >= awaited
                                     : av_contexts_.completed_already(owner, awaited);
-        if (done && !presented) node_.finish(owner, awaited);
+        if (done && !presented) node->finish(owner, awaited);
         if (awaited == 0u || done) static_cast<void>(dxgkrnl_.queue_dpc());
         return NtStatus(Status::ok).value();
     }
@@ -2203,29 +2210,29 @@ int32_t Adapter::submit_command_virtual(const DxgkargSubmitCommandVirtualRecord 
     return NtStatus(Status::invalid_parameter).value();
 }
 
-Status Adapter::submit_av(const DxgkargSubmitCommandVirtualRecord &request, uint64_t &awaited)
+Status Adapter::submit_av(ExecutionNode &node, const DxgkargSubmitCommandVirtualRecord &request, uint64_t &awaited)
 {
     AV_SCOPE("Adapter::submit_av");
     const Status published = av_contexts_.submit(request.hContext,
                                                   static_cast<const uint8_t *>(request.pDmaBufferPrivateData),
                                                   request.DmaBufferPrivateDataSize, awaited);
     if (published != Status::ok) return published;
-    return node_.submit(request.SubmissionFenceId, request.hContext, awaited);
+    return node.submit(request.SubmissionFenceId, request.hContext, awaited);
 }
 
-Status Adapter::submit_follow(const Context &context, const FollowRecord &follow, uint32_t fence, void *&owner,
-                              uint64_t &awaited)
+Status Adapter::submit_follow(ExecutionNode &node, const Context &context, const FollowRecord &follow, uint32_t fence,
+                              void *&owner, uint64_t &awaited)
 {
     AV_SCOPE("Adapter::submit_follow");
     Context *const followed = contexts_.followed(context, follow.ring());
     if (followed == nullptr) return Status::invalid_parameter;
     owner = followed;
     awaited = av_contexts_.follow(followed, follow.fence());
-    return node_.submit(fence, followed, awaited);
+    return node.submit(fence, followed, awaited);
 }
 
-Status Adapter::submit_release(const Context &context, const ReleaseRecord &release, uint32_t fence, void *&owner,
-                               uint64_t &awaited)
+Status Adapter::submit_release(ExecutionNode &node, const Context &context, const ReleaseRecord &release,
+                               uint32_t fence, void *&owner, uint64_t &awaited)
 {
     AV_SCOPE("Adapter::submit_release");
     Context *const released = contexts_.followed(context, release.ring());
@@ -2233,11 +2240,11 @@ Status Adapter::submit_release(const Context &context, const ReleaseRecord &rele
     owner = released;
     const Status published = av_contexts_.release_batch(released, release, awaited);
     if (published != Status::ok) return published;
-    return node_.submit(fence, released, awaited);
+    return node.submit(fence, released, awaited);
 }
 
-bool Adapter::submit_present(const DxgkargSubmitCommandVirtualRecord &request, Status &status, void *&owner,
-                             uint64_t &awaited)
+bool Adapter::submit_present(ExecutionNode &node, const DxgkargSubmitCommandVirtualRecord &request, Status &status,
+                             void *&owner, uint64_t &awaited)
 {
     AV_SCOPE("Adapter::submit_present");
     PresentTicketRecord record;
@@ -2249,7 +2256,7 @@ bool Adapter::submit_present(const DxgkargSubmitCommandVirtualRecord &request, S
         return false;
     owner = &presents_.object();
     awaited = record.ticket();
-    status = node_.submit(request.SubmissionFenceId, owner, awaited);
+    status = node.submit(request.SubmissionFenceId, owner, awaited);
     static_cast<void>(platform_.add_atomic(presents_parked_, 1u));
     return true;
 }
@@ -2496,7 +2503,7 @@ void Adapter::report(StateWriter &writer)
     writer.flag("started", started_);
     writer.flag("present", present_);
     writer.flag("powering_down", transition_.held());
-    writer.number("presented_fence", presented_fence_);
+    writer.number("completed_seen", completed_seen_);
     writer.number("present_rows", platform_.load_atomic(present_rows_));
     writer.number("presents_unmoved", platform_.load_atomic(presents_unmoved_));
     writer.number("presents_unticketed", platform_.load_atomic(presents_unticketed_));
@@ -2521,7 +2528,7 @@ void Adapter::report(StateWriter &writer)
     shared_.report(writer);
     contexts_.report(writer);
     hw_queues_.report(writer);
-    node_.report(writer);
+    nodes_.report(writer);
     present_waiters_.report(writer);
     av_contexts_.report(writer);
     sources_.report(writer);

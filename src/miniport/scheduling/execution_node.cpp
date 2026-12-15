@@ -9,8 +9,8 @@
 
 namespace av {
 
-ExecutionNode::ExecutionNode(Platform &platform)
-    : platform_(platform), lock_(platform, LockRank::execution_node), pending_{}, head_(0u), count_(0u),
+ExecutionNode::ExecutionNode(Platform &platform, uint32_t ordinal)
+    : platform_(platform), ordinal_(ordinal), lock_(platform, LockRank::execution_node), pending_{}, head_(0u), count_(0u),
       last_submitted_(0u), last_completed_(0u), preemption_fence_(0u), preemption_requested_(false),
       stopped_(false), progress_time_(0u), owners_{}, awaited_{}, queued_at_{}, preempted_(0u), ready_at_{},
       completed_(0u), answer_time_(0u), answer_worst_(0u), answer_slow_(0u), answer_slower_(0u), held_(0u), held_time_(0u), held_worst_(0u)
@@ -152,14 +152,14 @@ Status ExecutionNode::complete(InterruptNotification &notification, uint32_t *re
     platform_.require_irql_at_most(Irql::dispatch, "ExecutionNode::complete");
     uint32_t fence = 0u;
     while (take(fence)) {
-        const Status status = notification.report_completed(fence);
+        const Status status = notification.report_completed(fence, ordinal_);
         if (status != Status::ok) return status;
     }
     uint32_t last_completed = 0u;
     uint32_t taken_back = 0u;
     if (!take_preemption(fence, last_completed, taken_back)) return Status::ok;
     if (returned != nullptr) *returned = taken_back;
-    return notification.report_preempted(fence, last_completed);
+    return notification.report_preempted(fence, last_completed, ordinal_);
 }
 
 uint32_t ExecutionNode::current_fence()
@@ -228,12 +228,20 @@ uint32_t ExecutionNode::pending()
     return count_;
 }
 
+uint64_t ExecutionNode::completed()
+{
+    AV_SCOPE("ExecutionNode::completed");
+    platform_.require_irql_at_most(Irql::dispatch, "ExecutionNode::completed");
+    SpinLockGuard lock(lock_);
+    return completed_;
+}
+
 void ExecutionNode::report(StateWriter &writer)
 {
     AV_SCOPE("ExecutionNode::report");
     platform_.require_irql_at_most(Irql::dispatch, "ExecutionNode::report");
     const SpinLockTryGuard guard(lock_);
-    writer.open("execution_node", 0u);
+    writer.open("execution_node", ordinal_);
     writer.flag("busy", !guard.held());
     if (guard.held()) {
         writer.number("pending", count_);

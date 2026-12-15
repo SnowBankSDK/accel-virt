@@ -26,7 +26,7 @@ namespace {
 class Fixture {
 public:
     Fixture() : dxgkrnl_(platform_, function_), interface_(platform_), notification_(platform_, interface_),
-                node_(platform_), progress_(platform_, node_)
+                node_(platform_, 0u), progress_(platform_, node_)
     {
         if (interface_.initialize(&dxgkrnl_.record()) != Status::ok)
             av::TestRegistry::instance().record_failure(__FILE__, __LINE__, "interface");
