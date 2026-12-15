@@ -517,7 +517,8 @@ TEST(display_clock, the_report_sums_every_head_s_posts_drops_and_held_blanks_and
   CHECK_STATUS(rig.clock.attach(page), Status::ok);
   av::StateWriter empty(dump, sizeof dump);
   rig.clock.report(empty);
-  CHECK(std::strcmp(empty.dump(), "display_clock/0 posts=0 posts_dropped=0 blanks_held=0") == 0);
+  CHECK(std::strcmp(empty.dump(), "display_clock/0 posts=0 posts_dropped=0 blanks_held=0 blanks=0 blanks_late=0 blanks_passed_unseen=0 "
+                                  "latest_microseconds=0") == 0);
   VblankRecord record;
   rig.clock.post(0u, 1u, 0x10u);
   rig.clock.post(3u, 1u, 0x30u);
@@ -536,7 +537,8 @@ TEST(display_clock, the_report_sums_every_head_s_posts_drops_and_held_blanks_and
   rig.clock.post(3u, 2u, 0x31u);
   av::StateWriter counted(dump, sizeof dump);
   rig.clock.report(counted);
-  CHECK(std::strcmp(counted.dump(), "display_clock/0 posts=5 posts_dropped=1 blanks_held=2") == 0);
+  CHECK(std::strcmp(counted.dump(), "display_clock/0 posts=5 posts_dropped=1 blanks_held=2 blanks=32 blanks_late=0 blanks_passed_unseen=0 "
+                                    "latest_microseconds=0") == 0);
   CHECK(rig.clock.invariants_hold()); }
 
 TEST(display_clock, a_wake_that_passes_several_blanks_while_held_counts_each_of_them)
@@ -557,5 +559,22 @@ TEST(display_clock, a_wake_that_passes_several_blanks_while_held_counts_each_of_
   CHECK_EQ(record.latched(), 1u);
   av::StateWriter counted(dump, sizeof dump);
   rig.clock.report(counted);
-  CHECK(std::strcmp(counted.dump(), "display_clock/0 posts=2 posts_dropped=0 blanks_held=4") == 0);
+  CHECK(std::strcmp(counted.dump(), "display_clock/0 posts=2 posts_dropped=0 blanks_held=4 blanks=32 blanks_late=0 blanks_passed_unseen=48 "
+                                    "latest_microseconds=0") == 0);
+  CHECK(rig.clock.invariants_hold()); }
+
+TEST(display_clock, a_wake_more_than_a_millisecond_after_its_blank_is_counted_late_with_how_late_it_was)
+{ Rig rig;
+  char dump[256];
+  CHECK_STATUS(rig.clock.initialize(), Status::ok);
+  CHECK_STATUS(rig.clock.attach(page), Status::ok);
+  VblankRecord record;
+  rig.host.set_clock(start_at + period_60 + 500000u);
+  CHECK(rig.reaches(page, 15u, 1u, record));
+  rig.host.set_clock(start_at + 2u * period_60 + 2500000u);
+  CHECK(rig.reaches(page, 15u, 2u, record));
+  av::StateWriter counted(dump, sizeof dump);
+  rig.clock.report(counted);
+  CHECK(std::strcmp(counted.dump(), "display_clock/0 posts=0 posts_dropped=0 blanks_held=0 blanks=32 blanks_late=16 blanks_passed_unseen=0 "
+                                    "latest_microseconds=2500") == 0);
   CHECK(rig.clock.invariants_hold()); }

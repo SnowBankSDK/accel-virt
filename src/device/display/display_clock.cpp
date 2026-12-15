@@ -10,7 +10,8 @@ namespace av {
 
 DisplayClock::DisplayClock(Host &host, FenceInterrupts &interrupts, HostRoutine show, void *show_context)
     : host_(host), interrupts_(interrupts), show_(show), show_context_(show_context), show_call_(host), lock_(nullptr),
-      wake_(nullptr), thread_(nullptr), stopping_(false), show_queued_(false), page_(host), schedules_(),
+      wake_(nullptr), thread_(nullptr), stopping_(false), show_queued_(false), blanks_(0u), blanks_late_(0u),
+      blanks_passed_unseen_(0u), latest_nanoseconds_(0u), page_(host), schedules_(),
       latches_()
       {
           AV_SCOPE("DisplayClock::DisplayClock");
@@ -224,6 +225,13 @@ bool DisplayClock::pass(uint32_t head, uint64_t now)
     const uint64_t  before = schedule.sequence();
     const uint64_t  passed = schedule.advance(now);
     if (passed == 0u) return false;
+    // How well the host wakes this thread is what the guest's frame pacing rests on, so it is counted.
+    constexpr uint64_t late = 1000000u;
+    const uint64_t     behind = now > schedule.last() ? now - schedule.last() : 0u;
+    blanks_++;
+    blanks_passed_unseen_ += passed - 1u;
+    if (behind > late) blanks_late_++;
+    if (behind > latest_nanoseconds_) latest_nanoseconds_ = behind;
     FrameLatch &latch = latches_[head];
     if (latch.latch(passed) && !show_queued_) {
         show_queued_ = true;
@@ -267,11 +275,16 @@ void DisplayClock::report(StateWriter &writer) const
         dropped += latch.posts_dropped();
         held += latch.blanks_held();
     }
+    const uint64_t blanks = blanks_, blanks_late = blanks_late_, unseen = blanks_passed_unseen_, latest = latest_nanoseconds_;
     host_.unlock_mutex(lock_);
     writer.open("display_clock", 0u);
     writer.number("posts", posts);
     writer.number("posts_dropped", dropped);
     writer.number("blanks_held", held);
+    writer.number("blanks", blanks);
+    writer.number("blanks_late", blanks_late);
+    writer.number("blanks_passed_unseen", unseen);
+    writer.number("latest_microseconds", latest / 1000u);
     writer.close();
 }
 

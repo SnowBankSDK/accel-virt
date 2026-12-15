@@ -59,6 +59,10 @@ private:
     void            *thread_;
     bool             stopping_;
     bool             show_queued_;
+    uint64_t         blanks_;
+    uint64_t         blanks_late_;
+    uint64_t         blanks_passed_unseen_;
+    uint64_t         latest_nanoseconds_;
     ClockPageWindow  page_;
     VblankSchedule   schedules_[heads];
     FrameLatch       latches_[heads];
