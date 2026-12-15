@@ -4,7 +4,7 @@
 
 namespace av {
 
-ByteLedger::ByteLedger() : cap_(UINT64_MAX), used_(0u), reserved_(0u), refusals_(0u), relief_(nullptr)
+ByteLedger::ByteLedger() : cap_(UINT64_MAX), used_(0u), reserved_(0u), passing_(0u), refusals_(0u), relief_(nullptr)
 {
     AV_SCOPE("ByteLedger::ByteLedger");
 }
@@ -92,6 +92,50 @@ void ByteLedger::spend_reserved(uint64_t bytes)
 {
     AV_SCOPE("ByteLedger::spend_reserved");
     lessen_reserved(bytes);
+}
+
+// Reserved bytes on their way to an allocator that takes from this ledger itself: they stay used, so nothing else is
+// admitted into their room, and the next takes are covered by them before any is judged. recall() gives back the
+// part no take claimed.
+void ByteLedger::pass(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::pass");
+    lessen_reserved(bytes);
+    return_passing(bytes);
+}
+
+void ByteLedger::recall(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::recall");
+    const uint64_t unclaimed = claim_passing(bytes);
+    if (unclaimed != 0u) give(unclaimed);
+}
+
+uint64_t ByteLedger::claim_passing(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::claim_passing");
+    uint64_t passing = __atomic_load_n(&passing_, __ATOMIC_ACQUIRE);
+    uint64_t claimed = 0u;
+    do {
+        claimed = bytes < passing ? bytes : passing;
+    } while (claimed != 0u &&
+             !__atomic_compare_exchange_n(&passing_, &passing, passing - claimed, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    return claimed;
+}
+
+void ByteLedger::return_passing(uint64_t bytes)
+{
+    AV_SCOPE("ByteLedger::return_passing");
+    uint64_t passing = __atomic_load_n(&passing_, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&passing_, &passing, bytes > UINT64_MAX - passing ? UINT64_MAX : passing + bytes,
+                                        true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+    }
+}
+
+uint64_t ByteLedger::passing() const
+{
+    AV_SCOPE("ByteLedger::passing");
+    return __atomic_load_n(&passing_, __ATOMIC_ACQUIRE);
 }
 
 void ByteLedger::refill_reserved(uint64_t bytes)

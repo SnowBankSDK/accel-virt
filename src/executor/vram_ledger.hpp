@@ -44,6 +44,7 @@ public:
 private:
     void     recompute();
     void     refresh();
+    [[nodiscard]] bool take_past_passing(uint64_t bytes, bool session);
     bool     charge_host(uint64_t bytes, bool session);
     bool     settle_spill();
     uint64_t policy_cap() const;

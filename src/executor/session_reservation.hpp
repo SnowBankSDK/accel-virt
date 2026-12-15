@@ -19,6 +19,8 @@ public:
     [[nodiscard]] bool take(uint64_t bytes, bool session);
     void               give(uint64_t bytes);
     uint64_t           draw(uint64_t bytes);
+    uint64_t           lend(uint64_t bytes);
+    void               recall(uint64_t bytes);
     void               restore(uint64_t bytes);
     void               surrender(uint64_t bytes);
     uint64_t           close();

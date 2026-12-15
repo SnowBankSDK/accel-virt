@@ -163,3 +163,61 @@ TEST(byte_ledger, the_reserved_count_neither_wraps_below_zero_nor_past_the_top_a
   CHECK_EQ(ledger.charged(), 0u);
   ledger.refill_reserved(UINT64_MAX);
   CHECK_EQ(ledger.reserved(), UINT64_MAX); }
+
+TEST(byte_ledger_passing, passed_bytes_stay_used_and_cover_the_next_take_unjudged)
+{ HostRamLedger ledger;
+  ledger.budget(4 * gib);
+  CHECK(ledger.reserve(3 * gib));
+  ledger.pass(3 * gib);
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(ledger.reserved(), 0u);
+  CHECK_EQ(ledger.passing(), 3 * gib);
+  CHECK(ledger.take(2 * gib));
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(ledger.passing(), gib);
+  CHECK(ledger.take_session(gib / 2u));
+  CHECK_EQ(ledger.used(), 3 * gib);
+  CHECK_EQ(ledger.passing(), gib / 2u);
+  ledger.recall(3 * gib);
+  CHECK_EQ(ledger.passing(), 0u);
+  CHECK_EQ(ledger.used(), 3 * gib - gib / 2u);
+  ledger.recall(gib);
+  CHECK_EQ(ledger.used(), 3 * gib - gib / 2u); }
+
+TEST(byte_ledger_passing, a_take_refused_past_what_passes_leaves_the_passing_bytes)
+{ HostRamLedger ledger;
+  ledger.budget(2 * gib);
+  CHECK(ledger.reserve(gib));
+  ledger.pass(gib);
+  CHECK(!ledger.take(3 * gib));
+  CHECK(!ledger.take_session(3 * gib));
+  CHECK_EQ(ledger.passing(), gib);
+  CHECK_EQ(ledger.used(), gib);
+  CHECK(ledger.take(2 * gib));
+  CHECK_EQ(ledger.passing(), 0u);
+  CHECK_EQ(ledger.used(), 2 * gib); }
+
+TEST(byte_ledger_passing, video_memory_that_passes_is_not_judged_again_by_the_cap_or_the_host)
+{ HostRamLedger host;
+  host.budget(2 * gib);
+  VramLedger vram;
+  vram.share_host_ram(&host);
+  vram.learn(64 * gib);
+  CHECK(vram.reserve(gib));
+  vram.pass(gib);
+  CHECK(host.take(gib));
+  CHECK(vram.take(gib));
+  CHECK_EQ(vram.used(), gib);
+  CHECK_EQ(host.used(), 2 * gib);
+  CHECK(vram.reserve(0u));
+  vram.give(gib);
+  host.give(gib);
+  CHECK(vram.reserve(gib));
+  vram.pass(gib);
+  CHECK(host.take(gib));
+  CHECK(!vram.take(2 * gib));
+  CHECK(!vram.take_session(2 * gib));
+  CHECK_EQ(vram.passing(), gib);
+  CHECK(vram.take_session(gib));
+  CHECK_EQ(vram.passing(), 0u);
+  CHECK_EQ(vram.used(), gib); }

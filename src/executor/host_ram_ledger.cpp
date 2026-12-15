@@ -117,21 +117,29 @@ uint64_t HostRamLedger::admissible_video() const
 bool HostRamLedger::take_above(uint64_t bytes, uint64_t above)
 {
     AV_SCOPE("HostRamLedger::take_above");
-    if (!admit(bytes, above)) {
+    const uint64_t covered = claim_passing(bytes);
+    const uint64_t rest = bytes - covered;
+    if (rest == 0u) return true;
+    if (!admit(rest, above)) {
         __atomic_fetch_add(&tight_refusals_, 1u, __ATOMIC_RELAXED);
         refuse();
         relieve();
+        return_passing(covered);
         return false;
     }
-    if (ByteLedger::take(bytes)) return true;
-    restore(bytes);
+    if (ByteLedger::take(rest)) return true;
+    restore(rest);
+    return_passing(covered);
     return false;
 }
 
 bool HostRamLedger::take_session(uint64_t bytes)
 {
     AV_SCOPE("HostRamLedger::take_session");
-    return ByteLedger::take(bytes);
+    const uint64_t covered = claim_passing(bytes);
+    if (covered == bytes || ByteLedger::take(bytes - covered)) return true;
+    return_passing(covered);
+    return false;
 }
 
 void HostRamLedger::give(uint64_t bytes)

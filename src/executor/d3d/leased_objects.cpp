@@ -24,13 +24,14 @@ void LeasedObjects::draw_from(SessionLease *lease)
     lease_ = lease;
 }
 
-// The lease's idle bytes go back to the ledger before the host makes the object, so the host's own allocation fits
-// under the cap; settle() takes back whatever no kept object was assigned.
+// The lease's idle bytes pass to the ledger before the host makes the object: the host's own allocation takes them
+// there without being judged again, since a lease the session was granted is memory it was promised. settle() takes
+// back whatever no kept object was assigned.
 void LeasedObjects::charge(uint64_t bytes)
 {
     AV_SCOPE("LeasedObjects::charge");
     if (lease_ == nullptr || bytes == 0u || charges_.reserve(charges_.count() + 1u) != Status::ok) return;
-    drawn_ += lease_->of(kind_).draw(UINT64_MAX);
+    drawn_ += lease_->of(kind_).lend(UINT64_MAX);
     pending_ += bytes;
 }
 
@@ -71,6 +72,7 @@ void LeasedObjects::recharge(uint32_t id, uint64_t bytes)
 void LeasedObjects::settle()
 {
     AV_SCOPE("LeasedObjects::settle");
+    if (lease_ != nullptr) lease_->of(kind_).recall(drawn_);
     restore(drawn_ - owed_);
     drawn_ = 0u;
     owed_ = 0u;

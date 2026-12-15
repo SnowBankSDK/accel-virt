@@ -75,6 +75,22 @@ uint64_t SessionReservation::draw(uint64_t bytes)
     return claimed;
 }
 
+// The session's idle bytes pass to an allocator that takes from the ledger itself: they stay admitted on the way.
+uint64_t SessionReservation::lend(uint64_t bytes)
+{
+    AV_SCOPE("SessionReservation::lend");
+    if (ledger_ == nullptr) return 0u;
+    const uint64_t claimed = claim(bytes);
+    if (claimed != 0u) ledger_->pass(claimed);
+    return claimed;
+}
+
+void SessionReservation::recall(uint64_t bytes)
+{
+    AV_SCOPE("SessionReservation::recall");
+    if (ledger_ != nullptr && bytes != 0u) ledger_->recall(bytes);
+}
+
 void SessionReservation::restore(uint64_t bytes)
 {
     AV_SCOPE("SessionReservation::restore");

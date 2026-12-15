@@ -3,6 +3,7 @@
 #include "executor/session_lease.hpp"
 #include "executor/shim/host_heap.hpp"
 #include "executor/vram_ledger.hpp"
+#include "harness/executor/fake_memory_gauge.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/platform/mock_platform.hpp"
 #include "proto/submission/lease_record.hpp"
@@ -202,3 +203,36 @@ TEST(leased_objects, objects_of_the_host_kind_draw_from_the_host_lease_only)
   CHECK_EQ(lease.idle(av::LeaseRecord::Kind::host), 32u * mib);
   staging.draw_from(nullptr);
   static_cast<void>(lease.close()); }
+
+TEST(leased_objects, a_granted_lease_is_not_judged_again_when_the_host_makes_its_object)
+{ av::HostRamLedger host;
+  av::FakeMemoryGauge gauge;
+  gauge.free_bytes = 6u * (std::uint64_t{1} << 30u);
+  host.watch(&gauge);
+  host.floor(4u * (std::uint64_t{1} << 30u));
+  av::HostHeap heap;
+  av::VramLedger ledger;
+  ledger.share_host_ram(&host);
+  ledger.learn(std::uint64_t{64} << 30u);
+  av::SessionLease lease;
+  lease.bind(&ledger, nullptr);
+  CHECK_EQ(lease.extend(0u, 256u * mib, 0u), 256u * mib);
+  av::LeasedObjects leased(heap);
+  leased.draw_from(&lease);
+  gauge.set(4u * (std::uint64_t{1} << 30u), av::HostRamLedger::refresh_ms);
+  CHECK(!ledger.take(mib));
+  leased.charge(256u * mib);
+  CHECK(ledger.take(256u * mib));
+  leased.assign(7u);
+  leased.settle();
+  CHECK(leased.invariants_hold());
+  CHECK_EQ(ledger.passing(), 0u);
+  CHECK_EQ(ledger.used(), 256u * mib);
+  CHECK_EQ(host.used(), 256u * mib);
+  CHECK_EQ(lease.idle(device), 0u);
+  ledger.give(256u * mib);
+  leased.release(7u);
+  CHECK_EQ(lease.idle(device), 256u * mib);
+  leased.draw_from(nullptr);
+  static_cast<void>(lease.close());
+  CHECK_EQ(ledger.used(), 0u); }

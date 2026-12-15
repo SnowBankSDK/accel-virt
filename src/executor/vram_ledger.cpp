@@ -91,20 +91,28 @@ VramBudgetSource *VramLedger::follow(VramBudgetSource *source)
 bool VramLedger::take(uint64_t bytes)
 {
     AV_SCOPE("VramLedger::take");
-    refresh();
-    if (!ByteLedger::take(bytes) || !charge_host(bytes, false)) return false;
-    if (settle_spill()) return true;
-    give(bytes);
-    return false;
+    return take_past_passing(bytes, false);
 }
 
 bool VramLedger::take_session(uint64_t bytes)
 {
     AV_SCOPE("VramLedger::take_session");
+    return take_past_passing(bytes, true);
+}
+
+bool VramLedger::take_past_passing(uint64_t bytes, bool session)
+{
+    AV_SCOPE("VramLedger::take_past_passing");
     refresh();
-    if (!ByteLedger::take(bytes) || !charge_host(bytes, true)) return false;
+    const uint64_t covered = claim_passing(bytes);
+    const uint64_t rest = bytes - covered;
+    if (rest != 0u && (!ByteLedger::take(rest) || !charge_host(rest, session))) {
+        return_passing(covered);
+        return false;
+    }
     if (settle_spill()) return true;
-    give(bytes);
+    give(rest);
+    return_passing(covered);
     return false;
 }
 

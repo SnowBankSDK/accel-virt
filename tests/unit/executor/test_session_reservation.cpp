@@ -1,4 +1,5 @@
 #include "executor/byte_ledger.hpp"
+#include "executor/host_ram_ledger.hpp"
 #include "executor/session_reservation.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -139,3 +140,23 @@ TEST(session_reservation, a_take_the_ledger_refuses_puts_the_idle_room_it_claime
   CHECK_EQ(reservation.idle(), 6u * mib);
   CHECK_EQ(ledger.reserved(), 6u * mib);
   CHECK_EQ(ledger.charged(), 0u); }
+
+TEST(session_reservation, lent_bytes_pass_through_the_ledger_and_the_unclaimed_part_is_recalled)
+{ av::HostRamLedger ledger;
+  ledger.budget(std::uint64_t{64} << 20u);
+  av::SessionReservation reservation;
+  CHECK_EQ(reservation.lend(1u), 0u);
+  reservation.recall(1u);
+  reservation.bind(&ledger);
+  CHECK_EQ(reservation.grant(std::uint64_t{32} << 20u, 0u), std::uint64_t{32} << 20u);
+  CHECK_EQ(reservation.lend(UINT64_MAX), std::uint64_t{32} << 20u);
+  CHECK_EQ(reservation.lend(UINT64_MAX), 0u);
+  CHECK_EQ(reservation.idle(), 0u);
+  CHECK_EQ(ledger.passing(), std::uint64_t{32} << 20u);
+  CHECK_EQ(ledger.used(), std::uint64_t{32} << 20u);
+  reservation.recall(0u);
+  CHECK_EQ(ledger.passing(), std::uint64_t{32} << 20u);
+  reservation.recall(std::uint64_t{32} << 20u);
+  CHECK_EQ(ledger.passing(), 0u);
+  CHECK_EQ(ledger.used(), 0u);
+  static_cast<void>(reservation.close()); }
