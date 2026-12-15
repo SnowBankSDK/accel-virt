@@ -89,6 +89,39 @@ TEST(memory_lease, a_refused_extension_answers_out_of_memory_without_a_return)
   rig.transport.refuse_all(false);
   CHECK(rig.guest.take(rig.transport, device, 64 * mib)); }
 
+TEST(memory_lease, a_take_the_host_refuses_gives_back_what_the_session_keeps_idle_of_the_other_kind_and_asks_again)
+{ VramLedger ledger;
+  ledger.learn(gib);
+  SessionLease host;
+  host.bind(&ledger, &ledger);
+  host.open();
+  LeaseHostTransport transport(host);
+  MemoryLease guest;
+  CHECK(guest.take(transport, device, 256 * mib));
+  guest.give(transport, device, 256 * mib);
+  VramAccount other(ledger);
+  CHECK(other.take(ledger.cap() - ledger.used()));
+  const std::uint64_t idle = guest.left(device);
+  CHECK(idle >= 64 * mib);
+  CHECK(guest.take(transport, LeaseRecord::Kind::host, 64 * mib));
+  CHECK_EQ(guest.left(device), 0u);
+  CHECK_EQ(host.idle(device), 0u);
+  CHECK(transport.returns() >= 1u);
+  CHECK(!guest.take(transport, LeaseRecord::Kind::host, gib));
+  CHECK(guest.invariants_hold()); }
+
+TEST(memory_lease, a_yield_gives_everything_idle_back_before_it_returns_and_says_when_there_was_nothing)
+{ Rig rig(gib);
+  CHECK(rig.create(256 * mib));
+  rig.destroy(256 * mib);
+  CHECK(rig.guest.left(device) != 0u);
+  CHECK(rig.guest.yield(rig.transport));
+  CHECK_EQ(rig.guest.left(device), 0u);
+  CHECK_EQ(rig.host.idle(device), 0u);
+  CHECK_EQ(rig.ledger.used(), 0u);
+  CHECK(!rig.guest.yield(rig.transport));
+  CHECK(rig.guest.invariants_hold()); }
+
 TEST(memory_lease, a_destroy_credits_the_lease_so_the_next_create_needs_no_round_trip)
 { Rig rig(8 * gib);
   CHECK(rig.create(64 * mib));

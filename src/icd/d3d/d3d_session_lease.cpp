@@ -36,6 +36,12 @@ void D3dSessionLease::give(LeaseRecord::Kind kind, uint64_t bytes)
     lease_.give(transport_, kind, bytes);
 }
 
+bool D3dSessionLease::yield()
+{
+    AV_SCOPE("D3dSessionLease::yield");
+    return lease_.yield(transport_);
+}
+
 uint64_t D3dSessionLease::left() const
 {
     AV_SCOPE("D3dSessionLease::left");

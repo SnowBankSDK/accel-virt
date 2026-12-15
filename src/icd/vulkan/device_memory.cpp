@@ -52,10 +52,14 @@ VkResult DeviceMemory::allocate(VkPhysicalDevice physical, VkDevice device, cons
     if (!types_.host_visible(info.memoryTypeIndex)) return allocate_leased(device, info, allocator, memory);
     if (info.allocationSize == 0u) return refusal();
     HostAllocation *made = nullptr;
-    const Status    opened =
+    Status          opened =
         connection_.channel().open_memory(info.allocationSize,
                                           HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex),
                                           this, made, owned_by(device));
+    if (opened != Status::ok && connection_.leased().yield(connection_.transport()))
+        opened = connection_.channel().open_memory(
+            info.allocationSize, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex), this, made,
+            owned_by(device));
     if (opened != Status::ok) {
         lines_.note("vkAllocateMemory: no host-visible memory, status", static_cast<uint64_t>(opened));
         return refusal(opened);

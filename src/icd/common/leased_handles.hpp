@@ -24,6 +24,7 @@ public:
     void               keep(uint64_t handle, LeaseRecord::Kind kind, uint64_t bytes);
     void               refund(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes);
     void               release(ClientTransport &transport, uint64_t handle);
+    [[nodiscard]] bool yield(ClientTransport &transport);
     void               reset();
 
 private:

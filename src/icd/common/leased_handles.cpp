@@ -36,6 +36,12 @@ void LeasedHandles::release(ClientTransport &transport, uint64_t handle)
     if (held_.take(handle, held)) lease_.give(transport, static_cast<LeaseRecord::Kind>(held.kind_), held.bytes_);
 }
 
+bool LeasedHandles::yield(ClientTransport &transport)
+{
+    AV_SCOPE("LeasedHandles::yield");
+    return lease_.yield(transport);
+}
+
 void LeasedHandles::reset()
 {
     AV_SCOPE("LeasedHandles::reset");

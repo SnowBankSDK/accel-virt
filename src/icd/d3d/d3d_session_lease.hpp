@@ -24,6 +24,7 @@ public:
     void               give(uint64_t bytes);
     [[nodiscard]] bool take(LeaseRecord::Kind kind, uint64_t bytes);
     void               give(LeaseRecord::Kind kind, uint64_t bytes);
+    [[nodiscard]] bool yield();
     uint64_t           left() const;
     uint64_t           extensions() const;
 

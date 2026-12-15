@@ -34,7 +34,16 @@ bool MemoryLease::take(ClientTransport &transport, LeaseRecord::Kind kind, uint6
         const uint64_t short_by = bytes > held ? bytes - held : bytes;
         const uint64_t granted = extend(transport, kind, short_by > chunk ? short_by : chunk, short_by);
         __atomic_fetch_add(&taken.left_, granted, __ATOMIC_ACQ_REL);
-        if (granted < short_by) return draw(taken, bytes);
+        if (granted < short_by) {
+            if (draw(taken, bytes)) return true;
+            // Where both kinds are one memory on the host, what this session keeps idle of the other kind is what
+            // the host has no more of: it goes back, and the host is asked once more.
+            if (!yield_but(transport, static_cast<uint32_t>(kind))) return false;
+            const uint64_t still = __atomic_load_n(&taken.left_, __ATOMIC_ACQUIRE);
+            const uint64_t need = bytes > still ? bytes - still : bytes;
+            __atomic_fetch_add(&taken.left_, extend(transport, kind, need, need), __ATOMIC_ACQ_REL);
+            return draw(taken, bytes);
+        }
         const uint64_t doubled = chunk < largest_chunk / 2u ? chunk * 2u : largest_chunk;
         const uint64_t asked = bytes < largest_chunk ? bytes : largest_chunk;
         __atomic_store_n(&taken.chunk_, asked > doubled ? asked : doubled, __ATOMIC_RELAXED);
@@ -68,8 +77,39 @@ void MemoryLease::settle(ClientTransport &transport, LeaseRecord::Kind kind, Poo
     do {
         if (left <= kept * kept_chunks) return;
     } while (!__atomic_compare_exchange_n(&settled.left_, &left, kept, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    send_back(transport, kind, left - kept);
+}
+
+// Memory the host maps into the guest is not leased, and is refused all the same while this session keeps a lease
+// idle. Everything idle goes back, and the host has taken it back when this returns: the answer to a request of
+// nothing follows the returns on the same stream.
+bool MemoryLease::yield(ClientTransport &transport)
+{
+    AV_SCOPE("MemoryLease::yield");
+    if (!yield_but(transport, LeaseRecord::kinds)) return false;
+    static_cast<void>(extend(transport, LeaseRecord::Kind::device, 0u, 0u));
+    return true;
+}
+
+bool MemoryLease::yield_but(ClientTransport &transport, uint32_t kept)
+{
+    AV_SCOPE("MemoryLease::yield_but");
+    bool yielded = false;
+    for (uint32_t index = 0u; index < LeaseRecord::kinds; index++) {
+        if (index == kept) continue;
+        const uint64_t idle = __atomic_exchange_n(&pools_[index].left_, uint64_t{0}, __ATOMIC_ACQ_REL);
+        if (idle == 0u) continue;
+        send_back(transport, static_cast<LeaseRecord::Kind>(index), idle);
+        yielded = true;
+    }
+    return yielded;
+}
+
+void MemoryLease::send_back(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes)
+{
+    AV_SCOPE("MemoryLease::send_back");
     uint8_t record[LeaseRecord::encoded_size] = {};
-    if (LeaseRecord(kind, left - kept, 0u).encode(record, sizeof record) != Status::ok) return;
+    if (LeaseRecord(kind, bytes, 0u).encode(record, sizeof record) != Status::ok) return;
     WireWriter request = transport.request_writer();
     request.copy_bytes(record, sizeof record);
     static_cast<void>(transport.send_async(CommandHeader::return_lease_id, request));

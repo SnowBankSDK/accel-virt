@@ -103,12 +103,16 @@ HRESULT D3dSession::open(uint32_t adapter)
 Status D3dSession::open_memory(uint64_t bytes, HostMemoryRequest memory, HostAllocation *&made)
 {
     AV_SCOPE("D3dSession::open_memory");
+    const Status opened = channel_.open_memory(bytes, memory, this, made);
+    if (opened == Status::ok || !lease_.constructed() || !lease_.object().yield()) return opened;
     return channel_.open_memory(bytes, memory, this, made);
 }
 
 Status D3dSession::adopt_memory(void *address, uint64_t bytes, HostMemoryRequest memory, HostAllocation *&made)
 {
     AV_SCOPE("D3dSession::adopt_memory");
+    const Status adopted = channel_.adopt_memory(address, bytes, memory, this, made);
+    if (adopted == Status::ok || !lease_.constructed() || !lease_.object().yield()) return adopted;
     return channel_.adopt_memory(address, bytes, memory, this, made);
 }
 

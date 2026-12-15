@@ -21,6 +21,7 @@ public:
 
     [[nodiscard]] bool take(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes);
     void               give(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes);
+    [[nodiscard]] bool yield(ClientTransport &transport);
     void               reset(const uint64_t *initial = LeaseRecord::initial_bytes);
     uint64_t           left(LeaseRecord::Kind kind) const;
     uint64_t           extensions() const;
@@ -36,6 +37,8 @@ private:
     bool     draw(Pool &pool, uint64_t bytes);
     uint64_t extend(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes, uint64_t least);
     void     settle(ClientTransport &transport, LeaseRecord::Kind kind, Pool &pool);
+    bool     yield_but(ClientTransport &transport, uint32_t kept);
+    void     send_back(ClientTransport &transport, LeaseRecord::Kind kind, uint64_t bytes);
     Pool    &pool(LeaseRecord::Kind kind);
 
     Pool     pools_[LeaseRecord::kinds];
