@@ -1,5 +1,7 @@
 #include "core/support/object_storage.hpp"
 #include "executor/d3d/d3d_backend.hpp"
+#include "executor/d3d/format_caps_rows.hpp"
+#include "executor/shim/d3d11_capabilities.hpp"
 #include "executor/host_memory_source.hpp"
 #include "executor/import_table.hpp"
 #include "executor/sharing/session_shares.hpp"
@@ -184,5 +186,54 @@ TEST(d3d_staging_device, a_staging_buffer_carries_every_byte_to_a_default_buffer
     CHECK_EQ(hresult, 0u);
     CHECK_EQ(read, std::uint64_t{bytes});
     CHECK(std::memcmp(sent, back, bytes) == 0);
+    CHECK_EQ(wire.refused(), 0u);
+}
+
+TEST(d3d_staging_device, every_mip_and_layer_of_a_96_bit_texture_the_host_reports_mips_for_reads_back_what_was_written)
+{
+    av::ExecutorLogRig    rig;
+    av::LoaderHostApis    apis(rig.log);
+    av::D3d11HostDevice  *device = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!staging_host(apis, device, source)) return;
+    StagingSession   session(rig, *device, *source);
+    av::D3dLoopback &wire = session.wire();
+    constexpr std::uint32_t rgb32_uint = 7u, mips = 4u, layers = 3u, edge = 16u, texel = 12u;
+    // What the guest is told of the format is what the host answers here. A device that has the format with linear
+    // tiling only makes no mipped array of it, and must not have said it does.
+    constexpr std::uint32_t supports_mip = 0x1000u;
+    static FormatCaps rows[256];
+    const std::uint64_t given = device->capabilities().formats().give(reinterpret_cast<std::uint8_t *>(rows), sizeof rows);
+    CHECK(given >= (rgb32_uint + 1u) * sizeof(FormatCaps));
+    if ((rows[rgb32_uint].support & supports_mip) == 0u) {
+        std::fprintf(stderr, "this GPU reports no mips for R32G32B32_UINT: its mipped arrays are not judged\n");
+        return;
+    }
+    ResourceDesc desc = texture_desc(rgb32_uint, usage_default);
+    desc.width = edge;
+    desc.height = edge;
+    desc.mip_levels = mips;
+    desc.depth_or_array = layers;
+    CHECK(av_d3d_CreateResource(wire, 10u, desc, 0u, 0u, 0u));
+    static std::uint8_t sent[edge * edge * texel], back[sizeof sent];
+    const Box whole = {};
+    for (std::uint32_t layer = 0u; layer < layers; layer++)
+        for (std::uint32_t mip = 0u; mip < mips; mip++) {
+            const std::uint32_t side = edge >> mip, row = side * texel, bytes = row * side, index = layer * mips + mip;
+            for (std::uint32_t at = 0u; at < bytes; at++) sent[at] = static_cast<std::uint8_t>(at * 3u + index * 29u + 1u);
+            CHECK(av_d3d_UpdateSubresource(wire, 10u, index, 0u, whole, row, bytes, 0u, sent, bytes));
+        }
+    for (std::uint32_t layer = 0u; layer < layers; layer++)
+        for (std::uint32_t mip = 0u; mip < mips; mip++) {
+            const std::uint32_t side = edge >> mip, row = side * texel, bytes = row * side, index = layer * mips + mip;
+            for (std::uint32_t at = 0u; at < bytes; at++) sent[at] = static_cast<std::uint8_t>(at * 3u + index * 29u + 1u);
+            std::uint32_t hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
+            std::uint64_t read = 0u;
+            std::memset(back, 0, sizeof back);
+            CHECK(av_d3d_ReadSubresource(wire, 10u, index, &hresult, &row_pitch, &depth_pitch, back, bytes, &read));
+            CHECK_EQ(hresult, 0u);
+            CHECK_EQ(read, std::uint64_t{bytes});
+            CHECK(std::memcmp(sent, back, bytes) == 0);
+        }
     CHECK_EQ(wire.refused(), 0u);
 }
