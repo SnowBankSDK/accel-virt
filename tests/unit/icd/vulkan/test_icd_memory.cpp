@@ -565,8 +565,13 @@ TEST(icd_memory, a_host_visible_allocation_refused_anywhere_is_out_of_device_mem
   CHECK_EQ(rig.allocate(page, 2u, memory), VK_ERROR_OUT_OF_DEVICE_MEMORY);
   CHECK_EQ(rig.rig().log().holding("no host-visible memory"), 2u);
   rig.host().blob_import(av::BlobImportAnswer::no_room, 0u);
+  rig.host().lease(0u);
+  rig.host().blob_import(av::BlobImportAnswer::no_room, 0u);
   CHECK_EQ(rig.allocate(page, 2u, memory), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK_EQ(rig.rig().log().holding("no host-visible memory"), 3u);
+  rig.host().blob_import(av::BlobImportAnswer::no_room, 0u);
+  CHECK_EQ(rig.allocate(page, 2u, memory), VK_ERROR_OUT_OF_HOST_MEMORY);
+  CHECK_EQ(rig.rig().log().holding("no host-visible memory"), 4u);
   const std::uint32_t escapes = rig.kmt().calls(MockKmt::Call::escape);
   CHECK_EQ(rig.allocate(0u, 1u, memory), VK_ERROR_OUT_OF_DEVICE_MEMORY);
   CHECK_EQ(rig.kmt().calls(MockKmt::Call::escape), escapes);

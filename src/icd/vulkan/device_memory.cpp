@@ -56,7 +56,7 @@ VkResult DeviceMemory::allocate(VkPhysicalDevice physical, VkDevice device, cons
         connection_.channel().open_memory(info.allocationSize,
                                           HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex),
                                           this, made, owned_by(device));
-    if (opened != Status::ok && connection_.leased().yield(connection_.transport()))
+    if (opened == Status::no_memory && connection_.leased().yield(connection_.transport()))
         opened = connection_.channel().open_memory(
             info.allocationSize, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex), this, made,
             owned_by(device));

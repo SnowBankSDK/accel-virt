@@ -69,6 +69,7 @@ public:
                                           std::uint64_t budget);
     void vk_lendable_memory_properties(std::uint32_t count, std::uint32_t lendable);
     void blob_import(std::uint32_t status, std::uint64_t memory);
+    void lease(std::uint64_t granted);
     void arena_import(std::uint64_t memory, std::uint32_t segments);
     void shared_object(std::uint32_t status, std::uint64_t wire_handle);
     void vk_queue_families(std::uint32_t count);

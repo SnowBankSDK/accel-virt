@@ -435,6 +435,8 @@ TEST(device_loss, an_import_the_host_has_no_room_for_is_out_of_host_memory)
 { LossRig rig;
   rig.host().vk_memory_properties(types, visible);
   rig.host().blob_import(av::BlobImportAnswer::no_room, 0u);
+  rig.host().lease(0u);
+  rig.host().blob_import(av::BlobImportAnswer::no_room, 0u);
   VkDeviceMemory memory = VK_NULL_HANDLE;
   CHECK_EQ(rig.allocate(page, 1u, memory), VK_ERROR_OUT_OF_HOST_MEMORY);
   CHECK(memory == VK_NULL_HANDLE);
