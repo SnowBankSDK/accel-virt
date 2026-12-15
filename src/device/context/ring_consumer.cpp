@@ -33,7 +33,7 @@ uint64_t watchdog_limit()
 }
 
 RingConsumer::RingConsumer(Host &host, FenceReporter &fences, BatchExecutor &batches)
-    : host_(host), fences_(fences), executor_(batches), ring_(), progress_(), held_(), watchdog_(watchdog_limit()), head_(0u), running_end_(0u), last_fence_(0u), batches_(0u), ordering_(nullptr), wake_(nullptr), clock_pairs_(EnvSetting("AV_PERFETTO").on()), prepared_(false),
+    : host_(host), fences_(fences), executor_(batches), ring_(), progress_(), held_(), watchdog_(watchdog_limit()), head_(0u), running_end_(0u), last_fence_(0u), batches_(0u), times_(), held_since_(0u), ordering_(nullptr), wake_(nullptr), clock_pairs_(EnvSetting("AV_PERFETTO").on()), prepared_(false),
       attached_(false), faulted_(false), serving_(false), publishing_(false)
       {
           AV_SCOPE("RingConsumer::RingConsumer");
@@ -170,11 +170,16 @@ Status RingConsumer::consume_next()
             fault(FaultCode::batch_order, "the session never ran what a lane batch follows, at", batch.after());
         return Status::invalid_state;
     }
+    const uint64_t arrived = host_.monotonic_nanoseconds();
     if (ordering_ != nullptr) ordering_->wait_before(*this, batch.published_at());
     note_clock(batch.published_at());
+    const uint64_t started = host_.monotonic_nanoseconds();
     __atomic_store_n(&running_end_, head_ + batch.span(), __ATOMIC_RELEASE);
     const Status ran = executor_.run(ring_, head_, batch);
     __atomic_store_n(&running_end_, 0u, __ATOMIC_RELEASE);
+    if (ordering_ != nullptr) times_.took(BatchTimes::Phase::ordering, started - arrived);
+    const uint64_t ended = host_.monotonic_nanoseconds();
+    times_.took(BatchTimes::Phase::running, ended - started, ended, batch.span());
     if (ran != Status::ok) {
         if (!executor_.abandoned()) fault(executor_.fault(), "the batch could not run, fence", batch.fence_id());
         return ran;
@@ -199,6 +204,7 @@ void RingConsumer::complete_or_hold(uint64_t fence)
         fences_.complete(fence);
         return;
     }
+    if (held_.empty()) held_since_ = host_.monotonic_nanoseconds();
     while (!held_.hold(fence, marked)) {
         if (settle()) continue;
         if (faulted_ || executor_.abandoned()) return;
@@ -231,6 +237,8 @@ bool RingConsumer::settle()
     const uint64_t newest = held_.release(reached);
     if (newest != 0u) fences_.complete(newest);
     if (held_.empty()) {
+        const uint64_t reached_at = host_.monotonic_nanoseconds();
+        times_.took(BatchTimes::Phase::gpu, reached_at - held_since_, reached_at, 0u);
         watchdog_.nothing_outstanding();
         return newest != 0u;
     }
@@ -381,6 +389,12 @@ uint64_t RingConsumer::last_fence() const
     AV_SCOPE("RingConsumer::last_fence");
     return last_fence_;
 }
+const BatchTimes &RingConsumer::times() const
+{
+    AV_SCOPE("RingConsumer::times");
+    return times_;
+}
+
 uint64_t RingConsumer::batches() const
 {
     AV_SCOPE("RingConsumer::batches");

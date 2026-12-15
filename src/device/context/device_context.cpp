@@ -205,6 +205,7 @@ void DeviceContext::report(StateWriter &writer)
     writer.number("last_fence", ring_.last_fence());
     writer.number("batches", ring_.batches());
     writer.flag("executor", executor_.created());
+    ring_.times().report(writer);
     worker_.report(writer);
     writer.close();
 }

@@ -2,6 +2,7 @@
 #define AV_RING_CONSUMER_HPP
 
 #include "core/support/status.hpp"
+#include "device/context/batch_times.hpp"
 #include "device/context/held_completions.hpp"
 #include "device/context/ring_window.hpp"
 #include "device/context/submission_watchdog.hpp"
@@ -48,6 +49,7 @@ public:
     void     order_with(D3dOrdering &ordering);
     uint64_t last_fence() const;
     uint64_t batches() const;
+    const BatchTimes &times() const;
 
     bool invariants_hold() const;
 
@@ -73,6 +75,8 @@ private:
     uint64_t     running_end_;
     uint64_t     last_fence_;
     uint64_t     batches_;
+    BatchTimes   times_;
+    uint64_t     held_since_;
     D3dOrdering *ordering_;
     void        *wake_;
     bool         clock_pairs_;
