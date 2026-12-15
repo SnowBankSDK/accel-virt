@@ -145,6 +145,8 @@ private:
                                        uint32_t copy_flags);
     HRESULT read_back(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity);
     HRESULT read_piece_of(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity);
+    HRESULT read_in_pieces(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity,
+                           size_t most);
     [[nodiscard]] bool read_for_map(const ResourceRecord &resource, uint32_t subresource, uint8_t *at, size_t bytes,
                                     const d3d::MapReadAnswer &answer);
     void   map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP type, UINT flags,

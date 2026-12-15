@@ -709,7 +709,7 @@ HRESULT D3d9Device::write_buffer(uint32_t id, uint32_t offset, const void *data,
         const uint32_t done = static_cast<uint32_t>(pieces.offset());
         const uint32_t piece = static_cast<uint32_t>(pieces.count());
         const uint64_t wanted_1[1] = {static_cast<uint64_t>(piece)};
-        if (!wire().make_room_for_blobs(wanted_1, 1u)) return lost(__func__);
+        if (!wire().make_room_for_blobs(wanted_1, 1u)) return E_OUTOFMEMORY;
         if (!d3d9proto::av_d3d9_WriteBuffer9(wire(), id, offset + done, pieces.first() ? flags : flags & ~write_discard,
                                              from + done, piece))
             return lost(__func__);
@@ -793,7 +793,7 @@ HRESULT D3d9Device::read_surface(const D3d9Resource &resource, uint32_t index, u
     const size_t capacity = (size_t{layout.row_bytes(level.width)} + pitch_slack) * layout.rows(level.height);
     if (capacity == 0u || !readback_room(capacity)) return E_OUTOFMEMORY;
     const uint64_t wanted_3[1] = {static_cast<uint64_t>(capacity)};
-    if (!wire().make_room_for_blobs(wanted_3, 1u)) return lost(__func__);
+    if (!wire().make_room_for_blobs(wanted_3, 1u)) return out_of_video_memory;
     uint32_t hresult = 1u, width = 0u, height = 0u, format = 0u;
     uint64_t read = 0u;
     const uint64_t started = clock_.microseconds();

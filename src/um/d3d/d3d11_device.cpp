@@ -372,14 +372,36 @@ bool D3d11Device::upload_piece_of(uint32_t resource, uint32_t subresource, const
 
 // S_OK, the host's answer when it refused the read, DXGI_ERROR_DEVICE_REMOVED when no answer came back, or
 // DXGI_ERROR_DRIVER_INTERNAL_ERROR when the host answered other bytes than the guest asked for.
+//
+// A read the host or the guest has no memory for (the arena cannot grow, or the host cannot make a copy as large as
+// the read) is tried again in pieces the reply itself carries: an application that filled its memory on purpose
+// still reads it, where failing the Map would cost it its device.
 HRESULT D3d11Device::read_back(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity)
 {
     AV_SCOPE("D3d11Device::read_back");
-    if (capacity <= TransferRoom::whole_read_most) return read_piece_of(resource, subresource, out, capacity);
+    const size_t   carried = wire().room().inline_read();
+    const uint64_t whole[1] = {static_cast<uint64_t>(capacity)};
+    HRESULT        read = E_OUTOFMEMORY;
+    if (capacity <= TransferRoom::whole_read_most) {
+        if (wire().make_room_for_blobs(whole, 1u)) read = read_piece_of(resource, subresource, out, capacity);
+    } else {
+        read = read_in_pieces(resource, subresource, out, capacity, TransferRoom::lent_bytes);
+    }
+    if (read != E_OUTOFMEMORY || carried == 0u) return read;
+    lines_.once("a read with no memory for its whole copy is made in pieces");
+    read = read_in_pieces(resource, subresource, out, capacity, carried);
+    return read == DXGI_ERROR_DRIVER_INTERNAL_ERROR ? E_OUTOFMEMORY : read;
+}
+
+HRESULT D3d11Device::read_in_pieces(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity,
+                                    size_t most)
+{
+    AV_SCOPE("D3d11Device::read_in_pieces");
     for (size_t offset = 0u; offset < capacity;) {
-        const size_t piece = capacity - offset < TransferRoom::lent_bytes ? capacity - offset : TransferRoom::lent_bytes;
+        const size_t   left = capacity - offset;
+        const size_t   piece = left < most ? left : most;
         const uint64_t wanted[1] = {static_cast<uint64_t>(piece)};
-        if (!wire().make_room_for_blobs(wanted, 1u)) return DXGI_ERROR_DEVICE_REMOVED;
+        if (piece > wire().room().inline_read() && !wire().make_room_for_blobs(wanted, 1u)) return E_OUTOFMEMORY;
         uint32_t hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
         uint64_t read = 0u;
         if (!d3dproto::av_d3d_ReadSubresourceRange(wire(), resource.stamp.id(), subresource, offset, &hresult, &row_pitch,
@@ -395,8 +417,6 @@ HRESULT D3d11Device::read_back(const ResourceRecord &resource, uint32_t subresou
 HRESULT D3d11Device::read_piece_of(const ResourceRecord &resource, uint32_t subresource, uint8_t *out, size_t capacity)
 {
     AV_SCOPE("D3d11Device::read_piece_of");
-    const uint64_t wanted_2[1] = {static_cast<uint64_t>(capacity)};
-    if (!wire().make_room_for_blobs(wanted_2, 1u)) return DXGI_ERROR_DEVICE_REMOVED;
     uint32_t hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
     uint64_t read = 0u;
     if (!d3dproto::av_d3d_ReadSubresource(wire(), resource.stamp.id(), subresource, &hresult, &row_pitch, &depth_pitch, out,
