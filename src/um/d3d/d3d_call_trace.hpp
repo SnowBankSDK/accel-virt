@@ -62,7 +62,6 @@ private:
     uint64_t count_;
     uint64_t calls_;
     uint32_t contexts_;
-    uint64_t started_;
 };
 
 template <typename... Arguments>

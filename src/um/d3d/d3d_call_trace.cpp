@@ -14,7 +14,7 @@ constexpr uint64_t default_count = 200000u;
 }
 
 D3dCallTrace::D3dCallTrace()
-    : file_(L"avumd-calls"), clock_(), caller_(), on_(false), skip_(0u), count_(0u), calls_(0u), contexts_(0u), started_(0u)
+    : file_(L"avumd-calls"), clock_(), caller_(), on_(false), skip_(0u), count_(0u), calls_(0u), contexts_(0u)
 {
     AV_SCOPE("D3dCallTrace::D3dCallTrace");
 }
@@ -35,7 +35,6 @@ void D3dCallTrace::open()
         count_ = first;
     }
     if (count_ == 0u) count_ = default_count;
-    started_ = clock_.microseconds();
     file_.open();
     on_ = true;
 }
@@ -49,7 +48,8 @@ bool D3dCallTrace::on() const
 uint64_t D3dCallTrace::microseconds() const
 {
     AV_SCOPE("D3dCallTrace::microseconds");
-    return clock_.microseconds() - started_;
+    // The machine's clock, not the time since this trace opened: the traces of two processes line up.
+    return clock_.microseconds();
 }
 
 uint32_t D3dCallTrace::number_context()
