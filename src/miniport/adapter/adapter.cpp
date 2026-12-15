@@ -151,7 +151,7 @@ Adapter::Adapter(Platform &platform, void *physical_device_object)
       render_km_(platform, devices_),
       av_contexts_(platform, dxgkrnl_, allocations_, window_),
       hw_queues_(platform, contexts_), hw_submissions_(platform), hw_queue_contexts_(platform),
-      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), node_(platform), present_waiters_(platform), progress_(platform, node_), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
+      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), node_(platform), present_waiters_(platform), moved_(platform), progress_(platform, node_), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
       cursor_(platform, sources_, device_), scanout_(platform, budget_, device_), presented_fence_(0u), presents_made_(0u), presents_shown_(0u), refreshes_owed_(0u), refreshed_at_(0u), refresh_waiting_(false), present_rows_(0u), presents_unmoved_(0u), presents_unticketed_(0u), presents_ticketed_(0u), presents_parked_(0u), presents_refused_(0u), presents_unpointed_(0u), last_present_flags_(0u), last_present_status_(0), last_present_destination_kind_(0u),
       display_changed_(0u), display_announced_(0u), scanout_period_(DisplayMode().period()), started_(false), luid_(0u), present_(true)
       {
@@ -1633,6 +1633,12 @@ uint64_t Adapter::move_presented_pixels(const DxgkargPresentRecord &request, Pre
         return 0u;
     }
     const SurfacePoint image = image_of(request, source, points);
+    constexpr uint32_t kind_bits = 8u;
+    moved_.note(source != nullptr ? source->allocation().shared_id() : 0u, image.point(),
+                static_cast<uint64_t>(destination->allocation().descriptor().kind()) |
+                    (static_cast<uint64_t>(source != nullptr ? source->allocation().descriptor().kind() : AllocationKind{})
+                     << kind_bits) |
+                    (destination->allocation().shared_id() << (2u * kind_bits)));
     PresentTicket ticket(platform_, budget_, presents_.constructed() && present_ ? &presents_.object() : nullptr,
                          immediate_mover(), image, surfaces_of(source, destination, image, filling));
     PresentBlit   blit(platform_, ticket, source != nullptr ? &read : nullptr, written);
@@ -2519,6 +2525,7 @@ void Adapter::report(StateWriter &writer)
     present_waiters_.report(writer);
     av_contexts_.report(writer);
     sources_.report(writer);
+    if (moved_.count() != 0u) moved_.report(writer, "moved");
     writer.close();
 }
 

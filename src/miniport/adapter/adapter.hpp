@@ -12,6 +12,7 @@
 #include "miniport/display/display_sources.hpp"
 #include "miniport/display/overlay_support.hpp"
 #include "miniport/display/edid.hpp"
+#include "miniport/display/flip_log.hpp"
 #include "miniport/display/hardware_cursor.hpp"
 #include "miniport/display/device_vblank.hpp"
 #include "miniport/memory/allocation_table.hpp"
@@ -397,6 +398,9 @@ private:
     bool                           user_mode_submission_;
     ExecutionNode                  node_;
     PresentWaiters                 present_waiters_;
+    // Which image of which surface each kernel present moved, and into what: a capture that shows an old frame
+    // was moved from an old image.
+    FlipLog                        moved_;
     EngineProgress                 progress_;
     PowerTransition                transition_;
     DeviceIdentity                 identity_;
