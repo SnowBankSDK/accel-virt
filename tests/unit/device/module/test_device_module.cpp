@@ -126,7 +126,7 @@ TEST(device_module_report, writes_every_live_device_under_its_slot)
   FreshModule fresh;
   DeviceModule &module = fresh.module();
   av::StateReporter &root = module;
-  char dump[512];
+  char dump[1024];
   av::StateWriter none(dump, sizeof dump);
   root.report(none);
   CHECK(std::strcmp(none.dump(), "module/0 devices=0") == 0);
@@ -139,7 +139,7 @@ TEST(device_module_report, writes_every_live_device_under_its_slot)
   CHECK(std::strcmp(one.dump(), "module/0 devices=1 lendings=0 lent_pages=0\n"
                                 "module/0/device/1 realized=true gpu=0 capsets=0 blobs=0 scanouts=0 "
                                 "host_window_bytes=0 contexts=0 driver_ok=false\n"
-                                "module/0/device/1/display_clock/0 posts=0 posts_dropped=0 blanks_held=0\n"
+                                "module/0/device/1/display_clock/0 posts=0 posts_dropped=0 blanks_held=0 blanks=0 blanks_late=0 blanks_passed_unseen=0 latest_microseconds=0\n"
                                 "module/0/device/1/host_blobs/0 live=0\n"
                                 "module/0/device/1/window_stats/0 attached=false stable=false\n"
                                 "module/0/device/1/contexts/0 live=0 reaping=0 refused_attaches=0\n"
