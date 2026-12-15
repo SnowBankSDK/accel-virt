@@ -1035,6 +1035,9 @@ void *OpenClBackend::on_clSVMAlloc(cl_context context, cl_svm_mem_flags flags, s
 {
     AV_SCOPE("OpenClBackend::on_clSVMAlloc");
     if (svm_.make_room() != Status::ok || svm_blocks_.make_room() != Status::ok) return nullptr;
+    // The guest reads the cap as the device's largest allocation, and a block above that is refused whatever the
+    // host's RAM could spare: the host's driver judges by its own, larger, figure.
+    if (size > device_memory_.advertised()) return nullptr;
     uint64_t claimed = 0u;
     if (device_memory_.claim(CL_MEM_ALLOC_HOST_PTR, size, claimed) != CL_SUCCESS) return nullptr;
     void *const allocated = ::clSVMAlloc(context, flags, size, alignment);

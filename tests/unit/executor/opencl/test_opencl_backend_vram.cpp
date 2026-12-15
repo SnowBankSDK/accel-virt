@@ -517,6 +517,22 @@ TEST(opencl_backend_host_ram, shared_virtual_memory_is_host_ram_and_is_refused_p
   rig.backend().shut_down();
   CHECK_EQ(host.used(), 0u); }
 
+TEST(opencl_backend_host_ram, shared_virtual_memory_above_the_largest_allocation_the_guest_reads_is_refused_with_host_ram_to_spare)
+{ av::HostRamLedger host;
+  Rig rig;
+  host.budget(64 * gib);
+  rig.backend().use_vram(&rig.ledger(), &host);
+  cl_ulong largest = 0u;
+  CHECK_EQ(rig.backend().on_clGetDeviceInfo(nullptr, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof largest, &largest, nullptr),
+           CL_SUCCESS);
+  CHECK(rig.backend().on_clSVMAlloc(svm_context(), 0u, static_cast<size_t>(largest) + 4096u, 0u) == nullptr);
+  CHECK_EQ(host.used(), 0u);
+  void *const whole = rig.backend().on_clSVMAlloc(svm_context(), 0u, static_cast<size_t>(largest), 0u);
+  CHECK(whole != nullptr);
+  rig.backend().on_clSVMFree(svm_context(), whole);
+  rig.backend().shut_down();
+  CHECK_EQ(host.used(), 0u); }
+
 TEST(opencl_backend_host_ram, a_host_resident_buffer_the_host_cannot_spare_is_out_of_host_memory_and_never_reaches_the_driver)
 { av::HostRamLedger host;
   av::FakeMemoryGauge gauge;
