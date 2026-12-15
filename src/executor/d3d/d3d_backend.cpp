@@ -981,6 +981,13 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         staging_leased_.settle();
     });
     const uint32_t misc = desc.misc_flags & kept_misc_flags;
+    // A resource the application only maps and copies is system memory to it and is leased as such. Made a default
+    // resource here it was video memory to the runtime all the same, and an application that had filled its video
+    // memory was refused the staging buffer it reads that memory through, after its creation had been answered.
+    const bool staged = footprint.leased_as() == LeaseRecord::Kind::host && desc.bind_flags == 0u && memory == 0u &&
+                        desc.sample_count <= 1u && (misc & ~static_cast<uint32_t>(D3D11_RESOURCE_MISC_TEXTURECUBE)) == 0u;
+    const D3D11_USAGE usage = staged ? D3D11_USAGE_STAGING : D3D11_USAGE_DEFAULT;
+    const UINT        cpu = staged ? static_cast<UINT>(D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE) : 0u;
     ID3D11Device5 *const device = device11_->device();
     IUnknown *made = nullptr;
     HRESULT result = E_INVALIDARG;
@@ -992,8 +999,8 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
             constexpr uint32_t not_dynamic = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_STREAM_OUTPUT;
             const bool dynamic = desc.usage == ddi_usage_dynamic && (desc.bind_flags & not_dynamic) == 0u &&
                                  (misc & D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS) == 0u;
-            const D3D11_BUFFER_DESC buffer = {desc.width, dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT,
-                                              desc.bind_flags, dynamic ? static_cast<UINT>(D3D11_CPU_ACCESS_WRITE) : 0u,
+            const D3D11_BUFFER_DESC buffer = {desc.width, dynamic ? D3D11_USAGE_DYNAMIC : usage,
+                                              desc.bind_flags, dynamic ? static_cast<UINT>(D3D11_CPU_ACCESS_WRITE) : cpu,
                                               misc, desc.structure_stride};
             ID3D11Buffer *out = nullptr;
             result = device->CreateBuffer(&buffer, nullptr, &out);
@@ -1001,8 +1008,8 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         } else if (desc.dimension == dimension_texture1d) {
             if (desc.width > max_dimension || desc.depth_or_array > 2048u) return false;
             const D3D11_TEXTURE1D_DESC texture = {desc.width, desc.mip_levels, desc.depth_or_array,
-                                                  static_cast<DXGI_FORMAT>(desc.format), D3D11_USAGE_DEFAULT,
-                                                  desc.bind_flags, 0u, misc};
+                                                  static_cast<DXGI_FORMAT>(desc.format), usage,
+                                                  desc.bind_flags, cpu, misc};
             ID3D11Texture1D *out = nullptr;
             result = device->CreateTexture1D(&texture, nullptr, &out);
             made = out;
@@ -1014,9 +1021,9 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
                                                   desc.depth_or_array,
                                                   static_cast<DXGI_FORMAT>(desc.format),
                                                   {desc.sample_count == 0u ? 1u : desc.sample_count, desc.sample_quality},
-                                                  D3D11_USAGE_DEFAULT,
+                                                  usage,
                                                   desc.bind_flags,
-                                                  0u,
+                                                  cpu,
                                                   misc};
             const bool paired = texture.Format == DXGI_FORMAT_YUY2 && PackedYuvStorage(*device).store(texture);
             ID3D11Texture2D *out = memory != 0u ? lent_texture(texture, memory, row_pitch) : shareable(texture, desc.misc_flags);
@@ -1032,7 +1039,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
             if (desc.width > 2048u || desc.height > 2048u || desc.depth_or_array > 2048u) return false;
             const D3D11_TEXTURE3D_DESC texture = {desc.width,         desc.height, desc.depth_or_array,
                                                   desc.mip_levels,    static_cast<DXGI_FORMAT>(desc.format),
-                                                  D3D11_USAGE_DEFAULT, desc.bind_flags, 0u, misc};
+                                                  usage, desc.bind_flags, cpu, misc};
             ID3D11Texture3D *out = nullptr;
             result = device->CreateTexture3D(&texture, nullptr, &out);
             made = out;
