@@ -384,6 +384,7 @@ foreach(src ${AV_UNIT_TESTS})
      name STREQUAL "test_query_result_publisher" OR
      name STREQUAL "test_d3d_gl_interop_device" OR name STREQUAL "test_d3d_cl_interop_device" OR
      name STREQUAL "test_frame_write_device" OR name STREQUAL "test_buffer_slice_device" OR
+     name STREQUAL "test_d3d_staging_device" OR
      name STREQUAL "test_d3d_external_export_device" OR
      name STREQUAL "test_d3d9_session_device" OR name STREQUAL "test_d3d9_line_ends" OR name STREQUAL "test_d3d9_frame_pool" OR
      name STREQUAL "test_d3d_vulkan_interop_device" OR name STREQUAL "test_d3d_device_loss_device" OR
