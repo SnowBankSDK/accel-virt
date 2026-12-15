@@ -62,6 +62,15 @@ private:
     uint64_t  awaited_[capacity];
     uint64_t  queued_at_[capacity];
     uint64_t  preempted_;
+    uint64_t  ready_at_[capacity];
+    uint64_t  completed_;
+    uint64_t  answer_time_;
+    uint64_t  answer_worst_;
+    uint64_t  answer_slow_;
+    uint64_t  answer_slower_;
+    uint64_t  held_;
+    uint64_t  held_time_;
+    uint64_t  held_worst_;
 
     friend struct ExecutionNodeProbe;
 };

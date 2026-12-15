@@ -453,13 +453,14 @@ TEST(execution_node_report, writes_the_fences_and_each_pending_packet_in_order)
   CHECK_STATUS(fixture.node().complete(fixture.notification()), Status::ok);
   CHECK_STATUS(fixture.node().submit(4u, &owner, 9u), Status::ok);
   CHECK_STATUS(fixture.node().submit(5u), Status::ok);
-  char bytes[512];
+  char bytes[768];
   av::StateWriter writer(bytes, sizeof bytes);
   fixture.node().report(writer);
-  char expected[512];
+  char expected[768];
   std::snprintf(expected, sizeof expected,
                 "execution_node/0 busy=false pending=2 last_submitted=5 last_completed=1"
-                " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0\n"
+                " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
+                " completed=1 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
                 "execution_node/0/packet/0 fence=4 owner=0x%016llX awaited=9\n"
                 "execution_node/0/packet/1 fence=5 owner=0x0000000000000000 awaited=0",
                 static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&owner)));
@@ -557,3 +558,27 @@ TEST(execution_node_release_overdue, names_each_owner_once_and_only_as_many_as_t
   CHECK(owners[0] == &a);
   CHECK(owners[1] == &b); }
 
+
+TEST(execution_node_report, counts_how_long_the_host_took_to_answer_a_packet_and_how_long_the_order_then_held_it)
+{ Fixture fixture;
+  int first = 0, second = 0;
+  CHECK_STATUS(fixture.node().submit(1u, &first, 5u), Status::ok);
+  CHECK_STATUS(fixture.node().submit(2u, &second, 7u), Status::ok);
+  CHECK_STATUS(fixture.node().submit(3u), Status::ok);
+  fixture.platform().advance_time(20000u);
+  fixture.node().finish(&second, 7u);
+  CHECK_STATUS(fixture.node().complete(fixture.notification()), Status::ok);
+  CHECK_EQ(fixture.node().pending(), 3u);
+  fixture.platform().advance_time(30000u);
+  fixture.node().finish(&first, 5u);
+  CHECK_STATUS(fixture.node().complete(fixture.notification()), Status::ok);
+  CHECK_EQ(fixture.node().pending(), 0u);
+  char bytes[768];
+  av::StateWriter writer(bytes, sizeof bytes);
+  fixture.node().report(writer);
+  // The first was answered after 5 ms and held by nothing; the second after 2 ms and held 3 ms; the third needed no
+  // answer and was held 5 ms.
+  CHECK(std::strstr(writer.dump(), " completed=3 answer_time=70000 answer_worst=50000 answer_over_two_milliseconds=1 answer_over_four_milliseconds=1"
+                                   " held_over_a_millisecond=2 held_time=80000 "
+                                   "held_worst=50000") != nullptr);
+  CHECK(fixture.node().invariants_hold()); }

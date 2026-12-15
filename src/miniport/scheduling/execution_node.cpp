@@ -12,7 +12,8 @@ namespace av {
 ExecutionNode::ExecutionNode(Platform &platform)
     : platform_(platform), lock_(platform, LockRank::execution_node), pending_{}, head_(0u), count_(0u),
       last_submitted_(0u), last_completed_(0u), preemption_fence_(0u), preemption_requested_(false),
-      stopped_(false), progress_time_(0u), owners_{}, awaited_{}, queued_at_{}, preempted_(0u)
+      stopped_(false), progress_time_(0u), owners_{}, awaited_{}, queued_at_{}, preempted_(0u), ready_at_{},
+      completed_(0u), answer_time_(0u), answer_worst_(0u), answer_slow_(0u), answer_slower_(0u), held_(0u), held_time_(0u), held_worst_(0u)
       {
           AV_SCOPE("ExecutionNode::ExecutionNode");
       }
@@ -46,6 +47,7 @@ Status ExecutionNode::queue(uint32_t fence, void *owner, uint64_t awaited)
     owners_[tail] = owner;
     awaited_[tail] = awaited;
     queued_at_[tail] = now;
+    ready_at_[tail] = awaited != 0u ? 0u : now;
     count_++;
     last_submitted_ = fence;
     return Status::ok;
@@ -60,7 +62,9 @@ void ExecutionNode::finish(const void *owner, uint64_t completed)
     if (owner == nullptr) return;
     for (uint32_t index = 0u; index < count_; index++) {
         const uint32_t slot = (head_ + index) % capacity;
-        if (owners_[slot] == owner && awaited_[slot] <= completed) awaited_[slot] = 0u;
+        if (owners_[slot] != owner || awaited_[slot] == 0u || awaited_[slot] > completed) continue;
+        awaited_[slot] = 0u;
+        ready_at_[slot] = platform_.interrupt_time();
     }
 }
 
@@ -76,6 +80,7 @@ uint32_t ExecutionNode::release_overdue(uint64_t now, void **owners, uint32_t ro
         const uint32_t slot = (head_ + index) % capacity;
         if (awaited_[slot] == 0u || now < queued_at_[slot] + overdue_after) continue;
         awaited_[slot] = 0u;
+        ready_at_[slot] = now;
         released++;
         bool listed_already = false;
         for (uint32_t earlier = 0u; earlier < listed; earlier++) listed_already = listed_already || owners[earlier] == owners_[slot];
@@ -102,10 +107,24 @@ bool ExecutionNode::take(uint32_t &fence)
     InvariantScope<ExecutionNode> guard(platform_, *this, "take");
     if (count_ == 0u || awaited_[head_] != 0u) return false;
     fence = pending_[head_];
+    progress_time_ = platform_.interrupt_time();
+    // A packet completes in the order it was submitted, so one the host has answered waits for every earlier one.
+    // How long the host took and how long the order then held the packet are what a late flip is made of.
+    constexpr uint64_t a_millisecond = 10000u;
+    const uint64_t     ready = ready_at_[head_];
+    const uint64_t     answer = ready > queued_at_[head_] ? ready - queued_at_[head_] : 0u;
+    const uint64_t     held = progress_time_ > ready ? progress_time_ - ready : 0u;
+    completed_++;
+    answer_time_ += answer;
+    held_time_ += held;
+    if (answer > answer_worst_) answer_worst_ = answer;
+    if (answer > 2u * a_millisecond) answer_slow_++;
+    if (answer > 4u * a_millisecond) answer_slower_++;
+    if (held > held_worst_) held_worst_ = held;
+    if (held > a_millisecond) held_++;
     head_ = (head_ + 1u) % capacity;
     count_--;
     last_completed_ = fence;
-    progress_time_ = platform_.interrupt_time();
     return true;
 }
 
@@ -225,6 +244,14 @@ void ExecutionNode::report(StateWriter &writer)
         writer.flag("stopped", stopped_);
         writer.number("progress_time", progress_time_);
         writer.number("preempted", preempted_);
+        writer.number("completed", completed_);
+        writer.number("answer_time", answer_time_);
+        writer.number("answer_worst", answer_worst_);
+        writer.number("answer_over_two_milliseconds", answer_slow_);
+        writer.number("answer_over_four_milliseconds", answer_slower_);
+        writer.number("held_over_a_millisecond", held_);
+        writer.number("held_time", held_time_);
+        writer.number("held_worst", held_worst_);
         for (uint32_t index = 0u; index < count_; index++) {
             const uint32_t slot = (head_ + index) % capacity;
             writer.open("packet", index);
