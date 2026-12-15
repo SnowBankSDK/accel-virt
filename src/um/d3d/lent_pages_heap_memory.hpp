@@ -12,11 +12,15 @@ namespace av::d3d {
 class SessionMemory;
 }
 
+namespace av {
+class ThreadLock;
+}
+
 namespace av::d3d12 {
 
 class LentPagesHeapMemory final : public HeapMemory {
 public:
-    LentPagesHeapMemory(ObjectPool<LentPagesHeapMemory> &home, d3d::SessionMemory &memory,
+    LentPagesHeapMemory(ObjectPool<LentPagesHeapMemory> &home, ThreadLock &home_lock, d3d::SessionMemory &memory,
                         HostAllocation &allocation, void *pages);
     ~LentPagesHeapMemory() = default;
 
@@ -28,6 +32,7 @@ public:
 
 private:
     ObjectPool<LentPagesHeapMemory> &home_;
+    ThreadLock &home_lock_;
     d3d::SessionMemory              &memory_;
     HostAllocation                  &allocation_;
     void                            *pages_;

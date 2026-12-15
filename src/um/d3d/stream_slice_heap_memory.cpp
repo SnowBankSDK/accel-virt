@@ -1,12 +1,13 @@
 #include "um/d3d/stream_slice_heap_memory.hpp"
 
+#include "core/platform/thread_lock_hold.hpp"
 #include "core/trace/function_scope.hpp"
 
 namespace av::d3d12 {
 
-StreamSliceHeapMemory::StreamSliceHeapMemory(ObjectPool<StreamSliceHeapMemory> &home, icd::StreamMemory &stream,
+StreamSliceHeapMemory::StreamSliceHeapMemory(ObjectPool<StreamSliceHeapMemory> &home, ThreadLock &home_lock, icd::StreamMemory &stream,
                                              icd::StreamMemory::Slice slice)
-    : home_(home), stream_(stream), slice_(slice)
+    : home_(home), home_lock_(home_lock), stream_(stream), slice_(slice)
 {
     AV_SCOPE("StreamSliceHeapMemory::StreamSliceHeapMemory");
 }
@@ -39,6 +40,9 @@ void StreamSliceHeapMemory::release()
 {
     AV_SCOPE("StreamSliceHeapMemory::release");
     stream_.retire(slice_);
+    // The device's heaps are made and released on any thread, and the pool is the device's.
+    ThreadLock          &lock = home_lock_;
+    const ThreadLockHold held(lock);
     static_cast<void>(home_.destroy(this));
 }
 

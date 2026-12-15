@@ -1,4 +1,5 @@
 #include "um/d3d/d3d12_device.hpp"
+#include "core/platform/thread_lock_hold.hpp"
 
 #include "core/log/log_line.hpp"
 #include "core/trace/function_scope.hpp"
@@ -35,7 +36,7 @@ uint32_t list_type_of(D3D12DDI_COMMAND_QUEUE_FLAGS flags)
 D3d12Device::D3d12Device(BlockSource &memory, d3d::D3dSession &session, KeyedLog &log,
                          const D3d12HostCaps &caps,
                          void *const &list_table, d3d::D3dCallTrace &trace)
-    : memory_(memory), session_(session), lines_(log), refused_(lines_), caps_(caps), list_table_(list_table), runtime_{}, core_(nullptr), kernel_(nullptr), lender_(session), clock_origin_(session, log), memories_(memory, session, log), follower_(), orders_(memory), residency_(), channel_(), addresses_(), commitment_(),
+    : memory_(memory), session_(session), lines_(log), refused_(lines_), caps_(caps), list_table_(list_table), runtime_{}, core_(nullptr), kernel_(nullptr), lender_(session), clock_origin_(session, log), memories_(memory, session, log), follower_(), orders_lock_(), orders_(memory), residency_(), channel_(), addresses_(), commitment_(),
       recorder_(*this), null_resource_{}, loss_(lines_), trace_(trace),
       context_number_(trace.number_context()), placed_heaps_(false)
 {
@@ -116,10 +117,18 @@ d3d::D3dDeviceChannel &D3d12Device::queue_wire(const QueueRecord &queue)
     return queue.order != nullptr ? queue.order->wire() : wire();
 }
 
+d3d::ContextOrder *D3d12Device::order_of(const ListRecord &list)
+{
+    AV_SCOPE("D3d12Device::order_of");
+    if (list.order == nullptr) return nullptr;
+    const ThreadLockHold held(orders_lock_);
+    return orders_.find(list.order);
+}
+
 void D3d12Device::reset_list(ListRecord &list, uint32_t pool, uint32_t type)
 {
     AV_SCOPE("D3d12Device::reset_list");
-    d3d::ContextOrder *const order = list.order != nullptr ? orders_.find(list.order) : nullptr;
+    d3d::ContextOrder *const order = order_of(list);
     list.order = nullptr;
     if (order == nullptr || order->lane().ran(list.fence)) {
         static_cast<void>(sent(d3d12proto::av_d3d12_ResetCommandList12(wire(), list.header.stamp.id(), pool, 0u),
@@ -354,8 +363,13 @@ HRESULT D3d12Device::create_command_queue(const D3D12DDIARG_CREATECOMMANDQUEUE_0
         return E_OUTOFMEMORY;
     }
     queue.context = context.hContext;
-    if (kernel_ != nullptr &&
-        orders_.create(queue.order, *kernel_, runtime_.handle, queue.context, session_, lines_, 0u) != Status::ok) {
+    // The runtime makes and destroys queues, and resets lists, on any thread.
+    Status ordered = Status::ok;
+    if (kernel_ != nullptr) {
+        const ThreadLockHold held(orders_lock_);
+        ordered = orders_.create(queue.order, *kernel_, runtime_.handle, queue.context, session_, lines_, 0u);
+    }
+    if (ordered != Status::ok) {
         lines_.write("a Direct3D 12 queue has no room for its kernel order");
         return E_OUTOFMEMORY;
     }
@@ -373,7 +387,10 @@ VOID D3d12Device::destroy_command_queue(D3D12DDI_HCOMMANDQUEUE handle)
     AV_SCOPE("D3d12Device::destroy_command_queue");
     QueueRecord &queue = *static_cast<QueueRecord *>(handle.pDrvPrivate);
     static_cast<void>(sent(d3d12proto::av_d3d12_Destroy12(queue_wire(queue), queue.header.stamp.id()), "Destroy12"));
-    if (queue.order != nullptr) static_cast<void>(orders_.destroy(queue.order));
+    if (queue.order != nullptr) {
+        const ThreadLockHold held(orders_lock_);
+        static_cast<void>(orders_.destroy(queue.order));
+    }
     queue = QueueRecord{};
 }
 
@@ -528,7 +545,7 @@ VOID D3d12Device::destroy_command_list(D3D12DDI_HCOMMANDLIST handle)
 {
     AV_SCOPE("D3d12Device::destroy_command_list");
     ListRecord &list = *static_cast<ListRecord *>(handle.pDrvPrivate);
-    d3d::ContextOrder *const order = list.order != nullptr ? orders_.find(list.order) : nullptr;
+    d3d::ContextOrder *const order = order_of(list);
     d3d::D3dDeviceChannel &through = order != nullptr && !order->lane().ran(list.fence) ? order->wire() : wire();
     if (list.made != 0u) static_cast<void>(sent(d3d12proto::av_d3d12_Destroy12(through, list.header.stamp.id()), "Destroy12"));
     list = ListRecord{};

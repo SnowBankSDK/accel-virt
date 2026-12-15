@@ -15,7 +15,7 @@ constexpr uint64_t page_bytes = 4096u;
 }
 
 HeapMemories::HeapMemories(BlockSource &memory, d3d::D3dSession &session, DriverLog &lines)
-    : session_(session), lines_(lines), slices_(memory), dedicated_(memory), lent_(memory)
+    : session_(session), lines_(lines), pools_lock_(), slices_(memory), dedicated_(memory), lent_(memory)
 {
     AV_SCOPE("HeapMemories::HeapMemories");
 }
@@ -30,7 +30,9 @@ Status HeapMemories::take_slice(HostMemoryRequest::Kind kind, uint64_t bytes, He
     const Status             taken = stream->take_slice(bytes, slice);
     if (taken != Status::ok) return taken;
     StreamSliceHeapMemory *kept = nullptr;
-    const Status           created = slices_.create(kept, slices_, *stream, slice);
+    pools_lock_.acquire();
+    const Status           created = slices_.create(kept, slices_, pools_lock_, *stream, slice);
+    pools_lock_.release();
     if (created != Status::ok) {
         stream->give_back(slice);
         return created;
@@ -47,7 +49,9 @@ Status HeapMemories::open_dedicated(HostMemoryRequest::Kind kind, uint64_t bytes
     const Status    opened = session_.open_memory(bytes, HostMemoryRequest(kind, 0u), allocation);
     if (opened != Status::ok) return opened;
     DedicatedHeapMemory *kept = nullptr;
-    const Status         created = dedicated_.create(kept, dedicated_, session_.shared_memory(), *allocation);
+    pools_lock_.acquire();
+    const Status         created = dedicated_.create(kept, dedicated_, pools_lock_, session_.shared_memory(), *allocation);
+    pools_lock_.release();
     if (created != Status::ok) {
         session_.close_memory(*allocation);
         return created;
@@ -65,7 +69,9 @@ Status HeapMemories::place(uint64_t bytes, uint64_t named, HeapMemory *&made)
         session_.place_memory(bytes, HostMemoryRequest(HostMemoryRequest::Kind::placed_heap, 0u), named, allocation);
     if (opened != Status::ok) return opened;
     DedicatedHeapMemory *kept = nullptr;
-    const Status         created = dedicated_.create(kept, dedicated_, session_.shared_memory(), *allocation);
+    pools_lock_.acquire();
+    const Status         created = dedicated_.create(kept, dedicated_, pools_lock_, session_.shared_memory(), *allocation);
+    pools_lock_.release();
     if (created != Status::ok) {
         session_.close_memory(*allocation);
         return created;
@@ -79,7 +85,9 @@ Status HeapMemories::adopt(HostAllocation &allocation, HeapMemory *&made)
     AV_SCOPE("HeapMemories::adopt");
     made = nullptr;
     DedicatedHeapMemory *kept = nullptr;
-    const Status         created = dedicated_.create(kept, dedicated_, session_.shared_memory(), allocation);
+    pools_lock_.acquire();
+    const Status         created = dedicated_.create(kept, dedicated_, pools_lock_, session_.shared_memory(), allocation);
+    pools_lock_.release();
     if (created != Status::ok) return created;
     made = kept;
     return Status::ok;
@@ -110,7 +118,9 @@ Status HeapMemories::lend_pages(uint64_t bytes, HeapMemory *&made)
         return lent;
     }
     LentPagesHeapMemory *kept = nullptr;
-    const Status         created = lent_.create(kept, lent_, session_.shared_memory(), *allocation, own);
+    pools_lock_.acquire();
+    const Status         created = lent_.create(kept, lent_, pools_lock_, session_.shared_memory(), *allocation, own);
+    pools_lock_.release();
     if (created != Status::ok) {
         session_.close_memory(*allocation);
         static_cast<void>(VirtualFree(own, 0u, MEM_RELEASE));

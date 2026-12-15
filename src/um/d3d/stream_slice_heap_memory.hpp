@@ -5,11 +5,15 @@
 #include "icd/common/stream_memory.hpp"
 #include "um/d3d/heap_memory.hpp"
 
+namespace av {
+class ThreadLock;
+}
+
 namespace av::d3d12 {
 
 class StreamSliceHeapMemory final : public HeapMemory {
 public:
-    StreamSliceHeapMemory(ObjectPool<StreamSliceHeapMemory> &home, icd::StreamMemory &stream,
+    StreamSliceHeapMemory(ObjectPool<StreamSliceHeapMemory> &home, ThreadLock &home_lock, icd::StreamMemory &stream,
                           icd::StreamMemory::Slice slice);
     ~StreamSliceHeapMemory() = default;
 
@@ -21,6 +25,7 @@ public:
 
 private:
     ObjectPool<StreamSliceHeapMemory> &home_;
+    ThreadLock &home_lock_;
     icd::StreamMemory                 &stream_;
     icd::StreamMemory::Slice           slice_;
 };

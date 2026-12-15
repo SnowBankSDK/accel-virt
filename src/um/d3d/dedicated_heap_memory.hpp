@@ -12,11 +12,15 @@ namespace av::d3d {
 class SessionMemory;
 }
 
+namespace av {
+class ThreadLock;
+}
+
 namespace av::d3d12 {
 
 class DedicatedHeapMemory final : public HeapMemory {
 public:
-    DedicatedHeapMemory(ObjectPool<DedicatedHeapMemory> &home, d3d::SessionMemory &memory,
+    DedicatedHeapMemory(ObjectPool<DedicatedHeapMemory> &home, ThreadLock &home_lock, d3d::SessionMemory &memory,
                         HostAllocation &allocation);
     ~DedicatedHeapMemory() = default;
 
@@ -28,6 +32,7 @@ public:
 
 private:
     ObjectPool<DedicatedHeapMemory> &home_;
+    ThreadLock &home_lock_;
     d3d::SessionMemory              &memory_;
     HostAllocation                  &allocation_;
 };

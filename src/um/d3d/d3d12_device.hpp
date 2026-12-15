@@ -19,6 +19,7 @@
 #include "um/d3d/d3d12_recorder.hpp"
 #include "um/d3d/d3d12_records.hpp"
 #include "um/d3d/d3d12_residency.hpp"
+#include "um/common/srw_lock.hpp"
 #include "um/d3d/heap_memories.hpp"
 
 #include <stdint.h>
@@ -60,6 +61,7 @@ public:
 
     d3d::D3dDeviceChannel    &wire();
     d3d::D3dDeviceChannel    &queue_wire(const QueueRecord &queue);
+    d3d::ContextOrder        *order_of(const ListRecord &list);
     void                      reset_list(ListRecord &list, uint32_t pool, uint32_t type);
     BlockSource              &memory();
     d3d12proto::DescriptorRef descriptor(D3D12DDI_CPU_DESCRIPTOR_HANDLE handle) const;
@@ -147,6 +149,7 @@ private:
     D3d12ClockOrigin                      clock_origin_;
     HeapMemories                          memories_;
     ObjectStorage<d3d::BatchFollower>     follower_;
+    SrwLock                               orders_lock_;
     ObjectPool<d3d::ContextOrder>         orders_;
     ObjectStorage<D3d12Residency>         residency_;
     ObjectStorage<d3d::D3dDeviceChannel>  channel_;

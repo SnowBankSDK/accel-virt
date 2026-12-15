@@ -4,6 +4,7 @@
 #include "core/support/object_pool.hpp"
 #include "core/support/status.hpp"
 #include "proto/resources/host_memory_request.hpp"
+#include "um/common/srw_lock.hpp"
 #include "um/d3d/dedicated_heap_memory.hpp"
 #include "um/d3d/lent_pages_heap_memory.hpp"
 #include "um/d3d/stream_slice_heap_memory.hpp"
@@ -39,6 +40,7 @@ public:
 private:
     d3d::D3dSession                  &session_;
     DriverLog                        &lines_;
+    SrwLock                           pools_lock_;
     ObjectPool<StreamSliceHeapMemory> slices_;
     ObjectPool<DedicatedHeapMemory>   dedicated_;
     ObjectPool<LentPagesHeapMemory>   lent_;
