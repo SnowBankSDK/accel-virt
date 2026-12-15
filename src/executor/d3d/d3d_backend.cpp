@@ -41,6 +41,9 @@
 #include "executor/shim/host_memory_types.hpp"
 #include "executor/shim/packed_yuv_storage.hpp"
 #include "executor/shim/paired_columns.hpp"
+#include "executor/shim/widened_rgb_storage.hpp"
+#include "executor/shim/widened_texture.hpp"
+#include "executor/d3d/narrowed_rows.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/shim/surface_identity.hpp"
 #include "executor/d3d/shared_surfaces.hpp"
@@ -139,7 +142,7 @@ D3dBackend::D3dBackend(ExecutorLog &log)
       region_(guest_, lines_), imports_(nullptr), slices_(blocks_, lines_), d3d12_(guest_, objects_, leased_, wake_, fence_wake_, blocks_, log.d3d12()),
       d3d9_(guest_, objects_, leased_, blocks_, slices_, fence_wake_, log.d3d9()), tiles_(objects_),
       published_(blocks_, guest_), progress11_(fence_wake_), constants_(blocks_),
-      row_copies_(), rows_(&row_copies_.plain()),
+      row_copies_(), rows_(&row_copies_.plain()), widened_rows_(),
       missed_key_(0u), dropped_write_(0u), batches_(), queue_drain_(), submitted_(0u), drained_(false), predication_refusal_noted_(false), mark_refused_(false),
       must_signal_(false), deferred_since_(0u), batch_ended_at_(0u), show_refused_(false), refused_use_noted_(false), lost_(false),
       memory_refused_(false), constants_unwritten_noted_(false), read_room_disagreement_noted_(false)
@@ -678,6 +681,7 @@ bool D3dBackend::extent_of(ID3D11Resource *resource, uint32_t subresource, uint3
     width = static_cast<uint32_t>(extent.width());
     height = extent.height();
     depth = extent.depth();
+    format = WidenedTexture(resource).told(format);
     return true;
 }
 
@@ -989,6 +993,9 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
     const D3D11_USAGE usage = staged ? D3D11_USAGE_STAGING : D3D11_USAGE_DEFAULT;
     const UINT        cpu = staged ? static_cast<UINT>(D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE) : 0u;
     ID3D11Device5 *const device = device11_->device();
+    // A texture another device opens is opened as the format it was made with, so it is stored as that.
+    const bool     own = desc.dimension != dimension_buffer && memory == 0u && !ResourceMisc(desc.misc_flags).shared();
+    const uint32_t stored_format = own ? device11_->capabilities().widened_rgb().stored(desc.format) : desc.format;
     IUnknown *made = nullptr;
     HRESULT result = E_INVALIDARG;
     // What the host has no memory for it may have once the memory of what the guest destroyed before is taken back.
@@ -1008,7 +1015,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         } else if (desc.dimension == dimension_texture1d) {
             if (desc.width > max_dimension || desc.depth_or_array > 2048u) return false;
             const D3D11_TEXTURE1D_DESC texture = {desc.width, desc.mip_levels, desc.depth_or_array,
-                                                  static_cast<DXGI_FORMAT>(desc.format), usage,
+                                                  static_cast<DXGI_FORMAT>(stored_format), usage,
                                                   desc.bind_flags, cpu, misc};
             ID3D11Texture1D *out = nullptr;
             result = device->CreateTexture1D(&texture, nullptr, &out);
@@ -1019,7 +1026,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
                                                   desc.height,
                                                   desc.mip_levels,
                                                   desc.depth_or_array,
-                                                  static_cast<DXGI_FORMAT>(desc.format),
+                                                  static_cast<DXGI_FORMAT>(stored_format),
                                                   {desc.sample_count == 0u ? 1u : desc.sample_count, desc.sample_quality},
                                                   usage,
                                                   desc.bind_flags,
@@ -1038,7 +1045,7 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         } else if (desc.dimension == dimension_texture3d) {
             if (desc.width > 2048u || desc.height > 2048u || desc.depth_or_array > 2048u) return false;
             const D3D11_TEXTURE3D_DESC texture = {desc.width,         desc.height, desc.depth_or_array,
-                                                  desc.mip_levels,    static_cast<DXGI_FORMAT>(desc.format),
+                                                  desc.mip_levels,    static_cast<DXGI_FORMAT>(stored_format),
                                                   usage, desc.bind_flags, cpu, misc};
             ID3D11Texture3D *out = nullptr;
             result = device->CreateTexture3D(&texture, nullptr, &out);
@@ -1073,6 +1080,10 @@ bool D3dBackend::on_CreateResource(uint32_t id, const d3dproto::ResourceDesc &de
         return true;
     }
     const D3dObjectKind kind = desc.dimension == dimension_buffer ? D3dObjectKind::buffer : D3dObjectKind::texture;
+    if (stored_format != desc.format && !WidenedTexture(static_cast<ID3D11Resource *>(made)).widen()) {
+        made->Release();
+        return false;
+    }
     if (objects_.keep(id, kind, made) != Status::ok) return false;
     leased_.assign(id);
     staging_leased_.assign(id);
@@ -1202,7 +1213,7 @@ bool D3dBackend::on_CreateShaderResourceView(uint32_t id, const d3dproto::ViewDe
         !D3d11ViewRanges(*resource).admits_shader_resource(desc))
         return false;
     D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
-    view.Format = static_cast<DXGI_FORMAT>(desc.format);
+    view.Format = static_cast<DXGI_FORMAT>(WidenedTexture(resource).stored(desc.format));
     view.ViewDimension = static_cast<D3D11_SRV_DIMENSION>(desc.dimension);
     static_assert(sizeof(view.Buffer) <= sizeof(desc.args));
     __builtin_memcpy(&view.Buffer, desc.args, sizeof(uint32_t) * 4u);
@@ -1227,7 +1238,7 @@ bool D3dBackend::on_CreateRenderTargetView(uint32_t id, const d3dproto::ViewDesc
         return false;
     if (objects_.limited(desc.resource)) return refused_view(id, static_cast<HRESULT>(access_denied));
     D3D11_RENDER_TARGET_VIEW_DESC view = {};
-    view.Format = static_cast<DXGI_FORMAT>(desc.format);
+    view.Format = static_cast<DXGI_FORMAT>(WidenedTexture(resource).stored(desc.format));
     view.ViewDimension = static_cast<D3D11_RTV_DIMENSION>(desc.dimension);
     __builtin_memcpy(&view.Buffer, desc.args, sizeof(uint32_t) * 3u);
     ID3D11RenderTargetView *made = nullptr;
@@ -1270,7 +1281,7 @@ bool D3dBackend::on_CreateUnorderedAccessView(uint32_t id, const d3dproto::ViewD
         return false;
     if (objects_.limited(desc.resource)) return refused_view(id, static_cast<HRESULT>(access_denied));
     D3D11_UNORDERED_ACCESS_VIEW_DESC view = {};
-    view.Format = static_cast<DXGI_FORMAT>(desc.format);
+    view.Format = static_cast<DXGI_FORMAT>(WidenedTexture(resource).stored(desc.format));
     view.ViewDimension = static_cast<D3D11_UAV_DIMENSION>(desc.dimension);
     __builtin_memcpy(&view.Buffer, desc.args, sizeof(uint32_t) * 3u);
     if (view.ViewDimension == D3D11_UAV_DIMENSION_BUFFER) view.Buffer.Flags = desc.flags;
@@ -2179,10 +2190,38 @@ bool D3dBackend::on_UpdateSubresource(uint32_t resource, uint32_t subresource, u
     const D3D11_BOX region = {box.left, box.top, box.front, box.right < level_width ? box.right : level_width,
                               box.bottom < level_height ? box.bottom : level_height, box.back};
     const D3D11_BOX whole = has_box != 0u ? region : D3D11_BOX{0u, 0u, 0u, width, height, depth};
+    const WidenedTexture wide(found);
+    if (wide.widened()) {
+        update_widened(found, subresource, whole, row_pitch, depth_pitch, wide.fourth(format), data);
+        return true;
+    }
     if (update_in_pieces(found, subresource, whole, layout, row_pitch, depth_pitch, copy_flags, data)) return true;
     device11_->context()->UpdateSubresource1(found, subresource, has_box != 0u ? &region : nullptr, data, row_pitch,
                                              depth_pitch, copy_flags & (D3D11_COPY_NO_OVERWRITE | D3D11_COPY_DISCARD));
     return true;
+}
+
+void D3dBackend::update_widened(ID3D11Resource *resource, uint32_t subresource, const D3D11_BOX &whole,
+                                uint32_t row_pitch, uint32_t depth_pitch, uint32_t fourth, const uint8_t *data)
+{
+    AV_SCOPE("D3dBackend::update_widened");
+    constexpr uint32_t told_texel = 12u;
+    const uint32_t width = whole.right - whole.left;
+    const uint32_t columns = width < WidenedRows::most_texels ? width : WidenedRows::most_texels;
+    const uint32_t rows_a_piece = WidenedRows::most_texels / columns;
+    for (uint32_t slice = whole.front; slice < whole.back; slice++)
+        for (uint32_t top = whole.top; top < whole.bottom; top += rows_a_piece)
+            for (uint32_t left = whole.left; left < whole.right; left += columns) {
+                const uint32_t rows = whole.bottom - top < rows_a_piece ? whole.bottom - top : rows_a_piece;
+                const uint32_t count = whole.right - left < columns ? whole.right - left : columns;
+                const uint8_t *const from = data + uint64_t{slice - whole.front} * depth_pitch +
+                                            uint64_t{top - whole.top} * row_pitch + uint64_t{left - whole.left} * told_texel;
+                const uint8_t *const texels = widened_rows_.fill(from, row_pitch, count, rows, fourth);
+                const D3D11_BOX part = {left, top, slice, left + count, top + rows, slice + 1u};
+                if (texels == nullptr) return;
+                device11_->context()->UpdateSubresource1(resource, subresource, &part, texels, widened_rows_.row_bytes(count),
+                                                         widened_rows_.row_bytes(count) * rows, 0u);
+            }
 }
 
 bool D3dBackend::update_in_pieces(ID3D11Resource *resource, uint32_t subresource, const D3D11_BOX &whole,
@@ -2493,8 +2532,9 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
     D3D11_BOX              staged = {};
     window.box(staged);
     ID3D11Resource *staging = nullptr;
+    const WidenedTexture wide(found);
     const HRESULT   made = staging_for(found, subresource, staged.right - staged.left, staged.bottom - staged.top,
-                                       staged.back - staged.front, format, staging);
+                                       staged.back - staged.front, wide.stored(format), staging);
     if (FAILED(made)) {
         hresult = static_cast<uint32_t>(made);
         return true;
@@ -2516,8 +2556,16 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
         return true;
     }
     total = window.total();
-    rows_->open(static_cast<const uint8_t *>(mapped.pData));
-    data_size = window.copy(*rows_, data, mapped.RowPitch, mapped.DepthPitch);
+    if (wide.widened()) {
+        const uint64_t told_row = layout.copied_row_bytes(staged.right - staged.left);
+        const uint64_t told_slice = told_row * layout.rows(staged.bottom - staged.top);
+        NarrowedRows   narrowed(told_row, told_slice, mapped.RowPitch, mapped.DepthPitch);
+        narrowed.open(static_cast<const uint8_t *>(mapped.pData));
+        data_size = window.copy(narrowed, data, told_row, told_slice);
+    } else {
+        rows_->open(static_cast<const uint8_t *>(mapped.pData));
+        data_size = window.copy(*rows_, data, mapped.RowPitch, mapped.DepthPitch);
+    }
     hresult = static_cast<uint32_t>(S_OK);
     device11_->context()->Unmap(staging, 0u);
     staging->Release();

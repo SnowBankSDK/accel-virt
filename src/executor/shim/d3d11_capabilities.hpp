@@ -2,6 +2,7 @@
 #define AV_D3D11_CAPABILITIES_HPP
 
 #include "executor/d3d/format_caps_rows.hpp"
+#include "executor/shim/widened_rgb_storage.hpp"
 #include "proto/generated/d3d/d3d_wire_types.h"
 
 #include <stdint.h>
@@ -19,6 +20,7 @@ public:
 
     const d3dproto::Caps11 &caps() const;
     const FormatCapsRows   &formats() const;
+    const WidenedRgbStorage &widened_rgb() const;
 
 private:
     void measure_options(ID3D11Device5 &device);
@@ -26,6 +28,7 @@ private:
 
     d3dproto::Caps11 caps_;
     FormatCapsRows   formats_;
+    WidenedRgbStorage widened_rgb_;
     uint64_t         video_memory_;
 };
 

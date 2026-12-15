@@ -13,7 +13,7 @@ constexpr uint32_t sample_count_steps = 6u;
 
 }
 
-D3d11Capabilities::D3d11Capabilities() : caps_{}, formats_(), video_memory_(0u)
+D3d11Capabilities::D3d11Capabilities() : caps_{}, formats_(), widened_rgb_(), video_memory_(0u)
 {
     AV_SCOPE("D3d11Capabilities::D3d11Capabilities");
 }
@@ -100,11 +100,13 @@ void D3d11Capabilities::measure_formats(ID3D11Device5 &device)
 {
     AV_SCOPE("D3d11Capabilities::measure_formats");
     constexpr uint32_t multisample_counts = sizeof(d3dproto::FormatCaps::quality_levels) / sizeof(uint32_t);
+    widened_rgb_.measure(device);
     for (uint32_t format = 0u; format < DxgiFormat::count; format++) {
         d3dproto::FormatCaps row = {};
         UINT support = 0u;
         if (SUCCEEDED(device.CheckFormatSupport(static_cast<DXGI_FORMAT>(format), &support))) row.support = support;
         if (format == DXGI_FORMAT_YUY2) row.support = PackedYuvStorage(device).support();
+        row.support = widened_rgb_.support(format, row.support);
         D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support2 = {};
         support2.InFormat = static_cast<DXGI_FORMAT>(format);
         if (SUCCEEDED(device.CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support2, sizeof(support2))))
@@ -130,6 +132,12 @@ const d3dproto::Caps11 &D3d11Capabilities::caps() const
 {
     AV_SCOPE("D3d11Capabilities::caps");
     return caps_;
+}
+
+const WidenedRgbStorage &D3d11Capabilities::widened_rgb() const
+{
+    AV_SCOPE("D3d11Capabilities::widened_rgb");
+    return widened_rgb_;
 }
 
 const FormatCapsRows &D3d11Capabilities::formats() const

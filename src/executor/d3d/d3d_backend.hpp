@@ -21,6 +21,7 @@
 #include "executor/d3d/slice_storages.hpp"
 #include "executor/d3d/constant_ring.hpp"
 #include "executor/d3d/row_copies.hpp"
+#include "executor/d3d/widened_rows.hpp"
 #include "executor/d3d/query_result_publisher.hpp"
 #include "executor/session_backend.hpp"
 #include "executor/eventfd_wake.hpp"
@@ -244,6 +245,8 @@ private:
     void                     show_chain(uint64_t surface, ID3D11Texture2D *presented);
     void                     pace(uint64_t bytes);
     uint64_t                 copy_bytes(ID3D11Resource *resource, const D3D11_BOX *box) const;
+    void                     update_widened(ID3D11Resource *resource, uint32_t subresource, const D3D11_BOX &whole,
+                                            uint32_t row_pitch, uint32_t depth_pitch, uint32_t fourth, const uint8_t *data);
     bool                     update_in_pieces(ID3D11Resource *resource, uint32_t subresource, const D3D11_BOX &whole,
                                               const DxgiFormatLayout &layout, uint32_t row_pitch, uint32_t depth_pitch,
                                               uint32_t copy_flags, const uint8_t *data);
@@ -309,6 +312,7 @@ private:
     ConstantRing            constants_;
     RowCopies               row_copies_;
     MappedRows             *rows_;
+    WidenedRows             widened_rows_;
     uint64_t                missed_key_;
     uint32_t                dropped_write_;
     D3dBatchCounter         batches_;
