@@ -4330,3 +4330,50 @@ TEST(d3d_backend_device, a_sampler_bound_in_every_slot_of_hundreds_of_devices_li
     CHECK_EQ(wire.refused(), 0u);
     held.backend().shut_down();
 }
+
+// A resolve averages what the samples hold and applies no transfer function to a format that has none.
+TEST(d3d_backend_device, a_multisampled_target_resolves_to_the_colours_cleared_and_drawn_into_it)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    HeldBackend       held(first_backend, rig.log);
+    av::SessionShares shares;
+    CHECK(held.backend().initialize(shares, rig.imports, device));
+    av::D3dLoopback wire(held.backend(), rig.imports);
+    std::uint32_t hresult = 1u, level = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    constexpr std::uint32_t format_r8g8b8a8 = 28u;
+    const Float4 quarter = {{0.25f, 0.5f, 0.25f, 1.0f}};
+    make_triangle(wire);
+    bind_triangle(wire);
+    CHECK(av_d3d_Draw(wire, 3u, 0u));
+    for (std::uint32_t pass = 0u; pass < 6u; pass++) {
+        const std::uint32_t samples = 2u << (pass % 3u);
+        const bool drawn = pass >= 3u;
+        const std::uint32_t multisampled = 40u + pass * 4u, resolved = multisampled + 2u;
+        CHECK(av_d3d_CreateResource(wire, multisampled, texture_desc(format_r8g8b8a8, bind_render_target, samples), 0u, 0u, 0u));
+        CHECK(av_d3d_CreateRenderTargetView(wire, multisampled + 1u, view_desc(multisampled, format_r8g8b8a8, 6u)));
+        CHECK(av_d3d_CreateResource(wire, resolved, texture_desc(format_r8g8b8a8, bind_render_target), 0u, 0u, 0u));
+        CHECK(av_d3d_ClearRenderTargetView(wire, multisampled + 1u, quarter));
+        if (drawn) {
+            const std::uint32_t targets[1] = {multisampled + 1u};
+            CHECK(av_d3d_SetRenderTargets(wire, 1u, targets, 0u, 1u, 0u, nullptr));
+            CHECK(av_d3d_Draw(wire, 3u, 0u));
+        }
+        CHECK(av_d3d_ResolveSubresource(wire, resolved, 0u, multisampled, 0u, format_r8g8b8a8));
+        std::uint8_t  pixels[256] = {};
+        std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+        std::uint64_t read = 0u;
+        hresult = 1u;
+        CHECK(av_d3d_ReadSubresourceRange(wire, resolved, 0u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof(pixels), &read));
+        CHECK_EQ(hresult, 0u);
+        const std::uint8_t *const near = pixels + 4u, *const far = pixels + 240u;
+        CHECK(far[0] >= 63u && far[0] <= 65u && far[1] >= 127u && far[1] <= 129u && far[2] >= 63u && far[2] <= 65u);
+        if (drawn) CHECK(near[0] >= 127u && near[0] <= 129u && near[1] == 0u && near[2] == 0u && near[3] == 255u);
+        else CHECK(near[0] >= 63u && near[0] <= 65u && near[1] >= 127u && near[1] <= 129u);
+    }
+    CHECK_EQ(wire.refused(), 0u);
+    held.backend().shut_down();
+}
