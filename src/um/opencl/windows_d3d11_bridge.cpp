@@ -4,7 +4,7 @@
 #include "icd/opencl/d3d11_resource.hpp"
 #include "icd/opencl/d3d11_rows.hpp"
 #include "um/opencl/d3d11_key_turn.hpp"
-#include "um/common/shared_rows_texture.hpp"
+#include "um/common/shared_layout_texture.hpp"
 
 namespace av {
 
@@ -179,8 +179,8 @@ void *WindowsD3d11Bridge::twin(void *device, void *resource, uint32_t subresourc
         shaped.SampleDesc.Count = 1u;
         shaped.Usage = D3D11_USAGE_DEFAULT;
         shaped.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        SharedRowsTexture twin(kmt_);
-        if (twin.make(*owner, kmt_device, shaped)) {
+        SharedLayoutTexture twin(kmt_);
+        if (twin.make(*owner, kmt_device, shaped, icd::SlotStorage::rows)) {
             bytes = twin.bytes();
             handle = twin.take_handle();
             made = twin.take_texture();

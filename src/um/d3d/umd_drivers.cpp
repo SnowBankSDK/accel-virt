@@ -13,10 +13,10 @@ UmdDrivers::UmdDrivers(BlockSource &memory, Kmt &kmt, KeyedLog &log)
     trace_.open();
 }
 
-d3d::SharedRowsRequest &UmdDrivers::shared_rows()
+d3d::SharedLayoutRequest &UmdDrivers::shared_layouts()
 {
-    AV_SCOPE("UmdDrivers::shared_rows");
-    return d3d11_.rows();
+    AV_SCOPE("UmdDrivers::shared_layouts");
+    return d3d11_.layouts();
 }
 
 d3d::Hresult UmdDrivers::build(d3d::UmdDevice &adopted, d3d::D3d10ddiargCreateDeviceRecord &create,

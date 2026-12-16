@@ -4,6 +4,7 @@
 #include "icd/d3d/ddi/d3d10ddiarg_open_adapter_record.hpp"
 #include "icd/d3d/ddi/d3d12ddiarg_open_adapter_record.hpp"
 #include "icd/d3d/ddi/d3dddiarg_open_adapter_record.hpp"
+#include "icd/d3d/shared_layout_request.hpp"
 #include "icd/d3d/umd_binding.hpp"
 
 #include <windows.h>
@@ -45,14 +46,25 @@ void UmdLibrary::ask_shared_rows()
 {
     AV_SCOPE("UmdLibrary::ask_shared_rows");
     Seams *const seams = driver_.seams();
-    if (seams != nullptr) static_cast<void>(seams->driver.shared_rows().ask(seams->caller.thread_id()));
+    if (seams != nullptr)
+        static_cast<void>(
+            seams->driver.shared_layouts().ask(seams->caller.thread_id(), d3d::SharedLayoutRequest::Layout::rows));
 }
 
-void UmdLibrary::withdraw_shared_rows()
+void UmdLibrary::ask_shared_host_layout()
 {
-    AV_SCOPE("UmdLibrary::withdraw_shared_rows");
+    AV_SCOPE("UmdLibrary::ask_shared_host_layout");
     Seams *const seams = driver_.seams();
-    if (seams != nullptr) seams->driver.shared_rows().withdraw(seams->caller.thread_id());
+    if (seams != nullptr)
+        static_cast<void>(
+            seams->driver.shared_layouts().ask(seams->caller.thread_id(), d3d::SharedLayoutRequest::Layout::host));
+}
+
+void UmdLibrary::withdraw_shared_layout()
+{
+    AV_SCOPE("UmdLibrary::withdraw_shared_layout");
+    Seams *const seams = driver_.seams();
+    if (seams != nullptr) seams->driver.shared_layouts().withdraw(seams->caller.thread_id());
 }
 
 long UmdLibrary::crashed(void *pointers)

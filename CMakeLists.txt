@@ -630,7 +630,8 @@ add_test(NAME avumd_image
                  ${CMAKE_BINARY_DIR}/guest/avumd.dll --dll --only-exports
                  --require-export OpenAdapter10_2 --require-export OpenAdapter12
                  --require-export OpenAdapter --require-export AvAskSharedRows
-                 --require-export AvWithdrawSharedRows)
+                 --require-export AvAskSharedHostLayout
+                 --require-export AvWithdrawSharedLayout)
 
 add_test(NAME avcl_image
          COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/check_guest_image.py
@@ -678,7 +679,8 @@ add_test(NAME avumd32_image
                  ${CMAKE_BINARY_DIR}/guest32/avumd32.dll --machine i386 --dll --only-exports
                  --require-export OpenAdapter10_2 --require-export OpenAdapter12
                  --require-export OpenAdapter --require-export AvAskSharedRows
-                 --require-export AvWithdrawSharedRows)
+                 --require-export AvAskSharedHostLayout
+                 --require-export AvWithdrawSharedLayout)
 file(STRINGS ${CMAKE_SOURCE_DIR}/src/um/vendor/adl.def adl_exports REGEX "^ADL")
 set(adl_required_exports)
 foreach(name IN LISTS adl_exports)

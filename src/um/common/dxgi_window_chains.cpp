@@ -8,7 +8,7 @@
 #include "guest/kmt/kmt.hpp"
 #include "core/log/keyed_log.hpp"
 #include "icd/common/slot_format.hpp"
-#include "um/common/shared_rows_texture.hpp"
+#include "um/common/shared_layout_texture.hpp"
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -61,7 +61,7 @@ DxgiWindowChains::~DxgiWindowChains()
 }
 
 bool DxgiWindowChains::open(void *window, uint64_t luid, uint32_t width, uint32_t height, icd::SlotLayout layout,
-                            uint32_t slots, uint64_t *ids, uint64_t *bytes)
+                            icd::SlotStorage storage, uint32_t slots, uint64_t *ids, uint64_t *bytes)
 {
     AV_SCOPE("DxgiWindowChains::open");
     if (window == nullptr || luid == 0u || width == 0u || height == 0u || slots == 0u || slots > max_slots)
@@ -76,10 +76,11 @@ bool DxgiWindowChains::open(void *window, uint64_t luid, uint32_t width, uint32_
     if (chain == nullptr && device != max_devices) chain = new_chain(window);
     bool made = device != max_devices && chain != nullptr;
     if (made && (chain->chain.get() == nullptr || chain->width != width || chain->height != height ||
-                 chain->count != slots || chain->layout != layout)) {
+                 chain->count != slots || chain->layout != layout || chain->storage != storage)) {
         chain->window = window;
         chain->device = device;
         chain->layout = layout;
+        chain->storage = storage;
         chain->format = icd::SlotFormat(layout).dxgi();
         made = make_chain(*chain, devices_[device], width, height) && make_slots(*chain, devices_[device], slots);
         if (!made) forget_chain(window);
@@ -385,8 +386,8 @@ bool DxgiWindowChains::make_slots(Chain &chain, Device &device, uint32_t count)
     described.Usage = D3D11_USAGE_DEFAULT;
     described.BindFlags = icd::SlotFormat(chain.layout).bind_flags();
     for (uint32_t slot = 0u; slot < count; slot++) {
-        SharedRowsTexture made(kmt_);
-        if (!made.make(*device.device.get(), device.kmt_device, described)) {
+        SharedLayoutTexture made(kmt_);
+        if (!made.make(*device.device.get(), device.kmt_device, described, chain.storage)) {
             refuse("a slot of the window's chain was not made shareable");
             return false;
         }
@@ -437,6 +438,7 @@ void DxgiWindowChains::drop_chain(Chain &chain)
     chain.width = 0u;
     chain.height = 0u;
     chain.layout = icd::SlotLayout::rgba_bottom_up;
+    chain.storage = icd::SlotStorage::rows;
     chain.format = 0u;
 }
 

@@ -39,8 +39,8 @@ public:
     DxgiWindowChains(const DxgiWindowChains &) = delete;
     DxgiWindowChains &operator=(const DxgiWindowChains &) = delete;
 
-    bool open(void *window, uint64_t luid, uint32_t width, uint32_t height, icd::SlotLayout layout, uint32_t slots,
-              uint64_t *ids, uint64_t *bytes) override;
+    bool open(void *window, uint64_t luid, uint32_t width, uint32_t height, icd::SlotLayout layout,
+              icd::SlotStorage storage, uint32_t slots, uint64_t *ids, uint64_t *bytes) override;
     bool present(void *window, uint32_t slot) override;
     bool settled(void *window, uint32_t slot) override;
     void close(void *window) override;
@@ -70,6 +70,7 @@ private:
         uint32_t                                height;
         uint32_t                                count;
         icd::SlotLayout                         layout;
+        icd::SlotStorage                        storage;
         uint32_t                                format;
     };
 

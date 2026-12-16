@@ -222,7 +222,7 @@ TEST(gl_present_loop, a_frame_the_chain_holds_is_presented_by_its_slot_not_blitt
   const BatchMark mark = rig.sent();
   rig.chains.refuse_opens(false);
   std::uint64_t ids[2] = {}, sizes[2] = {};
-  CHECK(rig.chains.open(&rig.windows[0], 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, 2u, ids, sizes));
+  CHECK(rig.chains.open(&rig.windows[0], 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, av::icd::SlotStorage::rows, 2u, ids, sizes));
   GlFrame chained(rig.first, 1u, nullptr, GlFrame::Rows::bgra_bottom_up, 4u, 2u, &rig.windows[0], mark);
   CHECK(chained.chained());
   CHECK(rig.loop.hand(chained));

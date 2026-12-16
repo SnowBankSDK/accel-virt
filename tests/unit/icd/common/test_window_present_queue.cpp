@@ -232,7 +232,7 @@ TEST(window_present_queue, a_frame_a_chain_holds_is_presented_by_its_slot_when_s
 { Rig rig;
   rig.chains.refuse_opens(false);
   std::uint64_t ids[2] = {}, sizes[2] = {};
-  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, 2u, ids, sizes));
+  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, av::icd::SlotStorage::rows, 2u, ids, sizes));
   const Frame chained(rig.owner, 1u, nullptr, Frame::Rows::bgra_bottom_up, 4u, 2u, &rig.window, Mark{});
   CHECK(rig.queue.show_now(chained));
   CHECK_EQ(rig.chains.presents(), 1u);
@@ -419,7 +419,7 @@ TEST(window_present_queue, a_slot_stays_taken_until_the_chain_has_finished_copyi
 { Rig rig;
   rig.chains.refuse_opens(false);
   std::uint64_t ids[2] = {}, sizes[2] = {};
-  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, 2u, ids, sizes));
+  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, av::icd::SlotStorage::rows, 2u, ids, sizes));
   CHECK(rig.queue.start());
   const Frame chained(rig.owner, 0u, nullptr, Frame::Rows::bgra_bottom_up, 4u, 2u, &rig.window, Mark{});
   rig.chains.hold_copies(true);
@@ -441,7 +441,7 @@ TEST(window_present_queue, a_slot_still_being_copied_is_not_reclaimed_and_is_let
 { Rig rig;
   rig.chains.refuse_opens(false);
   std::uint64_t ids[2] = {}, sizes[2] = {};
-  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, 2u, ids, sizes));
+  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, av::icd::SlotStorage::rows, 2u, ids, sizes));
   CHECK(rig.queue.start());
   rig.chains.hold_copies(true);
   CHECK(rig.queue.hand(Frame(rig.owner, 0u, nullptr, Frame::Rows::bgra_bottom_up, 4u, 2u, &rig.window, Mark{})));
@@ -518,7 +518,7 @@ void run_paced(std::uint32_t interval, std::uint32_t slots, bool renders_into_sl
   rig.chains.refuse_opens(false);
   rig.chains.settle_after_looks(1u);
   std::uint64_t ids[3] = {}, sizes[3] = {};
-  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, slots, ids, sizes));
+  CHECK(rig.chains.open(&rig.window, 1u, 4u, 2u, av::icd::SlotLayout::rgba_bottom_up, av::icd::SlotStorage::rows, slots, ids, sizes));
   CHECK(rig.queue.start());
   rig.shown.on_wait(a_frame_is_shown, &rig);
   std::uint32_t drawn_into = 0u;

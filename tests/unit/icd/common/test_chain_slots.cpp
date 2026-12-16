@@ -30,6 +30,7 @@ using av::SharedObjectAnswer;
 using av::icd::ChainSlots;
 using av::icd::ChainSlotsProbe;
 using av::icd::SlotLayout;
+using av::icd::SlotStorage;
 
 namespace {
 
@@ -48,7 +49,7 @@ void answer(MockTransport &wire, std::uint32_t status, std::uint64_t handle)
 
 class Rig {
 public:
-    Rig() : chains_(), wire_(), slots_()
+    explicit Rig(SlotStorage after_rows = SlotStorage::host_layout) : chains_(), wire_(), slots_(after_rows)
     { chains_.refuse_opens(false);
       answer(wire_, SharedObjectAnswer::done, opened_memory); }
 
@@ -119,13 +120,62 @@ TEST(chain_slots, opening_the_same_window_on_another_chain_closes_the_old_chain_
   CHECK(second.last_closed() == window());
   CHECK(rig.slots().invariants_hold()); }
 
-TEST(chain_slots, a_slot_the_host_will_not_open_closes_the_whole_set)
+TEST(chain_slots, a_slot_the_host_will_not_open_in_either_layout_closes_the_whole_set)
 { Rig rig;
   answer(rig.wire(), SharedObjectAnswer::unknown_object, 0u);
   CHECK(!rig.open(2u));
   CHECK(!rig.slots().opened());
-  CHECK_EQ(rig.chains().closes(), 1u);
+  CHECK_EQ(rig.chains().opens(), 2u);
+  CHECK(rig.chains().last_storage() == SlotStorage::host_layout);
+  CHECK_EQ(rig.chains().closes(), 2u);
   CHECK_EQ(rig.slots().memory(0u), 0u);
+  CHECK(rig.slots().invariants_hold());
+  answer(rig.wire(), SharedObjectAnswer::done, opened_memory);
+  CHECK(rig.open(2u));
+  CHECK_EQ(rig.chains().opens(), 3u);
+  CHECK(rig.slots().storage() == SlotStorage::rows);
+  CHECK(rig.chains().last_storage() == SlotStorage::rows); }
+
+TEST(chain_slots, a_host_that_refuses_rows_is_asked_again_for_slots_in_its_own_layout_and_later_chains_start_there)
+{ Rig rig;
+  rig.wire().fail_next();
+  CHECK(rig.open(2u));
+  CHECK(rig.slots().opened());
+  CHECK_EQ(rig.chains().opens(), 2u);
+  CHECK(rig.chains().last_storage() == SlotStorage::host_layout);
+  CHECK_EQ(rig.chains().closes(), 1u);
+  CHECK(rig.slots().storage() == SlotStorage::host_layout);
+  CHECK_EQ(rig.slots().count(), 2u);
+  CHECK_EQ(rig.slots().memory(0u), opened_memory);
+  CHECK_EQ(rig.slots().memory(1u), opened_memory);
+  CHECK(rig.slots().invariants_hold());
+  CHECK(rig.open(2u));
+  CHECK_EQ(rig.chains().opens(), 3u);
+  CHECK(rig.chains().last_storage() == SlotStorage::host_layout);
+  answer(rig.wire(), SharedObjectAnswer::unknown_object, 0u);
+  CHECK(!rig.open(2u));
+  CHECK_EQ(rig.chains().opens(), 4u);
+  CHECK(rig.slots().invariants_hold()); }
+
+TEST(chain_slots, an_owner_that_takes_only_rows_is_not_asked_again_when_the_host_refuses_them)
+{ Rig rig(SlotStorage::rows);
+  rig.wire().fail_next();
+  CHECK(!rig.open(2u));
+  CHECK(!rig.slots().opened());
+  CHECK_EQ(rig.chains().opens(), 1u);
+  CHECK(rig.chains().last_storage() == SlotStorage::rows);
+  CHECK_EQ(rig.chains().closes(), 1u);
+  CHECK(rig.slots().invariants_hold());
+  CHECK(rig.open(2u));
+  CHECK(rig.chains().last_storage() == SlotStorage::rows); }
+
+TEST(chain_slots, window_chains_that_make_no_chain_are_asked_once_and_in_rows)
+{ Rig rig;
+  rig.chains().refuse_opens(true);
+  CHECK(!rig.open(2u));
+  CHECK_EQ(rig.chains().opens(), 1u);
+  CHECK(rig.chains().last_storage() == SlotStorage::rows);
+  CHECK_EQ(rig.chains().closes(), 0u);
   CHECK(rig.slots().invariants_hold()); }
 
 TEST(chain_slots, its_invariants_catch_each_kind_of_corruption)

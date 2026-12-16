@@ -19,7 +19,7 @@ constexpr uint64_t session_arena_bytes = uint64_t{1} << 20u;
 }
 
 D3d11Driver::D3d11Driver(BlockSource &memory, Kmt &kmt, KeyedLog &log, d3d::D3dCallTrace &trace)
-    : memory_(memory), lines_(log), trace_(trace), rows_(), devices_(memory), offer_(),
+    : memory_(memory), lines_(log), trace_(trace), layouts_(), devices_(memory), offer_(),
       adapters_(kmt, memory, log, "the host answers no Direct3D 11 on this adapter", session_arena_bytes,
                 d3dproto::kCmd_SelectDevice11, d3dproto::kCmd_Flush11, &offer_)
 {
@@ -46,7 +46,7 @@ d3d::Hresult D3d11Driver::build(d3d::UmdDevice &, d3d::D3d10ddiargCreateDeviceRe
     D3d11Device *device = nullptr;
     d3d::D3dSession *const joined = adapters_.session(slot);
     if (joined == nullptr ||
-        devices_.create(device, *joined, memory_, lines_, adapters_.caps(slot), trace_, rows_) != Status::ok)
+        devices_.create(device, *joined, memory_, lines_, adapters_.caps(slot), trace_, layouts_) != Status::ok)
         return d3d::hr_out_of_memory;
     const HRESULT opened = device->initialize(kmt_adapter, arguments);
     if (FAILED(opened)) {
@@ -60,10 +60,10 @@ d3d::Hresult D3d11Driver::build(d3d::UmdDevice &, d3d::D3d10ddiargCreateDeviceRe
     return d3d::hr_ok;
 }
 
-d3d::SharedRowsRequest &D3d11Driver::rows()
+d3d::SharedLayoutRequest &D3d11Driver::layouts()
 {
-    AV_SCOPE("D3d11Driver::rows");
-    return rows_;
+    AV_SCOPE("D3d11Driver::layouts");
+    return layouts_;
 }
 
 void D3d11Driver::tear_down(void *block)

@@ -41,7 +41,7 @@ class KeyedLog;
 namespace av::d3d {
 class D3dSession;
 class MapReadAnswer;
-class SharedRowsRequest;
+class SharedLayoutRequest;
 }
 
 namespace av::d3d11 {
@@ -51,7 +51,7 @@ class D3d11HostCaps;
 class D3d11Device {
 public:
     D3d11Device(d3d::D3dSession &session, BlockSource &memory, KeyedLog &log, const D3d11HostCaps &caps,
-                d3d::D3dCallTrace &trace, const d3d::SharedRowsRequest &rows);
+                d3d::D3dCallTrace &trace, const d3d::SharedLayoutRequest &layouts);
     ~D3d11Device();
     D3d11Device(const D3d11Device &) = delete;
     D3d11Device &operator=(const D3d11Device &) = delete;
@@ -252,7 +252,7 @@ private:
     uint64_t        amortized_batches_;
     uint32_t        amortizing_;
     d3d::D3dCallTrace &trace_;
-    const d3d::SharedRowsRequest &rows_;
+    const d3d::SharedLayoutRequest &layouts_;
     uint32_t        context_number_;
 };
 

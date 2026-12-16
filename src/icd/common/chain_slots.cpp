@@ -7,13 +7,22 @@
 
 namespace av::icd {
 
-ChainSlots::ChainSlots()
-    : chains_(nullptr), window_(nullptr), width_(0u), height_(0u), count_(0u), ids_{}, bytes_{}, memories_{},
-      opened_(false), refusal_("")
+namespace {
+
+constexpr char no_chain[] = "the window has no chain of host surfaces";
+constexpr char host_refused[] = "the host did not open a slot of the window's chain";
+
+}
+
+ChainSlots::ChainSlots(SlotStorage after_rows)
+    : chains_(nullptr), window_(nullptr), width_(0u), height_(0u), count_(0u), storage_(SlotStorage::rows),
+      after_rows_(after_rows), ids_{}, bytes_{}, memories_{}, opened_(false), refusal_("")
 {
     AV_SCOPE("ChainSlots::ChainSlots");
 }
 
+// The host says which layout the opening API takes a slot in. Rows come first, every API reads them; a host whose API
+// refuses rows is asked again in the layout this set's owner also takes, and this window's later chains start there.
 bool ChainSlots::open(ClientTransport &wire, WindowChains &chains, void *window, uint64_t luid, uint32_t width,
                       uint32_t height, SlotLayout layout, uint32_t count, uint64_t into)
 {
@@ -22,9 +31,21 @@ bool ChainSlots::open(ClientTransport &wire, WindowChains &chains, void *window,
     if (window_ != nullptr && (window_ != window || chains_ != &chains)) close();
     window_ = nullptr;
     chains_ = nullptr;
-    refusal_ = "the window has no chain of host surfaces";
+    refusal_ = no_chain;
     if (window == nullptr || width == 0u || height == 0u || count == 0u || count > max_slots) return false;
-    if (!chains.open(window, luid, width, height, layout, count, ids_, bytes_)) return false;
+    if (open_as(wire, chains, window, luid, width, height, layout, storage_, count, into)) return true;
+    if (refusal_ != host_refused || storage_ == after_rows_) return false;
+    if (!open_as(wire, chains, window, luid, width, height, layout, after_rows_, count, into)) return false;
+    storage_ = after_rows_;
+    return true;
+}
+
+bool ChainSlots::open_as(ClientTransport &wire, WindowChains &chains, void *window, uint64_t luid, uint32_t width,
+                         uint32_t height, SlotLayout layout, SlotStorage storage, uint32_t count, uint64_t into)
+{
+    AV_SCOPE("ChainSlots::open_as");
+    refusal_ = no_chain;
+    if (!chains.open(window, luid, width, height, layout, storage, count, ids_, bytes_)) return false;
     chains_ = &chains;
     window_ = window;
     width_ = width;
@@ -39,7 +60,7 @@ bool ChainSlots::open(ClientTransport &wire, WindowChains &chains, void *window,
         }
         release(wire);
         close();
-        refusal_ = "the host did not open a slot of the window's chain";
+        refusal_ = host_refused;
         return false;
     }
     refusal_ = "";
@@ -81,6 +102,12 @@ uint32_t ChainSlots::height() const
 {
     AV_SCOPE("ChainSlots::height");
     return height_;
+}
+
+SlotStorage ChainSlots::storage() const
+{
+    AV_SCOPE("ChainSlots::storage");
+    return storage_;
 }
 
 uint64_t ChainSlots::memory(uint32_t slot) const

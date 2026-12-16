@@ -19,7 +19,7 @@ using BindImage = VkResult(VKAPI_PTR *)(VkDevice, VkImage, VkDeviceMemory, VkDev
 
 ChainedImage::ChainedImage(EntryLookup &entries, VkDevice device, uint64_t host_device, WindowChains &chains,
                            ClientTransport &wire)
-    : entries_(entries), device_(device), host_device_(host_device), chains_(chains), slots_(), wire_(wire), images_{}
+    : entries_(entries), device_(device), host_device_(host_device), chains_(chains), slots_(SlotStorage::rows), wire_(wire), images_{}
 {
     AV_SCOPE("ChainedImage::ChainedImage");
 }

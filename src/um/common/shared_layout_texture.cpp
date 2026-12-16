@@ -1,31 +1,31 @@
-#include "um/common/shared_rows_texture.hpp"
+#include "um/common/shared_layout_texture.hpp"
 
 #include "core/support/status.hpp"
 #include "core/trace/function_scope.hpp"
 #include "guest/kmt/kmt.hpp"
 #include "proto/resources/shared_allocation_data.hpp"
-#include "um/common/shared_rows_scope.hpp"
+#include "um/common/shared_layout_scope.hpp"
 
 #include <dxgi1_2.h>
 #include <windows.h>
 
 namespace av {
 
-SharedRowsTexture::SharedRowsTexture(Kmt &kmt)
+SharedLayoutTexture::SharedLayoutTexture(Kmt &kmt)
     : kmt_(kmt), texture_(nullptr), handle_(0u), object_id_(0u), bytes_(0u)
 {
-    AV_SCOPE("SharedRowsTexture::SharedRowsTexture");
+    AV_SCOPE("SharedLayoutTexture::SharedLayoutTexture");
 }
 
-SharedRowsTexture::~SharedRowsTexture()
+SharedLayoutTexture::~SharedLayoutTexture()
 {
-    AV_SCOPE("SharedRowsTexture::~SharedRowsTexture");
+    AV_SCOPE("SharedLayoutTexture::~SharedLayoutTexture");
     drop();
 }
 
-void SharedRowsTexture::drop()
+void SharedLayoutTexture::drop()
 {
-    AV_SCOPE("SharedRowsTexture::drop");
+    AV_SCOPE("SharedLayoutTexture::drop");
     if (handle_ != 0u) static_cast<void>(kmt_.close_shared_object(handle_));
     if (texture_ != nullptr) texture_->Release();
     texture_ = nullptr;
@@ -34,14 +34,15 @@ void SharedRowsTexture::drop()
     bytes_ = 0u;
 }
 
-bool SharedRowsTexture::make(ID3D11Device &device, uint32_t kmt_device, const D3D11_TEXTURE2D_DESC &shape)
+bool SharedLayoutTexture::make(ID3D11Device &device, uint32_t kmt_device, const D3D11_TEXTURE2D_DESC &shape,
+                               icd::SlotStorage storage)
 {
-    AV_SCOPE("SharedRowsTexture::make");
+    AV_SCOPE("SharedLayoutTexture::make");
     drop();
     D3D11_TEXTURE2D_DESC shared = shape;
     shared.MiscFlags |= D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
     {
-        const SharedRowsScope rows;
+        const SharedLayoutScope asked(storage);
         if (FAILED(device.CreateTexture2D(&shared, nullptr, &texture_))) {
             texture_ = nullptr;
             return false;
@@ -60,9 +61,9 @@ bool SharedRowsTexture::make(ID3D11Device &device, uint32_t kmt_device, const D3
     return false;
 }
 
-bool SharedRowsTexture::identify(uint32_t kmt_device)
+bool SharedLayoutTexture::identify(uint32_t kmt_device)
 {
-    AV_SCOPE("SharedRowsTexture::identify");
+    AV_SCOPE("SharedLayoutTexture::identify");
     SharedAllocationData carried;
     uint32_t             written = 0u;
     uint32_t             opened = 0u;
@@ -77,31 +78,31 @@ bool SharedRowsTexture::identify(uint32_t kmt_device)
     return true;
 }
 
-ID3D11Texture2D *SharedRowsTexture::take_texture()
+ID3D11Texture2D *SharedLayoutTexture::take_texture()
 {
-    AV_SCOPE("SharedRowsTexture::take_texture");
+    AV_SCOPE("SharedLayoutTexture::take_texture");
     ID3D11Texture2D *const taken = texture_;
     texture_ = nullptr;
     return taken;
 }
 
-uint64_t SharedRowsTexture::take_handle()
+uint64_t SharedLayoutTexture::take_handle()
 {
-    AV_SCOPE("SharedRowsTexture::take_handle");
+    AV_SCOPE("SharedLayoutTexture::take_handle");
     const uint64_t taken = handle_;
     handle_ = 0u;
     return taken;
 }
 
-uint64_t SharedRowsTexture::object_id() const
+uint64_t SharedLayoutTexture::object_id() const
 {
-    AV_SCOPE("SharedRowsTexture::object_id");
+    AV_SCOPE("SharedLayoutTexture::object_id");
     return object_id_;
 }
 
-uint64_t SharedRowsTexture::bytes() const
+uint64_t SharedLayoutTexture::bytes() const
 {
-    AV_SCOPE("SharedRowsTexture::bytes");
+    AV_SCOPE("SharedLayoutTexture::bytes");
     return bytes_;
 }
 

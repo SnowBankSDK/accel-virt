@@ -34,12 +34,12 @@ constexpr uint32_t copy_discard = 0x2u;
 }
 
 D3d11Device::D3d11Device(d3d::D3dSession &session, BlockSource &memory, KeyedLog &log, const D3d11HostCaps &caps,
-                         d3d::D3dCallTrace &trace, const d3d::SharedRowsRequest &rows)
+                         d3d::D3dCallTrace &trace, const d3d::SharedLayoutRequest &layouts)
     : session_(session), memory_(memory), shadows_(memory), maps_(memory), lines_(log), refused_(lines_), loss_(lines_), caps_(caps), runtime_{}, core_layer_{}, kernel_(), lender_(session), clock_(), allocations_(kernel_, lines_, clock_),
       core_(nullptr), dxgi_(nullptr), channel_(), slices_(), parent_(nullptr), watermark_(), recording_lock_(), caller_(), call_mutex_(), calls_(call_mutex_, caller_), recording_(),
       recorded_(), context_(nullptr), present_order_(), lane_(), feature_level_(0u),
       guest_surfaces_(memory, Pool::paged), guest_lock_refused_(), pages_read_refused_(), pages_read_late_(), present_refused_(), present_flags_(~0u), follow_refused_(), token_refused_(), frame_(1u), geometry_binding_{}, geometry_passthrough_(false), geometry_sent_(0u), topology_(0u), query_short_noted_(false), amortized_batches_(0u), amortizing_(0u),
-      trace_(trace), rows_(rows), context_number_(trace.number_context())
+      trace_(trace), layouts_(layouts), context_number_(trace.number_context())
 {
     AV_SCOPE("D3d11Device::D3d11Device");
 }
@@ -651,7 +651,7 @@ VOID D3d11Device::create_deferred_context(const D3D11DDIARG_CREATEDEFERREDCONTEX
     }
     D3d11Device *context = nullptr;
     session_.lock().acquire();
-    const Status pooled = session_.contexts().create(context, session_, memory_, lines_, caps_, trace_, rows_);
+    const Status pooled = session_.contexts().create(context, session_, memory_, lines_, caps_, trace_, layouts_);
     session_.lock().release();
     if (pooled != Status::ok) {
         set_error(E_OUTOFMEMORY);

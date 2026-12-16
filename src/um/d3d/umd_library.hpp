@@ -25,7 +25,8 @@ public:
     d3d::Hresult open_adapter9(void *args);
     long         crashed(void *pointers);
     void         ask_shared_rows();
-    void         withdraw_shared_rows();
+    void         ask_shared_host_layout();
+    void         withdraw_shared_layout();
 
 private:
     struct Seams {

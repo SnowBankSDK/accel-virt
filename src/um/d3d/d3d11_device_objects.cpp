@@ -18,7 +18,7 @@
 #include "proto/d3d/resource_misc.hpp"
 #include "proto/submission/lease_record.hpp"
 #include "proto/resources/shared_object_kind.hpp"
-#include "icd/d3d/shared_rows_request.hpp"
+#include "icd/d3d/shared_layout_request.hpp"
 #include "um/d3d/d3d11_host_caps.hpp"
 #include "um/d3d/d3d11_device.hpp"
 #include "um/d3d/d3d_session.hpp"
@@ -159,7 +159,8 @@ VOID D3d11Device::create_resource(const D3D11DDIARG_CREATERESOURCE *args, D3D10D
             .hex(args->BindFlags, 8u)
             .text(across ? " lent as rows" : " not lent: not a single 2D texture")
             .write();
-    const bool as_rows = interop && !across && rows_.asked_by(caller_.thread_id());
+    const bool published = interop && !across && layouts_.asked_by(caller_.thread_id());
+    const bool as_rows = published && layouts_.rows_asked_by(caller_.thread_id());
     if (interop && !across) desc.misc_flags |= ResourceMisc::shared_bit | (as_rows ? ResourceMisc::rows_bit : 0u);
     const ResourceFootprint footprint(desc);
     const uint64_t          leased = footprint.leased(0u);
@@ -188,7 +189,7 @@ VOID D3d11Device::create_resource(const D3D11DDIARG_CREATERESOURCE *args, D3D10D
         set_error(E_OUTOFMEMORY);
         return;
     }
-    if (as_rows && resource.shared_key != 0u) publish_shared(resource);
+    if (published && resource.shared_key != 0u) publish_shared(resource);
     if ((args->MiscFlags & D3D10_DDI_RESOURCE_MISC_SHARED) != 0u && args->pPrimaryDesc == nullptr &&
         (args->BindFlags & D3D10_DDI_BIND_PRESENT) == 0u)
         engage();

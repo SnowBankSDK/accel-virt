@@ -23,4 +23,6 @@ extern "C" HRESULT APIENTRY OpenAdapter(void *args) { return avumd_library.open_
 
 extern "C" void APIENTRY AvAskSharedRows() { avumd_library.ask_shared_rows(); }
 
-extern "C" void APIENTRY AvWithdrawSharedRows() { avumd_library.withdraw_shared_rows(); }
+extern "C" void APIENTRY AvAskSharedHostLayout() { avumd_library.ask_shared_host_layout(); }
+
+extern "C" void APIENTRY AvWithdrawSharedLayout() { avumd_library.withdraw_shared_layout(); }

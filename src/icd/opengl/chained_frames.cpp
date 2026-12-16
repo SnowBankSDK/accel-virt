@@ -10,7 +10,7 @@
 
 namespace av::glicd {
 
-ChainedFrames::ChainedFrames() : slots_(), textures_{}, opened_(false), refusal_("")
+ChainedFrames::ChainedFrames() : slots_(icd::SlotStorage::host_layout), textures_{}, opened_(false), refusal_("")
 {
     AV_SCOPE("ChainedFrames::ChainedFrames");
 }
@@ -38,7 +38,10 @@ bool ChainedFrames::open(ClientTransport &wire, icd::WindowChains &chains, void 
             refusal_ = "the host made no texture for a slot";
             return false;
         }
-        glproto::av_glTextureParameteri(wire, textures_[slot], gl_texture_tiling, static_cast<GLint>(gl_linear_tiling));
+        // Rows are a linear tiling the GL has to be told of; a slot the host laid out carries its layout with it, and
+        // a GL that refuses rows refuses the linear tiling too.
+        if (slots_.storage() == icd::SlotStorage::rows)
+            glproto::av_glTextureParameteri(wire, textures_[slot], gl_texture_tiling, static_cast<GLint>(gl_linear_tiling));
         glproto::av_glTextureStorageMem2DEXT(wire, textures_[slot], 1, icd::SlotFormat(icd::SlotLayout::rgba_bottom_up).gl_storage(srgb),
                                               static_cast<GLsizei>(width), static_cast<GLsizei>(height),
                                               static_cast<GLuint>(slots_.memory(slot)), 0u);

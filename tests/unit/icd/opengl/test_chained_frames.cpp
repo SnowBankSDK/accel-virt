@@ -69,9 +69,10 @@ public:
     static constexpr std::size_t   slot_bytes = 4096u;
 
     ScriptedGlHost() : RoomedTransport(256u * 1024u, 64u * 1024u), request_{}, reply_{}, commands_{}, async_{}, payloads_{}, sends_(0u), opens_(0u),
-                       names_(first_name), refuse_open_at_(0u), wide_memory_at_(0u), zero_names_(false), status_(ChainedFrames::gl_framebuffer_complete), arena_(nullptr, 0u), blobs_() {}
+                       names_(first_name), refuse_open_at_(0u), refuse_opens_from_(0u), wide_memory_at_(0u), zero_names_(false), status_(ChainedFrames::gl_framebuffer_complete), arena_(nullptr, 0u), blobs_() {}
 
     void refuse_open_at(std::uint32_t nth) { refuse_open_at_ = nth; }
+    void refuse_opens_from(std::uint32_t nth) { refuse_opens_from_ = nth; }
     void wide_memory_at(std::uint32_t nth) { wide_memory_at_ = nth; }
     void zero_names(bool zero) { zero_names_ = zero; }
     void framebuffer_status(std::uint32_t status) { status_ = status; }
@@ -105,7 +106,7 @@ public:
         WireWriter answer(reply_, slot_bytes);
         if (command_id == CommandHeader::open_shared_object_id) {
             opens_++;
-            const bool refused = refuse_open_at_ == opens_;
+            const bool refused = refuse_open_at_ == opens_ || (refuse_opens_from_ != 0u && opens_ >= refuse_opens_from_);
             const std::uint64_t memory = wide_memory_at_ == opens_ ? (std::uint64_t{1u} << 32) + first_memory
                                                                    : first_memory + opens_ - 1u;
             const SharedObjectAnswer opened(refused ? SharedObjectAnswer::unknown_object : SharedObjectAnswer::done,
@@ -157,6 +158,7 @@ private:
     std::uint32_t       opens_;
     std::uint32_t       names_;
     std::uint32_t       refuse_open_at_;
+    std::uint32_t       refuse_opens_from_;
     std::uint32_t       wide_memory_at_;
     bool                zero_names_;
     std::uint32_t       status_;
@@ -256,15 +258,34 @@ TEST(chained_frames, a_refused_chain_or_slot_holds_nothing)
   CHECK(!frames.open(host, chains, &window, luid, 0u, height, false));
 
   chains.refuse_opens(false);
-  host.refuse_open_at(2u);
+  host.refuse_opens_from(2u);
   CHECK(!frames.open(host, chains, &window, luid, width, height, false));
   CHECK(!frames.opened());
   CHECK(frames.invariants_hold());
+  CHECK_EQ(chains.opens(), 3u);
+  CHECK(chains.last_storage() == av::icd::SlotStorage::host_layout);
   CHECK_EQ(host.count(CommandHeader::release_shared_object_id), 1u);
   CHECK_EQ(u64_at(host.payload(host.last(CommandHeader::release_shared_object_id)), 0u),
            ScriptedWindowChains::first_id);
-  CHECK_EQ(chains.closes(), 1u);
+  CHECK_EQ(chains.closes(), 2u);
   CHECK(chains.last_closed() == &window); }
+
+TEST(chained_frames, a_host_whose_gl_refuses_rows_draws_into_slots_the_host_laid_out)
+{ static ScriptedGlHost host;
+  ScriptedWindowChains chains;
+  ChainedFrames frames;
+  int window = 0;
+  chains.refuse_opens(false);
+  host.refuse_open_at(1u);
+  CHECK(frames.open(host, chains, &window, luid, width, height, false));
+  CHECK(frames.opened());
+  CHECK(frames.invariants_hold());
+  CHECK_EQ(chains.opens(), 2u);
+  CHECK(chains.last_storage() == av::icd::SlotStorage::host_layout);
+  CHECK_EQ(chains.closes(), 1u);
+  CHECK_EQ(host.count(CommandHeader::open_shared_object_id), 1u + ChainedFrames::slot_count);
+  CHECK_EQ(host.count(av::glproto::kCmd_glTextureStorageMem2DEXT), ChainedFrames::slot_count);
+  CHECK_EQ(host.count(av::glproto::kCmd_glTextureParameteri), 0u); }
 
 TEST(chained_frames, close_gives_everything_back_and_a_new_window_closes_the_old_chain)
 { static ScriptedGlHost host;
