@@ -151,7 +151,7 @@ Adapter::Adapter(Platform &platform, void *physical_device_object)
       render_km_(platform, devices_),
       av_contexts_(platform, dxgkrnl_, allocations_, window_),
       hw_queues_(platform, contexts_), hw_submissions_(platform), hw_queue_contexts_(platform),
-      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), nodes_(platform), present_waiters_(platform), moved_(platform), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
+      native_fences_(platform), hardware_scheduling_(false), user_mode_submission_(false), nodes_(platform), present_waiters_(platform), moved_(platform), transition_(), identity_(platform), description_(platform), notification_(platform, dxgkrnl_), dpc_lock_(platform, LockRank::dpc), dpc_times_(platform), gate_(platform, dxgkrnl_, dpc_lock_), clock_origin_(platform), vsync_(platform, dxgkrnl_, sources_),
       cursor_(platform, sources_, device_), scanout_(platform, budget_, device_), completed_seen_(0u), presents_made_(0u), presents_shown_(0u), refreshes_owed_(0u), refreshed_at_(0u), refresh_waiting_(false), present_rows_(0u), presents_unmoved_(0u), presents_unticketed_(0u), presents_ticketed_(0u), presents_parked_(0u), presents_refused_(0u), presents_unpointed_(0u), last_present_flags_(0u), last_present_status_(0), last_present_destination_kind_(0u),
       display_changed_(0u), display_announced_(0u), scanout_period_(DisplayMode().period()), started_(false), luid_(0u), present_(true)
       {
@@ -438,6 +438,7 @@ void Adapter::dpc_routine()
 {
     AV_SCOPE("Adapter::dpc_routine");
     platform_.require_irql_at_most(Irql::dispatch, "Adapter::dpc_routine");
+    const uint64_t asked = platform_.interrupt_time();
     SpinLockGuard  serialized(dpc_lock_);
     const uint64_t now = platform_.interrupt_time();
     uint32_t       completed = 0u;
@@ -486,6 +487,7 @@ void Adapter::dpc_routine()
     refresh_waiting_ = refresh_waiting_ || presented;
     dxgkrnl_.notify_dpc();
     if (harvest) refresh_scanout(now);
+    dpc_times_.ran(asked, now, platform_.interrupt_time());
 }
 
 void Adapter::refresh_scanout(uint64_t now)
@@ -2529,6 +2531,7 @@ void Adapter::report(StateWriter &writer)
     contexts_.report(writer);
     hw_queues_.report(writer);
     nodes_.report(writer);
+    dpc_times_.report(writer);
     present_waiters_.report(writer);
     av_contexts_.report(writer);
     sources_.report(writer);

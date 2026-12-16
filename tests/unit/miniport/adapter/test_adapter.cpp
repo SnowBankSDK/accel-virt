@@ -3754,6 +3754,7 @@ TEST(adapter_escape, the_trace_escape_answers_the_state_of_the_adapter_without_a
       "adapter/0/execution_node/7 busy=false pending=0 last_submitted=0 last_completed=0"
       " preemption_requested=false preemption_fence=0 stopped=false progress_time=0 preempted=0"
       " completed=0 answer_time=0 answer_worst=0 answer_over_two_milliseconds=0 answer_over_four_milliseconds=0 held_over_a_millisecond=0 held_time=0 held_worst=0\n"
+      "adapter/0/dpc_times/0 runs=0 waited=0 waited_worst=0 waited_over_a_millisecond=0 took=0 took_worst=0 took_over_a_millisecond=0\n"
       "adapter/0/present_waiters/0 busy=false waiting=0 waits=0 timeouts=0\n"
       "adapter/0/av_context_table/0 busy=false bound=0\n"
       "adapter/0/display_sources/0 count=1 vsync=false\n"

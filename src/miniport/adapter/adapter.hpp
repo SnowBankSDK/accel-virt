@@ -39,6 +39,7 @@
 #include "miniport/adapter/power_gate.hpp"
 #include "miniport/adapter/power_transition.hpp"
 #include "miniport/adapter/device_identity.hpp"
+#include "miniport/adapter/dpc_times.hpp"
 #include "miniport/av_context/av_context_table.hpp"
 #include "miniport/pci/mapped_register_window.hpp"
 #include "miniport/scheduling/execution_nodes.hpp"
@@ -405,6 +406,7 @@ private:
     AdapterDescription             description_;
     InterruptNotification          notification_;
     SpinLock                       dpc_lock_;
+    DpcTimes                       dpc_times_;
     PowerGate                      gate_;
     GpuClockOrigin                 clock_origin_;
     DeviceVblank                   vsync_;
