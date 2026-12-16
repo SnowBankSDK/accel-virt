@@ -10,7 +10,19 @@
 
 namespace av {
 
-WidestHostGpu::WidestHostGpu() : uuid_{}, sub_apis_(0u)
+namespace {
+
+// The Direct3D runtime keeps one pointer a process to the last opened host APIs' callbacks: probed again after the
+// executor opened its own, it would be left naming the probe's, which are gone.
+class HostProbe {
+public:
+    HostProbe();
+
+    std::uint8_t  uuid_[16];
+    std::uint32_t sub_apis_;
+};
+
+HostProbe::HostProbe() : uuid_{}, sub_apis_(0u)
 {
     RecordingLog   sink;
     ExecutorLog    log(sink);
@@ -31,6 +43,16 @@ WidestHostGpu::WidestHostGpu() : uuid_{}, sub_apis_(0u)
     }
     host.close();
 }
+
+const HostProbe &probed()
+{
+    static const HostProbe once;
+    return once;
+}
+
+}
+
+WidestHostGpu::WidestHostGpu() : uuid_{}, sub_apis_(probed().sub_apis_) { std::memcpy(uuid_, probed().uuid_, sizeof uuid_); }
 
 const std::uint8_t *WidestHostGpu::uuid() const { return uuid_; }
 std::uint32_t       WidestHostGpu::sub_apis() const { return sub_apis_; }
