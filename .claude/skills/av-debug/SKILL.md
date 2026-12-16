@@ -35,6 +35,9 @@ A thread stuck in one scope for seconds is the stall. Read that function before 
 - **A bugcheck**: `tools/guest/read_bugcheck.py` reads it through the gdbstub of a paused VM.
 - **A slow frame**: `tools/perfetto_trace.py <qemu pid>` (QEMU started with `AV_PERFETTO=1`), then
   `tools/frame_breakdown.py <trace>`; `tools/profile_sample.sh <sample>` runs both around one sample.
+- **Late frames, any API**: capture with `tools/perfetto_trace.py <qemu pid> --guest <work>` (or `--guest-shell
+  <program> --qemu-log <log>` for a guest another tool started), then `tools/late_frames.py <trace.json>`: per
+  presenting process, the scopes that cost more before a late frame than before one on time.
 - **Guest pacing and CPU**: `tools/frame_pacing.py` (DWM and flip pacing) and `tools/guest_cpu_profile.py <process>`.
 - **Replay**: `build-qemu/avrecord print|replay` for a recorded command stream.
 - **A wrong image**: compare against WARP or the host reference first. An artifact that WARP shows too is the

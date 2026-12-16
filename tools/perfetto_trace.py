@@ -177,15 +177,32 @@ GUEST_PID_BASE = 0x40000000
 CLOCK_PAIR = re.compile(r"av-clock host=(\d+) guest=(\d+)")
 
 
+class GuestSide:
+    """How the guest is reached and where QEMU's log is: a held run's work directory, or a shell program and a log
+    named on the command line for a guest something else started."""
+
+    def __init__(self, work, shell=None, log=None):
+        self.work = pathlib.Path(work) if work is not None else None
+        self.program = shell
+        self.log = pathlib.Path(log) if log is not None else self.work / "qemu.log"
+
+    def shell(self, *arguments):
+        if self.program is not None:
+            command = [str(self.program), *arguments]
+        else:
+            command = ["python3", "-B", str(ROOT / "tools" / "guest" / "guest_shell.py"), "--work", str(self.work),
+                       *arguments]
+        return subprocess.run(command, capture_output=True, text=True, timeout=600).stdout
+
+
 def guest_shell(work, *arguments):
-    command = ["python3", "-B", str(ROOT / "tools" / "guest" / "guest_shell.py"), "--work", str(work), *arguments]
-    return subprocess.run(command, capture_output=True, text=True, timeout=600).stdout
+    return work.shell(*arguments)
 
 
 def guest_offset(work):
-    pairs = CLOCK_PAIR.findall((pathlib.Path(work) / "qemu.log").read_text(errors="replace"))
+    pairs = CLOCK_PAIR.findall(work.log.read_text(errors="replace"))
     if not pairs:
-        raise SystemExit(f"no clock pairs in {work}/qemu.log: was QEMU started with AV_PERFETTO=1?")
+        raise SystemExit(f"no clock pairs in {work.log}: was QEMU started with AV_PERFETTO=1?")
     return min(int(host) - int(guest) for host, guest in pairs[-2000:])
 
 
@@ -340,7 +357,18 @@ def main():
     parser.add_argument("--guest", type=pathlib.Path, metavar="WORK",
                         help="the run's work directory: add the guest processes' timelines too (they record while "
                              "C:\\ProgramData\\av\\perfetto exists when they start)")
+    parser.add_argument("--guest-shell", type=pathlib.Path, metavar="PROGRAM",
+                        help="instead of --guest: a program that reaches the guest as tools/guest/guest_shell.py "
+                             "does, called as PROGRAM ps SCRIPT and PROGRAM pull REMOTE LOCAL")
+    parser.add_argument("--qemu-log", type=pathlib.Path, metavar="LOG",
+                        help="with --guest-shell: QEMU's log, which carries the clock pairs")
     args = parser.parse_args()
+    if args.guest_shell is not None and (args.guest is not None or args.qemu_log is None):
+        parser.error("--guest-shell takes --qemu-log and replaces --guest")
+    if args.guest_shell is not None:
+        args.guest = GuestSide(None, args.guest_shell, args.qemu_log)
+    elif args.guest is not None:
+        args.guest = GuestSide(args.guest)
     names = av_inspect.ScopeNames().load()
     now = clock.clock_gettime_ns(clock.CLOCK_MONOTONIC) // 100
     guest = []
