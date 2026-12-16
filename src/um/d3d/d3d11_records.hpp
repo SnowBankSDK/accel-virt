@@ -2,6 +2,7 @@
 #define AV_UM_D3D11_RECORDS_HPP
 
 #include "icd/common/stream_memory.hpp"
+#include "icd/d3d/d3d_device_channel.hpp"
 #include "icd/d3d/present_count.hpp"
 #include "icd/d3d/record_stamp.hpp"
 #include "icd/d3d/row_band.hpp"
@@ -52,6 +53,7 @@ struct ResourceRecord {
     HostAllocation          *lent;
     ResourceRecord          *immediate;
     uint64_t                 gpu_wrote;
+    d3d::D3dDeviceChannel::Mark wrote_on;
     uint64_t                 write_order;
     uint64_t                 leased;
     uint32_t                 tiles;

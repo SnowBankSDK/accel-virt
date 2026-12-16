@@ -19,6 +19,12 @@ class D3dCommandStream;
 
 class D3dDeviceChannel final : public ClientTransport {
 public:
+    // The work a device had sent on its stream at one moment.
+    struct Mark {
+        const D3dCommandStream *stream_;
+        uint64_t                fence_;
+    };
+
     D3dDeviceChannel(D3dCommandStream &stream, ThreadLock &lock, uint32_t device);
     D3dDeviceChannel(const D3dDeviceChannel &) = delete;
     D3dDeviceChannel &operator=(const D3dDeviceChannel &) = delete;
@@ -26,6 +32,8 @@ public:
     uint32_t device() const;
     [[nodiscard]] Status move_to(D3dCommandStream &stream);
     uint64_t             batches() const;
+    Mark                 covering() const;
+    void                 await_gpu(const Mark &mark);
     [[nodiscard]] bool   open(uint32_t feature_level, uint32_t &hresult, uint32_t &level);
     [[nodiscard]] bool   open9(uint32_t &hresult);
     [[nodiscard]] Status flush();

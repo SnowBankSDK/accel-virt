@@ -43,6 +43,24 @@ uint64_t D3dDeviceChannel::batches() const
     return stream_->batches();
 }
 
+D3dDeviceChannel::Mark D3dDeviceChannel::covering() const
+{
+    AV_SCOPE("D3dDeviceChannel::covering");
+    return {stream_, stream_->covering()};
+}
+
+// Waits with the lock free, so the session's other devices go on meanwhile. Only the device's own stream is waited on:
+// another's batch may be held behind a wait that this thread is the one to satisfy.
+void D3dDeviceChannel::await_gpu(const Mark &mark)
+{
+    AV_SCOPE("D3dDeviceChannel::await_gpu");
+    {
+        const ThreadLockHold release(lock_);
+        if (mark.stream_ != stream_ || !stream_->publish(mark.fence_)) return;
+    }
+    stream_->await_gpu(mark.fence_);
+}
+
 bool D3dDeviceChannel::open(uint32_t feature_level, uint32_t &hresult, uint32_t &level)
 {
     AV_SCOPE("D3dDeviceChannel::open");

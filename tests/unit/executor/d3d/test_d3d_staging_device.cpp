@@ -237,3 +237,46 @@ TEST(d3d_staging_device, every_mip_and_layer_of_a_96_bit_texture_the_host_report
         }
     CHECK_EQ(wire.refused(), 0u);
 }
+
+// The host maps a staging resource where it lies, so a read of one subresource, or of some of its bytes, must start at
+// that subresource and those bytes.
+TEST(d3d_staging_device, a_range_of_one_subresource_of_a_staging_texture_reads_the_bytes_at_that_range)
+{
+    av::ExecutorLogRig    rig;
+    av::LoaderHostApis    apis(rig.log);
+    av::D3d11HostDevice  *device = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!staging_host(apis, device, source)) return;
+    StagingSession   session(rig, *device, *source);
+    av::D3dLoopback &wire = session.wire();
+    constexpr std::uint32_t rgba8_unorm = 28u, texture_3d = 4u, edge = 16u, mips = 2u, texel = 4u;
+    ResourceDesc layered = texture_desc(rgba8_unorm, usage_staging);
+    layered.width = edge;
+    layered.height = edge;
+    layered.mip_levels = mips;
+    layered.depth_or_array = 2u;
+    ResourceDesc volume = layered;
+    volume.dimension = texture_3d;
+    volume.mip_levels = 1u;
+    volume.depth_or_array = 3u;
+    CHECK(av_d3d_CreateResource(wire, 10u, layered, 0u, 0u, 0u));
+    CHECK(av_d3d_CreateResource(wire, 11u, volume, 0u, 0u, 0u));
+    static std::uint8_t sent[edge * edge * texel * 3u], back[sizeof sent];
+    const Box whole = {};
+    const auto judge = [&](std::uint32_t id, std::uint32_t index, std::uint32_t side, std::uint32_t slices) {
+        const std::uint32_t row = side * texel, slice = row * side, bytes = slice * slices;
+        for (std::uint32_t at = 0u; at < bytes; at++) sent[at] = static_cast<std::uint8_t>(at * 5u + at / 251u + index * 31u);
+        CHECK(av_d3d_UpdateSubresource(wire, id, index, 0u, whole, row, slice, 0u, sent, bytes));
+        const std::uint32_t from = bytes / 2u + 6u, wanted = row + 9u;
+        std::uint32_t hresult = 1u, row_pitch = 0u, depth_pitch = 0u;
+        std::uint64_t read = 0u;
+        std::memset(back, 0, sizeof back);
+        CHECK(av_d3d_ReadSubresourceRange(wire, id, index, from, &hresult, &row_pitch, &depth_pitch, back, wanted, &read));
+        CHECK_EQ(hresult, 0u);
+        CHECK_EQ(read, std::uint64_t{wanted});
+        CHECK(std::memcmp(sent + from, back, wanted) == 0);
+    };
+    for (std::uint32_t index = 0u; index < 4u; index++) judge(10u, index, edge >> (index % mips), 1u);
+    judge(11u, 0u, edge, 3u);
+    CHECK_EQ(wire.refused(), 0u);
+}

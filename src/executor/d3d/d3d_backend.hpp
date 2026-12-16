@@ -267,13 +267,15 @@ private:
     bool                     extent_of(ID3D11Resource *resource, uint32_t subresource, uint32_t &width,
                                        uint32_t &height, uint32_t &depth, uint32_t &format) const;
     void                     await_gpu_unlocked();
-    HRESULT                  map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRESOURCE &mapped);
+    HRESULT                  map_when_copied(ID3D11Resource *staging, uint32_t subresource,
+                                             D3D11_MAPPED_SUBRESOURCE &mapped);
     bool                     defers(uint64_t now) const;
     void                     signal_batches();
     bool                     signal_when_idle();
     bool                     read_packed(uint32_t resource, uint32_t subresource, uint64_t offset, uint32_t &hresult,
                                          uint32_t &row_pitch, uint32_t &depth_pitch, uint8_t *data,
                                          uint64_t data_capacity, uint64_t &data_size, uint64_t &total);
+    bool                     maps_for_reading(ID3D11Resource *resource, uint32_t dimension) const;
     HRESULT                  staging_for(ID3D11Resource *resource, uint32_t subresource, uint32_t width,
                                          uint32_t height, uint32_t depth, uint32_t format, ID3D11Resource *&staging);
 

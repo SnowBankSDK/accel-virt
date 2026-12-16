@@ -39,6 +39,9 @@ public:
     size_t               recorded_bytes() const;
     uint64_t             recorded_total() const;
     uint64_t             batches() const;
+    uint64_t             covering() const;
+    [[nodiscard]] bool   publish(uint64_t fence);
+    void                 await_gpu(uint64_t fence);
     [[nodiscard]] Status append_recorded(const uint8_t *bytes, size_t length);
     [[nodiscard]] bool   speak_as(uint32_t device);
     void                 selected(uint32_t device);

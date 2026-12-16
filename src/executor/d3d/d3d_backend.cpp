@@ -693,6 +693,31 @@ bool D3dBackend::extent_of(ID3D11Resource *resource, uint32_t subresource, uint3
 
 // What the runtime answers for the staging copy is the read's answer when it fails: E_OUTOFMEMORY where the host has no
 // memory for it, as D3D11 reports it for the copy a Map of the guest's staging resource stands for.
+// A resource made for the CPU to read is mapped as it is; any other is copied into one first.
+bool D3dBackend::maps_for_reading(ID3D11Resource *resource, uint32_t dimension) const
+{
+    AV_SCOPE("D3dBackend::maps_for_reading");
+    UINT access = 0u;
+    if (dimension == D3D11_RESOURCE_DIMENSION_BUFFER) {
+        D3D11_BUFFER_DESC buffer = {};
+        static_cast<ID3D11Buffer *>(resource)->GetDesc(&buffer);
+        access = buffer.CPUAccessFlags;
+    } else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D) {
+        D3D11_TEXTURE1D_DESC texture = {};
+        static_cast<ID3D11Texture1D *>(resource)->GetDesc(&texture);
+        access = texture.CPUAccessFlags;
+    } else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+        D3D11_TEXTURE2D_DESC texture = {};
+        static_cast<ID3D11Texture2D *>(resource)->GetDesc(&texture);
+        access = texture.CPUAccessFlags;
+    } else {
+        D3D11_TEXTURE3D_DESC texture = {};
+        static_cast<ID3D11Texture3D *>(resource)->GetDesc(&texture);
+        access = texture.CPUAccessFlags;
+    }
+    return (access & D3D11_CPU_ACCESS_READ) != 0u;
+}
+
 HRESULT D3dBackend::staging_for(ID3D11Resource *resource, uint32_t, uint32_t width, uint32_t height, uint32_t depth,
                                 uint32_t format, ID3D11Resource *&staging)
 {
@@ -2405,13 +2430,13 @@ void D3dBackend::await_gpu_unlocked()
 
 // Called with the device lock held; returns with it held and the session's state selected again, whichever
 // session took the lock between tries.
-HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRESOURCE &mapped)
+HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, uint32_t subresource, D3D11_MAPPED_SUBRESOURCE &mapped)
 {
     AV_SCOPE("D3dBackend::map_when_copied");
     constexpr uint64_t backstop_nanoseconds = 10000000000u;
     constexpr uint64_t nanoseconds_per_ms = 1000000u;
     const uint64_t     started = clock_.now_nanoseconds();
-    HRESULT    result = device11_->context()->Map(staging, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+    HRESULT    result = device11_->context()->Map(staging, subresource, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
     // A Map that may not wait leaves the flush to DXVK's heuristic, which never flushes for it under
     // d3d11.reproducibleCommandStream: a copy not yet submitted (signal failed in await_gpu_unlocked) would wait
     // out the backstop.
@@ -2422,7 +2447,7 @@ HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, D3D11_MAPPED_SUBRES
         const bool waiting = polls.next();
         device11_->lock(nullptr);
         if (!waiting) break;
-        result = device11_->context()->Map(staging, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+        result = device11_->context()->Map(staging, subresource, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
     }
     device11_->select(states_.selected());
     if (result != DXGI_ERROR_WAS_STILL_DRAWING) return result;
@@ -2537,43 +2562,50 @@ bool D3dBackend::read_packed(uint32_t resource, uint32_t subresource, uint64_t o
                                   data_capacity);
     D3D11_BOX              staged = {};
     window.box(staged);
-    ID3D11Resource *staging = nullptr;
     const WidenedTexture wide(found);
-    const HRESULT   made = staging_for(found, subresource, staged.right - staged.left, staged.bottom - staged.top,
+    const bool           in_place = maps_for_reading(found, dimension);
+    ID3D11Resource      *staging = found;
+    if (in_place) found->AddRef();
+    const HRESULT   made = in_place ? S_OK : staging_for(found, subresource, staged.right - staged.left, staged.bottom - staged.top,
                                        staged.back - staged.front, wide.stored(format), staging);
     if (FAILED(made)) {
         hresult = static_cast<uint32_t>(made);
         return true;
     }
-    device11_->begin_own_work();
-    device11_->context()->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, found, subresource, &staged);
-    device11_->end_own_work();
-    await_gpu_unlocked();
+    if (!in_place) {
+        device11_->begin_own_work();
+        device11_->context()->CopySubresourceRegion(staging, 0u, 0u, 0u, 0u, found, subresource, &staged);
+        device11_->end_own_work();
+        await_gpu_unlocked();
+    }
     if (device11_->lost()) {
         staging->Release();
         hresult = static_cast<uint32_t>(DXGI_ERROR_DEVICE_REMOVED);
         return true;
     }
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    const HRESULT result = map_when_copied(staging, mapped);
+    const uint32_t mapped_subresource = in_place ? subresource : 0u;
+    const HRESULT  result = map_when_copied(staging, mapped_subresource, mapped);
     if (FAILED(result)) {
         staging->Release();
         hresult = static_cast<uint32_t>(result);
         return true;
     }
     total = window.total();
+    const uint64_t origin = in_place ? window.origin(mapped.RowPitch, mapped.DepthPitch) : 0u;
+    const uint8_t *const bytes = static_cast<const uint8_t *>(mapped.pData) + origin;
     if (wide.widened()) {
         const uint64_t told_row = layout.copied_row_bytes(staged.right - staged.left);
         const uint64_t told_slice = told_row * layout.rows(staged.bottom - staged.top);
         NarrowedRows   narrowed(told_row, told_slice, mapped.RowPitch, mapped.DepthPitch);
-        narrowed.open(static_cast<const uint8_t *>(mapped.pData));
+        narrowed.open(bytes);
         data_size = window.copy(narrowed, data, told_row, told_slice);
     } else {
-        rows_->open(static_cast<const uint8_t *>(mapped.pData));
+        rows_->open(bytes);
         data_size = window.copy(*rows_, data, mapped.RowPitch, mapped.DepthPitch);
     }
     hresult = static_cast<uint32_t>(S_OK);
-    device11_->context()->Unmap(staging, 0u);
+    device11_->context()->Unmap(staging, mapped_subresource);
     staging->Release();
     row_pitch = window.row_bytes();
     depth_pitch = window.slice_bytes();

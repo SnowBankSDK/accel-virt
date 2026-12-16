@@ -122,6 +122,26 @@ uint64_t D3dCommandStream::batches() const
     return batches_;
 }
 
+uint64_t D3dCommandStream::covering() const
+{
+    AV_SCOPE("D3dCommandStream::covering");
+    return transport_.covering_fence();
+}
+
+bool D3dCommandStream::publish(uint64_t fence)
+{
+    AV_SCOPE("D3dCommandStream::publish");
+    if (recording_ != nullptr) return false;
+    return fence <= transport_.published_fence() || (flush() == Status::ok && fence <= transport_.published_fence());
+}
+
+// A wait that fails has faulted the transport, and the next command on it says so.
+void D3dCommandStream::await_gpu(uint64_t fence)
+{
+    AV_SCOPE("D3dCommandStream::await_gpu");
+    static_cast<void>(transport_.await_gpu(fence));
+}
+
 Status D3dCommandStream::append_recorded(const uint8_t *bytes, size_t length)
 {
     AV_SCOPE("D3dCommandStream::append_recorded");

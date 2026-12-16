@@ -26,6 +26,8 @@ void D3d11Device::map(D3D10DDI_HRESOURCE handle, UINT subresource, D3D10_DDI_MAP
         still_drawing();
         return;
     }
+    // The read itself holds the session's lock until it is answered; what it depends on is waited for before.
+    if (answer.waits() && intent.reads_back() && staging_pending(resource)) wire().await_gpu(resource.wrote_on);
     if (parent_ != nullptr && intent.discards() && !leave_immediate_slice(resource)) {
         set_error(E_OUTOFMEMORY);
         return;

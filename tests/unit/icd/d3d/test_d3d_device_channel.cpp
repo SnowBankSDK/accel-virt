@@ -345,6 +345,7 @@ TEST(d3d_device_channel, a_recording_is_counted_and_taken_under_the_lock)
   CHECK_STATUS(fixture.a().take_recorded(out, sizeof out, length), Status::ok);
   CHECK_EQ(length, recorded);
   CHECK_EQ(fixture.a().recorded_bytes(), 0u);
+  CHECK(!fixture.stream().publish(1u));
   CHECK(!fixture.lock().held());
   CHECK(std::strcmp(fixture.trace().text(), "PpPpPpPp") == 0); }
 
@@ -586,6 +587,32 @@ TEST(d3d_device_channel, room_for_several_blobs_comes_back_when_a_later_one_does
   const std::uint64_t sizes[3] = {16u, lent_room + 1u, 16u};
   CHECK(fixture.a().make_room_for_blobs(sizes, 3u));
   CHECK(fixture.transport().blobs().room() >= sizes[1]);
+  CHECK(!fixture.lock().held()); }
+
+TEST(d3d_device_channel, a_wait_for_the_gpu_sends_what_it_waits_for_and_waits_without_the_lock)
+{ Fixture fixture;
+  CHECK(av_d3d_Draw(fixture.a(), 3u, 0u));
+  const D3dDeviceChannel::Mark held = fixture.a().covering();
+  CHECK_EQ(held.fence_, 1u);
+  CHECK_EQ(fixture.a().batches(), 0u);
+  fixture.a().await_gpu(held);
+  CHECK_EQ(fixture.a().batches(), 1u);
+  CHECK(!fixture.lock().held());
+  CHECK(std::strcmp(fixture.trace().text(), "PpPp") == 0);
+  fixture.a().await_gpu(held);
+  CHECK_EQ(fixture.a().batches(), 1u);
+  CHECK(!fixture.transport().faulted()); }
+
+TEST(d3d_device_channel, a_mark_on_a_stream_the_device_left_or_on_a_failed_one_is_not_waited_for)
+{ Fixture fixture;
+  D3dCommandStream other(fixture.transport());
+  CHECK(av_d3d_Draw(fixture.a(), 3u, 0u));
+  const D3dDeviceChannel::Mark elsewhere = {&other, fixture.a().covering().fence_};
+  fixture.a().await_gpu(elsewhere);
+  CHECK_EQ(fixture.a().batches(), 0u);
+  fixture.kmt().fail_at(MockKmt::Call::submit, 1u, 0xC0000001u);
+  fixture.a().await_gpu(fixture.a().covering());
+  CHECK_STATUS(fixture.a().flush(), Status::invalid_state);
   CHECK(!fixture.lock().held()); }
 
 TEST(d3d_device_channel, a_lock_or_stream_in_a_state_it_cannot_reach_breaks_the_invariants)

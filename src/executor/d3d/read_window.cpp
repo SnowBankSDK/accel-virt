@@ -63,6 +63,13 @@ void ReadWindow::box(D3D11_BOX &box) const
     box = {left_, top_, front_, right_, bottom_, back_};
 }
 
+// Where the window's first byte is in the whole subresource, mapped with these pitches.
+uint64_t ReadWindow::origin(uint64_t row_pitch, uint64_t depth_pitch) const
+{
+    AV_SCOPE("ReadWindow::origin");
+    return front_ * depth_pitch + first_line_ * row_pitch + left_;
+}
+
 // Copies the asked bytes out of the staged window, whose first slice, block row and byte are the window's, and
 // answers how many it copied.
 uint64_t ReadWindow::copy(const MappedRows &rows, uint8_t *data, uint64_t row_pitch, uint64_t depth_pitch) const

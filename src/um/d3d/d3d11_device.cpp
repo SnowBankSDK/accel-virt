@@ -182,7 +182,8 @@ bool D3d11Device::staging_pending(ResourceRecord &resource)
         resource.gpu_wrote = 0u;
         return false;
     }
-    if (wire().flush() != Status::ok) lost(__func__);
+    // The host reports a batch no flush ends only with later ones, some milliseconds on.
+    if (wire().application_flush() != Status::ok) lost(__func__);
     return true;
 }
 
@@ -195,6 +196,7 @@ void D3d11Device::note_gpu_write(D3D10DDI_HRESOURCE handle)
     // the GPU's writes to any resource the CPU maps are what its maps wait for.
     if ((resource.cpu_access & (D3D10_DDI_CPU_ACCESS_READ | D3D10_DDI_CPU_ACCESS_WRITE)) == 0u) return;
     resource.gpu_wrote = session_.shared_memory().gpu_fence();
+    resource.wrote_on = wire().covering();
     resource.write_order = watermark_.stamp_write();
 }
 

@@ -139,3 +139,10 @@ TEST(read_window, an_empty_subresource_stages_its_extent_and_copies_nothing)
   RecordedRows rows(out);
   CHECK_EQ(window.copy(rows, out, 0u, 0u), 0u);
   CHECK_EQ(window.total(), 0u); }
+
+TEST(read_window, the_origin_is_where_the_window_begins_in_the_whole_subresource)
+{ const DxgiFormatLayout bytes(DXGI_FORMAT_UNKNOWN), texels(DXGI_FORMAT_R8G8B8A8_UNORM), planes(DXGI_FORMAT_NV12);
+  CHECK_EQ(ReadWindow(bytes, true, 4096u, 1u, 1u, 100u, 16u).origin(4096u, 4096u), 100u);
+  CHECK_EQ(ReadWindow(texels, false, 64u, 64u, 1u, 300u, 600u).origin(512u, 512u * 64u), 512u);
+  CHECK_EQ(ReadWindow(texels, false, 8u, 8u, 4u, 300u, 300u).origin(64u, 1024u), 1024u);
+  CHECK_EQ(ReadWindow(planes, false, 64u, 64u, 1u, 4096u, 16u).origin(64u, 6144u), 0u); }

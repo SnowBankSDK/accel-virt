@@ -41,7 +41,7 @@ namespace av {
 struct D3dBackendProbe {
     static HRESULT map_when_copied(D3dBackend &backend, ID3D11Resource *staging, D3D11_MAPPED_SUBRESOURCE &mapped)
     {
-        return backend.map_when_copied(staging, mapped);
+        return backend.map_when_copied(staging, 0u, mapped);
     }
     static D3d9Session &d3d9(D3dBackend &backend) { return backend.d3d9_; }
 };

@@ -22,6 +22,7 @@ public:
     uint32_t row_bytes() const;
     uint32_t slice_bytes() const;
     void     box(D3D11_BOX &box) const;
+    uint64_t origin(uint64_t row_pitch, uint64_t depth_pitch) const;
     uint64_t copy(const MappedRows &rows, uint8_t *data, uint64_t row_pitch, uint64_t depth_pitch) const;
 
 private:
