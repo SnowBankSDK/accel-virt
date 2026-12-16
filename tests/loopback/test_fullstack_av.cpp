@@ -71,6 +71,9 @@ void run_alone(FullStackRig &rig, GuestReport &report)
 
 }
 
+extern "C" void av_test_processes_end(void);
+extern "C" void av_test_processes_end(void) { av_executor_ops()->close_devices(nullptr); }
+
 TEST(fullstack_av, the_published_table_is_this_abi_and_fills_every_entry)
 { const AvExecutorOps *const ops = av_executor_ops();
   CHECK(ops != nullptr);
@@ -101,7 +104,8 @@ TEST(fullstack_av, the_published_table_is_this_abi_and_fills_every_entry)
   CHECK(ops->export_surface != nullptr);
   CHECK(ops->sync_surface != nullptr);
   CHECK(ops->copy_surface != nullptr);
-  CHECK(ops->answer_part != nullptr); }
+  CHECK(ops->answer_part != nullptr);
+  CHECK(ops->close_devices != nullptr); }
 
 TEST(fullstack_av, the_vulkan_chain_runs_on_the_host_gpu)
 { const WidestHostGpu gpu;

@@ -27,6 +27,9 @@ bool reported(const av::GuestReport &report, const char *line)
 
 }
 
+extern "C" void av_test_processes_end(void);
+extern "C" void av_test_processes_end(void) { av_executor_ops()->close_devices(nullptr); }
+
 TEST(fullstack_device_loss, every_direct3d_context_is_removed_others_run_on_and_a_new_one_draws)
 { if (std::getenv("AV_D3D_PATH") == nullptr) setenv("AV_D3D_PATH", AV_FIXTURE_DIR "/../../build-d3d/lib", 1);
   const av::WidestHostGpu gpu;

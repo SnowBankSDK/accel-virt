@@ -12,6 +12,7 @@
 #include "hw/virtio/virtio-bus.h"
 #include "hw/virtio/virtio-gpu-bswap.h"
 #include "hw/virtio/virtio-gpu-av.h"
+#include "system/runstate.h"
 #include "ui/console.h"
 
 static void (*virtio_gpu_av_parent_unrealize)(DeviceState *qdev);
@@ -125,6 +126,23 @@ static void virtio_gpu_av_set_refresh(Object *obj, Visitor *v, const char *name,
     r->refresh = value;
 }
 
+/* A guest that only shut down may be started again in this process; the other causes end the process. */
+static void virtio_gpu_av_shutdown(Notifier *notifier, void *data)
+{
+    VirtIOGPUAv *r = container_of(notifier, VirtIOGPUAv, shutdown);
+    const ShutdownCause cause = *(ShutdownCause *)data;
+
+    if (cause != SHUTDOWN_CAUSE_HOST_SIGNAL && cause != SHUTDOWN_CAUSE_HOST_QMP_QUIT &&
+        cause != SHUTDOWN_CAUSE_HOST_UI) {
+        return;
+    }
+    av_device_reset(r->core);
+    virtio_gpu_av_forget_images(r);
+    if (r->executor_ops->close_devices) {
+        r->executor_ops->close_devices(r->executor_ops->opaque);
+    }
+}
+
 static void virtio_gpu_av_realize(DeviceState *qdev, Error **errp)
 {
     const char *profiled = getenv("AV_PERFETTO");
@@ -231,12 +249,21 @@ static void virtio_gpu_av_realize(DeviceState *qdev, Error **errp)
     for (uint32_t i = 0; i < AV_DEVICE_INTERRUPT_LINES; i++) {
         r->fence_queues[i] = virtio_add_queue(VIRTIO_DEVICE(qdev), 2, virtio_gpu_av_fence_kick);
     }
+    if (executor) {
+        r->executor_ops = executor;
+        r->shutdown.notify = virtio_gpu_av_shutdown;
+        qemu_register_shutdown_notifier(&r->shutdown);
+    }
 }
 
 static void virtio_gpu_av_unrealize(DeviceState *qdev)
 {
     VirtIOGPUAv *r = VIRTIO_GPU_AV(qdev);
 
+    if (r->shutdown.notify) {
+        notifier_remove(&r->shutdown);
+        r->shutdown.notify = NULL;
+    }
     av_device_reset(r->core);
     virtio_gpu_av_forget_images(r);
     for (uint32_t i = 0; i < AV_DEVICE_INTERRUPT_LINES; i++) {

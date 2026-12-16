@@ -32,4 +32,10 @@ const AvExecutorOps *PosixExecutorModule::ops() const
     return ops_;
 }
 
+void PosixExecutorModule::close_devices() const
+{
+    AV_SCOPE("PosixExecutorModule::close_devices");
+    if (ops_ != nullptr && ops_->close_devices != nullptr) ops_->close_devices(ops_->opaque);
+}
+
 }

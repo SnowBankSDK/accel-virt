@@ -15,6 +15,7 @@ public:
 
     [[nodiscard]] Status  open(const char *path);
     const AvExecutorOps *ops() const;
+    void                 close_devices() const;
 
 private:
     void                 *library_ = nullptr;

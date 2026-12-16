@@ -38,6 +38,8 @@ struct VirtIOGPUAv {
     char *host_gpu;
     char *executor;
     GModule *executor_library;
+    const AvExecutorOps *executor_ops;
+    Notifier shutdown;
     char *renderer;
     VirtIOGPUAvRenderer process;
     char *record;

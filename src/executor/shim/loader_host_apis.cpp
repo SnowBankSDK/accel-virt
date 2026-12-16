@@ -130,13 +130,9 @@ void LoaderHostApis::close()
     AV_SCOPE("LoaderHostApis::close");
     for (uint32_t i = 0u; i < count_; i++)
         if (sources_[i].constructed()) sources_[i].object().release_aliases();
+    close_direct3d();
     for (uint32_t i = 0u; i < count_; i++) {
-        d3d11_devices_[i].object().lay_out_for(nullptr);
         gl_displays_[i].close();
-        d3d12_devices_[i].object().close();
-        d3d9_devices_[i].close();
-        d3d11_devices_[i].object().close();
-        d3d11_devices_[i].object().use_compositor(nullptr);
         sources_[i].destroy();
         compositors_[i].close();
         opencl_devices_[i].forget();
@@ -145,6 +141,18 @@ void LoaderHostApis::close()
     instance_ = nullptr;
     opened_ = false;
     count_ = 0u;
+}
+
+void LoaderHostApis::close_direct3d()
+{
+    AV_SCOPE("LoaderHostApis::close_direct3d");
+    for (uint32_t i = 0u; i < count_; i++) {
+        d3d11_devices_[i].object().lay_out_for(nullptr);
+        d3d12_devices_[i].object().close();
+        d3d9_devices_[i].close();
+        d3d11_devices_[i].object().close();
+        d3d11_devices_[i].object().use_compositor(nullptr);
+    }
 }
 
 uint32_t LoaderHostApis::gpu_count()

@@ -42,6 +42,7 @@ public:
 
     void open();
     void close();
+    void close_direct3d();
 
     uint32_t gpu_count() override;
     void     gpu_uuid(uint32_t index, uint8_t *out) override;

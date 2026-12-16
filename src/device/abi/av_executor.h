@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define AV_EXECUTOR_ABI_VERSION 39u
+#define AV_EXECUTOR_ABI_VERSION 40u
 #define AV_EXECUTOR_OPS_SYMBOL "av_executor_ops"
 
 #define AV_EXECUTOR_SUB_API_VULKAN 1u
@@ -180,6 +180,9 @@ typedef struct AvExecutorOps {
     void (*return_lease)(void *opaque, AvExecutor *executor, uint32_t kind, uint64_t bytes);
     void *(*leave_thread)(void *opaque);
     void (*thread_joined)(void *opaque, void *left);
+    /* The process is about to exit and every executor is destroyed: the host devices go now, while the drivers are
+       whole. Their runtimes' threads call the driver on a timer, and at exit the driver goes first. */
+    void (*close_devices)(void *opaque);
 } AvExecutorOps;
 
 typedef const AvExecutorOps *(*AvExecutorOpsFunction)(void);

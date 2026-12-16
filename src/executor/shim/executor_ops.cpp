@@ -52,6 +52,12 @@ public:
         return root_.object();
     }
 
+    void close_devices()
+    {
+        AV_SCOPE("Library::close_devices");
+        if (asked_ && root_.object().live() == 0u && root_.object().wedged() == 0u) apis_.object().close_direct3d();
+    }
+
 private:
     void serve_state()
     {
@@ -379,6 +385,12 @@ void thread_joined(void *, void *left)
     av::EglEntryGate::process().joined(left);
 }
 
+void close_devices(void *)
+{
+    AV_SCOPE("close_devices");
+    library.close_devices();
+}
+
 const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               nullptr,
                               sub_apis,
@@ -420,7 +432,8 @@ const AvExecutorOps table = {AV_EXECUTOR_ABI_VERSION,
                               extend_lease,
                               return_lease,
                               leave_thread,
-                              thread_joined};
+                              thread_joined,
+                              close_devices};
 
 }
 

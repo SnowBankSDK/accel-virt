@@ -48,4 +48,12 @@ extern "C" const char *__lsan_default_suppressions(void)
            "leak:libz\n";
 }
 
-int main(int argc, char **argv) { return av::TestRegistry::instance().run(argc, argv); }
+// A test process that holds the host's devices defines this and gives them up before exit takes their drivers down.
+extern "C" __attribute__((weak)) void av_test_processes_end(void);
+
+int main(int argc, char **argv)
+{
+    const int status = av::TestRegistry::instance().run(argc, argv);
+    if (av_test_processes_end != nullptr) av_test_processes_end();
+    return status;
+}

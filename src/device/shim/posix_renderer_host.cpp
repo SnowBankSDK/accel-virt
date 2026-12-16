@@ -157,6 +157,12 @@ Status PosixRendererHost::load_executor(const char *path, uint32_t length, const
     return Status::ok;
 }
 
+void PosixRendererHost::close_devices() const
+{
+    AV_SCOPE("PosixRendererHost::close_devices");
+    executor_.close_devices();
+}
+
 Status PosixRendererHost::send_answer(const uint8_t *bytes, size_t length, int descriptor)
 {
     AV_SCOPE("PosixRendererHost::send_answer");

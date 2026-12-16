@@ -33,6 +33,7 @@ int RendererProcess::run()
         if (watched[0].revents != 0 && !serve_message()) break;
     }
     service_.shut_down();
+    host_.close_devices();
     return 0;
 }
 

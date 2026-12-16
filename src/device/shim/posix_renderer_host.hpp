@@ -28,6 +28,7 @@ public:
     [[nodiscard]] Status become_main_loop();
     int                  main_loop_wakeup() const;
     void                 run_main_loop_work();
+    void                 close_devices() const;
     [[nodiscard]] Status map_region(int descriptor, uint64_t size, void *&base) override;
     void                 unmap_region(void *base, uint64_t size) override;
     void                 close_descriptor(int descriptor) override;
