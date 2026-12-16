@@ -173,14 +173,6 @@ Status GdiKmt::primary_display_luid(uint64_t &luid)
     return screen_luid(CreateDCW(L"DISPLAY", nullptr, nullptr, nullptr), luid);
 }
 
-Status GdiKmt::display_luid(const uint16_t *display, uint64_t &luid)
-{
-    AV_SCOPE("GdiKmt::display_luid");
-    luid = 0u;
-    if (display == nullptr) return answer(NtStatus(Status::invalid_parameter).value());
-    return screen_luid(CreateDCW(reinterpret_cast<const wchar_t *>(display), nullptr, nullptr, nullptr), luid);
-}
-
 Status GdiKmt::screen_luid(void *screen, uint64_t &luid)
 {
     AV_SCOPE("GdiKmt::screen_luid");
