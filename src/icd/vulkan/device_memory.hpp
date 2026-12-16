@@ -3,6 +3,7 @@
 
 #include "core/support/status.hpp"
 #include "icd/vulkan/memory_type_table.hpp"
+#include "icd/vulkan/spare_memory.hpp"
 #include "proto/submission/blob_role.hpp"
 
 #include <stdint.h>
@@ -59,6 +60,10 @@ private:
     [[nodiscard]] bool learn(VkPhysicalDevice physical);
     VkResult           refusal() const;
     HostAllocation    *find(VkDeviceMemory memory) const;
+    Status             open(const VkMemoryAllocateInfo &info, VkDevice device, HostAllocation *&made);
+    bool               keep(HostAllocation &freed);
+    bool               give_back_spares();
+    Status             close(HostAllocation &block);
 
     Connection     &connection_;
     vkproto::HandleTranslation &handles_;
@@ -66,6 +71,7 @@ private:
     MemoryTypeTable types_;
     bool            learnt_;
     bool            placing_;
+    SpareMemory     spares_;
 
     friend struct DeviceMemoryProbe;
 };

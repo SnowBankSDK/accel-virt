@@ -12,7 +12,8 @@
 namespace av::icd {
 
 DeviceMemory::DeviceMemory(Kmt &kmt, Connection &connection, vkproto::HandleTranslation &handles, DriverLog &log)
-    : connection_(connection), handles_(handles), lines_(log), types_(kmt, connection.adapter()), learnt_(false), placing_(false)
+    : connection_(connection), handles_(handles), lines_(log), types_(kmt, connection.adapter()), learnt_(false), placing_(false),
+      spares_()
 {
     AV_SCOPE("DeviceMemory::DeviceMemory");
 }
@@ -51,21 +52,52 @@ VkResult DeviceMemory::allocate(VkPhysicalDevice physical, VkDevice device, cons
     if (placing_ && types_.placed(info.memoryTypeIndex)) return place(device, info, allocator, memory);
     if (!types_.host_visible(info.memoryTypeIndex)) return allocate_leased(device, info, allocator, memory);
     if (info.allocationSize == 0u) return refusal();
-    HostAllocation *made = nullptr;
-    Status          opened =
-        connection_.channel().open_memory(info.allocationSize,
-                                          HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex),
-                                          this, made, owned_by(device));
+    const bool      plain = info.pNext == nullptr && !connection_.lost();
+    HostAllocation *made = plain ? spares_.take(info.allocationSize, info.memoryTypeIndex) : nullptr;
+    Status          opened = made != nullptr ? Status::ok : open(info, device, made);
+    if (opened == Status::no_memory && give_back_spares()) opened = open(info, device, made);
     if (opened == Status::no_memory && connection_.leased().yield(connection_.transport()))
-        opened = connection_.channel().open_memory(
-            info.allocationSize, HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex), this, made,
-            owned_by(device));
+        opened = open(info, device, made);
     if (opened != Status::ok) {
         lines_.note("vkAllocateMemory: no host-visible memory, status", static_cast<uint64_t>(opened));
         return refusal(opened);
     }
+    if (plain) spares_.handed_out(made->handle(), info.memoryTypeIndex);
     memory = HandleBits(made->handle()).as<VkDeviceMemory>();
     return VK_SUCCESS;
+}
+
+Status DeviceMemory::open(const VkMemoryAllocateInfo &info, VkDevice device, HostAllocation *&made)
+{
+    AV_SCOPE("DeviceMemory::open");
+    return connection_.channel().open_memory(info.allocationSize,
+                                             HostMemoryRequest(HostMemoryRequest::Kind::vulkan, info.memoryTypeIndex),
+                                             this, made, owned_by(device));
+}
+
+bool DeviceMemory::keep(HostAllocation &freed)
+{
+    AV_SCOPE("DeviceMemory::keep");
+    if (connection_.lost() || !spares_.keeps(freed.handle(), freed.bytes())) return false;
+    while (!spares_.fits(freed.bytes())) static_cast<void>(close(*spares_.oldest()));
+    spares_.keep(freed, freed.handle(), freed.bytes());
+    return true;
+}
+
+Status DeviceMemory::close(HostAllocation &block)
+{
+    AV_SCOPE("DeviceMemory::close");
+    spares_.forget(block.handle());
+    return connection_.channel().close_memory(block);
+}
+
+bool DeviceMemory::give_back_spares()
+{
+    AV_SCOPE("DeviceMemory::give_back_spares");
+    const bool held = spares_.count() != 0u;
+    for (HostAllocation *spare = spares_.oldest(); spare != nullptr; spare = spares_.oldest())
+        static_cast<void>(close(*spare));
+    return held;
 }
 
 VkResult DeviceMemory::allocate_leased(VkDevice device, const VkMemoryAllocateInfo &info,
@@ -73,7 +105,8 @@ VkResult DeviceMemory::allocate_leased(VkDevice device, const VkMemoryAllocateIn
 {
     AV_SCOPE("DeviceMemory::allocate_leased");
     LeasedHandles &leased = connection_.leased();
-    if (!leased.take(connection_.transport(), LeaseRecord::Kind::device, info.allocationSize))
+    if (!leased.take(connection_.transport(), LeaseRecord::Kind::device, info.allocationSize) &&
+        !(give_back_spares() && leased.take(connection_.transport(), LeaseRecord::Kind::device, info.allocationSize)))
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     const VkResult made = vkproto::av_vkAllocateMemory(connection_.transport(), handles_, device, &info, allocator, &memory);
     if (made == VK_SUCCESS) leased.keep(HandleBits(memory).value(), LeaseRecord::Kind::device, info.allocationSize);
@@ -175,8 +208,10 @@ void DeviceMemory::free(VkDevice device, VkDeviceMemory memory, const VkAllocati
         connection_.leased().release(connection_.transport(), HandleBits(memory).value());
         return;
     }
-    const bool    placed = held->placed();
-    const Status released = connection_.channel().close_memory(*held);
+    if (spares_.holds(*held)) return;
+    const bool placed = held->placed();
+    if (!placed && keep(*held)) return;
+    const Status released = close(*held);
     if (placed) vkproto::av_vkFreeMemory(connection_.transport(), handles_, device, memory, allocator);
     if (released != Status::ok)
         lines_.note("vkFreeMemory: the host refused to release the memory, status", static_cast<uint64_t>(released));
@@ -187,7 +222,7 @@ VkResult DeviceMemory::map(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceS
 {
     AV_SCOPE("DeviceMemory::map");
     const HostAllocation *const held = find(memory);
-    if (held == nullptr || flags != 0u || offset >= held->bytes()) return VK_ERROR_MEMORY_MAP_FAILED;
+    if (held == nullptr || spares_.holds(*held) || flags != 0u || offset >= held->bytes()) return VK_ERROR_MEMORY_MAP_FAILED;
     uint8_t *const view = held->view_at(offset, size == VK_WHOLE_SIZE ? held->bytes() - offset : size);
     if (view == nullptr) return VK_ERROR_MEMORY_MAP_FAILED;
     data = view;
@@ -197,6 +232,7 @@ VkResult DeviceMemory::map(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceS
 Status DeviceMemory::release_all()
 {
     AV_SCOPE("DeviceMemory::release_all");
+    spares_.clear();
     return connection_.channel().close_owned(this);
 }
 
@@ -209,7 +245,7 @@ void DeviceMemory::report(StateWriter &writer) const
 bool DeviceMemory::invariants_hold() const
 {
     AV_SCOPE("DeviceMemory::invariants_hold");
-    return types_.invariants_hold();
+    return types_.invariants_hold() && spares_.invariants_hold();
 }
 
 }

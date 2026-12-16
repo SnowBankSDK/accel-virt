@@ -11,6 +11,7 @@
 #include "icd/vulkan/device_memory.hpp"
 #include "icd/vulkan/icd_root.hpp"
 #include "icd/vulkan/loader_handle.hpp"
+#include "icd/vulkan/spare_memory.hpp"
 #include "proto/generated/vulkan/vk_protocol_ids.h"
 #include "proto/submission/blob_import_answer.hpp"
 #include "proto/submission/blob_import_request.hpp"
@@ -94,6 +95,22 @@ VkMemoryAllocateInfo allocation(std::uint64_t bytes, std::uint32_t type)
   info.memoryTypeIndex = type;
   return info; }
 
+// An allocation with anything chained is never kept, so its free reaches the host.
+class ChainedAllocation {
+public:
+    ChainedAllocation(std::uint64_t bytes, std::uint32_t type) : priority_{}, info_(allocation(bytes, type))
+    { priority_.sType = VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT;
+      info_.pNext = &priority_; }
+    ChainedAllocation(const ChainedAllocation &) = delete;
+    ChainedAllocation &operator=(const ChainedAllocation &) = delete;
+
+    const VkMemoryAllocateInfo *info() const { return &info_; }
+
+private:
+    VkMemoryPriorityAllocateInfoEXT priority_;
+    VkMemoryAllocateInfo            info_;
+};
+
 VkDeviceMemory as_memory(std::uint64_t host) { return reinterpret_cast<VkDeviceMemory>(host); }
 
 class MemoryRig {
@@ -134,8 +151,17 @@ public:
     VkDeviceMemory host_visible(std::uint64_t bytes, std::uint64_t host, bool first)
     { if (first) rig_.host().vk_memory_properties(types, visible);
       rig_.host().blob_import(0u, host);
+      const ChainedAllocation chained(bytes, 1u);
       VkDeviceMemory memory = VK_NULL_HANDLE;
-      CHECK_EQ(allocate(bytes, 1u, memory), VK_SUCCESS);
+      CHECK_EQ(entry<AllocateMemory>("vkAllocateMemory")(device_, chained.info(), nullptr, &memory), VK_SUCCESS);
+      CHECK(rig_.root().invariants_hold());
+      CHECK(memory == as_memory(host));
+      return memory; }
+
+    VkDeviceMemory plain(std::uint64_t bytes, std::uint32_t type, std::uint64_t host)
+    { rig_.host().blob_import(0u, host);
+      VkDeviceMemory memory = VK_NULL_HANDLE;
+      CHECK_EQ(allocate(bytes, type, memory), VK_SUCCESS);
       CHECK(memory == as_memory(host));
       return memory; }
 
@@ -363,9 +389,9 @@ TEST(icd_memory, each_host_visible_allocation_names_the_device_that_asked_for_it
   CHECK_EQ(rig.entry<CreateDevice>("vkCreateDevice")(rig.physical(), &info, nullptr, &second), VK_SUCCESS);
   rig.host().vk_memory_properties(types, visible);
   rig.host().blob_import(0u, imported + 1u);
-  const VkMemoryAllocateInfo asked = allocation(page, 1u);
-  VkDeviceMemory             theirs = VK_NULL_HANDLE;
-  CHECK_EQ(rig.entry<AllocateMemory>("vkAllocateMemory")(second, &asked, nullptr, &theirs), VK_SUCCESS);
+  const ChainedAllocation asked(page, 1u);
+  VkDeviceMemory          theirs = VK_NULL_HANDLE;
+  CHECK_EQ(rig.entry<AllocateMemory>("vkAllocateMemory")(second, asked.info(), nullptr, &theirs), VK_SUCCESS);
   CHECK(theirs == as_memory(imported + 1u));
   CHECK(rig.last_import_role() == by_second);
 
@@ -498,9 +524,9 @@ TEST(icd_memory, a_placed_allocation_is_made_by_the_host_and_mapped_through_a_pl
   rig.free(plain);
   CHECK_EQ(rig.kmt().window_chunks(), 0u);
   VkDeviceMemory unplaced = VK_NULL_HANDLE;
-  const VkMemoryAllocateInfo ordinary = allocation(page, 2u);
+  const ChainedAllocation ordinary(page, 2u);
   rig.host().blob_import(0u, imported);
-  CHECK_EQ(rig.entry<AllocateMemory>("vkAllocateMemory")(rig.device(), &ordinary, nullptr, &unplaced), VK_SUCCESS);
+  CHECK_EQ(rig.entry<AllocateMemory>("vkAllocateMemory")(rig.device(), ordinary.info(), nullptr, &unplaced), VK_SUCCESS);
   CHECK(unplaced == as_memory(imported));
   CHECK_EQ(rig.kmt().window_chunks(), 1u);
   rig.host().nop();
@@ -585,6 +611,55 @@ TEST(icd_memory, a_refused_release_is_logged_and_the_allocation_gone)
   rig.free(memory);
   CHECK_EQ(rig.rig().log().holding("the host refused to release the memory"), 1u);
   CHECK_EQ(rig.kmt().window_chunks(), 0u); }
+
+TEST(icd_memory, a_freed_plain_block_is_the_next_one_of_its_size_and_type_without_the_host)
+{ MemoryRig rig;
+  rig.host().vk_memory_properties(types, visible);
+  const VkDeviceMemory first = rig.plain(page, 1u, imported);
+  const std::uint32_t commands = rig.kmt().commands();
+  const std::uint32_t escapes = rig.kmt().calls(MockKmt::Call::escape);
+  rig.free(first);
+  void *data = nullptr;
+  CHECK_EQ(rig.map(first, 0u, 1u, data), VK_ERROR_MEMORY_MAP_FAILED);
+  rig.free(first);
+  VkDeviceMemory again = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(page, 1u, again), VK_SUCCESS);
+  CHECK(again == first);
+  CHECK_EQ(rig.map(again, 0u, 1u, data), VK_SUCCESS);
+  CHECK_EQ(rig.kmt().commands(), commands);
+  CHECK_EQ(rig.kmt().calls(MockKmt::Call::escape), escapes);
+  rig.free(again);
+  static_cast<void>(rig.plain(page, 2u, imported + 1u));
+  static_cast<void>(rig.plain(2u * page, 1u, imported + 2u));
+  CHECK_EQ(rig.kmt().window_chunks(), 3u); }
+
+TEST(icd_memory, a_refused_allocation_gives_the_kept_blocks_back_and_asks_again)
+{ MemoryRig rig;
+  rig.host().vk_memory_properties(types, visible);
+  rig.free(rig.plain(page, 1u, imported));
+  rig.host().blob_import(av::BlobImportAnswer::no_room, 0u);
+  rig.host().nop();
+  rig.host().blob_import(0u, imported + 1u);
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(2u * page, 1u, memory), VK_SUCCESS);
+  CHECK(memory == as_memory(imported + 1u));
+  CHECK_EQ(rig.kmt().window_chunks(), 1u); }
+
+TEST(icd_memory, a_block_past_the_kept_count_closes_the_oldest)
+{ MemoryRig rig;
+  rig.host().vk_memory_properties(types, visible);
+  constexpr std::uint32_t most = av::icd::SpareMemory::most;
+  VkDeviceMemory blocks[most + 1u] = {};
+  for (std::uint32_t at = 0u; at <= most; at++) blocks[at] = rig.plain(page, 1u, imported + at);
+  for (std::uint32_t at = 0u; at < most; at++) rig.free(blocks[at]);
+  CHECK_EQ(rig.kmt().window_chunks(), most + 1u);
+  rig.host().nop();
+  rig.free(blocks[most]);
+  CHECK_EQ(rig.last_command(), CommandHeader::release_blob_id);
+  CHECK_EQ(rig.kmt().window_chunks(), most);
+  VkDeviceMemory newest = VK_NULL_HANDLE;
+  CHECK_EQ(rig.allocate(page, 1u, newest), VK_SUCCESS);
+  CHECK(newest == blocks[most]); }
 
 TEST(icd_memory, destroying_the_device_gives_its_memory_back_first)
 { MemoryRig rig;
