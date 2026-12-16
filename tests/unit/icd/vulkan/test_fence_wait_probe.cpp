@@ -105,7 +105,7 @@ TEST(fence_wait_probe, pausing_spins_for_a_while_and_then_rests_with_the_transpo
   FenceWakes                    wakes(thread);
   FenceWatchEpoch               epoch;
   kmt.set_frequency(1000000u);
-  kmt.reads_clock(nullptr, 500u);
+  kmt.reads_clock(nullptr, 200u);
   av::vkproto::HandleIdentity   handles;
   const VkFence                 fence = reinterpret_cast<VkFence>(0x41u);
   FenceWaitProbe                probe(wire, handles, kmt, wakes, epoch, false, reinterpret_cast<VkDevice>(0x9u), 1u, &fence, VK_TRUE);
@@ -155,7 +155,7 @@ TEST(fence_wait_probe, a_driven_wait_that_the_spin_did_not_finish_waits_for_the_
 { MockTransport                 wire;
   MockKmt                       kmt;
   kmt.set_frequency(1000000u);
-  kmt.reads_clock(nullptr, 500u);
+  kmt.reads_clock(nullptr, 200u);
   ScriptedThread                thread;
   FenceWakes                    wakes(thread);
   FenceWatchEpoch               epoch;
@@ -180,7 +180,7 @@ TEST(fence_wait_probe, a_host_that_could_not_arm_the_wake_turns_the_wait_into_as
 { MockTransport                 wire;
   MockKmt                       kmt;
   kmt.set_frequency(1000000u);
-  kmt.reads_clock(nullptr, 500u);
+  kmt.reads_clock(nullptr, 200u);
   ScriptedThread                thread;
   FenceWakes                    wakes(thread);
   FenceWatchEpoch               epoch;

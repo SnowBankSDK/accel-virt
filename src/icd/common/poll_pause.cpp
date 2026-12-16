@@ -22,10 +22,18 @@ void PollPause::rest()
     kmt_.sleep_briefly();
 }
 
+void PollPause::apart()
+{
+    AV_SCOPE("PollPause::apart");
+    CounterSpin gap(kmt_, apart_us);
+    while (gap.lasts()) {}
+}
+
 void PollPause::between()
 {
     AV_SCOPE("PollPause::between");
-    if (!spinning()) rest();
+    if (spinning()) apart();
+    else rest();
 }
 
 }

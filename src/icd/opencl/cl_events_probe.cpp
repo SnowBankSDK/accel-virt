@@ -45,7 +45,10 @@ bool ClEventsProbe::ask(uint64_t)
 void ClEventsProbe::pause(uint64_t slice)
 {
     AV_SCOPE("ClEventsProbe::pause");
-    if (polls_.spinning()) return;
+    if (polls_.spinning()) {
+        polls_.apart();
+        return;
+    }
     if (woken_by_driver_ && events_[pending_] != raising_) {
         raising_ = events_[pending_];
         ++raises_;

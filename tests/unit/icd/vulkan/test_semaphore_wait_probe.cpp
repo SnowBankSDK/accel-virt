@@ -62,7 +62,7 @@ TEST(semaphore_wait_probe, pausing_spins_for_a_while_and_then_rests_with_the_tra
 { MockTransport                 wire;
   MockKmt                       kmt;
   kmt.set_frequency(1000000u);
-  kmt.reads_clock(nullptr, 500u);
+  kmt.reads_clock(nullptr, 200u);
   av::vkproto::HandleIdentity   handles;
   VkSemaphoreWaitInfo           info = {};
   info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;

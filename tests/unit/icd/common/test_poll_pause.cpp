@@ -16,7 +16,7 @@ constexpr std::uint64_t frequency = 1000000u;
 TEST(poll_pause, a_pause_spins_for_its_microseconds_and_between_rests_only_after_that)
 { MockKmt kmt;
   kmt.set_frequency(frequency);
-  kmt.reads_clock(nullptr, 500u);
+  kmt.reads_clock(nullptr, 200u);
   PollPause pause(kmt);
   std::uint32_t spun = 0u;
   for (; spun < 100u; spun++) {
@@ -48,3 +48,24 @@ TEST(poll_pause, resting_sleeps_whatever_the_spin_says)
   pause.rest();
   CHECK_EQ(kmt.sleeps(), 2u);
   CHECK(pause.spinning()); }
+
+TEST(poll_pause, asks_in_the_spin_are_kept_apart_by_reading_the_clock_and_never_by_sleeping)
+{ MockKmt kmt;
+  kmt.set_frequency(frequency);
+  kmt.reads_clock(nullptr, 10u);
+  PollPause pause(kmt);
+  const std::uint64_t before = kmt.clock();
+  pause.apart();
+  CHECK(kmt.clock() - before >= PollPause::apart_us);
+  CHECK(kmt.clock() - before <= PollPause::apart_us + 20u);
+  CHECK_EQ(kmt.sleeps(), 0u); }
+
+TEST(poll_pause, between_keeps_asks_apart_while_the_spin_lasts)
+{ MockKmt kmt;
+  kmt.set_frequency(frequency);
+  kmt.reads_clock(nullptr, 10u);
+  PollPause pause(kmt);
+  const std::uint64_t before = kmt.clock();
+  pause.between();
+  CHECK(kmt.clock() - before >= PollPause::apart_us);
+  CHECK_EQ(kmt.sleeps(), 0u); }

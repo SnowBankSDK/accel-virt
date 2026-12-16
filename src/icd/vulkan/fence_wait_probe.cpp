@@ -47,7 +47,10 @@ bool FenceWaitProbe::ask(uint64_t)
 void FenceWaitProbe::pause(uint64_t slice)
 {
     AV_SCOPE("FenceWaitProbe::pause");
-    if (polls_.spinning()) return;
+    if (polls_.spinning()) {
+        polls_.apart();
+        return;
+    }
     if (driven_ && armed_) wakes_.await(seen_, slice);
     else polls_.rest();
 }

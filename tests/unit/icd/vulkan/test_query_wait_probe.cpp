@@ -67,7 +67,7 @@ TEST(query_wait_probe, pausing_spins_for_a_while_and_then_rests)
 { MockTransport                wire;
   MockKmt                      kmt;
   kmt.set_frequency(1000000u);
-  kmt.reads_clock(nullptr, 500u);
+  kmt.reads_clock(nullptr, 200u);
   av::vkproto::HandleIdentity  handles;
   QueryWaitProbe probe(wire, handles, kmt, reinterpret_cast<VkDevice>(0x9u), reinterpret_cast<VkQueryPool>(0x61u), 0u, 1u, 0u, nullptr, 8u, 0u);
   probe.pause(0u);
