@@ -92,6 +92,41 @@ VkResult VulkanBackend::on_vkCreateSemaphore(VkDevice device, const VkSemaphoreC
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 
+VkResult VulkanBackend::on_vkCreateFence(VkDevice device, const VkFenceCreateInfo *pCreateInfo,
+                                         const VkAllocationCallbacks *, VkFence *pFence)
+{
+    AV_SCOPE("VulkanBackend::on_vkCreateFence");
+    const bool plain = pCreateInfo->pNext == nullptr && pCreateInfo->flags == 0u;
+    const uint64_t spare = plain ? spare_fences_.take(reinterpret_cast<uint64_t>(device)) : 0u;
+    if (spare == 0u) return RealVulkanDispatch::on_vkCreateFence(device, pCreateInfo, nullptr, pFence);
+    *pFence = reinterpret_cast<VkFence>(spare);
+    return VK_SUCCESS;
+}
+
+void VulkanBackend::end_fence(VkDevice device, VkFence fence)
+{
+    AV_SCOPE("VulkanBackend::end_fence");
+    if (RealVulkanDispatch::on_vkResetFences(device, 1u, &fence) == VK_SUCCESS &&
+        spare_fences_.keep(reinterpret_cast<uint64_t>(device), reinterpret_cast<uint64_t>(fence)))
+        return;
+    RealVulkanDispatch::on_vkDestroyFence(device, fence, nullptr);
+}
+
+void VulkanBackend::end_spare_fences(VkDevice device)
+{
+    AV_SCOPE("VulkanBackend::end_spare_fences");
+    for (uint64_t spare = spare_fences_.take(reinterpret_cast<uint64_t>(device)); spare != 0u;
+         spare = spare_fences_.take(reinterpret_cast<uint64_t>(device)))
+        RealVulkanDispatch::on_vkDestroyFence(device, reinterpret_cast<VkFence>(spare), nullptr);
+}
+
+// A leaked device is never destroyed, so neither are the fences kept for it; they only leave the table.
+void VulkanBackend::forget_spare_fences(VkDevice device)
+{
+    AV_SCOPE("VulkanBackend::forget_spare_fences");
+    while (spare_fences_.take(reinterpret_cast<uint64_t>(device)) != 0u) {}
+}
+
 void VulkanBackend::on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *)
 {
     AV_SCOPE("VulkanBackend::on_vkDestroyFence");

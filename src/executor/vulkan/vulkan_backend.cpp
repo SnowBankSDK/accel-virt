@@ -845,6 +845,7 @@ void VulkanBackend::abandon(VkDevice device, uint32_t slots)
     families_.close(handle);
     addresses_.forget_device(handle);
     progress_.forget(device);
+    end_spare_fences(device);
     RealVulkanDispatch::on_vkDestroyDevice(device, nullptr);
     if (lifecycle_ != nullptr) lifecycle_->devices().give(slots);
 }
@@ -1317,15 +1318,18 @@ void VulkanBackend::on_vkDestroyDevice(VkDevice device, const VkAllocationCallba
     if (ending != nullptr) static_cast<void>(devices_.destroy(ending));
     if (!idle) {
         devices_leaked_ = true;
+        forget_spare_fences(device);
         lines_.write("a device was leaked instead of destroyed: its work did not end; its memory stays charged");
         return;
     }
     const HostLifecycleHold hold(lifecycle_);
     if (!hold.held()) {
         devices_leaked_ = true;
+        forget_spare_fences(device);
         lines_.write("a device was leaked instead of destroyed: the GPU's lifecycle gate stayed held");
         return;
     }
+    end_spare_fences(device);
     RealVulkanDispatch::on_vkDestroyDevice(device, nullptr);
     if (lifecycle_ != nullptr) lifecycle_->devices().give(slots);
 }

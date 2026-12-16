@@ -144,6 +144,30 @@ TEST(vulkan_device_destroy, a_device_whose_gpus_lifecycle_gate_stays_held_is_lea
   CHECK_EQ(gate.refusals(), 1u);
   CHECK_EQ(rig.sink().holding("leaked instead of destroyed"), 1u); }
 
+TEST(vulkan_device_destroy, the_fences_kept_for_a_leaked_device_are_neither_destroyed_nor_given_out_again)
+{ constexpr std::uint64_t wait_ns = 50000000u;
+  av::HostLifecycleGate   gate(wait_ns);
+  Rig                     rig;
+  av::fake_vulkan.fence_status = VK_SUCCESS;
+  const VkDevice          device = reinterpret_cast<VkDevice>(av::VulkanWireRig::device);
+  const VkFenceCreateInfo plain = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0u};
+  VkFence                 kept = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateFence(device, &plain, nullptr, &kept)), static_cast<int>(VK_SUCCESS));
+  rig.backend().on_vkDestroyFence(device, kept, nullptr);
+  const std::uint32_t made = av::fake_vulkan.fences_made;
+  const std::uint32_t destroyed = av::fake_vulkan.fences_destroyed;
+  rig.backend().gate_lifecycle(&gate);
+  CHECK(gate.enter());
+  std::thread destroyer([&] { static_cast<void>(rig.destroy_device()); });
+  destroyer.join();
+  gate.leave();
+  CHECK_EQ(av::fake_vulkan.device_destroys, 0u);
+  CHECK_EQ(av::fake_vulkan.fences_destroyed, destroyed);
+  VkFence next = VK_NULL_HANDLE;
+  CHECK_EQ(static_cast<int>(rig.backend().on_vkCreateFence(device, &plain, nullptr, &next)), static_cast<int>(VK_SUCCESS));
+  CHECK(next != kept);
+  CHECK_EQ(av::fake_vulkan.fences_made, made + 1u); }
+
 namespace {
 
 struct EglRace {

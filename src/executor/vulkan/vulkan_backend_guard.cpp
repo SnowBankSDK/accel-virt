@@ -91,7 +91,7 @@ void VulkanBackend::destroy(VulkanDestroyKind kind, uint64_t device, uint64_t pa
             made_by, reinterpret_cast<VkIndirectExecutionSetEXT>(handle), nullptr);
         return;
     case VulkanDestroyKind::fence:
-        RealVulkanDispatch::on_vkDestroyFence(made_by, reinterpret_cast<VkFence>(handle), nullptr);
+        end_fence(made_by, reinterpret_cast<VkFence>(handle));
         return;
     case VulkanDestroyKind::semaphore:
         timeline_waits_.forget(handle);

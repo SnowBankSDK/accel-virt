@@ -661,7 +661,8 @@ TEST(vulkan_backend_pools, destroying_or_resetting_a_fence_a_wake_waits_on_ends_
                                                               av::vkproto::FenceWake().arm_timeout())),
            static_cast<int>(VK_TIMEOUT));
   rig.backend().on_vkDestroyFence(rig.host_device(), fence, nullptr);
-  CHECK(!driver.fences[index_of(fence)].alive);
+  CHECK(driver.fences[index_of(fence)].alive);
+  CHECK(!driver.fences[index_of(fence)].signalled);
   const std::uint32_t settled = driver.waits;
   time_passes();
   CHECK_EQ(driver.waits, settled);

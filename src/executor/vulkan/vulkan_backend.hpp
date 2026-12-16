@@ -18,6 +18,7 @@
 #include "executor/vulkan/vram_budget.hpp"
 #include "executor/vulkan/vulkan_fence_targets.hpp"
 #include "executor/vulkan/vulkan_fence_watch.hpp"
+#include "executor/vulkan/vulkan_spare_fences.hpp"
 #include "executor/gpu_work_window.hpp"
 #include "executor/vulkan/vulkan_guard.hpp"
 #include "executor/vulkan/vulkan_host_waits.hpp"
@@ -149,6 +150,8 @@ public:
     VkResult on_vkWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout) override;
     VkResult on_vkQueueWaitIdle(VkQueue queue) override;
     VkResult on_vkDeviceWaitIdle(VkDevice device) override;
+    VkResult on_vkCreateFence(VkDevice device, const VkFenceCreateInfo *pCreateInfo,
+                              const VkAllocationCallbacks *pAllocator, VkFence *pFence) override;
     void     on_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *pAllocator) override;
     void     on_vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *pAllocator) override;
     VkResult on_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo *pCreateInfo,
@@ -780,6 +783,9 @@ private:
     bool     resolved(const VulkanTemplates::Reference &reference, uint64_t &handle) const;
     void let_go(uint64_t raw, VulkanObjectKind kind);
     void end_children(uint64_t device);
+    void end_fence(VkDevice device, VkFence fence);
+    void end_spare_fences(VkDevice device);
+    void forget_spare_fences(VkDevice device);
     void end_child(uint64_t device, vkproto::HandleKind kind, uint64_t child);
     void close_books();
     void     end_instance(uint64_t instance);
@@ -912,6 +918,7 @@ private:
     GpuWorkWindow        work_window_;
     DriverLog           &lines_;
     VulkanFenceWatch     fence_watch_;
+    VulkanSpareFences    spare_fences_;
     SpirvValidator       spirv_;
     IssuedBinaries       issued_;
     VulkanAddresses      addresses_;
