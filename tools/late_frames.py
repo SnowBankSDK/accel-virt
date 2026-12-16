@@ -6,8 +6,10 @@ host's are on one clock). For every guest process it finds the thread that shows
 a marker scope - and takes each marker as a frame shown. An interval between two frames longer than --late periods is
 a late frame. For the time before each frame it adds up, per thread of that process and per host thread, the time
 each scope spent in its own code (not in the scopes it called), and prints the scopes that cost most more before a
-late frame than before one on time. The top lines are what the late frames waited for: a lock, a host call, the
-application's own work, the host running a batch.
+late frame than before one on time, each under the scope that called it. The top lines are what the late frames
+waited for: a lock, a host call, the application's own work, the host running a batch. A host thread's scope that
+fills most of an on-time frame is that thread idling and is left out; the process's own waits are kept, since the
+caller shows what they waited for.
 
     tools/late_frames.py trace.json
     tools/late_frames.py trace.json --marker Swapchain::present --period 6.06 --top 12
@@ -24,14 +26,16 @@ import pathlib
 import statistics
 import sys
 
+IDLE_SHARE = 0.6
 MARKERS = ("WindowPresentQueue::show", "D3d12Device::show", "D3d11Device::present_to_kernel", "D3d9Device::present")
 
 
 class Thread:
     """One thread's scopes as intervals of own time: (start, end, name), in microseconds, in time order."""
 
-    def __init__(self, process, name):
+    def __init__(self, process, name, wanted):
         self.process = process
+        self.wanted = wanted
         self.name = name
         self.own = []
         self.begins = collections.defaultdict(list)
@@ -41,7 +45,8 @@ class Thread:
         if self.stack:
             self.close_own(at)
         self.stack.append([name, at])
-        self.begins[name].append(at)
+        if name in self.wanted:
+            self.begins[name].append(at)
 
     def end(self, at):
         if not self.stack:
@@ -54,7 +59,8 @@ class Thread:
     def close_own(self, at):
         name, since = self.stack[-1]
         if at > since:
-            self.own.append((since, at, name))
+            caller = self.stack[-2][0] if len(self.stack) > 1 else ""
+            self.own.append((since, at, f"{caller} > {name}" if caller else name))
 
     def finish(self):
         self.starts = [piece[0] for piece in self.own]
@@ -70,27 +76,55 @@ class Thread:
             at += 1
 
 
-def load(path):
+CHUNK = 1 << 22
+
+
+def events_of(path):
+    """The capture's events one at a time: a capture of a few seconds holds millions, more than fit as one parse."""
+    decoder = json.JSONDecoder()
+    with open(path) as handle:
+        text = handle.read(CHUNK)
+        at = text.index("[") + 1
+        while True:
+            while at < len(text) and text[at] in ", \n":
+                at += 1
+            if at < len(text) and text[at] == "]":
+                return
+            try:
+                event, at = decoder.raw_decode(text, at)
+            except json.JSONDecodeError:
+                more = handle.read(CHUNK)
+                if not more:
+                    return
+                text = text[at:] + more
+                at = 0
+                continue
+            yield event
+
+
+def load(path, markers=MARKERS):
+    """Every thread of the capture. A thread's events are in time order in the capture, as its ring held them."""
     processes = {}
+    names = {}
     threads = {}
-    events = json.loads(pathlib.Path(path).read_text())["traceEvents"]
-    for event in events:
-        if event.get("ph") == "M" and event.get("name") == "process_name":
+    for event in events_of(path):
+        kind = event.get("ph")
+        if kind == "M" and event.get("name") == "process_name":
             processes[event["pid"]] = event["args"]["name"]
-    for event in events:
-        if event.get("ph") == "M" and event.get("name") == "thread_name":
+        elif kind == "M" and event.get("name") == "thread_name":
+            names[(event["pid"], event["tid"])] = event["args"]["name"]
+        elif kind in ("B", "E"):
             key = (event["pid"], event["tid"])
-            threads[key] = Thread(processes.get(event["pid"], str(event["pid"])), event["args"]["name"])
-    timed = sorted((event for event in events if event.get("ph") in ("B", "E")), key=lambda event: event["ts"])
-    for event in timed:
-        key = (event["pid"], event["tid"])
-        if key not in threads:
-            threads[key] = Thread(processes.get(event["pid"], str(event["pid"])), f"{event['pid']} {event['tid']}")
-        if event["ph"] == "B":
-            threads[key].begin(event["ts"], event["name"])
-        else:
-            threads[key].end(event["ts"])
-    for thread in threads.values():
+            thread = threads.get(key)
+            if thread is None:
+                thread = threads[key] = Thread(str(event["pid"]), f"{event['pid']} {event['tid']}", markers)
+            if kind == "B":
+                thread.begin(event["ts"], event["name"])
+            else:
+                thread.end(event["ts"])
+    for (pid, tid), thread in threads.items():
+        thread.process = processes.get(pid, thread.process)
+        thread.name = names.get((pid, tid), thread.name)
         thread.finish()
     return list(threads.values())
 
@@ -113,6 +147,7 @@ class Verdict:
         self.intervals = [after - before for before, after in zip(shows, shows[1:])]
         self.late = [index for index, interval in enumerate(self.intervals) if interval > period * late_factor]
         self.on_time = [index for index, interval in enumerate(self.intervals) if interval <= period * late_factor]
+        self.own = set()
 
     def costs(self, threads, indexes):
         """Average own time per frame, by (thread, scope), over the frames named."""
@@ -142,6 +177,7 @@ def judge(threads, markers, period, late_factor):
         intervals = [after - before for before, after in zip(shows, shows[1:])]
         verdict = Verdict(process, marker, shows, period * 1000.0 if period else statistics.median(intervals),
                           late_factor)
+        verdict.own = {thread.name for thread in members}
         verdicts.append((verdict, members + host))
     return verdicts
 
@@ -153,7 +189,9 @@ def report(verdict, threads, top, out):
         return
     late = verdict.costs(threads, verdict.late)
     usual = verdict.costs(threads, verdict.on_time)
-    rows = sorted(((late.get(key, 0.0) - usual.get(key, 0.0), key) for key in set(late) | set(usual)), reverse=True)
+    idle = IDLE_SHARE * statistics.mean(verdict.intervals[index] for index in verdict.on_time)
+    rows = sorted(((late.get(key, 0.0) - usual.get(key, 0.0), key) for key in set(late) | set(usual)
+                   if usual.get(key, 0.0) < idle or key[0] in verdict.own), reverse=True)
     out.write(f"  {'more ms':>8} {'late ms':>8} {'usual ms':>8}  thread: scope\n")
     for more, key in rows[:top]:
         if more <= 0:
@@ -171,8 +209,8 @@ def main():
     parser.add_argument("--late", type=float, default=1.5, help="an interval over this many periods is late")
     parser.add_argument("--top", type=int, default=10, help="scopes printed per process")
     args = parser.parse_args()
-    threads = load(args.trace)
-    verdicts = judge(threads, tuple(args.marker) if args.marker else MARKERS, args.period, args.late)
+    markers = tuple(args.marker) if args.marker else MARKERS
+    verdicts = judge(load(args.trace, markers), markers, args.period, args.late)
     if not verdicts:
         raise SystemExit("no guest process ran a marker scope three times: was the guest armed deep enough?")
     for verdict, members in verdicts:

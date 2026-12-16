@@ -39,7 +39,7 @@ def judged(events, **options):
     with tempfile.TemporaryDirectory() as directory:
         path = pathlib.Path(directory) / "trace.json"
         path.write_text(json.dumps({"traceEvents": events}))
-        threads = late_frames.load(path)
+        threads = late_frames.load(path, options.get("markers", late_frames.MARKERS))
     return late_frames.judge(threads, options.get("markers", late_frames.MARKERS), options.get("period", 0.0),
                              options.get("late", 1.5))
 
@@ -58,9 +58,9 @@ class LateFrames(unittest.TestCase):
                        inner=(("SrwLock::acquire", 1000, 7000),))
         ((verdict, threads),) = judged(capture(shows, waited))
         late = verdict.costs(threads, verdict.late)
-        self.assertEqual(late[("avvk app", "SrwLock::acquire")], 7000)
+        self.assertEqual(late[("avvk app", "IcdRoot::wait_for_fences > SrwLock::acquire")], 7000)
         self.assertEqual(late[("avvk app", "IcdRoot::wait_for_fences")], 2000)
-        self.assertNotIn(("avvk app", "SrwLock::acquire"), verdict.costs(threads, verdict.on_time))
+        self.assertNotIn(("avvk app", "IcdRoot::wait_for_fences > SrwLock::acquire"), verdict.costs(threads, verdict.on_time))
 
     def test_the_host_s_threads_are_counted_beside_the_process_and_the_report_puts_the_late_cost_first(self):
         shows = [0, PERIOD, 2 * PERIOD, 4 * PERIOD, 5 * PERIOD]
@@ -75,12 +75,36 @@ class LateFrames(unittest.TestCase):
         self.assertIn("worker: RingConsumer::service", lines[2])
         self.assertNotIn("Swapchain::acquire", text.getvalue())
 
+    def test_a_host_thread_idling_through_the_frame_is_left_out_and_the_process_s_own_wait_is_kept(self):
+        shows = [0, PERIOD, 2 * PERIOD, 4 * PERIOD, 5 * PERIOD]
+        extra = scope(HOST, 3, "EventfdWake::run", 0, 5 * PERIOD)
+        extra += scope(GUEST, 2, "Swapchain::acquire", 0, 5 * PERIOD, inner=(("ThreadWake::wait", 10, 5 * PERIOD - 20),))
+        ((verdict, threads),) = judged(capture(shows, extra))
+        text = io.StringIO()
+        late_frames.report(verdict, threads, 5, text)
+        self.assertNotIn("EventfdWake::run", text.getvalue())
+        self.assertIn("avvk app: Swapchain::acquire > ThreadWake::wait", text.getvalue())
+
     def test_a_given_period_and_marker_replace_the_defaults_and_a_process_without_frames_is_left_out(self):
         shows = [0, 3000, 6000, 9000]
         events = capture(shows, scope(GUEST, 2, "D3d12Device::show", 0, 10))
         ((verdict, _),) = judged(events, period=1.0)
         self.assertEqual(verdict.late, [0, 1, 2])
         self.assertEqual(judged(events, markers=("Nothing::here",)), [])
+
+    def test_a_capture_larger_than_one_read_and_names_that_come_after_the_scopes_load_whole(self):
+        shows = [index * PERIOD for index in range(40)]
+        events = capture(shows, [])
+        events = [event for event in events if event["ph"] != "M"] + [event for event in events if event["ph"] == "M"]
+        whole = late_frames.CHUNK
+        late_frames.CHUNK = 64
+        try:
+            ((verdict, threads),) = judged(events)
+        finally:
+            late_frames.CHUNK = whole
+        self.assertEqual(len(verdict.intervals), 39)
+        self.assertEqual(verdict.process, "guest avvk 1")
+        self.assertIn("avvk present", [thread.name for thread in threads])
 
     def test_ends_without_a_begin_are_ignored(self):
         events = capture([0, PERIOD, 2 * PERIOD], [{"ph": "E", "pid": GUEST, "tid": 2, "ts": 50}])
