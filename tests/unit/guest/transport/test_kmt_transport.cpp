@@ -1,5 +1,6 @@
 #include "miniport/ddi/dxgkarg_doorbell_records.hpp"
 #include "core/support/status.hpp"
+#include "guest/transport/host_silence.hpp"
 #include "guest/transport/batch_mark.hpp"
 #include "guest/transport/blob_import.hpp"
 #include "guest/transport/guest_connection.hpp"
@@ -707,7 +708,7 @@ TEST(kmt_transport, a_wait_on_a_silent_page_gives_up_after_the_silence)
   fixture.kmt().reads_clock(&device, millisecond);
   CHECK_STATUS(transport.await_gpu(1u), Status::invalid_state);
   fixture.kmt().reads_clock(nullptr, 0u);
-  const std::uint32_t silence = static_cast<std::uint32_t>(av::HostWatch::silence_seconds * 1000u);
+  const std::uint32_t silence = static_cast<std::uint32_t>(av::HostSilence::longest_seconds * 1000u);
   CHECK(device.reads() >= silence);
   CHECK(device.reads() < silence + 1000u);
   CHECK(transport.faulted()); }
@@ -801,7 +802,7 @@ void fill_the_fence_window(KmtTransport &transport)
 }
 
 constexpr std::uint64_t kernel_wait_seconds = 10u;
-constexpr std::uint32_t silent_waits = static_cast<std::uint32_t>(av::HostWatch::silence_seconds / kernel_wait_seconds);
+constexpr std::uint32_t silent_waits = static_cast<std::uint32_t>(av::HostSilence::longest_seconds / kernel_wait_seconds);
 
 void bound_each_wait(MockKmt &kmt) { kmt.spend_on_wait(MockKmt::ticks_per_second * kernel_wait_seconds); }
 

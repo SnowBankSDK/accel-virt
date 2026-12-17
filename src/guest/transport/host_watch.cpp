@@ -1,7 +1,6 @@
 #include "guest/transport/host_watch.hpp"
 
 #include "core/trace/function_scope.hpp"
-#include "guest/kmt/kmt.hpp"
 #include "guest/transport/transport_ring.hpp"
 #include "proto/submission/fence_page.hpp"
 
@@ -15,9 +14,7 @@ constexpr uint32_t fault_code_at = 24u;
 constexpr uint32_t faulted_flag = 1u;
 }
 
-HostWatch::HostWatch(Kmt &kmt, const TransportRing &ring)
-    : kmt_(kmt), ring_(ring), page_(nullptr), head_(0u), completed_(0u), progress_(0u), beat_(0u), last_moved_(0u),
-      now_(0u), timing_(false)
+HostWatch::HostWatch(const TransportRing &ring) : ring_(ring), page_(nullptr)
 {
     AV_SCOPE("HostWatch::HostWatch");
 }
@@ -68,46 +65,22 @@ uint32_t HostWatch::fault_code() const
     return __atomic_load_n(reinterpret_cast<const uint32_t *>(page_ + fault_code_at), __ATOMIC_ACQUIRE);
 }
 
-void HostWatch::start()
+uint64_t HostWatch::head() const
 {
-    AV_SCOPE("HostWatch::start");
-    static_cast<void>(moved());
-    timing_ = false;
+    AV_SCOPE("HostWatch::head");
+    return ring_.head();
 }
 
-bool HostWatch::moved()
+uint64_t HostWatch::progress() const
 {
-    AV_SCOPE("HostWatch::moved");
-    const uint64_t head = ring_.head();
-    const uint64_t completed = word(completed_at);
-    const uint64_t progress = word(progress_at);
-    const uint64_t beat = word(FencePage::beat_at);
-    const bool     moved = head != head_ || completed != completed_ || progress != progress_ || beat != beat_;
-    head_ = head;
-    completed_ = completed;
-    progress_ = progress;
-    beat_ = beat;
-    return moved;
+    AV_SCOPE("HostWatch::progress");
+    return word(progress_at);
 }
 
-bool HostWatch::keeps_waiting()
+uint64_t HostWatch::beat() const
 {
-    AV_SCOPE("HostWatch::keeps_waiting");
-    if (faulted()) return false;
-    uint64_t frequency = 0u;
-    now_ = kmt_.performance_counter(frequency);
-    if (!timing_) {
-        timing_ = true;
-        last_moved_ = now_;
-    }
-    if (moved()) last_moved_ = now_;
-    return now_ - last_moved_ < frequency * silence_seconds;
-}
-
-bool HostWatch::invariants_hold() const
-{
-    AV_SCOPE("HostWatch::invariants_hold");
-    return last_moved_ <= now_;
+    AV_SCOPE("HostWatch::beat");
+    return word(FencePage::beat_at);
 }
 
 }

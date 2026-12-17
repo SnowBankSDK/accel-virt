@@ -22,6 +22,7 @@
 #include "core/trace/state_writer.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/guest/mock_kmt.hpp"
+#include "guest/transport/host_silence.hpp"
 #include "guest/transport/host_watch.hpp"
 #include "guest/transport/transport_ring.hpp"
 #include "proto/submission/fault_code.hpp"
@@ -958,14 +959,14 @@ TEST(av_context_table_abandon_all, a_reset_device_ends_the_wait_of_the_process_a
   av::MockKmt       kmt;
   av::TransportRing ring;
   CHECK_STATUS(ring.initialize(fixture.ring_memory(), 12u), Status::ok);
-  av::HostWatch watch(kmt, ring);
+  av::HostWatch watch(ring);
   watch.read_page(fixture.fence_page());
   fixture.complete_through(0u);
-  watch.start();
-  CHECK(watch.keeps_waiting());
+  av::HostSilence silence(kmt, watch);
+  CHECK(silence.keeps_waiting());
   fixture.table().abandon_all();
   CHECK(watch.faulted());
-  CHECK(!watch.keeps_waiting());
+  CHECK(!silence.keeps_waiting());
   CHECK_EQ(watch.fault_code(), static_cast<std::uint32_t>(av::FaultCode::device_lost));
   CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
 

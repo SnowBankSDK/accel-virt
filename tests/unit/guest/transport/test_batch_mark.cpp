@@ -26,7 +26,7 @@ struct Host {
     std::uint8_t  ring_bytes[32u + (1u << order)] = {};
     std::uint8_t  page[FencePage::encoded_size] = {};
     TransportRing ring;
-    HostWatch     watch{kmt, ring};
+    HostWatch     watch{ring};
 
     Host()
     {

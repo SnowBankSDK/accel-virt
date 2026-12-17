@@ -13,6 +13,7 @@
 #include "guest/kmt/kmt.hpp"
 #include "guest/transport/counter_spin.hpp"
 #include "guest/transport/guest_connection.hpp"
+#include "guest/transport/host_silence.hpp"
 #include "guest/transport/publish_gate.hpp"
 #include "proto/resources/allocation_descriptor.hpp"
 #include "proto/resources/allocation_kind.hpp"
@@ -39,7 +40,7 @@ KmtTransport::KmtTransport(GuestConnection &connection, BlockSource &memory, Sub
       staging_(staging), staging_bytes_(staging != nullptr ? staging_bytes : 0u),
       room_(staging != nullptr ? staging_bytes : 0u, reply_bytes), allocations_{},
       dma_address_(0u), context_(0u), hardware_scheduled_(false), ring_(), newest_end_(0u), newest_fence_(0u), previous_end_(0u), doorbell_(connection.kmt()),
-      path_(connection.kmt(), doorbell_, ring_), reply_(), watch_(connection.kmt(), ring_), fences_(), fence_ends_{}, faulted_(false), held_{}, session_(nullptr), lane_route_(nullptr), quiet_(false), gates_busy_(0u), pending_(nullptr, 0u), unpublished_(0u), answered_(false), answered_fence_(0u),
+      path_(connection.kmt(), doorbell_, ring_), reply_(), watch_(ring_), fences_(), fence_ends_{}, faulted_(false), held_{}, session_(nullptr), lane_route_(nullptr), quiet_(false), gates_busy_(0u), pending_(nullptr, 0u), unpublished_(0u), answered_(false), answered_fence_(0u),
       decode_arena_(nullptr, 0u), blobs_(), arena_(nullptr), room_pressure_(0u), room_wait_ticks_(0u), window_began_(0u), windowed_(false), calls_sent_(0u), spill_(memory), answer_(memory)
 {
     AV_SCOPE("KmtTransport::KmtTransport");
@@ -51,7 +52,7 @@ KmtTransport::KmtTransport(GuestConnection &connection, SubApi sub_api, uint8_t 
       staging_(staging), staging_bytes_(staging != nullptr ? staging_bytes : 0u),
       room_(staging != nullptr ? staging_bytes : 0u, reply_bytes), allocations_{},
       dma_address_(0u), context_(0u), hardware_scheduled_(false), ring_(), newest_end_(0u), newest_fence_(0u), previous_end_(0u), doorbell_(connection.kmt()),
-      path_(connection.kmt(), doorbell_, ring_), reply_(), watch_(connection.kmt(), ring_), fences_(), fence_ends_{}, faulted_(false), held_{}, session_(nullptr), lane_route_(nullptr), quiet_(false), gates_busy_(0u), pending_(nullptr, 0u), unpublished_(0u), answered_(false), answered_fence_(0u),
+      path_(connection.kmt(), doorbell_, ring_), reply_(), watch_(ring_), fences_(), fence_ends_{}, faulted_(false), held_{}, session_(nullptr), lane_route_(nullptr), quiet_(false), gates_busy_(0u), pending_(nullptr, 0u), unpublished_(0u), answered_(false), answered_fence_(0u),
       decode_arena_(nullptr, 0u), blobs_(), arena_(nullptr), room_pressure_(0u), room_wait_ticks_(0u), window_began_(0u), windowed_(false), calls_sent_(0u), spill_(), answer_()
 {
     AV_SCOPE("KmtTransport::KmtTransport");
@@ -729,14 +730,14 @@ void KmtTransport::attach_arena(KmtBlobArena *arena)
 Status KmtTransport::wait_for_host(uint64_t fence)
 {
     AV_SCOPE("KmtTransport::wait_for_host");
-    watch_.start();
     if (path_.releases()) return wait_on_page(fence);
+    HostSilence silence(connection_.kmt(), watch_);
     for (;;) {
         const Status waited = doorbell_.queue() != 0u
                                   ? connection_.kmt().wait_for_hw_queue(connection_.device(),
                                                                         doorbell_.progress_fence(), fence)
                                   : connection_.kmt().wait_for_context(connection_.device(), context_);
-        if (waited == Status::ok || connection_.kmt().last_code() != wait_timed_out || !watch_.keeps_waiting())
+        if (waited == Status::ok || connection_.kmt().last_code() != wait_timed_out || !silence.keeps_waiting())
             return waited;
     }
 }
@@ -747,10 +748,11 @@ Status KmtTransport::wait_on_page(uint64_t fence)
     uint64_t       frequency = 0u;
     const uint64_t began = connection_.kmt().performance_counter(frequency);
     bool           told = false;
+    HostSilence    silence(connection_.kmt(), watch_);
     CounterSpin    spin(connection_.kmt(), gpu_spin_us);
     for (;;) {
         if (gpu_completed() >= fence) return Status::ok;
-        if (!watch_.keeps_waiting()) return Status::invalid_state;
+        if (!silence.keeps_waiting()) return Status::invalid_state;
         if (!told &&
             connection_.kmt().performance_counter(frequency) - began > frequency * slow_wait_seconds) {
             told = true;
@@ -1093,11 +1095,11 @@ bool KmtTransport::room_within_spin(uint64_t span)
 template <typename Arrived> bool KmtTransport::arrives_eventually(Arrived arrived)
 {
     AV_SCOPE("KmtTransport::arrives_eventually");
-    watch_.start();
+    HostSilence silence(connection_.kmt(), watch_);
     CounterSpin spin(connection_.kmt(), gpu_spin_us);
     for (;;) {
         if (arrived()) return true;
-        if (!watch_.keeps_waiting()) return false;
+        if (!silence.keeps_waiting()) return false;
         if (spin.lasts()) spin_once();
         else connection_.kmt().sleep_briefly();
     }
