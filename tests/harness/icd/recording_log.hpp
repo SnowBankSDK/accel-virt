@@ -3,6 +3,7 @@
 
 #include "core/log/log_sink.hpp"
 
+#include <atomic>
 #include <cstdint>
 
 namespace av {
@@ -21,8 +22,9 @@ public:
     std::uint32_t holding(const char *text) const;
 
 private:
-    std::uint32_t lines_;
-    char          text_[max_lines][line_bytes];
+    // Threads that write at once each take a line of their own
+    std::atomic<std::uint32_t> lines_;
+    char                       text_[max_lines][line_bytes];
 };
 
 }
