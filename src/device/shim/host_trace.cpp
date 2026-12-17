@@ -45,7 +45,7 @@ int find_object(dl_phdr_info *info, size_t, void *context)
 
 }
 
-HostTrace::HostTrace() : host_(), region_(), table_(host_), events_region_(), events_(), image_(0u, 0u)
+HostTrace::HostTrace() : host_(), region_(), table_(host_), events_region_(), events_storage_(events_budget), events_(), image_(0u, 0u)
 {
     AV_SCOPE("HostTrace::HostTrace");
 }
@@ -72,15 +72,22 @@ Status HostTrace::start(const char *module)
     if (depth.text() != nullptr && !depth.number(limit)) limit = 0u;
     table_.limit_depth(static_cast<uint32_t>(limit));
     table_.only(EnvSetting("AV_TRACE_ONLY").text());
-    constexpr uint32_t events_per_slot = 1u << 22u;
-    if (perfetto &&
-        events_region_.open("/av-events-", module, EventRingLayout(slots, events_per_slot).bytes()) == Status::ok &&
-        events_.initialize(events_region_.region(), events_region_.bytes(), slots, events_per_slot) == Status::ok)
-    {
-        host_.precise();
-        table_.record_events(events_);
-    }
+    if (perfetto) record_events(module);
     return Status::ok;
+}
+
+void HostTrace::record_events(const char *module)
+{
+    AV_SCOPE("HostTrace::record_events");
+    constexpr uint32_t events_per_slot = 1u << 22u;
+    constexpr uint32_t events_at_once = 1u << 15u;
+    const size_t       bytes = EventRingLayout(slots, events_per_slot).bytes();
+    if (events_region_.open("/av-events-", module, bytes, EventRing::header_bytes) != Status::ok) return;
+    events_storage_.back_with(events_region_.file());
+    if (events_.initialize(events_region_.region(), bytes, slots, events_per_slot) != Status::ok) return;
+    if (events_.grow_from(events_storage_, events_at_once) != Status::ok) return;
+    host_.precise();
+    table_.record_events(events_);
 }
 
 bool HostTrace::started() const

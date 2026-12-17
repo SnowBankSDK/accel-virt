@@ -23,7 +23,7 @@ FNV_PRIME = 1099511628211
 EXCLUDED_DIRECTORIES = ("src/core/trace/", "src/proto/generated/", "src/um/sample/")
 EXCLUDED_FILES = ("src/km/ddi_record_layout.cpp", "src/km/ddi_table_layout.cpp",
                   "src/um/d3d/umd_record_layout.cpp",
-                  "src/um/trace/interrupt_clock.cpp",
+                  "src/um/trace/interrupt_clock.cpp", "src/device/shim/shm_event_storage.cpp",
                   "src/proto/wire/wire_reader.cpp", "src/proto/wire/wire_reader.hpp",
                   "src/proto/wire/wire_writer.cpp", "src/proto/wire/wire_writer.hpp",
                   "src/proto/wire/wire_arena.cpp", "src/proto/wire/wire_arena.hpp")

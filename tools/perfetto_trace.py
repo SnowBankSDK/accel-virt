@@ -53,13 +53,14 @@ def read_ring(path, since=0):
     stride = SLOT_HEADER + per_slot * EVENT
     for slot in range(slots):
         base = HEADER + slot * stride
-        (written,) = struct.unpack_from("<Q", data, base)
+        written, room = struct.unpack_from("<QQ", data, base)
         if written == 0:
             continue
-        first = written - min(written, per_slot)
+        kept = room or per_slot
+        first = written - min(written, kept)
         events = []
         for index in range(written - 1, first - 1, -1):
-            at = base + SLOT_HEADER + (index % per_slot) * EVENT
+            at = base + SLOT_HEADER + (index % kept) * EVENT
             time, name, word = EVENT_FIELDS.unpack_from(data, at)
             if time < since:
                 break

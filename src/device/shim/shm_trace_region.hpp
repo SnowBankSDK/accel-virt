@@ -18,7 +18,8 @@ public:
     ShmTraceRegion &operator=(const ShmTraceRegion &) = delete;
 
     [[nodiscard]] Status open(const char *module, size_t bytes);
-    [[nodiscard]] Status open(const char *prefix, const char *module, size_t bytes);
+    [[nodiscard]] Status open(const char *prefix, const char *module, size_t bytes, size_t reserved);
+    int                  file() const;
     uint8_t             *region() const;
     size_t               bytes() const;
     uint32_t             process() const;
@@ -29,6 +30,7 @@ private:
     uint8_t *region_ = nullptr;
     size_t   bytes_ = 0u;
     uint32_t process_ = 0u;
+    int      file_ = -1;
 };
 
 }

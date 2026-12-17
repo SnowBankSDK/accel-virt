@@ -9,6 +9,7 @@
 #include "device/shim/host_trace.hpp"
 #include "device/shim/posix_module_resolver.hpp"
 #include "device/shim/posix_trace_host.hpp"
+#include "device/shim/shm_event_storage.hpp"
 #include "device/shim/shm_trace_region.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -155,6 +156,38 @@ TEST(shm_trace_region, an_impossible_size_is_refused_and_nothing_is_left)
   char mine[64];
   std::snprintf(mine, sizeof mine, "/dev/shm/av-trace-huge-%d", static_cast<int>(getpid()));
   CHECK(access(mine, F_OK) != 0); }
+
+TEST(shm_event_storage, reserves_what_its_budget_holds_and_no_more)
+{ ShmTraceRegion region;
+  CHECK_STATUS(region.open("/av-events-", "unit", std::size_t{1} << 30u, 32u), Status::ok);
+  struct stat file = {};
+  CHECK(fstat(region.file(), &file) == 0);
+  CHECK(file.st_blocks * 512 <= 1 << 21);
+  const auto empty = file.st_blocks;
+  av::ShmEventStorage storage(3u << 22u);
+  storage.back_with(region.file());
+  CHECK_STATUS(storage.reserve(1u << 22u, 1u << 22u), Status::ok);
+  CHECK(fstat(region.file(), &file) == 0);
+  CHECK(file.st_blocks * 512 >= 1 << 22);
+  CHECK(file.st_blocks > empty);
+  CHECK_STATUS(storage.reserve(1u << 23u, 3u << 22u), Status::no_space);
+  CHECK_STATUS(storage.reserve(1u << 23u, 2u << 22u), Status::ok);
+  CHECK_STATUS(storage.reserve(1u << 24u, 1u), Status::no_space);
+  char mine[64];
+  std::snprintf(mine, sizeof mine, "/dev/shm/av-events-unit-%d", static_cast<int>(getpid()));
+  unlink(mine); }
+
+TEST(shm_event_storage, a_refusal_by_the_file_system_is_final)
+{ ShmTraceRegion region;
+  CHECK_STATUS(region.open("/av-events-", "unit", 4096u, 32u), Status::ok);
+  av::ShmEventStorage storage(static_cast<std::size_t>(-1));
+  storage.back_with(-1);
+  CHECK_STATUS(storage.reserve(0u, 16u), Status::no_space);
+  storage.back_with(region.file());
+  CHECK_STATUS(storage.reserve(0u, 16u), Status::no_space);
+  char mine[64];
+  std::snprintf(mine, sizeof mine, "/dev/shm/av-events-unit-%d", static_cast<int>(getpid()));
+  unlink(mine); }
 
 TEST(posix_module_resolver, names_the_object_an_address_is_in)
 { av::PosixModuleResolver resolver;

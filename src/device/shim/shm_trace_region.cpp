@@ -42,16 +42,18 @@ bool starts_with(const char *name, const char *prefix)
 ShmTraceRegion::~ShmTraceRegion()
 {
     AV_SCOPE("ShmTraceRegion::~ShmTraceRegion");
-    if (region_ != nullptr) static_cast<void>(munmap(region_, bytes_));
+    if (region_ == nullptr) return;
+    static_cast<void>(munmap(region_, bytes_));
+    static_cast<void>(close(file_));
 }
 
 Status ShmTraceRegion::open(const char *module, size_t bytes)
 {
     AV_SCOPE("ShmTraceRegion::open");
-    return open("/av-trace-", module, bytes);
+    return open("/av-trace-", module, bytes, bytes);
 }
 
-Status ShmTraceRegion::open(const char *prefix, const char *module, size_t bytes)
+Status ShmTraceRegion::open(const char *prefix, const char *module, size_t bytes, size_t reserved)
 {
     AV_SCOPE("ShmTraceRegion::open");
     if (region_ != nullptr) return Status::invalid_state;
@@ -67,16 +69,18 @@ Status ShmTraceRegion::open(const char *prefix, const char *module, size_t bytes
     const int file = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
     if (file < 0) return Status::no_memory;
     void *mapped = MAP_FAILED;
-    if (ftruncate(file, static_cast<off_t>(bytes)) == 0)
+    // A page the file system cannot supply at a write kills the process with SIGBUS, so what is written is reserved first.
+    if (ftruncate(file, static_cast<off_t>(bytes)) == 0 && fallocate(file, 0, 0, static_cast<off_t>(reserved)) == 0)
         mapped = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
-    static_cast<void>(close(file));
     if (mapped == MAP_FAILED) {
+        static_cast<void>(close(file));
         static_cast<void>(shm_unlink(name));
         return Status::no_memory;
     }
     region_ = static_cast<uint8_t *>(mapped);
     bytes_ = bytes;
     process_ = process;
+    file_ = file;
     return Status::ok;
 }
 
@@ -90,6 +94,12 @@ size_t ShmTraceRegion::bytes() const
 {
     AV_SCOPE("ShmTraceRegion::bytes");
     return bytes_;
+}
+
+int ShmTraceRegion::file() const
+{
+    AV_SCOPE("ShmTraceRegion::file");
+    return file_;
 }
 
 uint32_t ShmTraceRegion::process() const

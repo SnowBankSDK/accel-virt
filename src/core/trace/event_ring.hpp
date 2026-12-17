@@ -8,6 +8,8 @@
 
 namespace av {
 
+class EventStorage;
+
 class EventRing {
 public:
     static constexpr uint32_t magic = 0x45564B52u;
@@ -21,14 +23,20 @@ public:
     EventRing &operator=(const EventRing &) = delete;
 
     [[nodiscard]] Status initialize(uint8_t *region, size_t bytes, uint32_t slots, uint32_t events_per_slot);
+    [[nodiscard]] Status grow_from(EventStorage &storage, uint32_t events_at_once);
     bool                 recording() const;
     void                 describe_clock(uint64_t ticks_per_second);
     void                 record(uint32_t slot, uint64_t time, uint64_t name, uint32_t thread, bool begin);
 
 private:
-    uint8_t *region_;
-    uint32_t slots_;
-    uint32_t events_per_slot_;
+    size_t   slot_at(uint32_t slot) const;
+    uint64_t room(uint32_t slot, uint64_t written);
+
+    uint8_t      *region_;
+    uint32_t      slots_;
+    uint32_t      events_per_slot_;
+    EventStorage *storage_;
+    uint32_t      events_at_once_;
 };
 
 }
