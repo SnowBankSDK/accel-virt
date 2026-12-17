@@ -18,17 +18,11 @@ uint32_t GuestProgram::run()
 {
     AV_SCOPE("GuestProgram::run");
     if (trace_.construct() == Status::ok) static_cast<void>(trace_.object().start("avtest", *this, crashed_));
-    const Status initialized = kmt_.initialize();
-    if (initialized == Status::ok) {
-        if (run_ == Run::timeout) static_cast<void>(suite_.run_timeout());
-        else if (run_ == Run::av) static_cast<void>(suite_.run_av());
-        else if (run_ == Run::round_trip) static_cast<void>(suite_.run_round_trip());
-        else if (run_ == Run::host_loss) static_cast<void>(suite_.run_host_loss());
-        else static_cast<void>(suite_.run());
-    } else {
-        report_.check("program", "initialize", initialized, 0u);
-        report_.finish();
-    }
+    if (run_ == Run::timeout) static_cast<void>(suite_.run_timeout());
+    else if (run_ == Run::av) static_cast<void>(suite_.run_av());
+    else if (run_ == Run::round_trip) static_cast<void>(suite_.run_round_trip());
+    else if (run_ == Run::host_loss) static_cast<void>(suite_.run_host_loss());
+    else static_cast<void>(suite_.run());
     write_report();
     return report_.failed();
 }

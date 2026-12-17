@@ -2,7 +2,6 @@
 #define AV_UM_DRIVER_SEAMS_HPP
 
 #include "core/log/keyed_log.hpp"
-#include "core/support/status.hpp"
 #include "um/common/file_log.hpp"
 #include "um/common/process_heap.hpp"
 #include "um/kmt/gdi_kmt.hpp"
@@ -15,8 +14,6 @@ public:
     DriverSeams(const wchar_t *stem, const char *prefix);
     DriverSeams(const DriverSeams &) = delete;
     DriverSeams &operator=(const DriverSeams &) = delete;
-
-    [[nodiscard]] Status initialize();
 
     ProcessHeap  &heap();
     KeyedLog     &log();

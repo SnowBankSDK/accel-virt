@@ -11,12 +11,6 @@ DriverSeams::DriverSeams(const wchar_t *stem, const char *prefix)
     file_.open();
 }
 
-Status DriverSeams::initialize()
-{
-    AV_SCOPE("DriverSeams::initialize");
-    return kmt_.initialize();
-}
-
 ProcessHeap &DriverSeams::heap()
 {
     AV_SCOPE("DriverSeams::heap");

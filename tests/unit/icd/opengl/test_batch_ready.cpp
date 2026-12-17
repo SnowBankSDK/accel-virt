@@ -67,7 +67,7 @@ TEST(batch_ready, a_frame_whose_kernel_wait_returns_before_the_host_published_it
 
 TEST(batch_ready, a_frame_is_gone_once_its_host_faulted_and_later_while_the_kernel_wait_times_out)
 { Rig rig;
-  rig.kmt.fail_first(MockKmt::Call::wait_for_context, 1u, BatchMark::wait_timed_out);
+  rig.kmt.fail_first(MockKmt::Call::wait_for_context, 1u, MockKmt::io_timeout);
   CHECK(rig.ready.wait(rig.mark(3u)) == FrameWait::later);
   CHECK_EQ(rig.kmt.sleeps(), 0u);
   rig.kmt.fail_first(MockKmt::Call::wait_for_context, 1u, MockKmt::invalid_parameter);

@@ -21,8 +21,6 @@ public:
     GdiKmt(const GdiKmt &) = delete;
     GdiKmt &operator=(const GdiKmt &) = delete;
 
-    [[nodiscard]] Status initialize();
-
     Status   enumerate_adapters(uint32_t *adapters, uint32_t capacity, uint32_t &count) override;
     Status   query_identity(uint32_t adapter, PciIdentity &identity) override;
     Status   query_driver_version(uint32_t adapter, uint32_t &version) override;
@@ -92,7 +90,7 @@ private:
                                       uint32_t &context);
 
     Status answer(int32_t code);
-    Status await_event();
+    Status await_value(uint32_t device, uint32_t object, uint64_t value);
     [[nodiscard]] Status current_mode(uint32_t adapter, uint32_t source, _D3DKMT_CURRENTDISPLAYMODE &mode);
     void                 open_display();
     void                 close_display();
@@ -101,7 +99,6 @@ private:
     static constexpr uint32_t max_adapters = 16u;
 
     PerformanceClock clock_;
-    void    *event_;
     uint32_t last_code_;
     AdapterLuids known_;
     uint32_t display_adapter_;

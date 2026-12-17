@@ -702,7 +702,7 @@ Status DdiKmt::wait_for_context(std::uint32_t device, std::uint32_t context)
         sched_yield();
     }
     last_code_ = timed_out;
-    return Status::not_found;
+    return Status::timed_out;
 }
 
 Status DdiKmt::hardware_queue_idle(std::uint32_t context)
@@ -781,7 +781,7 @@ Status DdiKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t devi
     started_ns_ += now_ns() - paused_ns;
     if (fences_.vertical_blanks() < woken) {
         last_code_ = timed_out;
-        return Status::not_found;
+        return Status::timed_out;
     }
     return disabled;
 }
@@ -1046,7 +1046,7 @@ Status DdiKmt::wait_for_hw_queue(std::uint32_t device, std::uint32_t progress_fe
         sched_yield();
     }
     last_code_ = timed_out;
-    return Status::not_found;
+    return Status::timed_out;
 }
 
 Status DdiKmt::destroy_hw_queue(std::uint32_t queue)

@@ -16,13 +16,8 @@ ClProbeProgram::ClProbeProgram() : kmt_(), heap_(), report_(heap_, "avclprobe"),
 uint32_t ClProbeProgram::run()
 {
     AV_SCOPE("ClProbeProgram::run");
-    const Status initialized = kmt_.initialize();
-    if (initialized != Status::ok) {
-        report_.check("program", "initialize", initialized, 0u);
-    } else {
-        ClProbe probe(kmt_, report_, cl_);
-        probe.run();
-    }
+    ClProbe probe(kmt_, report_, cl_);
+    probe.run();
     report_.finish();
     write_report();
     return report_.failed();

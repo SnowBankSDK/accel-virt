@@ -16,10 +16,7 @@ GlProbeProgram::GlProbeProgram() : kmt_(), heap_(), report_(heap_, "avglprobe"),
 uint32_t GlProbeProgram::run()
 {
     AV_SCOPE("GlProbeProgram::run");
-    const Status initialized = kmt_.initialize();
-    if (initialized != Status::ok) {
-        report_.check("program", "initialize", initialized, 0u);
-    } else if (!window_.open()) {
+    if (!window_.open()) {
         report_.check("program", "window", Status::not_found, window_.last_error());
     } else {
         GlProbe probe(kmt_, report_, gl_, images_);

@@ -113,7 +113,6 @@ private:
     static constexpr uint32_t allocation_count = 2u;
     static constexpr uint32_t name_index  = 0u;
     static constexpr uint32_t dma_index   = 1u;
-    static constexpr uint32_t wait_timed_out = 0xC00000B5u;
     static constexpr uint64_t reply_spin_us = 1000u;
     static constexpr uint64_t fence_spin_us = 1000u;
     static constexpr uint64_t drain_spin_us = 2000u;

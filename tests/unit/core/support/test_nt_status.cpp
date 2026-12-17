@@ -20,6 +20,7 @@ TEST(nt_status, maps_every_core_status_to_its_ntstatus)
       {Status::invalid_state, 0xC0000184u},
       {Status::too_large, 0xC0000023u},
       {Status::malformed, 0xC000000Du},
+      {Status::timed_out, 0xC00000B5u},
   };
   for (const Case &c : cases)
       CHECK_EQ(static_cast<std::uint32_t>(NtStatus(c.status).value()), c.value); }
@@ -60,6 +61,7 @@ TEST(nt_status_status, maps_a_callback_answer_back_to_the_core_status)
       {0xC00000BBu, Status::not_supported},
       {0xC0000184u, Status::invalid_state},
       {0xC0000023u, Status::too_large},
+      {0xC00000B5u, Status::timed_out},
       {0xC0000001u, Status::invalid_state},
   };
   for (const Case &c : cases)

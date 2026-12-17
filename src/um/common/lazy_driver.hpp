@@ -65,11 +65,6 @@ void LazyDriver<Seams>::run_once()
     if (seams_.construct() != Status::ok) return;
     Seams    &seams = seams_.object();
     DriverLog &lines = seams.process.log();
-    if (seams.process.initialize() != Status::ok) {
-        lines.write("no D3DKMT wait event; this process is refused");
-        seams_.destroy();
-        return;
-    }
     if (seams.process.trace().start(module_, seams.root, crashed_) != Status::ok)
         lines.write("tracing is off: its section, pin or service failed");
 }

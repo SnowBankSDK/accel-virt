@@ -7,6 +7,7 @@
 #include "guest/kmt/pci_location.hpp"
 #include "guest/kmt/pci_identity.hpp"
 #include "proto/escape/umd_adapter_info.hpp"
+#include "um/kmt/wait_event.hpp"
 
 #include <windows.h>
 typedef _Return_type_success_(return >= 0) LONG NTSTATUS;
@@ -95,13 +96,11 @@ static_assert(__builtin_offsetof(ShareAttributes, security_quality_of_service) =
 
 constexpr uint64_t page_bytes = 4096u;
 constexpr size_t   max_descriptor_bytes = 256u;
-constexpr uint32_t timed_out = 0xC00000B5u;
 constexpr uint32_t hardware_queue_node = 8u;
 
 }
 
-GdiKmt::GdiKmt() : clock_(), event_(nullptr), last_code_(0u), known_(),
-                   display_adapter_(0u), display_source_(0u)
+GdiKmt::GdiKmt() : clock_(), last_code_(0u), known_(), display_adapter_(0u), display_source_(0u)
 {
     AV_SCOPE("GdiKmt::GdiKmt");
 }
@@ -109,32 +108,32 @@ GdiKmt::GdiKmt() : clock_(), event_(nullptr), last_code_(0u), known_(),
 GdiKmt::~GdiKmt()
 {
     AV_SCOPE("GdiKmt::~GdiKmt");
-    if (event_ != nullptr) CloseHandle(event_);
     close_display();
-}
-
-Status GdiKmt::initialize()
-{
-    AV_SCOPE("GdiKmt::initialize");
-    if (event_ != nullptr) return Status::invalid_state;
-    event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    return event_ != nullptr ? Status::ok : Status::no_memory;
 }
 
 Status GdiKmt::answer(int32_t code)
 {
     AV_SCOPE("GdiKmt::answer");
     const NtStatus status(code);
-    last_code_ = static_cast<uint32_t>(status.value());
+    __atomic_store_n(&last_code_, static_cast<uint32_t>(status.value()), __ATOMIC_RELAXED);
     return status.status();
 }
 
-Status GdiKmt::await_event()
+Status GdiKmt::await_value(uint32_t device, uint32_t object, uint64_t value)
 {
-    AV_SCOPE("GdiKmt::await_event");
-    if (WaitForSingleObject(event_, wait_milliseconds) == WAIT_OBJECT_0) return Status::ok;
-    last_code_ = timed_out;
-    return NtStatus(timed_out).status();
+    AV_SCOPE("GdiKmt::await_value");
+    const WaitEvent event;
+    if (!event.made()) return answer(NtStatus(Status::no_memory).value());
+    const D3DKMT_HANDLE                        awaited = object;
+    const UINT64                               reached = value;
+    D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU request = {};
+    request.hDevice = device;
+    request.ObjectCount = 1u;
+    request.ObjectHandleArray = &awaited;
+    request.FenceValueArray = &reached;
+    request.hAsyncEvent = event.handle();
+    const Status asked = answer(D3DKMTWaitForSynchronizationObjectFromCpu(&request));
+    return asked == Status::ok ? answer(NtStatus(event.wait(wait_milliseconds)).value()) : asked;
 }
 
 Status GdiKmt::enumerate_adapters(uint32_t *adapters, uint32_t capacity, uint32_t &count)
@@ -579,16 +578,7 @@ Status GdiKmt::free_gpu_virtual_address(uint32_t adapter, uint64_t address, uint
 Status GdiKmt::wait_for_fence(uint32_t device, uint32_t fence_object, uint64_t fence)
 {
     AV_SCOPE("GdiKmt::wait_for_fence");
-    const D3DKMT_HANDLE                       handle = fence_object;
-    const UINT64                              value = fence;
-    D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU request = {};
-    request.hDevice = device;
-    request.ObjectCount = 1u;
-    request.ObjectHandleArray = &handle;
-    request.FenceValueArray = &value;
-    request.hAsyncEvent = event_;
-    const Status status = answer(D3DKMTWaitForSynchronizationObjectFromCpu(&request));
-    return status == Status::ok ? await_event() : status;
+    return await_value(device, fence_object, fence);
 }
 
 Status GdiKmt::create_context(uint32_t device, uint32_t &context)
@@ -687,16 +677,7 @@ Status GdiKmt::submit_to_hw_queue(uint32_t queue, uint64_t commands, uint64_t le
 Status GdiKmt::wait_for_hw_queue(uint32_t device, uint32_t progress_fence, uint64_t value)
 {
     AV_SCOPE("GdiKmt::wait_for_hw_queue");
-    const D3DKMT_HANDLE                        object = progress_fence;
-    const UINT64                               awaited = value;
-    D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU request = {};
-    request.hDevice = device;
-    request.ObjectCount = 1u;
-    request.ObjectHandleArray = &object;
-    request.FenceValueArray = &awaited;
-    request.hAsyncEvent = event_;
-    const Status waited = answer(D3DKMTWaitForSynchronizationObjectFromCpu(&request));
-    return waited != Status::ok ? waited : await_event();
+    return await_value(device, progress_fence, value);
 }
 
 Status GdiKmt::destroy_hw_queue(uint32_t queue)
@@ -755,10 +736,12 @@ Status GdiKmt::notify_work_submission(uint32_t doorbell)
 Status GdiKmt::wait_for_context(uint32_t device, uint32_t context)
 {
     AV_SCOPE("GdiKmt::wait_for_context");
+    const WaitEvent event;
+    if (!event.made()) return answer(NtStatus(Status::no_memory).value());
     D3DKMT_CREATESYNCHRONIZATIONOBJECT2 notification = {};
     notification.hDevice = device;
     notification.Info.Type = D3DDDI_CPU_NOTIFICATION;
-    notification.Info.CPUNotification.Event = event_;
+    notification.Info.CPUNotification.Event = event.handle();
     Status status = answer(D3DKMTCreateSynchronizationObject2(&notification));
     if (status != Status::ok) return status;
     const D3DKMT_HANDLE                        object = notification.hSyncObject;
@@ -769,14 +752,11 @@ Status GdiKmt::wait_for_context(uint32_t device, uint32_t context)
     signal.BroadcastContextCount = 1u;
     signal.BroadcastContextArray = &broadcast;
     status = answer(D3DKMTSignalSynchronizationObjectFromGpu2(&signal));
-    if (status == Status::ok) status = await_event();
+    if (status == Status::ok) status = answer(NtStatus(event.wait(wait_milliseconds)).value());
     D3DKMT_DESTROYSYNCHRONIZATIONOBJECT destroy = {};
     destroy.hSyncObject = object;
-    const uint32_t code = last_code_;
-    const Status   destroyed = answer(D3DKMTDestroySynchronizationObject(&destroy));
-    if (status == Status::ok) return destroyed;
-    last_code_ = code;
-    return status;
+    const NTSTATUS destroyed = D3DKMTDestroySynchronizationObject(&destroy);
+    return status == Status::ok ? answer(destroyed) : status;
 }
 
 void GdiKmt::open_display()
@@ -890,7 +870,7 @@ uint64_t GdiKmt::performance_counter(uint64_t &frequency) const
 uint32_t GdiKmt::last_code() const
 {
     AV_SCOPE("GdiKmt::last_code");
-    return last_code_;
+    return __atomic_load_n(&last_code_, __ATOMIC_RELAXED);
 }
 
 }

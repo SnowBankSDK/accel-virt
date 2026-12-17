@@ -103,6 +103,7 @@ file(GLOB_RECURSE AVVK_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM AVVK_SOURCES ${AVTEST_GENERATED})
 list(APPEND AVVK_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/wait_event.cpp
   ${AVTEST_GENERATED_DIR}/vulkan/vk_icd_entries.cpp
   ${AVTEST_GENERATED_DIR}/vulkan/vk_dispatch_client.cpp
   ${AVTEST_GENERATED_DIR}/vulkan/vk_command_names.cpp
@@ -152,6 +153,7 @@ file(GLOB_RECURSE AVGL_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM AVGL_SOURCES ${AVTEST_GENERATED})
 list(APPEND AVGL_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/wait_event.cpp
   ${AVTEST_GENERATED_DIR}/opengl/gl_icd_entries.cpp
   ${AVTEST_GENERATED_DIR}/opengl/gl_dispatch_client.cpp
   ${AVTEST_GENERATED_DIR}/glmem/glmem_dispatch_client.cpp)
@@ -184,6 +186,7 @@ list(REMOVE_ITEM AVCL_SOURCES ${AVTEST_GENERATED}
   ${CMAKE_CURRENT_SOURCE_DIR}/common/gdi_window_surface.cpp)
 list(APPEND AVCL_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/wait_event.cpp
   ${AVTEST_GENERATED_DIR}/opencl/cl_dispatch_client.cpp)
 add_library(avcl SHARED ${AVCL_SOURCES} ${AV_STACK_PROBE} ${AV_CRT_STUBS})
 add_dependencies(avcl avtest_imports)
@@ -216,6 +219,7 @@ list(APPEND AV_VENDOR_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/common/run_once.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/common/performance_clock.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/wait_event.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/vendor/vendor_record_layout.cpp)
 foreach(vendor adl nvapi)
   if(vendor STREQUAL "adl")
@@ -394,7 +398,8 @@ list(APPEND AVUMD_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/../proto/generated/d3d/d3d_dispatch_client.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../proto/generated/d3d12/d3d12_dispatch_client.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../proto/generated/d3d9/d3d9_dispatch_client.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/gdi_kmt.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/kmt/wait_event.cpp)
 add_library(avumd SHARED ${AVUMD_SOURCES} ${AV_STACK_PROBE} ${AV_CRT_STUBS})
 add_dependencies(avumd avtest_imports)
 set_target_properties(avumd PROPERTIES PREFIX "")

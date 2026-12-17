@@ -79,11 +79,9 @@ uint32_t D3d11ProbeProgram::run()
             TirCoverageWork tir(tir_);
             tir.run(steps);
         }
-        if (kmt_.initialize() == Status::ok) {
+        {
             HostLossWork loss(lost_, remade_, loss_, kmt_);
             loss.run(steps);
-        } else {
-            report_.check("d3d11", "loss_kmt", Status::no_memory, 0u);
         }
     } else {
         report_.check("d3d11", "window", Status::not_found, window_.last_error());

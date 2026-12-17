@@ -16,9 +16,8 @@ GlIcdLibrary::Seams::Seams()
            glicd::gl_icd_binding, order)
 {
     AV_SCOPE("GlIcdLibrary::Seams::Seams");
-    if (present_kmt.initialize() != Status::ok || present_handed.initialize() != Status::ok ||
-        present_shown.initialize() != Status::ok) {
-        process.log().write("no present thread: its D3DKMT event or wake events could not be made");
+    if (present_handed.initialize() != Status::ok || present_shown.initialize() != Status::ok) {
+        process.log().write("no present thread: its wake events could not be made");
         presents.refuse();
     }
 }

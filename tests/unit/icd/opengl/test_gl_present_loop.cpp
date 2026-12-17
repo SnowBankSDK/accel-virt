@@ -260,7 +260,7 @@ TEST(gl_present_loop, a_host_behind_is_waited_for_again_and_a_frame_that_cannot_
 { Rig rig;
   CHECK(rig.loop.start());
   CHECK(rig.loop.hand(rig.frame(rig.first, 0u, 0, rig.sent())));
-  rig.context_rig.kmt().fail_first(MockKmt::Call::wait_for_context, 1u, BatchMark::wait_timed_out);
+  rig.context_rig.kmt().fail_first(MockKmt::Call::wait_for_context, 1u, MockKmt::io_timeout);
   std::uint32_t waits = rig.waits();
   CHECK(rig.thread.step());
   CHECK_EQ(rig.waits() - waits, 2u);
@@ -274,7 +274,7 @@ TEST(gl_present_loop, a_host_behind_is_waited_for_again_and_a_frame_that_cannot_
   CHECK(rig.thread.step());
   CHECK_EQ(rig.loop.dropped_frames(), 2u);
   CHECK(rig.loop.hand(rig.frame(rig.first, 0u, 0, rig.sent())));
-  rig.context_rig.kmt().fail_first(MockKmt::Call::wait_for_context, 1u, BatchMark::wait_timed_out);
+  rig.context_rig.kmt().fail_first(MockKmt::Call::wait_for_context, 1u, MockKmt::io_timeout);
   Probe::stop(rig.loop);
   waits = rig.waits();
   CHECK(rig.thread.step());

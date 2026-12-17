@@ -16,6 +16,7 @@ constexpr uint32_t mapping[] = {
     0xC0000184u,
     0xC0000023u,
     0xC000000Du,
+    0xC00000B5u,
 };
 
 }

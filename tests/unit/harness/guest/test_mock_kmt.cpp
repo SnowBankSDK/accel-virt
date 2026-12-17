@@ -186,7 +186,7 @@ TEST(mock_kmt, refuses_bad_descriptors_pages_fences_and_submissions)
   std::uint64_t address = 0u;
   std::uint64_t fence = 0u;
   CHECK_STATUS(kmt.map_gpu_virtual_address(queue, allocation, 0u, address, fence), Status::invalid_parameter);
-  CHECK_STATUS(kmt.wait_for_fence(device, fence_object, 99u), Status::invalid_state);
+  CHECK_STATUS(kmt.wait_for_fence(device, fence_object, 99u), Status::timed_out);
   CHECK_STATUS(kmt.map_gpu_virtual_address(queue, allocation, 1u, address, fence), Status::ok);
   std::uint32_t context = 0u;
   CHECK_STATUS(kmt.create_context(device, context), Status::ok);

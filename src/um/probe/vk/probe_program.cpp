@@ -20,17 +20,11 @@ ProbeProgram::ProbeProgram()
 uint32_t ProbeProgram::run()
 {
     AV_SCOPE("ProbeProgram::run");
-    const Status initialized = kmt_.initialize();
-    if (initialized == Status::ok) {
-        const bool  opened = window_.open();
-        VulkanProbe probe(kmt_, report_, vulkan_, images_, frames_, window_.module(),
-                          opened ? window_.window() : nullptr);
-        probe.run();
-        SharedObjectProbe shared(kmt_, report_, vulkan_, &cl_);
-        shared.run();
-    } else {
-        report_.check("program", "initialize", initialized, 0u);
-    }
+    const bool  opened = window_.open();
+    VulkanProbe probe(kmt_, report_, vulkan_, images_, frames_, window_.module(), opened ? window_.window() : nullptr);
+    probe.run();
+    SharedObjectProbe shared(kmt_, report_, vulkan_, &cl_);
+    shared.run();
     report_.finish();
     write_report();
     return report_.failed();

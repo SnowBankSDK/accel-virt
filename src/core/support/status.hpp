@@ -13,7 +13,8 @@ enum class Status : unsigned {
     not_supported,
     invalid_state,
     too_large,
-    malformed
+    malformed,
+    timed_out
 };
 
 }

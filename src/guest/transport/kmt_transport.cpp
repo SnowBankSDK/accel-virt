@@ -737,8 +737,7 @@ Status KmtTransport::wait_for_host(uint64_t fence)
                                   ? connection_.kmt().wait_for_hw_queue(connection_.device(),
                                                                         doorbell_.progress_fence(), fence)
                                   : connection_.kmt().wait_for_context(connection_.device(), context_);
-        if (waited == Status::ok || connection_.kmt().last_code() != wait_timed_out || !silence.keeps_waiting())
-            return waited;
+        if (waited != Status::timed_out || !silence.keeps_waiting()) return waited;
     }
 }
 
