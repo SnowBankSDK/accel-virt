@@ -606,6 +606,7 @@ void ExecutorRoot::reap_wedged()
         }
         const ThreadLockHold held(lock_);
         reaping_[slot] = false;
+        wake_.broadcast();
     }
 }
 
@@ -661,6 +662,7 @@ void ExecutorRoot::reap_closing()
         finish_slot(claimed, budget);
         const ThreadLockHold held(lock_);
         reaping_[claimed] = false;
+        wake_.broadcast();
     }
 }
 
@@ -671,6 +673,27 @@ uint32_t ExecutorRoot::closing_here() const
     for (uint32_t slot = 0u; slot < max_sessions; slot++)
         if (closing_[slot]) leaving++;
     return leaving;
+}
+
+// A slot being reaped still counts after its session is gone: the thread that reaps it goes on to the host device.
+bool ExecutorRoot::leaving_here() const
+{
+    AV_SCOPE("ExecutorRoot::leaving_here");
+    for (uint32_t slot = 0u; slot < max_sessions; slot++)
+        if (closing_[slot] || wedged_[slot] || reaping_[slot]) return true;
+    return false;
+}
+
+// Sessions are closed by this executor's own threads after their guest context is gone. Whoever is about to take the
+// host devices away waits for them here; false when a session is still open or one that is leaving did not get away.
+bool ExecutorRoot::wait_empty()
+{
+    AV_SCOPE("ExecutorRoot::wait_empty");
+    const timespec       until = clock_.ahead(empty_nanoseconds);
+    const ThreadLockHold held(lock_);
+    while (leaving_here())
+        if (!wake_.wait_until(until)) return false;
+    return live() == 0u;
 }
 
 uint32_t ExecutorRoot::unclaimed_closing_here() const

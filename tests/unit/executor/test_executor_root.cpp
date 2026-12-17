@@ -29,6 +29,7 @@
 #include "proto/generated/opengl/gl_protocol_ids.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <pthread.h>
 #include <cstdio>
@@ -1412,6 +1413,32 @@ TEST(executor_root_concurrency, closing_returns_at_once_and_the_drain_runs_on_th
   probe.settle();
   CHECK_EQ(root.closing(), 0u);
   CHECK_EQ(backend.shut_downs(), 1u);
+  CHECK(!session->live()); }
+
+TEST(executor_root_concurrency, an_executor_is_empty_once_the_sessions_that_are_leaving_are_gone)
+{ Opened opened;
+  ExecutorRoot       &root = opened.root();
+  ExecutorRootProbe   probe(root);
+  CHECK(root.wait_empty());
+  const std::uint32_t domain = opened.held().domain_of(intel);
+  static std::uint8_t block[4096];
+  MockSessionBackend  backend;
+  ContextSession *const session = &probe.session_at(0u);
+  CHECK_STATUS(session->initialize(backend, block, sizeof block), Status::ok);
+  probe.shares_at(0u).bind(*opened.apis().shares(0u), domain, backend);
+  probe.remember(0u, AV_EXECUTOR_SUB_API_VULKAN, 0u);
+  CHECK(!root.wait_empty());
+  backend.set_drains_in_time(false);
+  root.close(session);
+  const auto began = std::chrono::steady_clock::now();
+  CHECK(!root.wait_empty());
+  CHECK(std::chrono::steady_clock::now() - began >=
+        std::chrono::nanoseconds(ExecutorRoot::empty_nanoseconds) - std::chrono::milliseconds(50));
+  CHECK_EQ(backend.shut_downs(), 0u);
+  backend.set_drains_in_time(true);
+  CHECK(root.wait_empty());
+  CHECK_EQ(backend.shut_downs(), 1u);
+  CHECK_EQ(root.live(), 0u);
   CHECK(!session->live()); }
 
 TEST(executor_root_concurrency, a_drain_that_never_finishes_leaves_the_slot_wedged_and_closing_is_over)

@@ -43,6 +43,7 @@ public:
     static constexpr uint32_t teardown_workers = 4u;
     static constexpr uint64_t session_host_bytes = 256ull << 20;
     static constexpr uint64_t teardown_nanoseconds = 1000000000u;
+    static constexpr uint64_t empty_nanoseconds = 3u * teardown_nanoseconds;
     static constexpr uint64_t retry_wedged_nanoseconds = 250000000u;
     static constexpr uint64_t lost_leak_nanoseconds = 5000000000u;
     static constexpr uint64_t stuck_leak_nanoseconds = 30000000000u;
@@ -95,6 +96,7 @@ public:
     uint32_t        live() const;
     uint32_t        wedged() const;
     uint32_t        closing() const;
+    [[nodiscard]] bool wait_empty();
     void            retry_wedged();
     void            watch_wedged();
     void            watch_closing();
@@ -119,6 +121,7 @@ private:
     [[nodiscard]] bool note_wedged();
     void           reap_closing();
     uint32_t       closing_here() const;
+    bool           leaving_here() const;
     uint32_t       unclaimed_closing_here() const;
     void           prepare_slot(uint32_t slot);
     void           note_exhausted(uint32_t sub_api);

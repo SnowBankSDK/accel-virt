@@ -55,7 +55,9 @@ public:
     void close_devices()
     {
         AV_SCOPE("Library::close_devices");
-        if (asked_ && root_.object().live() == 0u && root_.object().wedged() == 0u) apis_.object().close_direct3d();
+        if (!asked_) return;
+        if (root_.object().wait_empty()) apis_.object().close_direct3d();
+        else log_.object().sessions().write("the host's Direct3D devices stay open at the end of the process: a session is still on them");
     }
 
 private:
