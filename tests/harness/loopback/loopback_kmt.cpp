@@ -310,6 +310,14 @@ Status LoopbackKmt::wait_for_context(std::uint32_t, std::uint32_t context)
     return device_.raised_past(found->doorbell, found->seen) ? Status::ok : Status::not_found;
 }
 
+Status LoopbackKmt::scanned_out_by(std::uint32_t adapter, std::uint32_t source, std::uint32_t &display,
+                                   std::uint32_t &display_source)
+{
+    display = adapter;
+    display_source = source;
+    return Status::ok;
+}
+
 Status LoopbackKmt::wait_for_vertical_blank(std::uint32_t, std::uint32_t, std::uint32_t) { return Status::ok; }
 
 Status LoopbackKmt::scan_line(std::uint32_t, std::uint32_t, BeamPosition &) { return Status::not_supported; }

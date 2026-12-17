@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+struct _D3DKMT_CURRENTDISPLAYMODE;
+
 namespace av {
 
 class GdiKmt final : public Kmt {
@@ -77,6 +79,7 @@ public:
     Status   connect_doorbell(uint32_t doorbell) override;
     Status   destroy_doorbell(uint32_t doorbell) override;
     Status   notify_work_submission(uint32_t doorbell) override;
+    Status   scanned_out_by(uint32_t adapter, uint32_t source, uint32_t &display, uint32_t &display_source) override;
     Status   wait_for_vertical_blank(uint32_t adapter, uint32_t device, uint32_t source) override;
     Status   scan_line(uint32_t adapter, uint32_t source, BeamPosition &position) override;
     Status   refresh_millihz(uint32_t adapter, uint32_t source, uint32_t &millihz) override;
@@ -90,7 +93,9 @@ private:
 
     Status answer(int32_t code);
     Status await_event();
-    [[nodiscard]] Status open_display(uint32_t &adapter, uint32_t &source);
+    [[nodiscard]] Status current_mode(uint32_t adapter, uint32_t source, _D3DKMT_CURRENTDISPLAYMODE &mode);
+    void                 open_display();
+    void                 close_display();
     [[nodiscard]] Status screen_luid(void *screen, uint64_t &luid);
 
     static constexpr uint32_t max_adapters = 16u;
@@ -101,7 +106,6 @@ private:
     AdapterLuids known_;
     uint32_t display_adapter_;
     uint32_t display_source_;
-    bool     display_tried_;
 };
 
 }

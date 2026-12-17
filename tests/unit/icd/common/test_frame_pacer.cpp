@@ -46,6 +46,13 @@ public:
     RecordingLog &log() { return log_; }
     av::DriverLog &lines() { return lines_; }
     std::uint32_t adapter() const { return adapter_; }
+    std::uint32_t another_adapter()
+    { kmt_.add_adapter(av_identity(), av::AdapterScenario::wddm_3_2);
+      std::uint32_t adapters[4] = {};
+      std::uint32_t found = 0u;
+      CHECK_STATUS(kmt_.enumerate_adapters(adapters, 4u, found), av::Status::ok);
+      CHECK_EQ(found, 2u);
+      return adapters[1]; }
     std::uint32_t device() const { return device_; }
 
 private:
@@ -248,3 +255,45 @@ TEST(frame_pacer, the_next_blank_is_a_refresh_away_rounded_up_to_a_whole_millise
   rig.kmt().reads_clock(nullptr, MockKmt::ticks_per_second);
   static_cast<void>(pacer.admits());
   CHECK_EQ(pacer.next_blank_milliseconds(), 1u); }
+
+TEST(frame_pacer, an_adapter_that_scans_nothing_out_is_paced_by_the_display_that_shows_its_frames)
+{ PacerRig rig;
+  rig.kmt().scan_out_on(rig.another_adapter(), 1u);
+  FramePacer pacer(rig.kmt(), rig.lines(), rig.adapter(), rig.device());
+  bool admitted[9] = {};
+  admit_every(pacer, rig.kmt(), 50000u, admitted);
+  const bool expected[9] = {true, false, true, false, false, true, false, false, true};
+  for (std::size_t i = 0u; i < 9u; i++) CHECK_EQ(admitted[i], expected[i]);
+  pacer.wait();
+  CHECK_EQ(pacer.blanks(), 1u);
+  CHECK_EQ(pacer.failures(), 0u);
+  CHECK_EQ(rig.kmt().misuses(), 0u); }
+
+TEST(frame_pacer, a_display_that_moves_to_another_adapter_is_followed_within_a_second)
+{ PacerRig rig;
+  const std::uint32_t other = rig.another_adapter();
+  FramePacer pacer(rig.kmt(), rig.lines(), rig.adapter(), rig.device());
+  rig.kmt().reads_clock(nullptr, first_present);
+  CHECK(pacer.admits());
+  rig.kmt().scan_out_on(other, 0u);
+  rig.kmt().reads_clock(nullptr, MockKmt::ticks_per_second);
+  CHECK(pacer.admits());
+  bool admitted[9] = {};
+  rig.kmt().reads_clock(nullptr, 50000u);
+  std::uint32_t count = 0u;
+  for (bool &each : admitted) count += (each = pacer.admits()) ? 1u : 0u;
+  CHECK_EQ(count, 3u);
+  CHECK_EQ(rig.kmt().misuses(), 0u); }
+
+TEST(frame_pacer, without_any_display_frames_are_admitted_a_refresh_apart_and_waits_are_unpaced)
+{ PacerRig rig;
+  rig.kmt().scan_out_nowhere();
+  FramePacer pacer(rig.kmt(), rig.lines(), rig.adapter(), rig.device());
+  bool admitted[9] = {};
+  admit_every(pacer, rig.kmt(), 50000u, admitted);
+  const bool expected[9] = {true, false, false, false, true, false, false, true, false};
+  for (std::size_t i = 0u; i < 9u; i++) CHECK_EQ(admitted[i], expected[i]);
+  CHECK_EQ(rig.kmt().calls(MockKmt::Call::scan_line), 0u);
+  pacer.wait();
+  CHECK_EQ(pacer.failures(), 1u);
+  CHECK_EQ(rig.log().holding(unpaced), 1u); }

@@ -889,11 +889,27 @@ void MockKmt::consume(const Object &context) const
                               .encode(fence_memory(context), FencePage::encoded_size));
 }
 
+bool MockKmt::scans_out(std::uint32_t adapter, std::uint32_t source) const
+{
+    return displays_ && (display_ == 0u ? source == 0u : adapter == display_ && source == display_source_);
+}
+
+Status MockKmt::scanned_out_by(std::uint32_t adapter, std::uint32_t source, std::uint32_t &display,
+                               std::uint32_t &display_source)
+{
+    if (find(Kind::adapter, adapter) == nullptr) return misuse();
+    if (!displays_) return Status::not_found;
+    display = display_ == 0u ? adapter : display_;
+    display_source = display_ == 0u ? source : display_source_;
+    return Status::ok;
+}
+
 Status MockKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t device, std::uint32_t source)
 {
     if (!begin(Call::wait_for_vertical_blank)) return refuse(last_code_);
     const Object *const object = find(Kind::device, device);
-    if (find(Kind::adapter, adapter) == nullptr || object == nullptr || object->owner != adapter || source != 0u)
+    const bool          own_device = object != nullptr && object->owner == adapter;
+    if (find(Kind::adapter, adapter) == nullptr || !scans_out(adapter, source) || (device != 0u && !own_device))
         return misuse();
     const std::uint32_t waits = calls_[static_cast<unsigned>(Call::wait_for_vertical_blank)];
     const std::uint64_t now = ticks_ + read_ticks_;
@@ -916,7 +932,12 @@ Status MockKmt::wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t dev
 Status MockKmt::scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosition &position)
 {
     if (!begin(Call::scan_line)) return refuse(last_code_);
-    if (find(Kind::adapter, adapter) == nullptr || source != 0u || blank_period_ == 0u) return misuse();
+    if (find(Kind::adapter, adapter) == nullptr || blank_period_ == 0u) return misuse();
+    // As Windows answers for a source without a mode.
+    if (!scans_out(adapter, source)) {
+        position = BeamPosition(false, 0u);
+        return succeed();
+    }
     const std::uint64_t into = (ticks_ + read_ticks_) % blank_period_ * beam_total_lines / blank_period_;
     const auto          line = static_cast<std::uint32_t>((beam_height + into) % beam_total_lines);
     position = BeamPosition(line >= beam_height, line);
@@ -925,7 +946,8 @@ Status MockKmt::scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosit
 
 Status MockKmt::refresh_millihz(std::uint32_t adapter, std::uint32_t source, std::uint32_t &millihz)
 {
-    if (find(Kind::adapter, adapter) == nullptr || source != 0u) return misuse();
+    if (find(Kind::adapter, adapter) == nullptr) return misuse();
+    if (!scans_out(adapter, source)) return Status::not_found;
     if (refresh_millihz_ != 0u) {
         millihz = refresh_millihz_;
         return Status::ok;
@@ -1266,6 +1288,15 @@ void MockKmt::advance(std::uint64_t ticks) { ticks_ += ticks; }
 std::uint64_t MockKmt::clock() const { return ticks_ + read_ticks_; }
 
 void MockKmt::set_refresh_millihz(std::uint32_t millihz) { refresh_millihz_ = millihz; }
+
+void MockKmt::scan_out_on(std::uint32_t display, std::uint32_t source)
+{
+    display_ = display;
+    display_source_ = source;
+    displays_ = true;
+}
+
+void MockKmt::scan_out_nowhere() { displays_ = false; }
 
 void MockKmt::answer_waits(const std::uint8_t *answer, std::uint32_t size)
 {

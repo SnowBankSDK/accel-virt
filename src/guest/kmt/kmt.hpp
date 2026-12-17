@@ -73,6 +73,8 @@ public:
     virtual Status   connect_doorbell(uint32_t doorbell) = 0;
     virtual Status   destroy_doorbell(uint32_t doorbell) = 0;
     virtual Status   notify_work_submission(uint32_t doorbell) = 0;
+    // The adapter and source that scan out what `adapter` draws: its own while that source has a mode, otherwise the desktop's.
+    virtual Status   scanned_out_by(uint32_t adapter, uint32_t source, uint32_t &display, uint32_t &display_source) = 0;
     virtual Status   wait_for_vertical_blank(uint32_t adapter, uint32_t device, uint32_t source) = 0;
     virtual Status   scan_line(uint32_t adapter, uint32_t source, BeamPosition &position) = 0;
     virtual Status   refresh_millihz(uint32_t adapter, uint32_t source, uint32_t &millihz) = 0;

@@ -101,7 +101,7 @@ constexpr uint32_t hardware_queue_node = 8u;
 }
 
 GdiKmt::GdiKmt() : clock_(), event_(nullptr), last_code_(0u), known_(),
-                   display_adapter_(0u), display_source_(0u), display_tried_(false)
+                   display_adapter_(0u), display_source_(0u)
 {
     AV_SCOPE("GdiKmt::GdiKmt");
 }
@@ -110,11 +110,7 @@ GdiKmt::~GdiKmt()
 {
     AV_SCOPE("GdiKmt::~GdiKmt");
     if (event_ != nullptr) CloseHandle(event_);
-    if (display_adapter_ != 0u) {
-        D3DKMT_CLOSEADAPTER close = {};
-        close.hAdapter = display_adapter_;
-        static_cast<void>(D3DKMTCloseAdapter(&close));
-    }
+    close_display();
 }
 
 Status GdiKmt::initialize()
@@ -783,25 +779,57 @@ Status GdiKmt::wait_for_context(uint32_t device, uint32_t context)
     return status;
 }
 
-Status GdiKmt::open_display(uint32_t &adapter, uint32_t &source)
+void GdiKmt::open_display()
 {
     AV_SCOPE("GdiKmt::open_display");
-    if (!display_tried_) {
-        display_tried_ = true;
-        const HDC screen = CreateDCW(L"DISPLAY", nullptr, nullptr, nullptr);
-        if (screen != nullptr) {
-            D3DKMT_OPENADAPTERFROMHDC open = {};
-            open.hDc = screen;
-            if (D3DKMTOpenAdapterFromHdc(&open) == 0) {
-                display_adapter_ = open.hAdapter;
-                display_source_ = open.VidPnSourceId;
-            }
-            static_cast<void>(DeleteDC(screen));
-        }
+    close_display();
+    const HDC screen = CreateDCW(L"DISPLAY", nullptr, nullptr, nullptr);
+    if (screen == nullptr) return;
+    D3DKMT_OPENADAPTERFROMHDC open = {};
+    open.hDc = screen;
+    if (D3DKMTOpenAdapterFromHdc(&open) == 0) {
+        display_adapter_ = open.hAdapter;
+        display_source_ = open.VidPnSourceId;
     }
-    adapter = display_adapter_;
-    source = display_source_;
-    return adapter != 0u ? Status::ok : Status::not_found;
+    static_cast<void>(DeleteDC(screen));
+}
+
+void GdiKmt::close_display()
+{
+    AV_SCOPE("GdiKmt::close_display");
+    if (display_adapter_ == 0u) return;
+    D3DKMT_CLOSEADAPTER close = {};
+    close.hAdapter = display_adapter_;
+    static_cast<void>(D3DKMTCloseAdapter(&close));
+    display_adapter_ = 0u;
+}
+
+Status GdiKmt::current_mode(uint32_t adapter, uint32_t source, D3DKMT_CURRENTDISPLAYMODE &mode)
+{
+    AV_SCOPE("GdiKmt::current_mode");
+    mode = {};
+    mode.VidPnSourceId = source;
+    D3DKMT_QUERYADAPTERINFO query = {};
+    query.hAdapter = adapter;
+    query.Type = KMTQAITYPE_CURRENTDISPLAYMODE;
+    query.pPrivateDriverData = &mode;
+    query.PrivateDriverDataSize = sizeof mode;
+    return answer(D3DKMTQueryAdapterInfo(&query));
+}
+
+// The mode is what tells: a source that scans nothing out answers D3DKMTGetScanLine with success and line 0 forever.
+Status GdiKmt::scanned_out_by(uint32_t adapter, uint32_t source, uint32_t &display, uint32_t &display_source)
+{
+    AV_SCOPE("GdiKmt::scanned_out_by");
+    D3DKMT_CURRENTDISPLAYMODE mode;
+    display = adapter;
+    display_source = source;
+    if (current_mode(adapter, source, mode) == Status::ok) return Status::ok;
+    if (display_adapter_ == 0u || current_mode(display_adapter_, display_source_, mode) != Status::ok) open_display();
+    if (display_adapter_ == 0u) return Status::not_found;
+    display = display_adapter_;
+    display_source = display_source_;
+    return Status::ok;
 }
 
 Status GdiKmt::wait_for_vertical_blank(uint32_t adapter, uint32_t device, uint32_t source)
@@ -811,13 +839,7 @@ Status GdiKmt::wait_for_vertical_blank(uint32_t adapter, uint32_t device, uint32
     wait.hAdapter = adapter;
     wait.hDevice = device;
     wait.VidPnSourceId = source;
-    const Status own = answer(D3DKMTWaitForVerticalBlankEvent(&wait));
-    uint32_t     display = 0u, display_source = 0u;
-    if (own == Status::ok || open_display(display, display_source) != Status::ok || display == adapter) return own;
-    D3DKMT_WAITFORVERTICALBLANKEVENT shown = {};
-    shown.hAdapter = display;
-    shown.VidPnSourceId = display_source;
-    return answer(D3DKMTWaitForVerticalBlankEvent(&shown));
+    return answer(D3DKMTWaitForVerticalBlankEvent(&wait));
 }
 
 Status GdiKmt::scan_line(uint32_t adapter, uint32_t source, BeamPosition &position)
@@ -826,14 +848,7 @@ Status GdiKmt::scan_line(uint32_t adapter, uint32_t source, BeamPosition &positi
     D3DKMT_GETSCANLINE read = {};
     read.hAdapter = adapter;
     read.VidPnSourceId = source;
-    Status answered = answer(D3DKMTGetScanLine(&read));
-    uint32_t display = 0u, display_source = 0u;
-    if (answered != Status::ok && open_display(display, display_source) == Status::ok && display != adapter) {
-        read = {};
-        read.hAdapter = display;
-        read.VidPnSourceId = display_source;
-        answered = answer(D3DKMTGetScanLine(&read));
-    }
+    const Status answered = answer(D3DKMTGetScanLine(&read));
     if (answered == Status::ok) position = BeamPosition(read.InVerticalBlank != FALSE, read.ScanLine);
     return answered;
 }
@@ -841,21 +856,8 @@ Status GdiKmt::scan_line(uint32_t adapter, uint32_t source, BeamPosition &positi
 Status GdiKmt::refresh_millihz(uint32_t adapter, uint32_t source, uint32_t &millihz)
 {
     AV_SCOPE("GdiKmt::refresh_millihz");
-    D3DKMT_CURRENTDISPLAYMODE current = {};
-    current.VidPnSourceId = source;
-    D3DKMT_QUERYADAPTERINFO query = {};
-    query.hAdapter = adapter;
-    query.Type = KMTQAITYPE_CURRENTDISPLAYMODE;
-    query.pPrivateDriverData = &current;
-    query.PrivateDriverDataSize = sizeof current;
-    Status   status = answer(D3DKMTQueryAdapterInfo(&query));
-    uint32_t display = 0u, display_source = 0u;
-    if (status != Status::ok && open_display(display, display_source) == Status::ok && display != adapter) {
-        current = {};
-        current.VidPnSourceId = display_source;
-        query.hAdapter = display;
-        status = answer(D3DKMTQueryAdapterInfo(&query));
-    }
+    D3DKMT_CURRENTDISPLAYMODE current;
+    const Status              status = current_mode(adapter, source, current);
     if (status != Status::ok) return status;
     const D3DDDI_RATIONAL &rate = current.DisplayMode.RefreshRate;
     const uint64_t         exact = rate.Denominator != 0u

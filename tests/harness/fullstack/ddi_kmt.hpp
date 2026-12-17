@@ -115,6 +115,7 @@ public:
     std::uint64_t  *queued_fence(std::uint32_t doorbell);
     DoorbellFabric &fabric();
 
+    Status   scanned_out_by(std::uint32_t adapter, std::uint32_t source, std::uint32_t &display, std::uint32_t &display_source) override;
     Status   wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t device, std::uint32_t source) override;
     void     repeat_blank_at(std::uint32_t wait);
     void     skip_blank_at(std::uint32_t wait);

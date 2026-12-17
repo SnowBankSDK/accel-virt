@@ -78,6 +78,7 @@ public:
     Status   destroy_doorbell(std::uint32_t doorbell) override;
     Status   notify_work_submission(std::uint32_t doorbell) override;
 
+    Status   scanned_out_by(std::uint32_t adapter, std::uint32_t source, std::uint32_t &display, std::uint32_t &display_source) override;
     Status   wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t device, std::uint32_t source) override;
     Status   scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosition &position) override;
     Status   refresh_millihz(std::uint32_t adapter, std::uint32_t source, std::uint32_t &millihz) override;

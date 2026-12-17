@@ -193,6 +193,8 @@ public:
     void          clear_doorbell_page(std::uint32_t doorbell);
     std::uint64_t queued_fence(std::uint32_t doorbell) const;
     std::uint32_t doorbell_handle(std::uint32_t index) const;
+    Status        scanned_out_by(std::uint32_t adapter, std::uint32_t source, std::uint32_t &display,
+                                 std::uint32_t &display_source) override;
     Status        wait_for_vertical_blank(std::uint32_t adapter, std::uint32_t device, std::uint32_t source) override;
     Status        scan_line(std::uint32_t adapter, std::uint32_t source, BeamPosition &position) override;
     Status        refresh_millihz(std::uint32_t adapter, std::uint32_t source, std::uint32_t &millihz) override;
@@ -224,6 +226,8 @@ public:
     void          advance(std::uint64_t ticks);
     std::uint64_t clock() const;
     void          set_refresh_millihz(std::uint32_t millihz);
+    void          scan_out_on(std::uint32_t display, std::uint32_t source);
+    void          scan_out_nowhere();
     void          spend_on_wait(std::uint64_t ticks);
     void          time_out_while_consuming(std::uint32_t count);
     void          time_out_while_beating(std::uint32_t count);
@@ -464,7 +468,12 @@ private:
     ClockReader  *clock_reader_;
     std::uint64_t blank_period_;
     bool          blank_boundaries_ = false;
+    bool          scans_out(std::uint32_t adapter, std::uint32_t source) const;
+
     std::uint32_t refresh_millihz_ = 0u;
+    std::uint32_t display_ = 0u;
+    std::uint32_t display_source_ = 0u;
+    bool          displays_ = true;
     std::uint32_t slip_nth_;
     std::uint64_t slip_ticks_;
     std::uint32_t repeated_blank_wait_ = 0u;

@@ -35,7 +35,7 @@ private:
     static constexpr uint32_t primary_source = 0u;
     static constexpr uint64_t refresh_slack_parts = 16u;
 
-    uint64_t refresh_period(uint64_t now, uint64_t frequency);
+    void     look_at_display(uint64_t now, uint64_t frequency);
     bool admits_on_schedule(uint64_t now, uint64_t period);
 
     Kmt       &kmt_;
@@ -44,8 +44,10 @@ private:
     uint32_t device_;
     uint64_t blanks_;
     uint64_t failures_;
+    uint32_t display_;
+    uint32_t display_source_;
     uint32_t refresh_millihz_;
-    uint64_t refresh_read_ticks_;
+    uint64_t looked_at_;
     uint64_t due_;
     uint64_t     read_at_;
     BeamPosition read_position_;
