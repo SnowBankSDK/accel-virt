@@ -1,5 +1,6 @@
 #include "core/support/status.hpp"
 #include "executor/shim/compositor_device.hpp"
+#include "executor/exported_memory.hpp"
 #include "executor/shim/compositor_memory.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -58,6 +59,16 @@ FakeGpu with_snooped_memory(VkPhysicalDeviceType kind)
   made.add(local | visible | coherent, 0u);
   return made; }
 
+struct FakePayload {
+    int           fd = -1;
+    bool          exports = true;
+    std::uint32_t allocated = 0u;
+    std::uint32_t freed = 0u;
+    std::uint8_t  driver_view[4096] = {};
+};
+
+FakePayload payload;
+
 std::uint32_t write_combined_types(av::CompositorMemory &memory)
 { std::uint32_t types = 0u;
   for (std::uint32_t type = 0u; type < VK_MAX_MEMORY_TYPES; type++)
@@ -89,6 +100,26 @@ VKAPI_ATTR void VKAPI_CALL fake_properties2(VkPhysicalDevice, VkPhysicalDevicePr
 
 VKAPI_ATTR void VKAPI_CALL fake_entry() {}
 
+VKAPI_ATTR VkResult VKAPI_CALL fake_allocate(VkDevice, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *,
+                                             VkDeviceMemory *memory)
+{ payload.fd = memfd_create("exported memory", MFD_CLOEXEC);
+  if (ftruncate(payload.fd, static_cast<off_t>(info->allocationSize)) != 0) return VK_ERROR_UNKNOWN;
+  payload.allocated++;
+  *memory = reinterpret_cast<VkDeviceMemory>(std::uintptr_t{0x60});
+  return VK_SUCCESS; }
+
+VKAPI_ATTR void VKAPI_CALL fake_free(VkDevice, VkDeviceMemory, const VkAllocationCallbacks *)
+{ payload.freed++;
+  ::close(payload.fd); }
+
+VKAPI_ATTR VkResult VKAPI_CALL fake_memory_fd(VkDevice, const VkMemoryGetFdInfoKHR *, int *fd)
+{ *fd = payload.exports ? dup(payload.fd) : -1;
+  return payload.exports ? VK_SUCCESS : VK_ERROR_TOO_MANY_OBJECTS; }
+
+VKAPI_ATTR VkResult VKAPI_CALL fake_map(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkMemoryMapFlags, void **data)
+{ *data = payload.driver_view;
+  return VK_SUCCESS; }
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *, const VkAllocationCallbacks *,
                                                 VkInstance *instance)
 { *instance = reinterpret_cast<VkInstance>(std::uintptr_t{0x30});
@@ -118,7 +149,11 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const
   return nullptr; }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice, const char *name)
-{ const char *const interop[] = {"vkGetMemoryFdKHR", "vkImportSemaphoreFdKHR", "vkGetSemaphoreFdKHR", "vkWaitSemaphores"};
+{ if (std::strcmp(name, "vkAllocateMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_allocate);
+  if (std::strcmp(name, "vkFreeMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_free);
+  if (std::strcmp(name, "vkGetMemoryFdKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_memory_fd);
+  if (std::strcmp(name, "vkMapMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&fake_map);
+  const char *const interop[] = {"vkImportSemaphoreFdKHR", "vkGetSemaphoreFdKHR", "vkWaitSemaphores"};
   for (const char *const entry : interop)
       if (std::strcmp(entry, name) == 0) return &fake_entry;
   return nullptr; }
@@ -190,3 +225,52 @@ TEST(compositor_memory, memory_is_made_snooped_only_through_the_render_node_of_a
   CHECK_EQ(device.table().render_minor(), -1);
   CHECK_STATUS(memory.snoop(fd), Status::not_supported);
   ::close(fd); }
+
+TEST(compositor_memory, an_integrated_gpu_s_cached_memory_is_mapped_through_its_descriptor)
+{ gpu = without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+  payload = FakePayload{};
+  av::CompositorDevice device;
+  CHECK(device.open(uuid, nullptr));
+  av::CompositorMemory memory(device);
+  av::ExportedMemory   made;
+  CHECK_STATUS(memory.allocate(1u, 4096u, made), Status::ok);
+  CHECK(made.pointer() != payload.driver_view);
+  CHECK(made.descriptor_mapping() == made.pointer());
+  made.pointer()[100] = 0x5Au;
+  std::uint8_t read = 0u;
+  CHECK_EQ(pread(made.fd(), &read, 1u, 100), 1);
+  CHECK_EQ(read, 0x5Au);
+  memory.free(made);
+  CHECK_EQ(payload.freed, 1u);
+  CHECK_EQ(msync(made.pointer(), 4096u, MS_ASYNC), -1); }
+
+TEST(compositor_memory, write_combined_memory_and_a_discrete_gpu_s_memory_keep_the_driver_s_mapping)
+{ const FakeGpu       layouts[2] = {without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
+                                    with_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)};
+  const std::uint32_t types[2] = {0u, 2u};
+  for (std::uint32_t i = 0u; i < 2u; i++) {
+      gpu = layouts[i];
+      payload = FakePayload{};
+      av::CompositorDevice device;
+      CHECK(device.open(uuid, nullptr));
+      av::CompositorMemory memory(device);
+      av::ExportedMemory   made;
+      CHECK_STATUS(memory.allocate(types[i], 4096u, made), Status::ok);
+      CHECK(made.pointer() == payload.driver_view);
+      CHECK(made.descriptor_mapping() == nullptr);
+      memory.free(made);
+      CHECK_EQ(payload.freed, 1u);
+  } }
+
+TEST(compositor_memory, memory_that_cannot_be_exported_or_mapped_is_freed)
+{ gpu = without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+  payload = FakePayload{};
+  payload.exports = false;
+  av::CompositorDevice device;
+  CHECK(device.open(uuid, nullptr));
+  av::CompositorMemory memory(device);
+  av::ExportedMemory   made;
+  CHECK_STATUS(memory.allocate(1u, 4096u, made), Status::no_memory);
+  CHECK(!made.made());
+  CHECK_EQ(payload.allocated, 1u);
+  CHECK_EQ(payload.freed, 1u); }

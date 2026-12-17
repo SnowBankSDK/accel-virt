@@ -39,3 +39,13 @@ TEST(exported_memory, a_copy_names_the_same_allocation)
   CHECK_EQ(copy.fd(), 3);
   CHECK(copy.pointer() == mapping);
   CHECK_EQ(copy.size(), 4096u); }
+
+TEST(exported_memory, only_memory_mapped_through_its_descriptor_names_that_mapping)
+{ ExportedMemory memory(9u, 3, mapping, 4096u);
+  CHECK(memory.descriptor_mapping() == nullptr);
+  memory.map_descriptor_at(mapping + 16);
+  CHECK(memory.pointer() == mapping + 16);
+  CHECK(memory.descriptor_mapping() == mapping + 16);
+  CHECK_EQ(memory.handle(), 9u);
+  CHECK_EQ(memory.fd(), 3);
+  CHECK_EQ(memory.size(), 4096u); }

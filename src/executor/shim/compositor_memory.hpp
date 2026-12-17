@@ -26,6 +26,9 @@ public:
     void     free(const ExportedMemory &memory) override;
 
 private:
+    bool                 maps_exports_uncached(uint32_t type) const;
+    [[nodiscard]] Status map(uint32_t type, ExportedMemory &memory) const;
+
     static constexpr uint64_t probe_bytes = 0x10000u;
 
     CompositorDevice &device_;

@@ -98,15 +98,43 @@ Status CompositorMemory::allocate(uint32_t type, uint64_t size, ExportedMemory &
     const VulkanDeviceTable &table = device_.table();
     VkDeviceMemory           made = VK_NULL_HANDLE;
     if (!device_.opened() || !table.allocate_exportable(size, type, made)) return Status::no_memory;
-    int     fd = -1;
-    void   *pointer = nullptr;
+    int        fd = -1;
     const bool exported = table.dma_buf_fd(made, fd);
-    OwnedFd descriptor(fd);
-    if (!exported || !table.map_memory(made, pointer)) {
+    OwnedFd    descriptor(fd);
+    ExportedMemory mapped(reinterpret_cast<uint64_t>(made), fd, nullptr, size);
+    if (!exported || map(type, mapped) != Status::ok) {
         table.free_memory(made);
         return Status::no_memory;
     }
-    memory = ExportedMemory(reinterpret_cast<uint64_t>(made), descriptor.take(), static_cast<uint8_t *>(pointer), size);
+    static_cast<void>(descriptor.take());
+    memory = mapped;
+    return Status::ok;
+}
+
+// Mesa maps the memory of an integrated Intel GPU write-combined once it is exported, whatever its type says, and the
+// CPU then reads it some fifty times slower. Its dma-buf maps it cached, as the guest's own view of it is.
+bool CompositorMemory::maps_exports_uncached(uint32_t type) const
+{
+    AV_SCOPE("CompositorMemory::maps_exports_uncached");
+    const VulkanDeviceTable         &table = device_.table();
+    VkPhysicalDeviceMemoryProperties memory = {};
+    table.memory_properties(memory);
+    return table.integrated() && type < memory.memoryTypeCount &&
+           (memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u;
+}
+
+Status CompositorMemory::map(uint32_t type, ExportedMemory &memory) const
+{
+    AV_SCOPE("CompositorMemory::map");
+    if (maps_exports_uncached(type)) {
+        void *const mapped = mmap(nullptr, memory.size(), PROT_READ | PROT_WRITE, MAP_SHARED, memory.fd(), 0);
+        if (mapped == MAP_FAILED) return Status::no_memory;
+        memory.map_descriptor_at(static_cast<uint8_t *>(mapped));
+        return Status::ok;
+    }
+    void *pointer = nullptr;
+    if (!device_.table().map_memory(reinterpret_cast<VkDeviceMemory>(memory.handle()), pointer)) return Status::no_memory;
+    memory = ExportedMemory(memory.handle(), memory.fd(), static_cast<uint8_t *>(pointer), memory.size());
     return Status::ok;
 }
 
@@ -121,6 +149,7 @@ void CompositorMemory::free(const ExportedMemory &memory)
     AV_SCOPE("CompositorMemory::free");
     if (!memory.made()) return;
     OwnedFd exported(memory.fd());
+    if (memory.descriptor_mapping() != nullptr) munmap(memory.descriptor_mapping(), memory.size());
     device_.table().free_memory(reinterpret_cast<VkDeviceMemory>(memory.handle()));
 }
 
