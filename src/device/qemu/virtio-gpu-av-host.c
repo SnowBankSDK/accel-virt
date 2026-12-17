@@ -5,6 +5,8 @@
 #include "qemu/thread.h"
 #include "qemu/aio.h"
 #include "qemu/iov.h"
+#include "qemu/madvise.h"
+#include "system/qtest.h"
 #include <sys/ioctl.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -298,6 +300,21 @@ static int av_overlay_guest_run(void *opaque, void *run, uint64_t size, int fd, 
     return av_move_run(run, size, staging);
 }
 
+/*
+ * What ram_block_add() in system/physmem.c advises for a RAM block. The kernel joins adjacent mappings only if they
+ * agree on it, so a restored run that lacked it stayed a mapping of its own, and split the RAM around it, for good.
+ */
+static void av_advise_as_ram(void *run, uint64_t size)
+{
+    if (!machine_dump_guest_core(current_machine)) {
+        qemu_madvise(run, size, QEMU_MADV_DONTDUMP);
+    }
+    qemu_madvise(run, size, QEMU_MADV_HUGEPAGE);
+    if (!qtest_enabled()) {
+        qemu_madvise(run, size, QEMU_MADV_DONTFORK);
+    }
+}
+
 static int av_restore_guest_run(void *opaque, void *run, uint64_t size)
 {
     int ram_fd;
@@ -311,6 +328,7 @@ static int av_restore_guest_run(void *opaque, void *run, uint64_t size)
     if (staging == MAP_FAILED) {
         return 1;
     }
+    av_advise_as_ram(staging, size);
     return av_move_run(run, size, staging);
 }
 
