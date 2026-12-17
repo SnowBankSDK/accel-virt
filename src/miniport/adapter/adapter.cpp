@@ -2483,7 +2483,8 @@ int32_t Adapter::reset_hw_engine(const DxgkargResetHwEngineRecord *request)
 {
     AV_SCOPE("Adapter::reset_hw_engine");
     platform_.require_irql_at_most(Irql::passive, "Adapter::reset_hw_engine");
-    if (request == nullptr || request->NodeOrdinal != 0u || request->EngineOrdinal != 0u)
+    if (request == nullptr || request->NodeOrdinal != DriverCapabilities::hardware_queue_node ||
+        request->EngineOrdinal != 0u)
         return NtStatus(Status::invalid_parameter).value();
     hw_submissions_.abandon();
     return NtStatus(Status::ok).value();
@@ -2493,7 +2494,8 @@ int32_t Adapter::resume_hw_engine(const DxgkargResumeHwEngineRecord *request)
 {
     AV_SCOPE("Adapter::resume_hw_engine");
     platform_.require_irql_at_most(Irql::passive, "Adapter::resume_hw_engine");
-    if (request == nullptr || request->NodeOrdinal != 0u || request->EngineOrdinal != 0u)
+    if (request == nullptr || request->NodeOrdinal != DriverCapabilities::hardware_queue_node ||
+        request->EngineOrdinal != 0u)
         return NtStatus(Status::invalid_parameter).value();
     return NtStatus(Status::ok).value();
 }

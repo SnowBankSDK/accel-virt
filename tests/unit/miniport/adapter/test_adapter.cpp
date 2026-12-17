@@ -1,3 +1,4 @@
+#include "miniport/adapter/driver_capabilities.hpp"
 #include "miniport/adapter/adapter.hpp"
 #include "miniport/adapter/debug_report.hpp"
 #include "miniport/display/display_info_response.hpp"
@@ -4461,10 +4462,10 @@ TEST(adapter_hw_queue, submissions_complete_through_the_dpc_and_a_reset_drops_th
   submit.HwQueueProgressFenceId = 3u;
   submit.HwQueueProgressFenceCpuVa = &fence;
   CHECK_EQ(nt(fixture.adapter().submit_command_to_hw_queue(&submit)), success);
-  const av::DxgkargResetHwEngineRecord reset = {0u, 0u};
+  const av::DxgkargResetHwEngineRecord reset = {av::DriverCapabilities::hardware_queue_node, 0u};
   CHECK_EQ(nt(fixture.adapter().reset_hw_engine(&reset)), success);
-  const av::DxgkargResetHwEngineRecord other_node = {1u, 0u};
-  const av::DxgkargResetHwEngineRecord other_engine = {0u, 1u};
+  const av::DxgkargResetHwEngineRecord other_node = {0u, 0u};
+  const av::DxgkargResetHwEngineRecord other_engine = {av::DriverCapabilities::hardware_queue_node, 1u};
   CHECK_EQ(nt(fixture.adapter().reset_hw_engine(&other_node)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().reset_hw_engine(&other_engine)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().reset_hw_engine(nullptr)), invalid_parameter);
@@ -4528,9 +4529,9 @@ TEST(adapter_hw_queue, a_queue_nobody_can_run_or_record_leaves_nothing_and_a_sta
 
 TEST(adapter_resume_hw_engine, resumes_the_one_engine)
 { Fixture fixture;
-  const av::DxgkargResumeHwEngineRecord engine = {0u, 0u};
-  const av::DxgkargResumeHwEngineRecord other_node = {1u, 0u};
-  const av::DxgkargResumeHwEngineRecord other_engine = {0u, 1u};
+  const av::DxgkargResumeHwEngineRecord engine = {av::DriverCapabilities::hardware_queue_node, 0u};
+  const av::DxgkargResumeHwEngineRecord other_node = {0u, 0u};
+  const av::DxgkargResumeHwEngineRecord other_engine = {av::DriverCapabilities::hardware_queue_node, 1u};
   CHECK_EQ(nt(fixture.adapter().resume_hw_engine(&engine)), success);
   CHECK_EQ(nt(fixture.adapter().resume_hw_engine(&other_node)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().resume_hw_engine(&other_engine)), invalid_parameter);
@@ -4581,7 +4582,7 @@ TEST(adapter_dpc_routine, a_refused_progress_fence_signal_is_logged)
   fixture.adapter().dpc_routine();
   fixture.platform().set_irql(Irql::passive);
   CHECK_EQ(fixture.platform().logged(), logged + 1u);
-  const av::DxgkargResetHwEngineRecord reset = {0u, 0u};
+  const av::DxgkargResetHwEngineRecord reset = {av::DriverCapabilities::hardware_queue_node, 0u};
   fixture.platform().set_irql(Irql::dispatch);
   static_cast<void>(fixture.adapter().reset_hw_engine(&reset));
   static_cast<void>(fixture.adapter().create_hw_queue(nullptr, nullptr));

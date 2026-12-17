@@ -1,3 +1,4 @@
+#include "miniport/adapter/driver_capabilities.hpp"
 #include "miniport/ddi/d3dkmdt_shared_primary_surface_data_record.hpp"
 #include "miniport/ddi/dxgk_allocation_info_record.hpp"
 #include "miniport/ddi/dxgk_build_paging_buffer_flush_tlb_record.hpp"
@@ -1709,7 +1710,7 @@ TEST(ddi_scenario, hardware_queues_submit_complete_through_progress_fences_and_r
     queue.observe_progress();
     CHECK_EQ(queue.completed(), 3u);
     CHECK_EQ(queue.submit(0x20000u, 0x1u), 0);
-    const av::DxgkargResetHwEngineRecord reset = {0u, 0u};
+    const av::DxgkargResetHwEngineRecord reset = {av::DriverCapabilities::hardware_queue_node, 0u};
     CHECK_EQ(reinterpret_cast<std::int32_t (*)(void *, const av::DxgkargResetHwEngineRecord *)>(
                  table.routine(DdiSlot::DxgkDdiResetHwEngine))(adapter, &reset), 0);
     vidsch.run_dpc();
@@ -1797,8 +1798,8 @@ TEST(ddi_scenario, a_system_memory_primary_flips_immediately_and_gpu_va_presents
     CHECK_EQ(vidsch.dma()[68], 1u);
     vidsch.run_dpc();
     CHECK_EQ(vidsch.completed(), 1u); }
-  const av::DxgkargResetHwEngineRecord reset = {0u, 0u};
-  const av::DxgkargResumeHwEngineRecord resume = {0u, 0u};
+  const av::DxgkargResetHwEngineRecord reset = {av::DriverCapabilities::hardware_queue_node, 0u};
+  const av::DxgkargResumeHwEngineRecord resume = {av::DriverCapabilities::hardware_queue_node, 0u};
   CHECK_EQ(reinterpret_cast<std::int32_t (*)(void *, const av::DxgkargResetHwEngineRecord *)>(
                table.routine(DdiSlot::DxgkDdiResetHwEngine))(adapter, &reset), 0);
   CHECK_EQ(reinterpret_cast<std::int32_t (*)(void *, const av::DxgkargResumeHwEngineRecord *)>(
