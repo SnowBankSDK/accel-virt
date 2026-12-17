@@ -2322,6 +2322,52 @@ TEST(d3d_backend_device, a_copy_the_shared_command_thread_has_no_memory_for_remo
     }
 }
 
+TEST(d3d_backend_device, a_large_update_and_copies_in_pieces_carry_every_byte_also_onto_their_own_buffer)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    constexpr std::uint32_t bytes = (5u << 20u) + 4u;
+    constexpr std::uint32_t shift = 1u << 20u;
+    constexpr std::uint32_t usage_staging = 3u;
+    constexpr std::uint32_t cpu_read = 0x20000u;
+    static std::uint8_t     sent[bytes];
+    static std::uint8_t     back[bytes + shift];
+    for (std::uint32_t at = 0u; at < bytes; at++) sent[at] = static_cast<std::uint8_t>(at * 31u + (at >> 13u));
+    HeldBackend       held(first_backend, rig.log);
+    av::SessionShares unshared;
+    CHECK(held.backend().initialize(unshared, rig.imports, device));
+    constexpr std::size_t region = std::size_t{32} << 20u;
+    av::D3dLoopback wire(held.backend(), rig.imports, apis.memory_source(index), region, region);
+    std::uint32_t   hresult = 1u, level = 0u, row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t   read = 0u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    ResourceDesc buffer = {};
+    buffer.dimension = 1u;
+    buffer.width = bytes + shift;
+    buffer.bind_flags = bind_vertex;
+    CHECK(av_d3d_CreateResource(wire, 10u, buffer, 0u, 0u, 0u));
+    buffer.bind_flags = 0u;
+    buffer.usage = usage_staging;
+    buffer.cpu_access = cpu_read;
+    CHECK(av_d3d_CreateResource(wire, 11u, buffer, 0u, 0u, 0u));
+    const Box whole = {0u, 0u, 0u, bytes, 1u, 1u};
+    CHECK(av_d3d_UpdateSubresource(wire, 10u, 0u, 1u, whole, 0u, 0u, 0u, sent, bytes));
+    CHECK(av_d3d_CopyResource(wire, 11u, 10u));
+    CHECK(av_d3d_ReadSubresource(wire, 11u, 0u, &hresult, &row_pitch, &depth_pitch, back, sizeof(back), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(std::memcmp(back, sent, bytes), 0);
+    CHECK(av_d3d_CopySubresourceRegion(wire, 10u, 0u, shift, 0u, 0u, 10u, 0u, 1u, whole, 0u));
+    CHECK(av_d3d_CopyResource(wire, 11u, 10u));
+    CHECK(av_d3d_ReadSubresource(wire, 11u, 0u, &hresult, &row_pitch, &depth_pitch, back, sizeof(back), &read));
+    CHECK_EQ(hresult, 0u);
+    CHECK_EQ(std::memcmp(back + shift, sent, bytes), 0);
+    CHECK(!held.backend().lost());
+    held.backend().shut_down();
+}
+
 TEST(d3d_backend_device, a_copy_the_shared_command_thread_skips_for_want_of_memory_is_logged_and_removes_no_session)
 {
     av::ExecutorLogRig rig;

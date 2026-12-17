@@ -2254,7 +2254,7 @@ bool D3dBackend::update_in_pieces(ID3D11Resource *resource, uint32_t subresource
     const uint64_t unit_bytes = buffer ? 1u : by_slices ? depth_pitch : row_pitch;
     BoundedTransfer pieces(units, unit_bytes);
     if (!pieces.split()) return false;
-    uint64_t first = 0u, count = 0u;
+    uint64_t first = 0u, count = 0u, before = 0u;
     uint32_t flags = copy_flags;
     while (pieces.next(first, count)) {
         D3D11_BOX part = whole;
@@ -2277,7 +2277,7 @@ bool D3dBackend::update_in_pieces(ID3D11Resource *resource, uint32_t subresource
         device11_->context()->UpdateSubresource1(resource, subresource, &part, source, row_pitch, depth_pitch,
                                                  flags & (D3D11_COPY_NO_OVERWRITE | D3D11_COPY_DISCARD));
         flags &= ~static_cast<uint32_t>(D3D11_COPY_DISCARD);
-        device11_->context()->Flush();
+        end_piece(before);
     }
     return true;
 }
@@ -2286,9 +2286,10 @@ bool D3dBackend::copy_buffer_in_pieces(ID3D11Resource *to, uint32_t to_x, ID3D11
                                        uint64_t bytes, uint32_t copy_flags)
 {
     AV_SCOPE("D3dBackend::copy_buffer_in_pieces");
+    const uint64_t  apart = to_x < from_x ? from_x - to_x : to_x - from_x;
     BoundedTransfer pieces(bytes, 1u);
-    if (!pieces.split()) return false;
-    uint64_t first = 0u, count = 0u;
+    if (!pieces.split() || (to == from && apart < bytes)) return false;
+    uint64_t first = 0u, count = 0u, before = 0u;
     uint32_t flags = copy_flags;
     while (pieces.next(first, count)) {
         const D3D11_BOX part = {from_x + static_cast<uint32_t>(first), 0u, 0u,
@@ -2296,7 +2297,7 @@ bool D3dBackend::copy_buffer_in_pieces(ID3D11Resource *to, uint32_t to_x, ID3D11
         device11_->context()->CopySubresourceRegion1(to, 0u, to_x + static_cast<uint32_t>(first), 0u, 0u, from, 0u,
                                                      &part, flags & (D3D11_COPY_NO_OVERWRITE | D3D11_COPY_DISCARD));
         flags &= ~static_cast<uint32_t>(D3D11_COPY_DISCARD);
-        device11_->context()->Flush();
+        end_piece(before);
     }
     return true;
 }
@@ -2399,16 +2400,42 @@ bool D3dBackend::dynamic_buffer(ID3D11Resource *resource) const
 void D3dBackend::await_gpu_unlocked()
 {
     AV_SCOPE("D3dBackend::await_gpu_unlocked");
-    constexpr uint64_t deadline_nanoseconds = 2000000000u;
+    if (mark_gpu_progress()) await_mark_unlocked(progress11_.marked());
+}
+
+bool D3dBackend::mark_gpu_progress()
+{
+    AV_SCOPE("D3dBackend::mark_gpu_progress");
     if (progress11_.fence() == nullptr) progress11_.adopt(device11_->make_fence(progress11_.marked()));
-    if (!device11_->signal(progress11_.fence(), progress11_.next())) return;
+    if (!device11_->signal(progress11_.fence(), progress11_.next())) return false;
     progress11_.signalled();
     published_.flushed();
+    return true;
+}
+
+void D3dBackend::await_mark_unlocked(uint64_t mark)
+{
+    AV_SCOPE("D3dBackend::await_mark_unlocked");
+    constexpr uint64_t deadline_nanoseconds = 2000000000u;
     device11_->unlock();
     PollBudget polls(clock_, 0u, readback_pause_nanoseconds, deadline_nanoseconds);
     while (polls.next())
-        if (!progress11_.pending() || device11_->lost()) break;
+        if (progress11_.reached() >= mark || device11_->lost()) break;
     device11_->lock(states_.selected());
+}
+
+// At most two pieces of a transfer are queued at a time, so that the GPU always has the next one while the sessions
+// that share its queue get their work in between.
+void D3dBackend::end_piece(uint64_t &before)
+{
+    AV_SCOPE("D3dBackend::end_piece");
+    if (!mark_gpu_progress()) {
+        device11_->context()->Flush();
+        return;
+    }
+    const uint64_t awaited = before;
+    before = progress11_.marked();
+    if (awaited != 0u) await_mark_unlocked(awaited);
 }
 
 // Called with the device lock held; returns with it held and the session's state selected again, whichever

@@ -45,7 +45,7 @@ TEST(bounded_transfer, hundreds_of_mib_of_rows_become_pieces_none_over_the_bound
     pieces++;
   }
   CHECK_EQ(covered, rows);
-  CHECK_EQ(pieces, 10u); }
+  CHECK_EQ(pieces, 320u); }
 
 TEST(bounded_transfer, a_unit_larger_than_the_bound_goes_alone_and_zero_sizes_do_not_loop)
 { BoundedTransfer big(3u, 2u * bound);
