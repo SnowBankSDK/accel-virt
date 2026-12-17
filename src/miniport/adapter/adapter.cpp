@@ -2151,7 +2151,8 @@ int32_t Adapter::calibrate_gpu_clock(uint32_t node, uint32_t engine, DxgkGpuCloc
 {
     AV_SCOPE("Adapter::calibrate_gpu_clock");
     platform_.require_irql_at_most(Irql::dispatch, "Adapter::calibrate_gpu_clock");
-    if (clock == nullptr || node != 0u || engine != 0u) return NtStatus(Status::invalid_parameter).value();
+    if (clock == nullptr || node >= DriverCapabilities::node_count || engine != 0u)
+        return NtStatus(Status::invalid_parameter).value();
     uint64_t frequency = 0u;
     const uint64_t counter = platform_.performance_counter(frequency);
     uint64_t       gpu_ticks = counter;

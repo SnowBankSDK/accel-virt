@@ -2808,9 +2808,19 @@ TEST(adapter_calibrate_gpu_clock, the_gpu_clock_is_the_performance_counter)
   CHECK_EQ(clock.GpuClockCounter, fixture.platform().interrupt_time());
   CHECK_EQ(clock.CpuClockCounter, clock.GpuClockCounter);
   CHECK_EQ(clock.Flags, 0u);
-  CHECK_EQ(nt(fixture.adapter().calibrate_gpu_clock(1u, 0u, &clock)), invalid_parameter);
+  CHECK_EQ(nt(fixture.adapter().calibrate_gpu_clock(av::DriverCapabilities::node_count, 0u, &clock)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().calibrate_gpu_clock(0u, 1u, &clock)), invalid_parameter);
   CHECK_EQ(nt(fixture.adapter().calibrate_gpu_clock(0u, 0u, nullptr)), invalid_parameter); }
+
+TEST(adapter_calibrate_gpu_clock, every_node_reads_the_one_clock_of_the_gpu)
+{ Fixture fixture;
+  fixture.platform().advance_time(4242u);
+  for (std::uint32_t node = 0u; node < av::DriverCapabilities::node_count; node++) {
+      av::DxgkGpuClockDataRecord clock = {};
+      CHECK_EQ(nt(fixture.adapter().calibrate_gpu_clock(node, 0u, &clock)), success);
+      CHECK_EQ(clock.GpuFrequency, 10000000u);
+      CHECK_EQ(clock.GpuClockCounter, fixture.platform().interrupt_time());
+  } }
 
 TEST(adapter_calibrate_gpu_clock, an_origin_from_the_user_mode_driver_puts_the_gpu_clock_in_the_hosts_ticks)
 { Fixture fixture;
