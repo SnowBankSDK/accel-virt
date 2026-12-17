@@ -3,6 +3,7 @@
 
 #include <pthread.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <cstdint>
 
@@ -20,6 +21,7 @@ struct FakeDriver {
     std::uint32_t   waiting = 0u;
     std::uint64_t   last_timeout = 0u;
     VkResult        answer = VK_SUCCESS;
+    pid_t           last_thread = 0;
 };
 
 FakeDriver driver;
@@ -91,6 +93,7 @@ void reset()
     driver.waiting = 0u;
     driver.last_timeout = 0u;
     driver.answer = VK_SUCCESS;
+    driver.last_thread = 0;
     raised.count = 0u;
     timelines = FakeTimelines{};
 }
@@ -156,6 +159,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice, uint32_t, const VkFence
     pthread_mutex_lock(&driver.lock);
     driver.waits++;
     driver.waiting++;
+    driver.last_thread = gettid();
     driver.last_timeout = timeout;
     pthread_cond_broadcast(&driver.moved);
     const timespec until = after(timeout);
@@ -294,6 +298,7 @@ TEST(vulkan_fence_watch, only_so_many_watches_and_fences_are_taken_and_a_finishe
   CHECK_EQ(watch.armed(), VulkanFenceWatch::most_watches);
   signal_fence();
   CHECK(wait_for_raised(VulkanFenceWatch::most_watches));
+  watch.settle();
   CHECK(watch.arm(device_of(), fences, 1u, VK_TRUE));
   watch.settle();
   CHECK(watch.invariants_hold()); }
@@ -351,5 +356,42 @@ TEST(vulkan_fence_watch, a_wait_for_all_re_sleeps_on_the_first_unreached_target)
   move_timeline(6u, 1u);
   signal_fence();
   CHECK(wait_for_raised(1u));
+  watch.settle();
+  CHECK_EQ(raised.count, 1u); }
+
+TEST(vulkan_fence_watch, waits_that_follow_each_other_are_waited_on_one_thread_until_the_signal_is_unbound)
+{ reset();
+  VulkanFenceWatch watch;
+  watch.bind(&on_raise, nullptr);
+  const VkFence fence = fence_at(1u);
+  signal_fence();
+  pid_t first = 0;
+  for (std::uint32_t at = 1u; at <= 20u; at++) {
+      CHECK(watch.arm(device_of(), &fence, 1u, VK_TRUE));
+      CHECK(wait_for_raised(at));
+      watch.settle();
+      if (first == 0) first = driver.last_thread;
+      CHECK_EQ(driver.last_thread, first);
+      CHECK(watch.invariants_hold());
+  }
+  watch.unbind();
+  watch.bind(&on_raise, nullptr);
+  CHECK(watch.arm(device_of(), &fence, 1u, VK_TRUE));
+  CHECK(wait_for_raised(21u));
+  watch.settle();
+  CHECK(driver.last_thread != first); }
+
+TEST(vulkan_fence_watch, a_wait_armed_while_another_lasts_gets_a_thread_of_its_own)
+{ reset();
+  VulkanFenceWatch watch;
+  watch.bind(&on_raise, nullptr);
+  const VkFence fence = fence_at(1u);
+  const VulkanFenceWatch::Target target = {semaphore_at(5u), 3u};
+  CHECK(watch.arm(device_of(), &fence, 1u, VK_TRUE, &target));
+  CHECK(wait_for_timeline_waiting(1u));
+  signal_fence();
+  CHECK(watch.arm(device_of(), &fence, 1u, VK_TRUE));
+  CHECK(wait_for_raised(1u));
+  CHECK_EQ(timelines.waiting, 1u);
   watch.settle();
   CHECK_EQ(raised.count, 1u); }

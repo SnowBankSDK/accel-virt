@@ -1,6 +1,8 @@
 #ifndef AV_VULKAN_FENCE_WATCH_HPP
 #define AV_VULKAN_FENCE_WATCH_HPP
 
+#include "device/shim/posix_condition.hpp"
+#include "device/shim/posix_lock.hpp"
 #include "executor/wake_signal.hpp"
 
 #include <pthread.h>
@@ -33,25 +35,7 @@ public:
                            const Target *targets = nullptr);
     void               settle();
 
-    static constexpr uint32_t idle = 0u;
-    static constexpr uint32_t running = 1u;
-    static constexpr uint32_t finished = 2u;
-
-    struct Watch {
-        VulkanFenceWatch *owner_;
-        pthread_t         thread_;
-        VkDevice          device_;
-        VkFence           fences_[most_fences];
-        uint32_t          count_;
-        VkBool32          all_;
-        Target            targets_[most_fences];
-        VkSemaphore       cancel_;
-        uint64_t          cancel_at_;
-        bool              targeted_;
-        uint32_t          state_;
-    };
-
-    void run(Watch &watch);
+    void run();
 
     uint32_t armed() const;
     uint64_t raised() const;
@@ -63,6 +47,20 @@ public:
 private:
     static constexpr uint32_t most_cancels = 4u;
 
+    enum class Stage : uint8_t { idle, armed, waiting };
+
+    struct Watch {
+        VkDevice    device_;
+        VkFence     fences_[most_fences];
+        uint32_t    count_;
+        VkBool32    all_;
+        Target      targets_[most_fences];
+        VkSemaphore cancel_;
+        uint64_t    cancel_at_;
+        bool        targeted_;
+        Stage       stage_;
+    };
+
     struct Cancel {
         VkDevice    device_;
         VkSemaphore semaphore_;
@@ -71,14 +69,24 @@ private:
 
     Cancel  *cancel_for(VkDevice device);
     void     wait_timelines(Watch &watch);
-    uint32_t vacancy();
+    void     wait_out(Watch &watch);
+    uint32_t first_at(Stage stage) const;
+    uint32_t busy() const;
+    bool     staffed();
+    void     end_threads();
     bool     stopping() const;
 
-    WakeSignal signal_;
-    Watch      watches_[most_watches];
-    Cancel     cancels_[most_cancels];
-    uint32_t   stopping_;
-    uint64_t   raised_;
+    WakeSignal        signal_;
+    mutable PosixLock lock_;
+    PosixCondition    armed_;
+    PosixCondition    ended_;
+    Watch             watches_[most_watches];
+    Cancel            cancels_[most_cancels];
+    pthread_t         threads_[most_watches];
+    uint32_t          thread_count_;
+    bool              ending_;
+    uint32_t          stopping_;
+    uint64_t          raised_;
 };
 
 }
