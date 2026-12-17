@@ -45,8 +45,12 @@ protected:
     void refuse();
     uint64_t claim_passing(uint64_t bytes);
     void     return_passing(uint64_t bytes);
+    bool     layout_excess(uint64_t covered, uint64_t rest) const;
 
 private:
+    static constexpr uint64_t least_layout_excess = uint64_t{1} << 20u;
+    static constexpr uint64_t layout_excess_share = 8u;
+
     void lessen_reserved(uint64_t bytes);
 
     uint64_t      cap_;

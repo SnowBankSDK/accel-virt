@@ -221,3 +221,46 @@ TEST(byte_ledger_passing, video_memory_that_passes_is_not_judged_again_by_the_ca
   CHECK(vram.take_session(gib));
   CHECK_EQ(vram.passing(), 0u);
   CHECK_EQ(vram.used(), gib); }
+
+TEST(byte_ledger_passing, what_the_hosts_layout_adds_to_a_leased_object_is_counted_and_not_judged)
+{ constexpr std::uint64_t mib = std::uint64_t{1} << 20u;
+  HostRamLedger ledger;
+  ledger.budget(16 * mib);
+  CHECK(ledger.reserve(16 * mib));
+  ledger.pass(16 * mib);
+  CHECK(!ledger.take(18 * mib + 1u));
+  CHECK_EQ(ledger.passing(), 16 * mib);
+  CHECK(ledger.take(18 * mib));
+  CHECK_EQ(ledger.used(), 18 * mib);
+  CHECK(!ledger.take(1u));
+  ledger.give(17 * mib);
+  CHECK(ledger.reserve(15 * mib));
+  ledger.pass(mib);
+  CHECK(!ledger.take(2 * mib + 1u));
+  CHECK(ledger.take(2 * mib));
+  CHECK_EQ(ledger.used(), 17 * mib);
+  CHECK_EQ(ledger.passing(), 0u); }
+
+TEST(byte_ledger_passing, the_layout_excess_of_leased_video_memory_is_counted_on_the_gpu_and_the_host)
+{ constexpr std::uint64_t mib = std::uint64_t{1} << 20u;
+  HostRamLedger host;
+  host.budget(2 * gib);
+  VramLedger vram;
+  vram.share_host_ram(&host);
+  vram.learn(64 * gib);
+  const std::uint64_t cap = vram.cap();
+  CHECK(vram.reserve(cap));
+  vram.pass(4 * mib);
+  CHECK(!vram.take(5 * mib + 1u));
+  CHECK(!vram.take_session(5 * mib));
+  CHECK_EQ(vram.passing(), 4 * mib);
+  CHECK_EQ(vram.used(), cap);
+  CHECK(vram.take(5 * mib));
+  CHECK_EQ(vram.passing(), 0u);
+  CHECK_EQ(vram.used(), cap + mib);
+  CHECK_EQ(host.used(), cap + mib);
+  CHECK_EQ(host.video(), cap + mib);
+  CHECK(!vram.take(1u));
+  vram.give(5 * mib);
+  CHECK_EQ(vram.used(), cap - 4 * mib);
+  CHECK_EQ(host.used(), cap - 4 * mib); }

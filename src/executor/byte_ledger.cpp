@@ -132,6 +132,15 @@ void ByteLedger::return_passing(uint64_t bytes)
     }
 }
 
+// A lease is granted for the bytes the guest computes from an object's description, and the host's layout can add its
+// alignment and compression data to them. The guest has answered its application by then, so that excess is counted
+// and not judged. It is bounded: a small lease does not admit a large allocation.
+bool ByteLedger::layout_excess(uint64_t covered, uint64_t rest) const
+{
+    AV_SCOPE("ByteLedger::layout_excess");
+    return covered != 0u && (rest <= least_layout_excess || rest <= covered / layout_excess_share);
+}
+
 uint64_t ByteLedger::passing() const
 {
     AV_SCOPE("ByteLedger::passing");

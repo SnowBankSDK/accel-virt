@@ -155,6 +155,10 @@ bool HostRamLedger::take_above(uint64_t bytes, uint64_t above)
     const uint64_t covered = claim_passing(bytes);
     const uint64_t rest = bytes - covered;
     if (rest == 0u) return true;
+    if (layout_excess(covered, rest)) {
+        hold(rest);
+        return true;
+    }
     if (!admit(rest, above)) {
         __atomic_fetch_add(&tight_refusals_, 1u, __ATOMIC_RELAXED);
         refuse();

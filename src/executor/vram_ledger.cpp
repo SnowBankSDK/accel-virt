@@ -106,7 +106,9 @@ bool VramLedger::take_past_passing(uint64_t bytes, bool session)
     refresh();
     const uint64_t covered = claim_passing(bytes);
     const uint64_t rest = bytes - covered;
-    if (rest != 0u && (!ByteLedger::take(rest) || !charge_host(rest, session))) {
+    if (!session && layout_excess(covered, rest)) {
+        hold(rest);
+    } else if (rest != 0u && (!ByteLedger::take(rest) || !charge_host(rest, session))) {
         return_passing(covered);
         return false;
     }
