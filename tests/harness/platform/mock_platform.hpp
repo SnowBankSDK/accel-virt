@@ -121,6 +121,7 @@ public:
     using StallCallback = void (*)(void *context);
     void on_stall(StallCallback callback, void *context);
     void on_acquire(StallCallback callback, void *context);
+    void on_signal(StallCallback callback, void *context);
     void on_load(StallCallback callback, void *context);
     void on_store(StallCallback callback, void *context);
 
@@ -322,6 +323,8 @@ private:
     const DdiTable *registered_table_;
     StallCallback  stall_callback_ = nullptr;
     void          *stall_context_ = nullptr;
+    StallCallback  signal_callback_ = nullptr;
+    void          *signal_context_ = nullptr;
     std::uint64_t  stalled_ticks_ = 0u;
     std::uint64_t  slept_ticks_ = 0u;
     PageFrames     page_frames_[max_page_frames];

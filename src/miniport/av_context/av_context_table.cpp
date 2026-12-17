@@ -230,6 +230,9 @@ Status AvContextTable::unbind(void *context, VirtioGpuDevice *device)
     AvContextBinding &binding = bindings_[slot].object();
     const bool held = binding.state() == GuestContext::State::established ||
                       binding.state() == GuestContext::State::failed;
+    // Windows takes the allocations of a stopped adapter away while their process may still wait on this context, and
+    // the ring the process reads outlives the binding: it is the only place left to say that no fence moves again.
+    binding.fail(FaultCode::device_lost);
     // Chunks go before the context: the device drops a blob's hold on lent pages on its own unref, and
     // a teardown that goes unanswered would keep every later request from reaching the device.
     release_chunks(slot, held ? device : nullptr);
@@ -697,18 +700,19 @@ void AvContextTable::abandon_all()
     for (uint32_t slot = 0u; slot < max_contexts; slot++) {
         {
             SpinLockGuard locked(lock_);
+            if (!stranded_[slot] && !live_[slot]) continue;
+            // The host device these contexts ran on is gone, and a process waiting on one sees no fence move again:
+            // without the reason in its ring it waits out its whole silence limit before it learns the context is
+            // lost. The reason goes before the wake, or the woken thread finds none and sleeps again.
+            bindings_[slot].object().fail(FaultCode::device_lost);
             if (stranded_[slot]) {
                 stranded_[slot] = false;
                 stranded_count_--;
             } else {
-                if (!live_[slot]) continue;
                 live_[slot] = false;
                 if (wakes_[slot] != nullptr) platform_.signal_event(wakes_[slot]);
             }
         }
-        // The host device these contexts ran on is gone, and a process waiting on one sees no fence move again:
-        // without the reason in its ring it waits out its whole silence limit before it learns the context is lost.
-        bindings_[slot].object().fail(FaultCode::device_lost);
         bindings_[slot].object().abandon();
         if (contexts_[slot] != nullptr) continue;
         bindings_[slot].destroy();

@@ -970,6 +970,66 @@ TEST(av_context_table_abandon_all, a_reset_device_ends_the_wait_of_the_process_a
   CHECK_EQ(watch.fault_code(), static_cast<std::uint32_t>(av::FaultCode::device_lost));
   CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
 
+TEST(av_context_table_abandon_all, the_reason_is_in_the_ring_when_the_waiting_process_is_woken)
+{ struct Woken {
+      Fixture      *fixture;
+      std::uint32_t code;
+      static void   look(void *context)
+      {
+          auto *const woken = static_cast<Woken *>(context);
+          std::memcpy(&woken->code, woken->fixture->ring_memory() + av::RingHeader::lost_at, sizeof woken->code);
+      }
+  };
+  Fixture fixture;
+  Host host(fixture.mapped());
+  const std::uint64_t event = fixture.platform().make_process_event();
+  CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+  CHECK_STATUS(fixture.table().wake_on_raise(&first_context, event), Status::ok);
+  Woken woken = {&fixture, 0u};
+  fixture.platform().on_signal(&Woken::look, &woken);
+  fixture.table().abandon_all();
+  fixture.platform().on_signal(nullptr, nullptr);
+  CHECK_EQ(fixture.platform().event_signals(event), 1u);
+  CHECK_EQ(woken.code, static_cast<std::uint32_t>(av::FaultCode::device_lost));
+  CHECK_STATUS(fixture.table().unbind(&first_context, &fixture.device()), Status::ok); }
+
+TEST(av_context_table_unbind, a_process_that_still_maps_the_ring_learns_at_once_that_its_context_is_gone)
+{ struct ProcessViews {
+      alignas(page) std::uint8_t blocks[3][2u * page];
+      std::uint32_t              lent;
+      static void *lend(void *context, std::uint64_t bytes, std::uint64_t &address)
+      {
+          auto *const views = static_cast<ProcessViews *>(context);
+          if (views->lent == 3u || bytes > sizeof views->blocks[0]) return nullptr;
+          std::uint8_t *const block = views->blocks[views->lent++];
+          address = 0x7000000000u + views->lent * 0x100000u;
+          return block;
+      }
+  };
+  for (const bool running : {true, false}) {
+      static ProcessViews views;
+      std::memset(&views, 0, sizeof views);
+      Fixture fixture;
+      Host host(fixture.mapped());
+      fixture.platform().back_pages_with(&ProcessViews::lend, &views);
+      CHECK_STATUS(fixture.bind(&first_context), Status::ok);
+      fixture.platform().back_pages_with(nullptr, nullptr);
+      std::uint8_t *const seen = fixture.ring_memory();
+      bool                outlives = false;
+      for (const std::uint8_t(&block)[2u * page] : views.blocks) outlives = outlives || seen == block;
+      CHECK(outlives);
+      av::MockKmt       kmt;
+      av::TransportRing ring;
+      CHECK_STATUS(ring.initialize(seen, 12u), Status::ok);
+      av::HostWatch   watch(ring);
+      av::HostSilence silence(kmt, watch);
+      CHECK(silence.keeps_waiting());
+      CHECK_STATUS(fixture.table().unbind(&first_context, running ? &fixture.device() : nullptr), Status::ok);
+      CHECK_EQ(fixture.table().bound(), 0u);
+      CHECK(!silence.keeps_waiting());
+      CHECK_EQ(watch.fault_code(), static_cast<std::uint32_t>(av::FaultCode::device_lost));
+  } }
+
 TEST(av_context_table_abandon_all, a_reset_device_serves_and_accepts_nothing_until_unbound)
 { Fixture fixture;
   Host host(fixture.mapped());
@@ -1055,6 +1115,7 @@ TEST(av_context_table_invariants, detect_a_slot_live_unbound_or_bound_without_it
   CHECK(!table.invariants_hold());
   AvContextTableProbe::swap_name(table, 0u, name);
   av::ContextMemory &memory = fixture.memory();
+  AvContextTableProbe::binding(table, 0u).object().fail(av::FaultCode::device_lost);
   memory.release();
   CHECK(!table.invariants_hold());
   CHECK_STATUS(memory.allocate(12u, 4096u), Status::ok);

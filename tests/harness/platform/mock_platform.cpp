@@ -742,6 +742,12 @@ void MockPlatform::on_stall(StallCallback callback, void *context)
     stall_context_ = context;
 }
 
+void MockPlatform::on_signal(StallCallback callback, void *context)
+{
+    signal_callback_ = callback;
+    signal_context_ = context;
+}
+
 void MockPlatform::stall(std::uint32_t microseconds)
 {
     advance_time(std::uint64_t{microseconds} * 10u);
@@ -867,6 +873,7 @@ void MockPlatform::signal_event(void *event)
         return;
     }
     found->signals++;
+    if (signal_callback_ != nullptr) signal_callback_(signal_context_);
 }
 
 void MockPlatform::release_event(void *event)
