@@ -78,13 +78,17 @@ public:
     std::uint32_t flush_held() override
     {
         flushed_++;
+        if (queue_ != nullptr) queue_->keep(*this);
+        queue_ = nullptr;
         return later_;
     }
 
     void          later(std::uint32_t milliseconds) { later_ = milliseconds; }
+    void          keep_once_in(Queue &queue) { queue_ = &queue; }
     std::uint32_t flushed() const { return flushed_; }
 
 private:
+    Queue        *queue_ = nullptr;
     std::uint32_t later_ = 0u;
     std::uint32_t flushed_ = 0u;
 };
@@ -382,6 +386,22 @@ TEST(window_present_queue, a_queued_frame_is_shown_before_any_kept_owner_is_flus
   CHECK(rig.thread.step());
   CHECK_EQ(keeper.flushed(), 1u); }
 
+TEST(window_present_queue, an_owner_kept_again_while_the_thread_flushes_it_is_flushed_once_more)
+{ Rig rig;
+  Keeper keeper;
+  CHECK(rig.queue.start());
+  keeper.keep_once_in(rig.queue);
+  rig.queue.keep(keeper);
+  CHECK(rig.thread.step());
+  CHECK_EQ(keeper.flushed(), 1u);
+  CHECK(rig.thread.step());
+  CHECK_EQ(keeper.flushed(), 2u);
+  CHECK_EQ(rig.handed.waits(), 0u);
+  CHECK(rig.thread.step());
+  CHECK_EQ(keeper.flushed(), 2u);
+  CHECK_EQ(rig.handed.waits(), 1u);
+  CHECK(rig.queue.invariants_hold()); }
+
 TEST(window_present_queue, a_forgotten_owner_is_not_flushed)
 { Rig rig;
   Keeper keeper;
@@ -447,17 +467,17 @@ TEST(window_present_queue, a_slot_still_being_copied_is_not_reclaimed_and_is_let
   CHECK(rig.queue.hand(Frame(rig.owner, 0u, nullptr, Frame::Rows::bgra_bottom_up, 4u, 2u, &rig.window, Mark{})));
   CHECK(rig.thread.step());
   CHECK_EQ(rig.queue.reclaim_slot(rig.owner, 1u, 1u), 1u);
-  CHECK_EQ(rig.queue.dropped_frames(), 1u);
+  CHECK_EQ(rig.queue.dropped_frames(), 0u);
   CHECK_EQ(rig.queue.queued(), 1u);
   rig.queue.settle(rig.owner);
   CHECK_EQ(rig.queue.queued(), 0u);
   CHECK(rig.queue.invariants_hold()); }
 
-TEST(window_present_queue, a_slot_nobody_can_give_up_is_a_dropped_frame)
+TEST(window_present_queue, a_slot_nobody_can_give_up_leaves_the_frame_with_its_owner)
 { Rig rig;
   CHECK(rig.queue.start());
   CHECK_EQ(rig.queue.reclaim_slot(rig.owner, 1u, 0u), 1u);
-  CHECK_EQ(rig.queue.dropped_frames(), 1u);
+  CHECK_EQ(rig.queue.dropped_frames(), 0u);
   CHECK_EQ(rig.shown.waits(), 0u); }
 
 TEST(window_present_queue, waiting_for_a_slot_never_drops_the_frame_while_the_thread_runs)

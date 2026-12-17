@@ -1059,6 +1059,35 @@ TEST(back_buffer_presenter, swaps_with_interval_zero_never_wait_for_a_present_sl
   CHECK_EQ(display.blanks_waited(), 0u);
   CHECK(rig.presenter.invariants_hold()); }
 
+TEST(back_buffer_presenter, a_frame_drawn_while_every_other_slot_is_still_copied_is_shown_and_the_next_is_copied_into_a_slot)
+{ Rig              rig;
+  Presents         presents(rig);
+  av::PacedDisplay display;
+  CHECK(display.pacing.ask(0));
+  rig.presenter.paced_by(display.pacing);
+  chained_rig(rig, presents);
+  presents.chains.hold_copies(true);
+  for (std::uint32_t frame = 0u; frame < 2u; frame++) {
+      CHECK(rig.presenter.present(rig.wire(), rig.state, &rig.dc, rig.surface, &presents.loop, 0x1234u));
+      rig.presenter.hand_over(rig.context.mark());
+      CHECK(presents.thread.step());
+  }
+  CHECK_EQ(presents.chains.presents(), 2u);
+  CHECK(rig.presenter.present(rig.wire(), rig.state, &rig.dc, rig.surface, &presents.loop, 0x1234u));
+  CHECK_EQ(last_attached(rig), 101u);
+  CHECK(rig.presenter.invariants_hold());
+  rig.presenter.hand_over(rig.context.mark());
+  CHECK(presents.thread.step());
+  CHECK_EQ(presents.chains.presents(), 3u);
+  CHECK_EQ(presents.chains.last_slot(), 2u);
+  CHECK_EQ(presents.loop.dropped_frames(), 0u);
+  CHECK_EQ(presents.shown.waits(), 0u);
+  presents.chains.hold_copies(false);
+  CHECK(rig.presenter.present(rig.wire(), rig.state, &rig.dc, rig.surface, &presents.loop, 0x1234u));
+  CHECK_EQ(count_of(rig, ids::kCmd_glCopyImageSubData), 2u);
+  CHECK_EQ(last_attached(rig), 201u);
+  CHECK(rig.presenter.invariants_hold()); }
+
 TEST(back_buffer_presenter, a_host_that_cannot_render_into_the_slots_gets_every_frame_copied)
 { Rig      rig;
   Presents presents(rig);

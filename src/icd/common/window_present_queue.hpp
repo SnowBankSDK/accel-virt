@@ -113,6 +113,7 @@ private:
     GrowableArray<Row> rows_;
     GrowableArray<HeldFlusher *> keepers_;
     HeldFlusher    *flushing_;
+    bool            kept_again_;
     uint64_t        next_order_;
     uint64_t        shown_frames_;
     uint64_t        dropped_frames_;
@@ -131,7 +132,7 @@ WindowPresentQueue<Source, Readiness>::WindowPresentQueue(BlockSource &memory, S
                                                           Readiness &readiness, WindowSurface &surface,
                                                           WindowChains &chains, DriverLog &log)
     : memory_(memory), thread_(thread), handed_(handed), shown_(shown), lock_(lock), readiness_(readiness),
-      surface_(surface), chains_(chains), lines_(log), rows_(memory, Pool::paged), keepers_(memory, Pool::paged), flushing_(nullptr),
+      surface_(surface), chains_(chains), lines_(log), rows_(memory, Pool::paged), keepers_(memory, Pool::paged), flushing_(nullptr), kept_again_(false),
       next_order_(1u),
       shown_frames_(0u), dropped_frames_(0u), scratch_(nullptr), scratch_bytes_(0u), stopping_(0u), refused_(false),
       refusal_logged_()
@@ -229,7 +230,6 @@ uint32_t WindowPresentQueue<Source, Readiness>::reclaim_slot(const Source &owner
         drop_queued(owner);
         slot = first_free(owner, slots, reserved);
     }
-    if (slot == slots) dropped_frames_++;
     return slot;
 }
 
@@ -249,6 +249,7 @@ void WindowPresentQueue<Source, Readiness>::keep(HeldFlusher &owner)
     AV_SCOPE("WindowPresentQueue::keep");
     {
         const ThreadLockHold held(lock_);
+        if (flushing_ == &owner) kept_again_ = true;
         if (keeper_of(&owner) == no_row) static_cast<void>(keepers_.append(&owner));
     }
     handed_.raise();
@@ -390,16 +391,17 @@ bool WindowPresentQueue<Source, Readiness>::flush_keepers(uint32_t &rest)
             if (index >= keepers_.size()) return flushed;
             owner = keepers_.at(index);
             flushing_ = owner;
+            kept_again_ = false;
         }
         const uint32_t later = owner->flush_held();
         {
             const ThreadLockHold held(lock_);
             flushing_ = nullptr;
             const uint32_t at = keeper_of(owner);
-            if (later == 0u && at != no_row) {
+            flushed = flushed || later == 0u;
+            if (later == 0u && at != no_row && !kept_again_) {
                 keepers_.remove_swap(at);
                 index--;
-                flushed = true;
             }
         }
         shown_.raise();

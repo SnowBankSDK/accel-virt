@@ -502,11 +502,18 @@ void BackBufferPresenter::rotate_chained(ClientTransport &wire, GlPresentQueue &
     const bool     ahead = paced();
     if (ahead) chained_.finish(wire);
     const uint32_t next = slot_to_fill(loop, ChainedFrames::slot_count, swapped, true);
-    if (next == ChainedFrames::slot_count) return;
+    if (next == ChainedFrames::slot_count && ahead) return;
     if (!ahead) chained_.finish(wire);
-    chained_.attach(wire, sampled_framebuffer(), next);
     pending_ = swapped;
     pending_chained_ = true;
+    if (next == ChainedFrames::slot_count) {
+        // Nothing may follow this frame, so it is the one to show: the window draws into its own image until a slot is
+        // free again.
+        glproto::av_glNamedFramebufferTexture(wire, sampled_framebuffer(), gl_color_attachment0, texture_, 0);
+        current_ = no_slot;
+        return;
+    }
+    chained_.attach(wire, sampled_framebuffer(), next);
     current_ = next;
 }
 
