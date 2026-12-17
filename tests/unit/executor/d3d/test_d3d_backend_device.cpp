@@ -1747,6 +1747,68 @@ TEST(d3d_backend_device, a_flip_of_a_shared_target_is_shown_through_its_copy)
     device->retire_shares();
 }
 
+TEST(d3d_backend_device, a_flip_of_one_buffer_leaves_the_frame_another_buffer_of_its_chain_still_shows)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *const device = host_device(apis);
+    if (device == nullptr) return;
+    constexpr std::uint64_t keys[2] = {0x510000000000000Aull, 0x510000000000000Bull};
+    HeldBackend       held(first_backend, rig.log);
+    av::D3dBackend   &backend = held.backend();
+    av::HostShares   &shares = shares_of(apis, device);
+    av::SessionShares session;
+    session.bind(shares, 1u, backend);
+    CHECK(backend.initialize(session, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t hresult = 1u, level = 0u, removed = 1u, found = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    ResourceDesc target = {};
+    target.dimension = 3u;
+    target.width = size;
+    target.height = size;
+    target.depth_or_array = 1u;
+    target.mip_levels = 1u;
+    target.format = format_b8g8r8a8;
+    target.sample_count = 1u;
+    target.bind_flags = bind_render_target;
+    CHECK(av_d3d_CreateResource(wire, 1u, target, keys[0], 0u, 0u));
+    CHECK(av_d3d_CreateResource(wire, 2u, target, keys[1], 0u, 0u));
+    ViewDesc view = {};
+    view.resource = 1u;
+    view.format = format_b8g8r8a8;
+    view.dimension = rtv_texture2d;
+    CHECK(av_d3d_CreateRenderTargetView(wire, 3u, view));
+    const std::uint32_t chain[2] = {1u, 2u};
+    const Float4        colours[3] = {{{1.0f, 0.0f, 0.0f, 1.0f}}, {{0.0f, 1.0f, 0.0f, 1.0f}}, {{0.0f, 0.0f, 1.0f, 1.0f}}};
+    const std::uint32_t texels[3] = {0xffff0000u, 0xff00ff00u, 0xff0000ffu};
+    for (std::uint32_t frame = 0u; frame < 2u; frame++) {
+        CHECK(av_d3d_ClearRenderTargetView(wire, 3u, colours[frame]));
+        CHECK(av_d3d_PresentPoint(wire, 1u, 0u, 0u));
+        CHECK(av_d3d_RotateResources11(wire, 2u, chain));
+    }
+    ResourceDesc opened = {};
+    CHECK(av_d3d_OpenResource(wire, 10u, keys[0], 0u, &found, &opened));
+    CHECK(av_d3d_OpenResource(wire, 11u, keys[1], 0u, &found, &opened));
+    CHECK(av_d3d_ClearRenderTargetView(wire, 3u, colours[2]));
+    CHECK(av_d3d_PresentPoint(wire, 1u, 0u, 0u));
+    static std::uint8_t pixels[size * size * 4u];
+    std::uint32_t row_pitch = 0u, depth_pitch = 0u;
+    std::uint64_t read = 0u;
+    CHECK(av_d3d_ReadSubresource(wire, 10u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof pixels, &read));
+    CHECK_EQ(pixel(pixels, 4u, 4u), texels[2]);
+    CHECK(av_d3d_ReadSubresource(wire, 11u, 0u, &hresult, &row_pitch, &depth_pitch, pixels, sizeof pixels, &read));
+    CHECK_EQ(pixel(pixels, 4u, 4u), texels[1]);
+    CHECK(av_d3d_Finish11(wire, &removed));
+    CHECK_EQ(removed, 0u);
+    CHECK_EQ(wire.refused(), 0u);
+    session.end();
+    backend.shut_down();
+    shares.release(1u, keys[0]);
+    shares.release(1u, keys[1]);
+    device->retire_shares();
+}
+
 TEST(d3d_backend_device, what_the_host_has_no_memory_for_is_out_of_memory_to_the_guest)
 {
     av::ExecutorLogRig rig;
