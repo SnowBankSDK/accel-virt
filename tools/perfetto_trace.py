@@ -176,6 +176,7 @@ def protobuf(pid, trace):
 
 GUEST_PID_BASE = 0x40000000
 CLOCK_PAIR = re.compile(r"av-clock host=(\d+) guest=(\d+)")
+CLOCK_PAIR_DISORDER = 1_000_000 * TICKS_PER_US
 
 
 class GuestSide:
@@ -204,7 +205,17 @@ def guest_offset(work):
     pairs = CLOCK_PAIR.findall(work.log.read_text(errors="replace"))
     if not pairs:
         raise SystemExit(f"no clock pairs in {work.log}: was QEMU started with AV_PERFETTO=1?")
-    return min(int(host) - int(guest) for host, guest in pairs[-2000:])
+    return min(host - guest for host, guest in this_boot(pairs[-2000:]))
+
+
+def this_boot(pairs):
+    """The pairs since the guest last started: its clock begins again with every boot, and the log keeps them all."""
+    kept = []
+    for host, guest in reversed([(int(host), int(guest)) for host, guest in pairs]):
+        if kept and guest > kept[-1][1] + CLOCK_PAIR_DISORDER:
+            break
+        kept.append((host, guest))
+    return kept
 
 
 def freeze_guest(work, frozen=True):
