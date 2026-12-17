@@ -1,6 +1,7 @@
 #include "proto/virtio_gpu/gpu_response_reader.hpp"
 
 #include "core/trace/function_scope.hpp"
+#include "proto/virtio_gpu/gpu_response.hpp"
 #include "proto/wire/wire_reader.hpp"
 
 namespace av {
@@ -46,6 +47,16 @@ bool              GpuResponseReader::ok() const
     AV_SCOPE("GpuResponseReader::ok");
     return type_ >= ok_range_first && type_ < error_range_first;
 }
+
+// A host out of memory is told apart from one that refuses the request: the asker gives back memory it keeps spare and
+// asks again.
+Status GpuResponseReader::verdict() const
+{
+    AV_SCOPE("GpuResponseReader::verdict");
+    if (ok()) return Status::ok;
+    return type_ == GpuResponse::err_out_of_memory ? Status::no_memory : Status::not_supported;
+}
+
 uint32_t          GpuResponseReader::capset_id() const
 {
     AV_SCOPE("GpuResponseReader::capset_id");

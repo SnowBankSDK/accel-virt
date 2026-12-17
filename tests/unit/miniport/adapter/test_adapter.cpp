@@ -392,7 +392,11 @@ public:
             static_cast<void>(host_.wait_for_main_loop_work(1u, 10u)), static_cast<void>(host_.run_main_loop());
     }
     void                   offer_modes(const av::DisplayModeSet &modes) { offered_modes_ = modes; }
-    void                   refuse_the_blob() { refuse_blob_ = true; }
+    void                   refuse_the_blob(std::uint32_t with)
+    {
+        refuse_blob_ = true;
+        blob_refusal_ = with;
+    }
     std::uint32_t          blob_maps() const { return blob_maps_; }
     std::uint32_t          blob_unmaps() const { return blob_unmaps_; }
     void                   ignore_capset() { ignore_capset_ = true; }
@@ -431,7 +435,7 @@ private:
         if (asked == create_blob || asked == map_blob || asked == unmap_blob) {
             av::GpuResponse answer;
             if (fixture->refuse_blob_) {
-                answer.set(av::GpuResponse::err_out_of_memory);
+                answer.set(fixture->blob_refusal_);
                 static_cast<void>(fixture->control().respond_all(answer.bytes(),
                                                                  static_cast<std::uint32_t>(answer.length())));
                 return;
@@ -544,6 +548,7 @@ private:
     DisplayInfoAnswer     display_info_;
     av::CapsetInfo        capset_ = host_capset(first_gpu);
     bool                  refuse_blob_ = false;
+    std::uint32_t         blob_refusal_ = av::GpuResponse::err_unspec;
     std::uint32_t         blob_maps_ = 0u;
     std::uint32_t         blob_unmaps_ = 0u;
     std::uint32_t         context_requests_ = 0u;
@@ -5934,7 +5939,7 @@ TEST(adapter_escape, a_chunk_with_no_window_is_not_supported)
   CHECK_EQ(nt(bare.adapter().destroy_context(context.hContext)), success);
   CHECK_EQ(nt(bare.adapter().destroy_device(process.device())), success); }
 
-TEST(adapter_escape, a_chunk_the_device_will_back_nowhere_is_not_supported)
+TEST(adapter_escape, a_chunk_the_device_will_not_back_is_refused_for_the_device_s_reason)
 { Fixture refusing; av::FakeHandleTable refusing_handles;
   refusing.function().add_doorbell_region();
   refusing.function().add_shared_memory_region(1u, 2u, 0u, host_region_bytes, host_region_address);
@@ -5942,10 +5947,13 @@ TEST(adapter_escape, a_chunk_the_device_will_back_nowhere_is_not_supported)
   AvProcess process(refusing, refusing_handles);
   av::DxgkargCreateContextRecord context = {};
   CHECK_EQ(process.create_context(context), success);
-  refusing.refuse_the_blob();
+  refusing.refuse_the_blob(av::GpuResponse::err_unspec);
   std::uint8_t data[av::HostWindowRecord::encoded_size] = {};
   CHECK_EQ(window_escape(refusing, context.hContext, av::HostWindowRecord(WindowOperation::open, 0x1000u, 0u, upload), data),
            not_supported);
+  refusing.refuse_the_blob(av::GpuResponse::err_out_of_memory);
+  CHECK_EQ(window_escape(refusing, context.hContext, av::HostWindowRecord(WindowOperation::open, 0x1000u, 0u, upload), data),
+           no_memory);
   CHECK_EQ(refusing.platform().process_mappings(), 3u);
   CHECK_EQ(refusing.platform().owned_page_blocks(), 3u);
   CHECK_EQ(nt(refusing.adapter().destroy_context(context.hContext)), success);

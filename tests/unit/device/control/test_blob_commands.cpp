@@ -347,7 +347,7 @@ TEST(blob_commands_create, memory_the_plane_cannot_give_is_out_of_memory_and_hol
   for (const std::uint32_t caching : uncachable_answers) {
       Fixture uncachable;
       uncachable.plane().answer_caching(caching);
-      CHECK_EQ(uncachable.send(create_host(host_blob, 0x1000u)), err_out_of_memory);
+      CHECK_EQ(uncachable.send(create_host(host_blob, 0x1000u)), err_unspec);
       CHECK_EQ(uncachable.plane().freed_count(), 1u);
       CHECK_EQ(uncachable.host_blobs().live(), 0u);
   } }

@@ -225,7 +225,7 @@ TEST(fullstack_host_memory, a_chunk_the_host_refuses_is_refused_with_nothing_lef
   HostWindowChunk  chunk(process.connection(), process.transport());
 
   executor.refuse_memory_at(1u);
-  CHECK_STATUS(chunk.open(chunk_bytes, upload), Status::not_supported);
+  CHECK_STATUS(chunk.open(chunk_bytes, upload), Status::no_memory);
   CHECK_EQ(executor.memory_allocations(), 1u);
   CHECK_EQ(chunk.resource_id(), 0u);
 

@@ -810,8 +810,7 @@ int32_t Adapter::window_chunk(const DxgkargEscapeRecord &escape)
         record.decode(bytes, escape.PrivateDriverDataSize) != Status::ok || device == nullptr)
         return NtStatus(Status::invalid_parameter).value();
     const Status status = av_contexts_.window_chunk(escape.hContext, record, *device);
-    if (status == Status::not_supported) return NtStatus(status).value();
-    if (status != Status::ok) return NtStatus(Status::invalid_parameter).value();
+    if (status != Status::ok) return NtStatus(status).value();
     static_cast<void>(record.encode(bytes, HostWindowRecord::encoded_size));
     return NtStatus(Status::ok).value();
 }

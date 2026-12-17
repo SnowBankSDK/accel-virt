@@ -207,7 +207,7 @@ TEST(host_blob_table_create, an_answer_breaking_the_abi_is_refused_and_given_bac
   for (const std::uint32_t caching : refused) {
       Fixture uncached;
       uncached.plane().answer_caching(caching);
-      CHECK_STATUS(uncached.maker().create(first, context, upload(), page), Status::no_memory);
+      CHECK_STATUS(uncached.maker().create(first, context, upload(), page), Status::not_supported);
       CHECK_EQ(uncached.plane().freed_count(), 1u);
       CHECK_EQ(uncached.table().live(), 0u);
   }

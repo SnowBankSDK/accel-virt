@@ -51,6 +51,21 @@ TEST(gpu_response_reader_decode, reads_a_header_only_answer)
   CHECK_STATUS(reader.decode(response.bytes(), response.length()), Status::ok);
   CHECK(!reader.ok()); }
 
+TEST(gpu_response_reader_verdict, a_host_out_of_memory_is_told_apart_from_one_that_refuses)
+{ struct Answer { std::uint32_t type; Status verdict; };
+  const Answer answers[] = {{GpuResponse::ok_nodata, Status::ok},
+                            {GpuResponse::err_out_of_memory, Status::no_memory},
+                            {GpuResponse::err_unspec, Status::not_supported},
+                            {GpuResponse::err_invalid_parameter, Status::not_supported},
+                            {0x0100u, Status::not_supported}};
+  for (const Answer &answer : answers) {
+      GpuResponse response;
+      response.set(answer.type);
+      GpuResponseReader reader;
+      CHECK_STATUS(reader.decode(response.bytes(), response.length()), Status::ok);
+      CHECK_STATUS(reader.verdict(), answer.verdict);
+  } }
+
 TEST(gpu_response_reader_decode, reads_capset_info)
 { GpuResponse response;
   response.set_capset_info(0x72u, 1u, 128u);

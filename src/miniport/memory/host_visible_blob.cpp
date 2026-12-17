@@ -166,9 +166,8 @@ Status HostVisibleBlob::exchange(VirtioGpuDevice &device, const uint8_t *request
     GpuResponseReader reader;
     const Status      decoded = reader.decode(answer_, written);
     if (decoded != Status::ok) return decoded;
-    if (!reader.ok()) return Status::not_supported;
     map_info = reader.map_info();
-    return Status::ok;
+    return reader.verdict();
 }
 
 void HostVisibleBlob::abandon()

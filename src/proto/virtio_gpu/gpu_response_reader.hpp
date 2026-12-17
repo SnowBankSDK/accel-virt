@@ -16,6 +16,7 @@ public:
     [[nodiscard]] Status decode(const uint8_t *bytes, size_t length);
     uint32_t             type() const;
     bool                 ok() const;
+    [[nodiscard]] Status verdict() const;
     uint32_t             capset_id() const;
     uint32_t             capset_max_version() const;
     uint32_t             capset_max_size() const;

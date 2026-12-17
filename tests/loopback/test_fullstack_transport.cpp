@@ -269,7 +269,7 @@ TEST(fullstack_transport, a_chunk_the_window_cannot_hold_is_refused_through_the_
   CHECK_STATUS(kmt.escape(adapter, connection.device(), transport.context(), nullptr, sizeof bytes),
                Status::invalid_parameter);
   CHECK_STATUS(kmt.escape(adapter, connection.device(), transport.context(), bytes, sizeof bytes),
-               Status::invalid_parameter);
+               Status::no_space);
   CHECK_EQ(executor.memory_allocations(), asked);
   CHECK_EQ(executor.held_memory(), 0u);
   CHECK_EQ(rig.device().host().live_placements(), 0u);

@@ -55,7 +55,7 @@ public:
     { mapped.platform().on_stall(&Host::stall, this); }
 
     void answer_map_with(std::uint32_t map_info) { map_info_ = map_info; }
-    void refuse_next() { refuse_ = true; }
+    void refuse_next(std::uint32_t with = GpuResponse::err_invalid_parameter) { refuse_ = true; refusal_ = with; }
     void refuse_attaches() { refuse_attach_ = true; }
     void answer_nothing() { silent_ = true; }
     void answer_from(std::uint64_t time) { quiet_until_ = time; }
@@ -79,7 +79,7 @@ private:
         GpuResponse answer;
         if (host->refuse_) {
             host->refuse_ = false;
-            answer.set(GpuResponse::err_invalid_parameter);
+            answer.set(host->refusal_);
         } else if (host->refuse_attach_ && asked == 0x0106u) {
             answer.set(GpuResponse::err_out_of_memory);
         } else if (asked == 0x0208u) {
@@ -97,6 +97,7 @@ private:
     std::uint64_t       quiet_until_ = 0u;
     std::uint32_t       map_info_ = GpuResponse::map_cache_cached;
     std::uint32_t       answered_ = 0u;
+    std::uint32_t       refusal_ = GpuResponse::err_invalid_parameter;
     bool                refuse_ = false;
     bool                garbage_ = false;
     bool                silent_ = false;
@@ -319,6 +320,17 @@ TEST(host_visible_blob, is_passive_only)
   CHECK(fixture.mapped().platform().claim(Violation::irql_ceiling));
   while (fixture.mapped().platform().claim(Violation::irql_ceiling)) {}
   CHECK(fixture.mapped().platform().claim(Violation::blocking_at_dispatch)); }
+
+TEST(host_visible_blob, a_host_out_of_memory_is_answered_as_no_memory_and_leaves_no_blob)
+{ Fixture fixture;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  Host host(fixture.mapped());
+  HostVisibleBlob blob(fixture.mapped().platform());
+  host.refuse_next(GpuResponse::err_out_of_memory);
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::no_memory);
+  CHECK(!blob.created());
+  CHECK_STATUS(blob.create(fixture.device(), context_id, resource, upload, page, 0u), Status::ok);
+  CHECK_STATUS(blob.destroy(fixture.device()), Status::ok); }
 
 TEST(host_visible_blob, a_device_that_refuses_a_step_leaves_it_where_it_was)
 { Fixture fixture;
@@ -550,7 +562,7 @@ TEST(host_visible_blob_create_over, refuses_what_it_cannot_name_and_counts_a_blo
   CHECK_STATUS(blob.create_over(device, context_id, resource, readback, locked, page), Status::not_supported);
   CHECK(!blob.created());
   host.refuse_attaches();
-  CHECK_STATUS(blob.create_over(device, context_id, resource, readback, locked, page), Status::not_supported);
+  CHECK_STATUS(blob.create_over(device, context_id, resource, readback, locked, page), Status::no_memory);
   CHECK(blob.created());
   CHECK_STATUS(blob.create_over(device, context_id, resource, readback, locked, page), Status::invalid_state);
   CHECK_STATUS(blob.destroy(device), Status::ok);

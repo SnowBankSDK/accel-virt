@@ -26,7 +26,8 @@ BlobCommands::BlobCommands(Host &host, BlobTable &blobs, HostBlobTable &host_blo
     AV_SCOPE("BlobCommands::BlobCommands");
     host_answers_.when(Status::ok, GpuResponse::ok_nodata)
         .when(Status::not_found, GpuResponse::err_invalid_resource_id)
-        .when(Status::no_memory, GpuResponse::err_out_of_memory);
+        .when(Status::no_memory, GpuResponse::err_out_of_memory)
+        .when(Status::not_supported, GpuResponse::err_unspec);
     attach_answers_.when(Status::ok, GpuResponse::ok_nodata)
         .when(Status::no_memory, GpuResponse::err_out_of_memory)
         .when(Status::not_supported, GpuResponse::err_unspec);

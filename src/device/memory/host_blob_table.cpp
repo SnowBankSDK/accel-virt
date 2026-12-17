@@ -183,7 +183,7 @@ void HostBlobTable::settle_create(HostBlobErrand &errand, bool ran)
         if (allocated && memory.fd >= 0) host_.close_descriptor(memory.fd);
         if (allocated && !errand.places()) forget(errand.id());
         if (blob != nullptr) drop(errand.id());
-        held_->conclude(errand.ticket(), Status::no_memory);
+        held_->conclude(errand.ticket(), allocated && !cached ? Status::not_supported : Status::no_memory);
         return;
     }
     host_.lock_mutex(lock_);
