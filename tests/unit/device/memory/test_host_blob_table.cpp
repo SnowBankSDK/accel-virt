@@ -891,3 +891,149 @@ TEST(host_blob_table_waits_for_backing, only_a_blob_over_guest_pages_not_yet_bac
   CHECK(!fixture.table().waits_for_backing(first + 1u));
   CHECK_STATUS(fixture.maker().release(first + 1u), Status::ok);
   CHECK(!fixture.table().waits_for_backing(first + 1u)); }
+
+TEST(host_blob_table_begin_adopting, the_service_thread_maps_the_pages_and_the_request_is_answered_after_it)
+{ GuestFixture fixture;
+  CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), 2u * page), Status::ok);
+  CHECK(!fixture.table().lends_pages(first));
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::ok);
+  CHECK(fixture.table().lends_pages(first));
+  CHECK_EQ(fixture.host().overlaid_bytes(), page);
+  av::MockRequest     more_bytes(fixture.request().bytes(), fixture.request().size());
+  av::ControlRequest  again(fixture.host(), &more_bytes);
+  CHECK_STATUS(fixture.table().adopt(first, again, 32u, 1u), Status::invalid_state);
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::conflict);
+  OneEntry            next;
+  const std::uint64_t address = 0x105000u;
+  std::memcpy(next.bytes + 32u, &address, sizeof address);
+  av::MockRequest    mock(next.bytes, sizeof next.bytes);
+  av::ControlRequest control(fixture.host(), &mock);
+  std::uint32_t      ticket = av::HeldRequests::no_ticket;
+  CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
+  CHECK_STATUS(fixture.table().begin_adopting(first, control, 32u, 1u, ticket), Status::ok);
+  CHECK(!mock.answered());
+  CHECK(!fixture.table().lends_pages(first));
+  CHECK_STATUS(fixture.table().begin_adopting(first, control, 32u, 1u, ticket), Status::invalid_state);
+  CHECK_STATUS(fixture.maker().answered(mock), Status::ok);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 2u * page);
+  CHECK(fixture.table().invariants_hold());
+  CHECK_STATUS(fixture.maker().release(first), Status::ok);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK_EQ(fixture.plane().freed_count(), 1u); }
+
+TEST(host_blob_table_begin_adopting, a_mapping_the_host_refuses_is_answered_and_the_blob_can_still_go)
+{ GuestFixture fixture;
+  CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), page), Status::ok);
+  fixture.host().fail_overlay_at(1u);
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::not_supported);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK_STATUS(fixture.maker().release(first), Status::ok);
+  CHECK_EQ(fixture.host().live_guest_mappings(), 0u);
+  CHECK_EQ(fixture.plane().freed_count(), 1u); }
+
+TEST(host_blob_table_begin_adopting, a_device_without_its_service_thread_maps_the_pages_itself)
+{ GuestFixture fixture;
+  CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), page), Status::ok);
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::ok);
+  fixture.maker().service().stop();
+  av::MockRequest mock(empty_request, sizeof empty_request);
+  CHECK_STATUS(fixture.maker().begin_release(first, mock), Status::ok);
+  CHECK(mock.answered());
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK(!fixture.table().contains(first)); }
+
+TEST(host_blob_table_begin_adopting, a_blob_released_or_dropped_while_its_pages_are_mapped_gives_them_back)
+{ const bool resets[] = {false, true};
+  for (const bool reset : resets) {
+      GuestFixture fixture;
+      CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), 2u * page), Status::ok);
+      CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::ok);
+      OneEntry            next;
+      const std::uint64_t address = 0x105000u;
+      std::memcpy(next.bytes + 32u, &address, sizeof address);
+      av::MockRequest    mock(next.bytes, sizeof next.bytes);
+      av::ControlRequest control(fixture.host(), &mock);
+      std::uint32_t      ticket = av::HeldRequests::no_ticket;
+      CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
+      CHECK_STATUS(fixture.table().begin_adopting(first, control, 32u, 1u, ticket), Status::ok);
+      if (reset) {
+          fixture.table().release_all();
+          CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+          CHECK(!fixture.table().contains(first));
+      } else {
+          CHECK_STATUS(fixture.table().release(first), Status::ok);
+          CHECK(fixture.table().contains(first));
+      }
+      CHECK(fixture.maker().settle());
+      CHECK(mock.answered());
+      CHECK(!fixture.table().contains(first));
+      CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+      CHECK_EQ(fixture.host().live_guest_mappings(), 0u);
+      CHECK_EQ(fixture.plane().freed_count(), 1u);
+      CHECK(fixture.table().invariants_hold());
+  } }
+
+TEST(host_blob_table_begin_release, the_request_is_answered_once_the_guest_has_its_pages_back)
+{ GuestFixture fixture;
+  CHECK(!fixture.table().gives_back_pages(first));
+  CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), page), Status::ok);
+  CHECK(!fixture.table().gives_back_pages(first));
+  CHECK_STATUS(fixture.table().begin_release(first, av::HeldRequests::no_ticket), Status::invalid_state);
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::ok);
+  CHECK(fixture.table().gives_back_pages(first));
+  av::MockRequest mock(empty_request, sizeof empty_request);
+  CHECK_STATUS(fixture.maker().begin_release(first, mock), Status::ok);
+  CHECK(!mock.answered());
+  CHECK(!fixture.table().gives_back_pages(first));
+  CHECK(fixture.table().contains(first));
+  CHECK_STATUS(fixture.maker().answered(mock), Status::ok);
+  CHECK(!fixture.table().contains(first));
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK_EQ(fixture.plane().freed_count(), 1u);
+  CHECK(fixture.table().invariants_hold()); }
+
+TEST(host_blob_table_begin_release, a_reset_during_it_gives_the_pages_back_before_it_returns)
+{ GuestFixture fixture;
+  CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), page), Status::ok);
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::ok);
+  av::MockRequest mock(empty_request, sizeof empty_request);
+  CHECK_STATUS(fixture.maker().begin_release(first, mock), Status::ok);
+  fixture.table().release_all();
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK_EQ(fixture.host().live_guest_mappings(), 0u);
+  CHECK(fixture.maker().settle());
+  CHECK_EQ(fixture.plane().freed_count(), 1u);
+  CHECK_EQ(fixture.table().live(), 0u);
+  CHECK(fixture.table().invariants_hold()); }
+
+TEST(host_blob_table_begin_release, an_errand_that_cannot_be_made_leaves_the_blob_to_the_plain_release)
+{ GuestFixture fixture;
+  CHECK_STATUS(fixture.table().create_over_guest(first, context, fixture.readback(), page), Status::ok);
+  CHECK_STATUS(fixture.maker().adopt(first, fixture.request(), 32u, 1u), Status::ok);
+  av::MockRequest    mock(empty_request, sizeof empty_request);
+  av::ControlRequest control(fixture.host(), &mock);
+  std::uint32_t      ticket = av::HeldRequests::no_ticket;
+  CHECK_STATUS(fixture.maker().held().hold(control, status_answer(), ticket), Status::ok);
+  fixture.host().fail_allocation_at(1u);
+  CHECK_STATUS(fixture.table().begin_release(first, ticket), Status::no_memory);
+  CHECK(!mock.answered());
+  CHECK(fixture.table().gives_back_pages(first));
+  CHECK_STATUS(fixture.maker().release(first), Status::ok);
+  fixture.maker().held().conclude(ticket, Status::ok);
+  CHECK(mock.answered());
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u); }
+
+TEST(host_blob_table_begin_release, another_device_lends_the_pages_while_they_are_being_given_back)
+{ JoinRig         rig;
+  av::MockRequest mock(empty_request, sizeof empty_request);
+  CHECK_STATUS(rig.first_maker.begin_release(first, mock), Status::ok);
+  CHECK_STATUS(rig.second_maker.adopt(first, rig.mock, 32u, 1u), Status::ok);
+  CHECK_EQ(rig.second_plane.aliases(), 0u);
+  CHECK_EQ(rig.second_plane.memory_allocations(), 1u);
+  CHECK_STATUS(rig.first_maker.answered(mock), Status::ok);
+  CHECK(!rig.first_table.contains(first));
+  CHECK_EQ(rig.host.overlaid_bytes(), page);
+  CHECK_EQ(rig.lendings.live(), 1u);
+  CHECK_STATUS(rig.second_maker.release(first), Status::ok);
+  CHECK_EQ(rig.host.overlaid_bytes(), 0u);
+  CHECK_EQ(rig.lendings.live(), 0u); }

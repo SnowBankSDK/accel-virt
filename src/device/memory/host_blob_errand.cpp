@@ -3,13 +3,14 @@
 #include "core/trace/function_scope.hpp"
 #include "device/context/context_plane.hpp"
 #include "device/execution/context_executor.hpp"
+#include "device/memory/guest_ram_lending.hpp"
 #include "device/memory/host_blob_table.hpp"
 
 namespace av {
 
 HostBlobErrand::HostBlobErrand(HostBlobTable &table, ContextPlane &plane, Kind kind, uint32_t id, uint32_t serial)
-    : table_(table), plane_(plane), placer_(nullptr), kind_(kind), id_(id), serial_(serial), context_(0u),
-      request_(), size_(0u), named_(0u), ticket_(0u), offset_(0u), entries_(0u), holders_{}, holder_count_(0u),
+    : table_(table), plane_(plane), placer_(nullptr), host_(nullptr), lending_(nullptr), kind_(kind),
+      id_(id), serial_(serial), context_(0u), request_(), size_(0u), named_(0u), ticket_(0u), offset_(0u), entries_(0u), holders_{}, holder_count_(0u),
       status_(Status::invalid_state), memory_{-1, 0u, 0u}
 {
     AV_SCOPE("HostBlobErrand::HostBlobErrand");
@@ -46,6 +47,13 @@ void HostBlobErrand::place_through(ContextExecutor &executor)
     placer_ = &executor;
 }
 
+void HostBlobErrand::work_on(Host &host, GuestRamLending &lending)
+{
+    AV_SCOPE("HostBlobErrand::work_on");
+    host_ = &host;
+    lending_ = &lending;
+}
+
 void HostBlobErrand::answer(Status status, const AvHostMemory &memory)
 {
     AV_SCOPE("HostBlobErrand::answer");
@@ -64,6 +72,8 @@ void HostBlobErrand::run()
         break;
     case Kind::lend: status_ = plane_.allocate_memory(context_, id_, size_, request_.encoded(), memory_); break;
     case Kind::alias: run_alias(); break;
+    case Kind::lay: status_ = lending_->lay(*host_); break;
+    case Kind::uncover: run_uncover(); break;
     }
 }
 
@@ -75,6 +85,13 @@ void HostBlobErrand::run_alias()
         memory_ = AvHostMemory{-1, 0u, 0u};
         status_ = plane_.alias_memory(id_, *holders_[index].plane_, holders_[index].key_, memory_);
     }
+}
+
+void HostBlobErrand::run_uncover()
+{
+    AV_SCOPE("HostBlobErrand::run_uncover");
+    lending_->uncover(*host_);
+    status_ = Status::ok;
 }
 
 void HostBlobErrand::finish(bool ran)
@@ -147,6 +164,12 @@ Status HostBlobErrand::status() const
 {
     AV_SCOPE("HostBlobErrand::status");
     return status_;
+}
+
+GuestRamLending *HostBlobErrand::lending() const
+{
+    AV_SCOPE("HostBlobErrand::lending");
+    return lending_;
 }
 
 const AvHostMemory &HostBlobErrand::memory() const

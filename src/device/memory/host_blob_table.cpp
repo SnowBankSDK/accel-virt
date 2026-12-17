@@ -10,6 +10,7 @@
 #include "device/host/host.hpp"
 #include "device/memory/host_memory_free.hpp"
 #include "device/recording/wire_recorder.hpp"
+#include "device/threading/service_thread.hpp"
 #include "proto/wire/wire_reader.hpp"
 
 namespace av {
@@ -168,6 +169,8 @@ void HostBlobTable::errand_finished(HostBlobErrand &errand, bool ran)
     case HostBlobErrand::Kind::create: settle_create(errand, ran); break;
     case HostBlobErrand::Kind::lend: settle_lend(errand, ran); break;
     case HostBlobErrand::Kind::alias: settle_alias(errand, ran); break;
+    case HostBlobErrand::Kind::lay: settle_lay(errand); break;
+    case HostBlobErrand::Kind::uncover: settle_uncover(errand); break;
     }
     static_cast<void>(errands_.destroy(&errand));
 }
@@ -225,16 +228,21 @@ bool HostBlobTable::waits_for_backing(uint32_t id) const
     return blob != nullptr && blob->waiting() && !blob->pending();
 }
 
+bool HostBlobTable::lends_pages(uint32_t id) const
+{
+    AV_SCOPE("HostBlobTable::lends_pages");
+    const HostBlob *const blob = blob_of(id);
+    return blob != nullptr && blob->lender() && !blob->pending();
+}
+
 Status HostBlobTable::adopt(uint32_t id, ControlRequest &request, size_t offset, uint32_t entries)
 {
     AV_SCOPE("HostBlobTable::adopt");
     host_.require_main_loop("HostBlobTable::adopt");
     HostBlob *const blob = blob_of(id);
     if (blob == nullptr) return Status::not_found;
-    if (blob->pending() || blob->waiting()) return Status::invalid_state;
     GuestRamLending *const lending = blob->lending();
-    if (lending == nullptr) return Status::invalid_state;
-    if (blob->lender()) return lending->lay(host_, request, offset, entries);
+    if (blob->pending() || blob->waiting() || lending == nullptr || blob->lender()) return Status::invalid_state;
     uint32_t next = blob->entries_laid();
     const Status verified = lending->verify(request, offset, entries, next);
     if (verified == Status::ok) blob->laid(entries);
@@ -248,12 +256,17 @@ Status HostBlobTable::begin_adopting(uint32_t id, ControlRequest &request, size_
     host_.require_main_loop("HostBlobTable::begin_adopting");
     HostBlob *const blob = blob_of(id);
     if (blob == nullptr) return Status::not_found;
-    if (!blob->waiting() || blob->pending()) return Status::invalid_state;
+    if (blob->pending()) return Status::invalid_state;
+    if (blob->lender()) {
+        const Status planned = blob->lending()->plan(host_, request, offset, entries);
+        return planned == Status::ok ? begin_work(HostBlobErrand::Kind::lay, id, *blob, ticket) : planned;
+    }
+    if (!blob->waiting()) return Status::invalid_state;
     uint8_t entry[GuestPageOverlay::entry_size] = {};
     if (request.read(offset, entry, sizeof entry) != sizeof entry) return Status::invalid_parameter;
     WireReader             reader(entry, sizeof entry);
     const uint64_t         first_address = reader.read_u64();
-    GuestRamLending *const joined = lendings_->join(first_address, blob->size(), *contexts_, id);
+    GuestRamLending *const joined = lendings_->join(host_, first_address, blob->size(), *contexts_, id);
     HostBlobErrand        *errand = nullptr;
     const HostBlobErrand::Kind kind = joined != nullptr ? HostBlobErrand::Kind::alias : HostBlobErrand::Kind::lend;
     if (errands_.create(errand, *this, *contexts_, kind, id, next_serial()) != Status::ok) {
@@ -279,13 +292,46 @@ Status HostBlobTable::begin_adopting(uint32_t id, ControlRequest &request, size_
     return Status::no_memory;
 }
 
-Status HostBlobTable::lay_kept(const HostBlobErrand &errand, GuestRamLending &lending)
+// Mapping the pages of a large memory one by one takes tens of milliseconds, which no guest program but the one that
+// asked is to wait for: the service thread does it, and the guest's request is answered when it is done.
+Status HostBlobTable::begin_work(HostBlobErrand::Kind kind, uint32_t id, HostBlob &blob, uint32_t ticket)
 {
-    AV_SCOPE("HostBlobTable::lay_kept");
+    AV_SCOPE("HostBlobTable::begin_work");
+    HostBlobErrand *errand = nullptr;
+    if (errands_.create(errand, *this, *contexts_, kind, id, next_serial()) != Status::ok) return Status::no_memory;
+    errand->ask(blob.context(), blob.request(), blob.size(), 0u, ticket);
+    errand->work_on(host_, *blob.lending());
+    blob.lending()->begin_errand();
+    blob.await(errand->serial());
+    if (service_->post(*errand) != Status::ok) errand->run_here();
+    return Status::ok;
+}
+
+void HostBlobTable::settle_lay(HostBlobErrand &errand)
+{
+    AV_SCOPE("HostBlobTable::settle_lay");
+    HostBlob *const blob = awaited(errand);
+    lendings_->errand_over(host_, *errand.lending());
+    if (blob != nullptr) blob->settle();
+    conclude(errand, blob, errand.status());
+}
+
+void HostBlobTable::settle_uncover(HostBlobErrand &errand)
+{
+    AV_SCOPE("HostBlobTable::settle_uncover");
+    HostBlob *const blob = awaited(errand);
+    lendings_->errand_over(host_, *errand.lending());
+    if (blob != nullptr) destroy(errand.id());
+    held_->conclude(errand.ticket(), Status::ok);
+}
+
+Status HostBlobTable::plan_kept(const HostBlobErrand &errand, GuestRamLending &lending)
+{
+    AV_SCOPE("HostBlobTable::plan_kept");
     void *const kept = held_->kept(errand.ticket());
     if (kept == nullptr) return Status::invalid_state;
     ControlRequest request(host_, kept);
-    return lending.lay(host_, request, errand.offset(), errand.entries());
+    return lending.plan(host_, request, errand.offset(), errand.entries());
 }
 
 Status HostBlobTable::verify_kept(const HostBlobErrand &errand, HostBlob &blob, GuestRamLending &lending)
@@ -322,7 +368,9 @@ void HostBlobTable::settle_lend(HostBlobErrand &errand, bool ran)
         return;
     }
     blob->lend(*lending, true, AvHostMemory{memory.fd, memory.caching, errand.size()});
-    conclude(errand, blob, lay_kept(errand, *lending));
+    Status status = plan_kept(errand, *lending);
+    if (status == Status::ok) status = begin_work(HostBlobErrand::Kind::lay, errand.id(), *blob, errand.ticket());
+    if (status != Status::ok) conclude(errand, blob, status);
 }
 
 void HostBlobTable::settle_alias(HostBlobErrand &errand, bool ran)
@@ -391,6 +439,23 @@ Status HostBlobTable::release(uint32_t id)
     return Status::ok;
 }
 
+bool HostBlobTable::gives_back_pages(uint32_t id) const
+{
+    AV_SCOPE("HostBlobTable::gives_back_pages");
+    const HostBlob *const blob = blob_of(id);
+    return blob != nullptr && !blob->pending() && blob->lending() != nullptr && blob->lending()->holders() == 1u;
+}
+
+Status HostBlobTable::begin_release(uint32_t id, uint32_t ticket)
+{
+    AV_SCOPE("HostBlobTable::begin_release");
+    host_.require_main_loop("HostBlobTable::begin_release");
+    if (!gives_back_pages(id)) return Status::invalid_state;
+    HostBlob &blob = *blob_of(id);
+    blob.lending()->give_up();
+    return begin_work(HostBlobErrand::Kind::uncover, id, blob, ticket);
+}
+
 void HostBlobTable::release_all()
 {
     AV_SCOPE("HostBlobTable::release_all");
@@ -398,7 +463,7 @@ void HostBlobTable::release_all()
     for (uint32_t slot = ids_.next_live(0u); slot != ids_.no_slot; slot = ids_.next_live(slot + 1u)) {
         const uint32_t        id = ids_.key_at(slot);
         const HostBlob *const blob = blob_of(id);
-        if (blob != nullptr && blob->pending()) drop(id);
+        if (blob != nullptr && blob->pending() && (blob->waiting() || blob->lending() == nullptr)) drop(id);
         else destroy(id);
     }
 }

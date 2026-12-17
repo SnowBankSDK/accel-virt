@@ -83,7 +83,7 @@ Status HostBlobMaker::adopt(std::uint32_t id, const MockRequest &prototype, std:
 {
     MockRequest    request(prototype.bytes(), prototype.size());
     ControlRequest control(host_, &request);
-    if (!table_.waits_for_backing(id)) return table_.adopt(id, control, offset, entries);
+    if (!table_.waits_for_backing(id) && !table_.lends_pages(id)) return table_.adopt(id, control, offset, entries);
     std::uint32_t ticket = HeldRequests::no_ticket;
     const Status  held = held_.hold(control, status_answer(), ticket);
     if (held != Status::ok) return held;
@@ -97,6 +97,14 @@ Status HostBlobMaker::release(std::uint32_t id)
     const Status released = table_.release(id);
     static_cast<void>(settle());
     return released;
+}
+
+Status HostBlobMaker::begin_release(std::uint32_t id, MockRequest &request)
+{
+    ControlRequest control(host_, &request);
+    std::uint32_t  ticket = HeldRequests::no_ticket;
+    const Status   held = held_.hold(control, status_answer(), ticket);
+    return held == Status::ok ? table_.begin_release(id, ticket) : held;
 }
 
 void HostBlobMaker::release_all()

@@ -15,7 +15,8 @@ constexpr const char *unrestored = "virtio-gpu-av: a lent guest run could not be
 }
 
 GuestPageOverlay::GuestPageOverlay(BlockSource &blocks, LentPages &lent, GuestRamLending &owner)
-    : lent_(lent), owner_(owner), runs_(blocks, Pool::paged), extents_(blocks, Pool::paged), covered_(0u)
+    : lent_(lent), owner_(owner), runs_(blocks, Pool::paged), extents_(blocks, Pool::paged), planned_(0u),
+      laid_(0u)
 {
     AV_SCOPE("GuestPageOverlay::GuestPageOverlay");
 }
@@ -25,11 +26,10 @@ GuestPageOverlay::~GuestPageOverlay()
     AV_SCOPE("GuestPageOverlay::~GuestPageOverlay");
 }
 
-Status GuestPageOverlay::add(Host &host, ControlRequest &request, size_t offset, uint32_t entries, int fd,
-                             uint64_t size)
+Status GuestPageOverlay::plan(Host &host, ControlRequest &request, size_t offset, uint32_t entries, uint64_t size)
 {
-    AV_SCOPE("GuestPageOverlay::add");
-    host.require_main_loop("GuestPageOverlay::add");
+    AV_SCOPE("GuestPageOverlay::plan");
+    host.require_main_loop("GuestPageOverlay::plan");
     uint8_t entry[entry_size] = {};
     if (entries == 0u || request.read(offset + size_t{entries - 1u} * entry_size, entry, sizeof entry) != sizeof entry)
         return Status::invalid_parameter;
@@ -38,17 +38,17 @@ Status GuestPageOverlay::add(Host &host, ControlRequest &request, size_t offset,
         WireReader     reader(entry, sizeof entry);
         const uint64_t address = reader.read_u64();
         const uint64_t length = reader.read_u32();
-        const Status   laid = lay_entry(host, address, length, fd, size);
-        if (laid != Status::ok) return laid;
+        const Status   planned = plan_entry(host, address, length, size);
+        if (planned != Status::ok) return planned;
     }
     return Status::ok;
 }
 
-Status GuestPageOverlay::lay_entry(Host &host, uint64_t address, uint64_t length, int fd, uint64_t size)
+Status GuestPageOverlay::plan_entry(Host &host, uint64_t address, uint64_t length, uint64_t size)
 {
-    AV_SCOPE("GuestPageOverlay::lay_entry");
+    AV_SCOPE("GuestPageOverlay::plan_entry");
     if (length == 0u || address + length < address || address % page_size != 0u || length % page_size != 0u ||
-        length > size - covered_)
+        length > size - planned_)
         return Status::invalid_parameter;
     if (extents_.reserve(extents_.size() + 1u) != Status::ok) return Status::no_memory;
     const Status claimed = lent_.claim(address, length, owner_);
@@ -60,7 +60,7 @@ Status GuestPageOverlay::lay_entry(Host &host, uint64_t address, uint64_t length
         bool        direct = false;
         void *const pointer = host.map_guest(address, mapped, direct);
         Status      status = pointer == nullptr || mapped == 0u ? Status::not_found : Status::ok;
-        if (status == Status::ok) status = direct ? lay_run(host, pointer, mapped, address, fd) : Status::not_supported;
+        if (status == Status::ok) status = direct ? plan_run(pointer, mapped, address) : Status::not_supported;
         if (status != Status::ok) {
             if (pointer != nullptr) host.unmap_guest(pointer, mapped);
             lent_.release(address, length);
@@ -73,35 +73,61 @@ Status GuestPageOverlay::lay_entry(Host &host, uint64_t address, uint64_t length
     return Status::ok;
 }
 
-Status GuestPageOverlay::lay_run(Host &host, void *pointer, uint64_t length, uint64_t address, int fd)
+Status GuestPageOverlay::plan_run(void *pointer, uint64_t length, uint64_t address)
 {
-    AV_SCOPE("GuestPageOverlay::lay_run");
-    if (runs_.reserve(runs_.size() + 1u) != Status::ok) return Status::no_memory;
-    const Status overlaid = host.overlay_guest_run(pointer, length, fd, covered_);
-    if (overlaid != Status::ok) return overlaid;
-    static_cast<void>(runs_.append(Run{pointer, length, address}));
-    covered_ += length;
+    AV_SCOPE("GuestPageOverlay::plan_run");
+    const Status appended = runs_.append(Run{pointer, length, address, planned_});
+    if (appended == Status::ok) planned_ += length;
+    return appended;
+}
+
+// Every run costs a few mappings and makes KVM drop the page it held, and the guest's pages are scattered: 16 MiB took
+// over 100 ms. Only lay() and uncover() do that, so that a thread other than the main loop can.
+Status GuestPageOverlay::lay(Host &host, int fd, const uint32_t &given_up)
+{
+    AV_SCOPE("GuestPageOverlay::lay");
+    for (; laid_ < runs_.size(); laid_++) {
+        if (__atomic_load_n(&given_up, __ATOMIC_ACQUIRE) != 0u) return Status::invalid_state;
+        const Run   &run = runs_.at(laid_);
+        const Status overlaid = host.overlay_guest_run(run.pointer_, run.length_, fd, run.offset_);
+        if (overlaid != Status::ok) return overlaid;
+    }
     return Status::ok;
 }
 
-void GuestPageOverlay::restore(Host &host)
+void GuestPageOverlay::uncover(Host &host)
 {
-    AV_SCOPE("GuestPageOverlay::restore");
-    for (uint32_t index = runs_.size(); index-- != 0u;) {
-        const Run &run = runs_.at(index);
+    AV_SCOPE("GuestPageOverlay::uncover");
+    for (; laid_ != 0u; laid_--) {
+        const Run &run = runs_.at(laid_ - 1u);
         if (host.restore_guest_run(run.pointer_, run.length_) != Status::ok) host.log(unrestored);
+    }
+}
+
+void GuestPageOverlay::release(Host &host)
+{
+    AV_SCOPE("GuestPageOverlay::release");
+    host.require_main_loop("GuestPageOverlay::release");
+    uncover(host);
+    for (const Run &run : runs_) {
         host.unmap_guest(run.pointer_, run.length_);
         lent_.release(run.address_, run.length_);
     }
     runs_.clear();
     extents_.clear();
-    covered_ = 0u;
+    planned_ = 0u;
 }
 
-uint64_t GuestPageOverlay::covered() const
+uint64_t GuestPageOverlay::planned() const
 {
-    AV_SCOPE("GuestPageOverlay::covered");
-    return covered_;
+    AV_SCOPE("GuestPageOverlay::planned");
+    return planned_;
+}
+
+bool GuestPageOverlay::whole() const
+{
+    AV_SCOPE("GuestPageOverlay::whole");
+    return laid_ == runs_.size();
 }
 
 uint32_t GuestPageOverlay::runs() const
@@ -136,7 +162,8 @@ bool GuestPageOverlay::invariants_hold() const
         sum += run.length_;
         if (!lent_.lent(run.address_)) return false;
     }
-    return runs_.invariants_hold() && extents_.invariants_hold() && sum == covered_;
+    return runs_.invariants_hold() && extents_.invariants_hold() && sum == planned_ &&
+           laid_ <= runs_.size();
 }
 
 }

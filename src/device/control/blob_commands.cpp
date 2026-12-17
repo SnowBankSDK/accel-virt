@@ -62,7 +62,7 @@ bool BlobCommands::unref(ControlRequest &request, GpuResponse &response)
 {
     AV_SCOPE("BlobCommands::unref");
     const uint32_t resource = named_resource(request);
-    if (host_blobs_.release(resource) == Status::ok) {
+    if (unref_lent(request, resource) || host_blobs_.release(resource) == Status::ok) {
         recorder_.record_blob(0u, BlobAction::released, 0u, resource, 0u, 0u);
         return true;
     }
@@ -78,6 +78,17 @@ bool BlobCommands::unref(ControlRequest &request, GpuResponse &response)
     case Status::invalid_state: response.set(GpuResponse::err_invalid_parameter); return true;
     default: return false;
     }
+}
+
+bool BlobCommands::unref_lent(ControlRequest &request, uint32_t resource)
+{
+    AV_SCOPE("BlobCommands::unref_lent");
+    uint32_t ticket = HeldRequests::no_ticket;
+    if (!host_blobs_.gives_back_pages(resource) || held_.hold(request, host_answers_, ticket) != Status::ok)
+        return false;
+    const Status begun = host_blobs_.begin_release(resource, ticket);
+    if (begun != Status::ok) held_.conclude(ticket, host_blobs_.release(resource));
+    return true;
 }
 
 void BlobCommands::answer_once_unwritten(ControlRequest &request, uint32_t resource, GpuResponse &response)
@@ -171,7 +182,7 @@ bool BlobCommands::attach(ControlRequest &request, GpuResponse &response)
     const uint32_t resource = reader.read_u32();
     const uint32_t entries = reader.read_u32();
     if (!whole || !host_blobs_.contains(resource)) return false;
-    if (!host_blobs_.waits_for_backing(resource)) {
+    if (!host_blobs_.waits_for_backing(resource) && !host_blobs_.lends_pages(resource)) {
         response.set(attach_answers_.answer(host_blobs_.adopt(resource, request, attach_header_size, entries)));
         return true;
     }

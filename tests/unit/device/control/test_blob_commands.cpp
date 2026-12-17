@@ -128,6 +128,7 @@ public:
         if (map_info != nullptr) *map_info = mock.response_u32(24u);
         return mock.response_type();
     }
+    bool send_request(ControlRequest &request, std::uint32_t type) { return commands_.answer(request, type); }
     std::uint32_t send_type(std::uint32_t type, const GpuRequestBuilder &builder)
     {
         MockRequest mock(builder.bytes(), builder.size());
@@ -553,3 +554,41 @@ TEST(blob_commands_create, an_adopted_blob_the_host_has_no_memory_to_track_is_ou
       CHECK_EQ(fixture.host_blobs().live(), 0u);
       CHECK(!fixture.host_blobs().contains(host_blob));
   } }
+
+TEST(blob_commands_unref, a_blob_over_guest_pages_is_answered_once_they_are_back_or_at_once_if_the_request_cannot_wait)
+{ Fixture fixture;
+  CHECK_EQ(fixture.send(create_adopted(host_blob, 0x1000u)), ok_nodata);
+  CHECK_EQ(fixture.send(attach(host_blob, ram + 0x3000u, 0x1000u)), ok_nodata);
+  const GpuRequestBuilder unref = named(BlobCommands::resource_unref, host_blob);
+  MockRequest             mock(unref.bytes(), unref.size());
+  { ControlRequest request(fixture.host(), &mock);
+    CHECK(fixture.send_request(request, BlobCommands::resource_unref)); }
+  CHECK(!mock.answered());
+  CHECK_EQ(fixture.held().held(), 1u);
+  fixture.settle();
+  CHECK_EQ(mock.response_type(), ok_nodata);
+  CHECK_EQ(fixture.held().held(), 0u);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK_EQ(fixture.send(create_adopted(host_blob, 0x1000u)), ok_nodata);
+  CHECK_EQ(fixture.send(attach(host_blob, ram + 0x3000u, 0x1000u)), ok_nodata);
+  fixture.host().fail_allocation_at(1u);
+  CHECK_EQ(fixture.send(unref), ok_nodata);
+  CHECK(!fixture.host_blobs().contains(host_blob));
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u); }
+
+TEST(blob_commands_unref, a_blob_over_guest_pages_goes_at_once_when_no_more_requests_can_be_held)
+{ Fixture fixture;
+  CHECK_EQ(fixture.send(create_adopted(host_blob, 0x1000u)), ok_nodata);
+  CHECK_EQ(fixture.send(attach(host_blob, ram + 0x3000u, 0x1000u)), ok_nodata);
+  const GpuRequestBuilder filler = named(BlobCommands::resource_unref, 1u);
+  MockRequest             mock(filler.bytes(), filler.size());
+  std::uint32_t           tickets[av::HeldRequests::capacity] = {};
+  const av::StatusAnswers answers(err_unspec);
+  for (std::uint32_t &ticket : tickets) {
+      ControlRequest request(fixture.host(), &mock);
+      CHECK_STATUS(fixture.held().hold(request, answers, ticket), av::Status::ok);
+  }
+  CHECK_EQ(fixture.send(named(BlobCommands::resource_unref, host_blob)), ok_nodata);
+  CHECK(!fixture.host_blobs().contains(host_blob));
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  fixture.held().drop_all(); }

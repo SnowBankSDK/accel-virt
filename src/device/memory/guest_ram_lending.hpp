@@ -27,7 +27,17 @@ public:
     uint64_t start() const;
     bool     complete() const;
 
-    [[nodiscard]] Status lay(Host &host, ControlRequest &request, size_t offset, uint32_t entries);
+    [[nodiscard]] Status initialize(Host &host);
+    void                 close(Host &host);
+
+    [[nodiscard]] Status plan(Host &host, ControlRequest &request, size_t offset, uint32_t entries);
+    [[nodiscard]] Status lay(Host &host);
+    void                 uncover(Host &host);
+    void                 give_up();
+    bool                 given_up() const;
+    void                 begin_errand();
+    void                 end_errand();
+    bool                 on_errand() const;
     [[nodiscard]] Status verify(ControlRequest &request, size_t offset, uint32_t entries, uint32_t &next) const;
 
     [[nodiscard]] Status join(ContextPlane &plane, uint64_t key);
@@ -47,6 +57,9 @@ private:
 
     uint64_t              size_;
     int                   fd_;
+    void                 *lock_;
+    uint32_t              given_up_;
+    uint32_t              errands_;
     GuestPageOverlay      overlay_;
     GrowableArray<Holder> holders_;
 

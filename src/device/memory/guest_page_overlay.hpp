@@ -27,10 +27,12 @@ public:
     GuestPageOverlay(const GuestPageOverlay &) = delete;
     GuestPageOverlay &operator=(const GuestPageOverlay &) = delete;
 
-    [[nodiscard]] Status add(Host &host, ControlRequest &request, size_t offset, uint32_t entries, int fd,
-                             uint64_t size);
-    void                 restore(Host &host);
-    uint64_t             covered() const;
+    [[nodiscard]] Status plan(Host &host, ControlRequest &request, size_t offset, uint32_t entries, uint64_t size);
+    [[nodiscard]] Status lay(Host &host, int fd, const uint32_t &given_up);
+    void                 uncover(Host &host);
+    void                 release(Host &host);
+    uint64_t             planned() const;
+    bool                 whole() const;
     uint32_t             runs() const;
     uint32_t             extents() const;
     uint64_t             extent_address(uint32_t index) const;
@@ -43,6 +45,7 @@ private:
         void    *pointer_;
         uint64_t length_;
         uint64_t address_;
+        uint64_t offset_;
     };
 
     struct Extent {
@@ -50,14 +53,15 @@ private:
         uint64_t length_;
     };
 
-    [[nodiscard]] Status lay_entry(Host &host, uint64_t address, uint64_t length, int fd, uint64_t size);
-    [[nodiscard]] Status lay_run(Host &host, void *pointer, uint64_t length, uint64_t address, int fd);
+    [[nodiscard]] Status plan_entry(Host &host, uint64_t address, uint64_t length, uint64_t size);
+    [[nodiscard]] Status plan_run(void *pointer, uint64_t length, uint64_t address);
 
     LentPages           &lent_;
     GuestRamLending     &owner_;
     GrowableArray<Run>    runs_;
     GrowableArray<Extent> extents_;
-    uint64_t              covered_;
+    uint64_t              planned_;
+    uint32_t              laid_;
 
     friend struct GuestPageOverlayProbe;
 };

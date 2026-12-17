@@ -35,7 +35,7 @@ struct LentPagesProbe {
 };
 
 struct GuestPageOverlayProbe {
-    static void miscount(GuestPageOverlay &overlay, std::uint64_t by) { overlay.covered_ += by; }
+    static void miscount(GuestPageOverlay &overlay, std::uint64_t by) { overlay.planned_ += by; }
 };
 
 struct GuestRamLendingProbe {
@@ -117,7 +117,8 @@ public:
         MockRequest    mock(list.bytes(), list.size());
         ControlRequest request(host_, &mock);
         CHECK(lending != nullptr);
-        CHECK_STATUS(lending->lay(host_, request, header, 1u), Status::ok);
+        CHECK_STATUS(lending->plan(host_, request, header, 1u), Status::ok);
+        CHECK_STATUS(lending->lay(host_), Status::ok);
         return lending;
     }
 
@@ -134,7 +135,7 @@ TEST(guest_ram_lendings_join, the_same_pages_lent_through_another_plane_are_one_
 { Fixture fixture;
   GuestRamLending *const lender = fixture.lend_two_pages();
   CHECK_EQ(fixture.lendings().pages(), 2u);
-  GuestRamLending *const joined = fixture.lendings().join(ram + 2u * page, 2u * page, fixture.second(), 9u);
+  GuestRamLending *const joined = fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.second(), 9u);
   CHECK(joined == lender);
   CHECK_EQ(lender->holders(), 2u);
   CHECK_EQ(fixture.lendings().live(), 1u);
@@ -155,10 +156,10 @@ TEST(guest_ram_lendings_join, the_same_pages_lent_through_another_plane_are_one_
 TEST(guest_ram_lendings_join, anything_but_the_very_pages_from_another_plane_is_not_joined)
 { Fixture fixture;
   GuestRamLending *const lender = fixture.lend_two_pages();
-  CHECK(fixture.lendings().join(ram + 3u * page, 2u * page, fixture.second(), 9u) == nullptr);
-  CHECK(fixture.lendings().join(ram + 2u * page, 3u * page, fixture.second(), 9u) == nullptr);
-  CHECK(fixture.lendings().join(ram + 2u * page, 2u * page, fixture.first(), 8u) == nullptr);
-  CHECK(fixture.lendings().join(ram + 9u * page, 2u * page, fixture.second(), 9u) == nullptr);
+  CHECK(fixture.lendings().join(fixture.host(), ram + 3u * page, 2u * page, fixture.second(), 9u) == nullptr);
+  CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 3u * page, fixture.second(), 9u) == nullptr);
+  CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.first(), 8u) == nullptr);
+  CHECK(fixture.lendings().join(fixture.host(), ram + 9u * page, 2u * page, fixture.second(), 9u) == nullptr);
   CHECK_EQ(lender->holders(), 1u);
   CHECK(!lender->held_beyond(fixture.first()));
   CHECK(lender->held_beyond(fixture.second()));
@@ -173,9 +174,10 @@ TEST(guest_ram_lendings_join, a_lending_not_yet_whole_is_not_joined)
   list.add(ram + 2u * page, static_cast<std::uint32_t>(page));
   MockRequest    mock(list.bytes(), list.size());
   ControlRequest request(fixture.host(), &mock);
-  CHECK_STATUS(lender->lay(fixture.host(), request, header, 1u), Status::ok);
+  CHECK_STATUS(lender->plan(fixture.host(), request, header, 1u), Status::ok);
+  CHECK_STATUS(lender->lay(fixture.host()), Status::ok);
   CHECK(!lender->complete());
-  CHECK(fixture.lendings().join(ram + 2u * page, 2u * page, fixture.second(), 9u) == nullptr);
+  CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.second(), 9u) == nullptr);
   fixture.lendings().leave(fixture.host(), *lender, fixture.first(), 7u);
   CHECK_EQ(fixture.lendings().pages(), 0u); }
 
@@ -208,14 +210,109 @@ TEST(guest_ram_lendings_lend, a_pool_that_cannot_make_the_lending_closes_the_mem
   CHECK_EQ(fixture.lendings().live(), 0u);
   CHECK(fixture.lendings().invariants_hold()); }
 
+TEST(guest_ram_lendings_lend, a_lending_without_its_lock_is_not_made_and_the_memory_is_closed)
+{ Fixture fixture;
+  const int fd = make_memory(page);
+  fixture.host().fail_mutex_at(1u);
+  CHECK(fixture.lendings().lend(fixture.host(), page, fd, fixture.first(), 7u) == nullptr);
+  CHECK_EQ(fcntl(fd, F_GETFD), -1);
+  CHECK_EQ(fixture.lendings().live(), 0u);
+  CHECK(fixture.lendings().invariants_hold()); }
+
+TEST(guest_ram_lendings_errand_over, a_lending_left_during_its_errand_gives_the_pages_back_at_once_and_ends_with_the_errand)
+{ Fixture fixture;
+  GuestRamLending *const lender = fixture.lend_two_pages();
+  lender->begin_errand();
+  CHECK(!lender->complete());
+  CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.second(), 9u) == nullptr);
+  EntryList list(1u);
+  list.add(ram + 5u * page, static_cast<std::uint32_t>(page));
+  MockRequest    mock(list.bytes(), list.size());
+  ControlRequest request(fixture.host(), &mock);
+  CHECK_STATUS(lender->plan(fixture.host(), request, header, 1u), Status::invalid_state);
+  fixture.lendings().leave(fixture.host(), *lender, fixture.first(), 7u);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  CHECK_EQ(fixture.lendings().pages(), 0u);
+  CHECK_EQ(fixture.lendings().live(), 1u);
+  CHECK_STATUS(lender->lay(fixture.host()), Status::ok);
+  lender->uncover(fixture.host());
+  fixture.lendings().errand_over(fixture.host(), *lender);
+  CHECK_EQ(fixture.lendings().live(), 0u);
+  CHECK_EQ(fixture.host().live_mutexes(), 0u);
+  CHECK(fixture.lendings().invariants_hold()); }
+
+TEST(guest_ram_lendings_errand_over, a_lending_still_held_or_on_another_errand_stays)
+{ Fixture fixture;
+  GuestRamLending *const lender = fixture.lend_two_pages();
+  lender->begin_errand();
+  lender->begin_errand();
+  fixture.lendings().errand_over(fixture.host(), *lender);
+  CHECK(lender->on_errand());
+  CHECK_EQ(fixture.lendings().live(), 1u);
+  fixture.lendings().leave(fixture.host(), *lender, fixture.first(), 7u);
+  CHECK_EQ(fixture.lendings().live(), 1u);
+  lender->begin_errand();
+  fixture.lendings().errand_over(fixture.host(), *lender);
+  CHECK_EQ(fixture.lendings().live(), 1u);
+  fixture.lendings().errand_over(fixture.host(), *lender);
+  CHECK_EQ(fixture.lendings().live(), 0u);
+  GuestRamLending *const held = fixture.lend_two_pages();
+  held->begin_errand();
+  fixture.lendings().errand_over(fixture.host(), *held);
+  CHECK(held->complete());
+  fixture.lendings().leave(fixture.host(), *held, fixture.first(), 7u);
+  CHECK_EQ(fixture.lendings().live(), 0u); }
+
+TEST(guest_ram_lendings_join, pages_another_plane_is_giving_back_are_back_at_once_and_can_be_lent_anew)
+{ Fixture fixture;
+  GuestRamLending *const lender = fixture.lend_two_pages();
+  lender->give_up();
+  lender->begin_errand();
+  CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.second(), 9u) == nullptr);
+  CHECK_EQ(fixture.lendings().pages(), 0u);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  GuestRamLending *const anew = fixture.lend_two_pages();
+  CHECK(anew != lender);
+  lender->uncover(fixture.host());
+  fixture.lendings().errand_over(fixture.host(), *lender);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 2u * page);
+  fixture.lendings().leave(fixture.host(), *lender, fixture.first(), 7u);
+  CHECK_EQ(fixture.lendings().live(), 1u);
+  CHECK_EQ(fixture.lendings().pages(), 2u);
+  CHECK(anew->complete());
+  fixture.lendings().leave(fixture.host(), *anew, fixture.first(), 7u);
+  CHECK_EQ(fixture.lendings().live(), 0u); }
+
+TEST(guest_ram_lending, errands_are_counted_and_giving_up_stops_the_mapping)
+{ Fixture fixture;
+  GuestRamLending *const lending = fixture.lendings().lend(fixture.host(), page, make_memory(page), fixture.first(), 7u);
+  EntryList list(1u);
+  list.add(ram, static_cast<std::uint32_t>(page));
+  MockRequest    mock(list.bytes(), list.size());
+  ControlRequest request(fixture.host(), &mock);
+  CHECK_STATUS(lending->plan(fixture.host(), request, header, 1u), Status::ok);
+  lending->begin_errand();
+  lending->begin_errand();
+  lending->end_errand();
+  CHECK(lending->on_errand());
+  lending->end_errand();
+  CHECK(!lending->on_errand());
+  CHECK(!lending->given_up());
+  lending->give_up();
+  CHECK(lending->given_up());
+  CHECK_STATUS(lending->lay(fixture.host()), Status::invalid_state);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  fixture.lendings().leave(fixture.host(), *lending, fixture.first(), 7u);
+  CHECK_EQ(fixture.lendings().live(), 0u); }
+
 TEST(guest_ram_lendings_join, a_holder_list_that_cannot_grow_leaves_the_lending_as_it_was)
 { Fixture fixture;
   GuestRamLending *const lender = fixture.lend_two_pages();
   for (std::uint64_t key = 10u; key < 17u; key++)
-      CHECK(fixture.lendings().join(ram + 2u * page, 2u * page, fixture.second(), key) == lender);
+      CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.second(), key) == lender);
   CHECK_EQ(lender->holders(), 8u);
   fixture.host().fail_allocation_at(1u);
-  CHECK(fixture.lendings().join(ram + 2u * page, 2u * page, fixture.second(), 99u) == nullptr);
+  CHECK(fixture.lendings().join(fixture.host(), ram + 2u * page, 2u * page, fixture.second(), 99u) == nullptr);
   CHECK_EQ(lender->holders(), 8u);
   CHECK(lender->invariants_hold());
   for (std::uint64_t key = 10u; key < 17u; key++) fixture.lendings().leave(fixture.host(), *lender, fixture.second(), key);

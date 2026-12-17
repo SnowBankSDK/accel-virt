@@ -42,6 +42,7 @@ public:
                                 uint64_t named, uint32_t ticket);
     [[nodiscard]] Status create_over_guest(uint32_t id, uint32_t context, HostMemoryRequest request, uint64_t size);
     bool                 waits_for_backing(uint32_t id) const;
+    bool                 lends_pages(uint32_t id) const;
     [[nodiscard]] Status begin_adopting(uint32_t id, ControlRequest &request, size_t offset, uint32_t entries,
                                         uint32_t ticket);
     [[nodiscard]] Status adopt(uint32_t id, ControlRequest &request, size_t offset, uint32_t entries);
@@ -50,6 +51,8 @@ public:
     [[nodiscard]] Status map(uint32_t id, uint64_t offset, uint32_t &caching);
     [[nodiscard]] Status unmap(uint32_t id);
     [[nodiscard]] Status release(uint32_t id);
+    bool                 gives_back_pages(uint32_t id) const;
+    [[nodiscard]] Status begin_release(uint32_t id, uint32_t ticket);
     void                 release_all();
     bool                 contains(uint32_t id) const;
     bool                 owns(uint32_t context, uint32_t id) override;
@@ -77,7 +80,10 @@ private:
     void            settle_create(HostBlobErrand &errand, bool ran);
     void            settle_lend(HostBlobErrand &errand, bool ran);
     void            settle_alias(HostBlobErrand &errand, bool ran);
-    Status          lay_kept(const HostBlobErrand &errand, GuestRamLending &lending);
+    void            settle_lay(HostBlobErrand &errand);
+    void            settle_uncover(HostBlobErrand &errand);
+    Status          plan_kept(const HostBlobErrand &errand, GuestRamLending &lending);
+    Status          begin_work(HostBlobErrand::Kind kind, uint32_t id, HostBlob &blob, uint32_t ticket);
     Status          verify_kept(const HostBlobErrand &errand, HostBlob &blob, GuestRamLending &lending);
     void            conclude(const HostBlobErrand &errand, HostBlob *blob, Status status);
     uint32_t        next_serial();

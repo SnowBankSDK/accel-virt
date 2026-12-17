@@ -32,6 +32,7 @@ public:
     [[nodiscard]] Status adopt(std::uint32_t id, const MockRequest &prototype, std::size_t offset,
                                std::uint32_t entries);
     [[nodiscard]] Status release(std::uint32_t id);
+    [[nodiscard]] Status begin_release(std::uint32_t id, MockRequest &request);
     void                 release_all();
     [[nodiscard]] Status answered(MockRequest &request);
     bool                 settle();

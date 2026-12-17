@@ -13,11 +13,13 @@ namespace av {
 
 class ContextExecutor;
 class ContextPlane;
+class GuestRamLending;
+class Host;
 class HostBlobTable;
 
 class HostBlobErrand final : public Errand {
 public:
-    enum class Kind : uint8_t { create, lend, alias };
+    enum class Kind : uint8_t { create, lend, alias, lay, uncover };
 
     static constexpr uint32_t most_holders = 4u;
 
@@ -28,6 +30,7 @@ public:
     void lay(size_t offset, uint32_t entries);
     bool alias_from(ContextPlane &holder, uint64_t key);
     void place_through(ContextExecutor &executor);
+    void work_on(Host &host, GuestRamLending &lending);
     void answer(Status status, const AvHostMemory &memory);
 
     Kind                kind() const;
@@ -42,6 +45,7 @@ public:
     bool                places() const;
     Status              status() const;
     const AvHostMemory &memory() const;
+    GuestRamLending    *lending() const;
 
 protected:
     void run() override;
@@ -54,10 +58,13 @@ private:
     };
 
     void run_alias();
+    void run_uncover();
 
     HostBlobTable    &table_;
     ContextPlane     &plane_;
     ContextExecutor  *placer_;
+    Host             *host_;
+    GuestRamLending  *lending_;
     Kind              kind_;
     uint32_t          id_;
     uint32_t          serial_;

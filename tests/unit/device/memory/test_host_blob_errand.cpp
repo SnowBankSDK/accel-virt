@@ -2,13 +2,16 @@
 #include "device/abi/av_executor.h"
 #include "device/execution/context_executor.hpp"
 #include "device/execution/executor_library.hpp"
+#include "device/control/control_request.hpp"
 #include "device/execution/executor_shares.hpp"
+#include "device/memory/guest_ram_lendings.hpp"
 #include "device/memory/host_blob_errand.hpp"
 #include "device/memory/host_blob_table.hpp"
 #include "harness/context/recording_context_plane.hpp"
 #include "harness/executor/mock_executor_ops.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/host/mock_host.hpp"
+#include "harness/host/mock_request.hpp"
 #include "harness/memory/host_blob_maker.hpp"
 #include "proto/context/gl_context_options.hpp"
 #include "proto/context/sub_api.hpp"
@@ -16,6 +19,8 @@
 #include "proto/resources/host_memory_request.hpp"
 
 #include <cstdint>
+#include <cstring>
+#include <sys/mman.h>
 #include <unistd.h>
 
 using av::HostBlobErrand;
@@ -142,3 +147,33 @@ TEST(host_blob_errand_place_through, without_an_executor_the_plane_allocates_for
   CHECK_EQ(fixture.plane().last_memory().context, 4u);
   CHECK_EQ(fixture.plane().last_memory().key, blob);
   close_memory(errand.memory()); }
+
+TEST(host_blob_errand_work_on, the_pages_of_the_lending_named_are_mapped_and_given_back_by_the_thread_that_runs_it)
+{ Fixture fixture;
+  fixture.host().add_guest_ram(0x100000u, 0x10000u);
+  av::GuestRamLendings lendings(fixture.host());
+  const int            fd = memfd_create("lent", MFD_CLOEXEC);
+  CHECK_EQ(ftruncate(fd, static_cast<off_t>(page)), 0);
+  av::GuestRamLending *const lending = lendings.lend(fixture.host(), page, fd, fixture.plane(), blob);
+  CHECK(lending != nullptr);
+  std::uint8_t        entries[16u] = {};
+  const std::uint64_t address = 0x102000u;
+  const std::uint32_t length = 0x1000u;
+  std::memcpy(entries, &address, sizeof address);
+  std::memcpy(entries + 8u, &length, sizeof length);
+  av::MockRequest    mock(entries, sizeof entries);
+  av::ControlRequest request(fixture.host(), &mock);
+  CHECK_STATUS(lending->plan(fixture.host(), request, 0u, 1u), Status::ok);
+  HostBlobErrand lay(fixture.table(), fixture.plane(), HostBlobErrand::Kind::lay, blob, 1u);
+  lay.work_on(fixture.host(), *lending);
+  CHECK(lay.lending() == lending);
+  fixture.perform_on_worker(lay);
+  CHECK_STATUS(lay.status(), Status::ok);
+  CHECK_EQ(fixture.host().overlaid_bytes(), page);
+  HostBlobErrand uncover(fixture.table(), fixture.plane(), HostBlobErrand::Kind::uncover, blob, 2u);
+  uncover.work_on(fixture.host(), *lending);
+  fixture.perform_on_worker(uncover);
+  CHECK_STATUS(uncover.status(), Status::ok);
+  CHECK_EQ(fixture.host().overlaid_bytes(), 0u);
+  lendings.leave(fixture.host(), *lending, fixture.plane(), blob);
+  CHECK_EQ(lendings.live(), 0u); }
