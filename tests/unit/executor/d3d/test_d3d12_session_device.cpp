@@ -2963,6 +2963,94 @@ TEST(d3d12_session_device, a_share_of_a_texture_the_host_made_none_of_is_dropped
     backend.shut_down();
 }
 
+// Direct3D 12 reports mipped textures of these for every driver, and NVIDIA has them for one level and one layer only:
+// the host stores them with a fourth channel there, which no byte the application reads back may show.
+TEST(d3d12_session_device, a_mipped_array_of_each_96_bit_format_reads_back_every_byte_written_to_each_level_and_layer)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    av::D3d11HostDevice *device11 = nullptr;
+    av::D3d12HostDevice *device12 = nullptr;
+    av::HostShares      *shares = nullptr;
+    av::HostMemorySource *source = nullptr;
+    if (!host_devices(apis, device11, device12, shares, source)) return;
+    constexpr std::uint32_t r32g32b32_float = 6u, r32g32b32_sint = 8u, texel_bytes = 12u;
+    constexpr std::uint32_t edge = 16u, levels = 2u, layers = 3u, untouched = 0xcdu;
+    // Whole texels to a row, and not: 256 bytes is no multiple of 12.
+    constexpr std::uint32_t pitches[] = {768u, 256u};
+    constexpr std::uint32_t slot_bytes = 768u * edge, copied_bytes = slot_bytes * levels * layers, copies_heap = 128u << 10u;
+    constexpr std::uint32_t texture_id = 60u, written_heap = 61u, written_id = 62u, read_heap = 63u, read_id = 64u;
+    constexpr std::uint32_t allocator_id = 65u, list_id = 66u;
+    for (std::uint32_t format = r32g32b32_float; format <= r32g32b32_sint; format++)
+        for (const std::uint32_t pitch : pitches) {
+            av::D3dBackend    backend(rig.log);
+            av::SessionShares session;
+            CHECK(backend.initialize(*shared_as(session, shares, backend), rig.imports, device11, device12));
+            av::D3dLoopback wire(backend, rig.imports, source, region_bytes, lent_bytes);
+            make_frame(wire);
+            const std::uint64_t written = wire.open_memory(upload_memory, copies_heap);
+            const std::uint64_t read = wire.open_memory(readback_memory, copies_heap);
+            CHECK(written != 0u && read != 0u);
+            for (std::uint32_t at = 0u; at < copied_bytes; at++)
+                wire.memory(written)[at] = static_cast<std::uint8_t>(at * 31u + (at >> 8u) * 7u + format);
+            std::memset(wire.memory(read), untouched, copied_bytes);
+            CHECK(av_d3d12_CreateHeap12(wire, written_heap, heap_of(heap_upload), 0u, copies_heap, 0u, written, 0u));
+            CHECK(av_d3d12_CreateHeap12(wire, read_heap, heap_of(heap_readback), 0u, copies_heap, 0u, read, 0u));
+            CHECK(av_d3d12_CreatePlacedResource12(wire, written_id, written_heap, 0u, buffer_of(copied_bytes),
+                                                   state_generic_read, ClearValue{}, 0x7100000000ull));
+            CHECK(av_d3d12_CreatePlacedResource12(wire, read_id, read_heap, 0u, buffer_of(copied_bytes),
+                                                   state_copy_dest, ClearValue{}, 0x7200000000ull));
+            ResourceDesc texture = {};
+            texture.width = edge;
+            texture.dimension = dimension_texture2d;
+            texture.height = edge;
+            texture.depth_or_array = layers;
+            texture.mip_levels = levels;
+            texture.format = format;
+            texture.sample_count = 1u;
+            std::uint32_t hresult = 1u;
+            CHECK(av_d3d12_CreateCommittedResource12(wire, texture_id, heap_of(heap_default), 0u, texture,
+                                                      state_copy_dest, ClearValue{}, 0u, &hresult));
+            CHECK_EQ(hresult, 0u);
+            CHECK(av_d3d12_CreateCommandAllocator12(wire, allocator_id, 0u));
+            CHECK(av_d3d12_CreateCommandList12(wire, list_id, allocator_id, 0u, 0u));
+            for (const bool upload : {true, false}) {
+                for (std::uint32_t part = 0u; part < levels * layers; part++) {
+                    CopyLocation image = {}, rows = {};
+                    image.resource = texture_id;
+                    image.subresource = part;
+                    rows.offset = std::uint64_t{part} * slot_bytes;
+                    rows.resource = upload ? written_id : read_id;
+                    rows.type = 1u;
+                    rows.format = format;
+                    rows.width = edge >> (part % levels);
+                    rows.height = rows.width;
+                    rows.depth = 1u;
+                    rows.row_pitch = pitch;
+                    CHECK(av_d3d12_CopyTextureRegion12(wire, list_id, upload ? image : rows, 0u, 0u, 0u,
+                                                        upload ? rows : image, 0u, Box{}));
+                }
+                const Barrier to_read = {0u, 0u, texture_id, 0xffffffffu, state_copy_dest, state_copy_source, 0u, 0u};
+                if (upload) CHECK(av_d3d12_ResourceBarrier12(wire, list_id, 1u, &to_read));
+            }
+            CHECK(av_d3d12_CloseCommandList12(wire, list_id));
+            const std::uint32_t lists[1] = {list_id};
+            CHECK(av_d3d12_ExecuteCommandLists12(wire, queue, 1u, lists));
+            std::uint32_t removed = 1u;
+            CHECK(av_d3d12_Finish12(wire, &removed));
+            CHECK_EQ(removed, 0u);
+            std::uint32_t wrong = 0u;
+            for (std::uint32_t at = 0u; at < copied_bytes; at++) {
+                const std::uint32_t across = edge >> (at / slot_bytes % levels), within = at % slot_bytes;
+                const bool          texel = within / pitch < across && within % pitch < across * texel_bytes;
+                wrong += wire.memory(read)[at] != (texel ? wire.memory(written)[at] : untouched) ? 1u : 0u;
+            }
+            CHECK_EQ(wrong, 0u);
+            CHECK_EQ(wire.refused(), 0u);
+            backend.shut_down();
+        }
+}
+
 // Direct3D 12 reports these as textures whatever the driver answers, and NVIDIA has them in linear tiling only.
 TEST(d3d12_session_device, a_plain_texture_of_each_96_bit_format_is_made_on_a_gpu_that_has_it_in_linear_tiling_only)
 {
