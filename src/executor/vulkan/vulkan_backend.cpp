@@ -126,7 +126,7 @@ VulkanBackend::VulkanBackend(DriverLog &lines) : VulkanBackend(heap_, lines)
 
 VulkanBackend::VulkanBackend(BlockSource &blocks, DriverLog &lines)
     : heap_(), blocks_(blocks), gpu_(nullptr), source_(nullptr), listed_(), extensions_(blocks, Pool::paged),
-      application_(), devices_(blocks), lifecycle_(nullptr),
+      application_(), driver_{}, alone_{}, devices_(blocks), lifecycle_(nullptr),
       handles_(blocks), buffer_device_(), entry_owner_(), imports_(nullptr), types_(), types_learnt_(false), timing_(lines),
       templates_(blocks), layouts_(blocks), families_(blocks), host_waits_(blocks), park_clock_(), parked_(blocks, *this, park_clock_), frame_(nullptr, 0u),
       frame_command_(0u), framed_(false), replaying_(false), last_submit_(VK_SUCCESS), lines_(lines), fence_watch_(), spirv_(), issued_(), addresses_(blocks), copies_(blocks), vram_(blocks), bindable_(blocks), allocation_refusals_(), dedicated_(blocks), progress_(blocks),
@@ -159,6 +159,15 @@ void VulkanBackend::gate_lifecycle(HostLifecycleGate *gate)
 {
     AV_SCOPE("VulkanBackend::gate_lifecycle");
     lifecycle_ = gate;
+}
+
+// An instance loads the driver of every GPU of the host, and NVIDIA's keeps every submission of the process waiting for
+// milliseconds while one is made: a guest program that never uses that GPU is not to hold up those that do.
+void VulkanBackend::load_only(PFN_vkGetInstanceProcAddr driver)
+{
+    AV_SCOPE("VulkanBackend::load_only");
+    driver_.sType = VK_STRUCTURE_TYPE_DIRECT_DRIVER_LOADING_INFO_LUNARG;
+    driver_.pfnGetInstanceProcAddr = driver;
 }
 
 VkPhysicalDevice VulkanBackend::bound_device(VkInstance instance)
@@ -361,10 +370,19 @@ bool VulkanBackend::knows_handle(uint64_t raw, VulkanObjectKind kind) const
 Status VulkanBackend::enable_identity(VkInstanceCreateInfo &create)
 {
     AV_SCOPE("VulkanBackend::enable_identity");
-    const Status taken = extensions_.take(create.ppEnabledExtensionNames, create.enabledExtensionCount, 1u);
+    const Status taken = extensions_.take(create.ppEnabledExtensionNames, create.enabledExtensionCount, 2u);
     if (taken == Status::invalid_parameter) return Status::ok;
     if (taken != Status::ok) return taken;
     static_cast<void>(extensions_.add(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME));
+    if (driver_.pfnGetInstanceProcAddr != nullptr) {
+        static_cast<void>(extensions_.add(VK_LUNARG_DIRECT_DRIVER_LOADING_EXTENSION_NAME));
+        alone_.sType = VK_STRUCTURE_TYPE_DIRECT_DRIVER_LOADING_LIST_LUNARG;
+        alone_.pNext = create.pNext;
+        alone_.mode = VK_DIRECT_DRIVER_LOADING_MODE_EXCLUSIVE_LUNARG;
+        alone_.driverCount = 1u;
+        alone_.pDrivers = &driver_;
+        create.pNext = &alone_;
+    }
     create.ppEnabledExtensionNames = extensions_.names();
     create.enabledExtensionCount = extensions_.count();
     return Status::ok;
@@ -1932,6 +1950,7 @@ void VulkanBackend::shut_down()
     limits_learnt_ = false;
     descriptor_bytes_ = 0u;
     gpu_ = nullptr;
+    driver_ = {};
     ran_ = 0u;
 }
 

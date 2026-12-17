@@ -60,6 +60,8 @@ struct Driver {
     std::uint64_t answered_on = 0u;
     std::uint64_t resolved_through = 0u;
     std::uint32_t device_entries_asked_of_instances = 0u;
+    PFN_vkGetInstanceProcAddr loaded_alone = nullptr;
+    bool                      loading_asked = false;
 };
 
 Driver driver;
@@ -400,9 +402,20 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceVersion(uint32_t *version)
 { *version = VK_API_VERSION_1_3;
   return VK_SUCCESS; }
 
-VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *, const VkAllocationCallbacks *,
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *create, const VkAllocationCallbacks *,
                                                 VkInstance *out)
-{ *out = as_handle<VkInstance>(driver.physicals[driver.creating].instance);
+{ driver.loaded_alone = nullptr;
+  for (auto *next = static_cast<const VkBaseInStructure *>(create->pNext); next != nullptr; next = next->pNext) {
+      if (next->sType != VK_STRUCTURE_TYPE_DIRECT_DRIVER_LOADING_LIST_LUNARG) continue;
+      const auto *const alone = reinterpret_cast<const VkDirectDriverLoadingListLUNARG *>(next);
+      if (alone->mode == VK_DIRECT_DRIVER_LOADING_MODE_EXCLUSIVE_LUNARG && alone->driverCount == 1u)
+          driver.loaded_alone = alone->pDrivers[0].pfnGetInstanceProcAddr;
+  }
+  driver.loading_asked = false;
+  for (std::uint32_t at = 0u; at < create->enabledExtensionCount; at++)
+      if (std::strcmp(create->ppEnabledExtensionNames[at], VK_LUNARG_DIRECT_DRIVER_LOADING_EXTENSION_NAME) == 0)
+          driver.loading_asked = true;
+  *out = as_handle<VkInstance>(driver.physicals[driver.creating].instance);
   return VK_SUCCESS; }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *)
@@ -708,6 +721,21 @@ TEST(vulkan_backend_devices, an_ended_device_leaves_no_entry_point_behind_for_it
   CHECK_EQ(as_number(successor), as_number(ended));
   CHECK_EQ(static_cast<int>(rig.operation_result(successor)), static_cast<int>(VK_ERROR_DEVICE_LOST));
   CHECK_EQ(driver.answers, 1u); }
+
+TEST(vulkan_backend_devices, an_instance_loads_the_driver_of_its_own_gpu_and_no_other_until_the_session_ends)
+{ Rig rig;
+  rig.create_instance(0u);
+  CHECK(driver.loaded_alone == nullptr);
+  CHECK(!driver.loading_asked);
+  rig.backend().load_only(&vkGetInstanceProcAddr);
+  rig.create_instance(1u);
+  CHECK(driver.loaded_alone == &vkGetInstanceProcAddr);
+  CHECK(driver.loading_asked);
+  rig.backend().shut_down();
+  driver.physicals[0].instance = 0x140u;
+  rig.create_instance(0u);
+  CHECK(driver.loaded_alone == nullptr);
+  CHECK(!driver.loading_asked); }
 
 // The session ends every object a guest left alive; this driver made none of them real.
 extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *) {}

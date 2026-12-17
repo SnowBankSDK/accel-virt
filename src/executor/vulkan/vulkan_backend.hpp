@@ -85,6 +85,7 @@ public:
     void use_vram(ByteLedger *vram, ByteLedger *host);
     void stage_mapped_memory(bool staged);
     void gate_lifecycle(HostLifecycleGate *gate);
+    void load_only(PFN_vkGetInstanceProcAddr driver);
     void initialize(const HostGpu &gpu, HostMemorySource *source, ImportTable &imports);
 
     bool knows(uint32_t command_id) const override;
@@ -895,6 +896,8 @@ private:
     PhysicalDeviceList listed_;
     ExtensionNames     extensions_;
     VkApplicationInfo  application_;
+    VkDirectDriverLoadingInfoLUNARG driver_;
+    VkDirectDriverLoadingListLUNARG alone_;
     ObjectPool<GuestDevice> devices_;
     HostLifecycleGate *lifecycle_;
     HostObjectRegistry<uint64_t, VulkanObjectKind, uint64_t> handles_;

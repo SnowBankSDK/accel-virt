@@ -27,6 +27,8 @@ TEST(loader_host_apis_device, a_pinned_executor_opens_devices_only_on_the_gpu_it
       CHECK(pin.admits(uuid));
       CHECK((host.sub_apis(index) & AV_EXECUTOR_SUB_API_D3D) != 0u);
       CHECK(host.d3d11_device(index) != nullptr);
+      CHECK(host.vulkan_driver(index) != nullptr);
   }
+  CHECK(host.vulkan_driver(1u) == nullptr);
   CHECK(host.d3d11_device(1u) == nullptr);
   host.close(); }

@@ -1,6 +1,7 @@
 #ifndef AV_LOADER_HOST_APIS_HPP
 #define AV_LOADER_HOST_APIS_HPP
 
+#include "executor/shim/vulkan_driver.hpp"
 #include "executor/shim/vulkan_vram_budget.hpp"
 #include "device/shim/posix_lock.hpp"
 #include "executor/host_apis.hpp"
@@ -60,6 +61,7 @@ public:
     ClFreedMemory      *cl_freed(uint32_t index) override;
     HostRamLedger      *host_ram_ledger() override;
     HostLifecycleGate  *lifecycle_gate(uint32_t index) override;
+    PFN_vkGetInstanceProcAddr vulkan_driver(uint32_t index) override;
     const VramGate     &vram_gate() const;
 
 private:
@@ -85,6 +87,7 @@ private:
     ObjectStorage<HostShares>  shares_[HostGpuSet::max_gpus];
     VramLedger  ledgers_[HostGpuSet::max_gpus];
     VulkanVramBudget budgets_[HostGpuSet::max_gpus];
+    VulkanDriver drivers_[HostGpuSet::max_gpus];
     ClFreedMemory cl_freed_[HostGpuSet::max_gpus];
     ProcMemoryGauge gauge_;
     HostRamLedger host_ram_;

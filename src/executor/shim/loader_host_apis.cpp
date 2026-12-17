@@ -97,6 +97,7 @@ void LoaderHostApis::enumerate()
             ledgers_[i].share_host_ram(&host_ram_);
         else
             ledgers_[i].spill_to(&host_ram_);
+        static_cast<void>(drivers_[i].find(uuids_[i].raw()));
         budgets_[i].bind(devices[at]);
         ledgers_[i].follow(&budgets_[i]);
         if (opencl_devices_[i].find(uuids_[i].raw())) sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENCL;
@@ -136,6 +137,7 @@ void LoaderHostApis::close()
         sources_[i].destroy();
         compositors_[i].close();
         opencl_devices_[i].forget();
+        drivers_[i].forget();
     }
     if (instance_ != nullptr) vkDestroyInstance(static_cast<VkInstance>(instance_), nullptr);
     instance_ = nullptr;
@@ -202,6 +204,12 @@ HostLifecycleGate *LoaderHostApis::lifecycle_gate(uint32_t index)
 {
     AV_SCOPE("LoaderHostApis::lifecycle_gate");
     return index < count_ ? lifecycles_.of(uuids_[index].raw()) : nullptr;
+}
+
+PFN_vkGetInstanceProcAddr LoaderHostApis::vulkan_driver(uint32_t index)
+{
+    AV_SCOPE("LoaderHostApis::vulkan_driver");
+    return index < count_ ? drivers_[index].entry() : nullptr;
 }
 
 const VramGate &LoaderHostApis::vram_gate() const

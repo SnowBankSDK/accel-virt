@@ -32,7 +32,7 @@ bool hardware(const std::uint8_t *uuid)
 {
     VkApplicationInfo application = {};
     application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    application.apiVersion = VK_API_VERSION_1_1;
+    application.apiVersion = (1u << 22) | (1u << 12);
     VkInstanceCreateInfo created = {};
     created.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     created.pApplicationInfo = &application;

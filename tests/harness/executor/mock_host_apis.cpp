@@ -128,6 +128,8 @@ HostLifecycleGate *MockHostApis::lifecycle_gate(uint32_t index)
     return index < max_gpus && given_lifecycle_[index] != nullptr ? given_lifecycle_[index] : &lifecycle_;
 }
 
+PFN_vkGetInstanceProcAddr MockHostApis::vulkan_driver(uint32_t) { return nullptr; }
+
 HostMemorySource *MockHostApis::memory_source(uint32_t index)
 {
     __atomic_fetch_add(&questions_, 1u, __ATOMIC_RELAXED);

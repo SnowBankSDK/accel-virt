@@ -57,6 +57,7 @@ public:
     HostRamLedger      *host_ram_ledger() override;
     HostRamLedger      &host_ram();
     HostLifecycleGate  *lifecycle_gate(uint32_t index) override;
+    PFN_vkGetInstanceProcAddr vulkan_driver(uint32_t index) override;
 
 private:
     struct Gpu {

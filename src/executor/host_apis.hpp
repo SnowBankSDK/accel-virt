@@ -2,6 +2,7 @@
 #define AV_HOST_APIS_HPP
 
 #include <stdint.h>
+#include <vulkan/vulkan_core.h>
 
 namespace av {
 
@@ -40,6 +41,7 @@ public:
     virtual ClFreedMemory      *cl_freed(uint32_t index) = 0;
     virtual HostRamLedger      *host_ram_ledger() = 0;
     virtual HostLifecycleGate  *lifecycle_gate(uint32_t index) = 0;
+    virtual PFN_vkGetInstanceProcAddr vulkan_driver(uint32_t index) = 0;
 
 protected:
     HostApis() = default;
