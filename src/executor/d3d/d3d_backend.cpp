@@ -2440,7 +2440,8 @@ HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, uint32_t subresourc
     // A Map that may not wait leaves the flush to DXVK's heuristic, which never flushes for it under
     // d3d11.reproducibleCommandStream: a copy not yet submitted (signal failed in await_gpu_unlocked) would wait
     // out the backstop.
-    if (result == DXGI_ERROR_WAS_STILL_DRAWING) device11_->context()->Flush();
+    const bool waited = result == DXGI_ERROR_WAS_STILL_DRAWING;
+    if (waited) device11_->context()->Flush();
     PollBudget polls(clock_, 0u, readback_pause_nanoseconds, backstop_nanoseconds);
     while (result == DXGI_ERROR_WAS_STILL_DRAWING && !device11_->lost()) {
         device11_->unlock();
@@ -2450,9 +2451,11 @@ HRESULT D3dBackend::map_when_copied(ID3D11Resource *staging, uint32_t subresourc
         result = device11_->context()->Map(staging, subresource, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
     }
     device11_->select(states_.selected());
-    if (result != DXGI_ERROR_WAS_STILL_DRAWING) return result;
+    // The runtime's Map can report the loss before the device's sessions are told of it.
+    const bool removed = result == DXGI_ERROR_DEVICE_REMOVED;
+    if (!waited || (result != DXGI_ERROR_WAS_STILL_DRAWING && !removed)) return result;
     const uint64_t waited_ms = (clock_.now_nanoseconds() - started) / nanoseconds_per_ms;
-    if (device11_->lost()) {
+    if (removed || device11_->lost()) {
         LogLine(lines_)
             .text("a readback's copy was not done when the device was lost, after ")
             .number(waited_ms)
