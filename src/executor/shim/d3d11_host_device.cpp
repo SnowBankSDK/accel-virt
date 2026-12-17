@@ -248,17 +248,30 @@ bool D3d11HostDevice::map_surface(uint32_t domain, uint64_t surface, uint32_t wa
     const bool submitted = into != nullptr && copies_.submit(device_, context_, from, into, &whole, 1u, fence, value);
     if (from != nullptr) from->Release();
     unlock();
-    if (!submitted || !copies_.wait(fence, value, wait_ms)) return false;
-    lock(nullptr);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    const bool ok = usable() && read_ != nullptr && !read_mapped_ &&
-                    SUCCEEDED(context_->Map(read_, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped));
-    if (ok) {
-        read_mapped_ = true;
-        view = AvFrameView{static_cast<const uint8_t *>(mapped.pData), mapped.RowPitch, width, height, 0u};
+    if (!submitted || !copies_.wait(fence, value, wait_ms) || !map_read(wait_ms, mapped)) return false;
+    view = AvFrameView{static_cast<const uint8_t *>(mapped.pData), mapped.RowPitch, width, height, 0u};
+    return true;
+}
+
+// DXVK holds a texture for in use until its own thread has seen the submission end, which is after the fence of that
+// submission is signalled: a map that may not wait is refused for as long.
+bool D3d11HostDevice::map_read(uint32_t wait_ms, D3D11_MAPPED_SUBRESOURCE &mapped)
+{
+    AV_SCOPE("D3d11HostDevice::map_read");
+    constexpr uint64_t poll_nanoseconds = 20000u;
+    constexpr uint64_t nanoseconds_per_ms = 1000000u;
+    PollBudget         polls(clock_, 0u, poll_nanoseconds, wait_ms * nanoseconds_per_ms);
+    while (polls.next()) {
+        lock(nullptr);
+        const HRESULT result = usable() && read_ != nullptr && !read_mapped_
+                                   ? context_->Map(read_, 0u, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)
+                                   : DXGI_ERROR_DEVICE_REMOVED;
+        read_mapped_ = read_mapped_ || SUCCEEDED(result);
+        unlock();
+        if (result != DXGI_ERROR_WAS_STILL_DRAWING) return SUCCEEDED(result);
     }
-    unlock();
-    return ok;
+    return false;
 }
 
 void D3d11HostDevice::unmap_surface(uint64_t)

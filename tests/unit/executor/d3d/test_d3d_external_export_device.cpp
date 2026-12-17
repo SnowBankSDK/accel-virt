@@ -535,6 +535,38 @@ TEST(d3d_external_export_device, a_shared_texture_is_handed_with_the_layout_it_w
     }
 }
 
+TEST(d3d_external_export_device, a_surface_is_mapped_after_every_frame_drawn_into_it_and_shows_that_frame)
+{
+    constexpr std::uint32_t across = 128u, down = 128u, frames = 4000u;
+    ExportRig rig;
+    if (!rig.usable()) return;
+    av::ExecutorRoot &root = rig.root();
+    for (std::uint32_t id = 1u; id <= 3u; id++)
+        CHECK(av_d3d_CreateResource(rig.wire(), id, texture(across, down, id == 1u ? misc_shared : 0u),
+                                    id == 1u ? surface : 0u, 0u, 0u));
+    rig.fill(2u, across, down);
+    static const std::uint8_t dark[across * down * 4u] = {};
+    const Box                 whole = {0u, 0u, 0u, across, down, 1u};
+    CHECK(av_d3d_UpdateSubresource(rig.wire(), 3u, 0u, 1u, whole, across * 4u, 0u, 0u, dark, sizeof dark));
+    std::uint32_t refused = 0u, stale = 0u;
+    for (std::uint32_t frame = 0u; frame < frames; frame++) {
+        const bool bright = frame % 2u == 0u;
+        CHECK(av_d3d_CopyResource(rig.wire(), 1u, bright ? 2u : 3u));
+        AvFrameView view = {};
+        if (!root.map_surface(rig.domain(), surface, 1000u, view)) {
+            refused++;
+            continue;
+        }
+        const std::uint8_t *const last = view.pixels + std::size_t{view.row_pitch} * (down - 1u) + (across - 1u) * 4u;
+        stale += last[3] != (bright ? 0xffu : 0u) ? 1u : 0u;
+        root.unmap_surface(rig.domain(), surface);
+    }
+    if (refused != 0u || stale != 0u)
+        std::fprintf(stderr, "of %u frames %u were not mapped and %u showed another frame\n", frames, refused, stale);
+    CHECK_EQ(refused, 0u);
+    CHECK_EQ(stale, 0u);
+}
+
 TEST(d3d_external_export_device, the_direct_export_and_a_linear_copy_are_timed_at_a_desktop_s_size)
 {
     constexpr std::uint32_t across = 2560u, down = 1440u, frames = 240u;

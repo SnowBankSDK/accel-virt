@@ -26,6 +26,7 @@
 struct ID3D11Device5;
 struct ID3D11DeviceContext4;
 struct ID3DDeviceContextState;
+struct D3D11_MAPPED_SUBRESOURCE;
 struct D3D11_TEXTURE2D_DESC;
 struct D3D11_TEXTURE2D_DESC1;
 struct ID3D11Texture2D;
@@ -150,6 +151,7 @@ private:
     void               retire_locked();
     ID3D11Texture2D   *readable_like(ID3D11Texture2D *texture);
     void               drop_read();
+    [[nodiscard]] bool map_read(uint32_t wait_ms, D3D11_MAPPED_SUBRESOURCE &mapped);
     [[nodiscard]] bool stage(uint32_t domain, uint64_t id, D3D11_TEXTURE2D_DESC &wanted);
     [[nodiscard]] bool drain(const D3D11_TEXTURE2D_DESC &wanted, uint8_t *pixels, uint32_t stride, uint32_t width,
                              uint32_t height);
