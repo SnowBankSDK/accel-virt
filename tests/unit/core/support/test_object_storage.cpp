@@ -2,6 +2,9 @@
 #include "core/support/status.hpp"
 #include "harness/framework/test_registry.hpp"
 
+#include <cstring>
+#include <new>
+
 using av::ObjectStorage;
 using av::Status;
 
@@ -21,6 +24,18 @@ private:
 };
 
 }
+
+constinit ObjectStorage<long> started_by_the_compiler;
+
+TEST(object_storage, a_static_one_needs_no_code_to_start_and_one_made_at_run_time_leaves_its_room_untouched)
+{ CHECK(!started_by_the_compiler.constructed());
+  alignas(ObjectStorage<long[512]>) static unsigned char room[sizeof(ObjectStorage<long[512]>)];
+  std::memset(room, 0x5A, sizeof room);
+  auto *const storage = ::new (static_cast<void *>(room)) ObjectStorage<long[512]>();
+  CHECK(!storage->constructed());
+  std::size_t kept = 0u;
+  for (const unsigned char byte : room) kept += byte == 0x5Au ? 1u : 0u;
+  CHECK(kept >= sizeof(long[512])); }
 
 TEST(object_storage, starts_empty)
 { const ObjectStorage<Counted> storage;
