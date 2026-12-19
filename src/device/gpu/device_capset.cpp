@@ -30,7 +30,7 @@ void DeviceCapset::describe(uint32_t gpu_index, uint32_t sub_apis, uint64_t feat
     const uint32_t type = gpu.device_type() > GpuIdentity::cpu ? GpuIdentity::other_gpu : gpu.device_type();
     const uint64_t host_ram = HostRamPolicy(host_ram_reserve_mib_).budget_for(total, host_.guest_memory_bytes());
     const uint64_t vram = VramPolicy(vram_reserve_mib_).cap_for(gpu.local_memory());
-    const uint64_t local = type == GpuIdentity::integrated_gpu && host_ram != 0u && host_ram < vram ? host_ram : vram;
+    const uint64_t local = type == GpuIdentity::integrated_gpu && host_ram < vram ? host_ram : vram;
     info_ = CapsetInfo(ProtocolVersion(ProtocolVersion::current_major, ProtocolVersion::current_minor),
                        sub_apis, DeviceContextTable::max_contexts,
                        RingHeader::lowest_order, RingHeader::highest_order, features,

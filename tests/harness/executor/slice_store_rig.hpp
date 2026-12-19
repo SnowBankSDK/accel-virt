@@ -3,6 +3,7 @@
 
 #include "core/log/driver_log.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
 #include "harness/icd/recording_log.hpp"
 #include "harness/platform/mock_platform.hpp"
@@ -35,6 +36,7 @@ private:
 
     MockPlatform       platform_;
     MockMemoryExporter exporter_;
+    MemoryBudgetRule   rule_;
     HostMemorySource   source_;
     RecordingLog       sink_;
     DriverLog          lines_;

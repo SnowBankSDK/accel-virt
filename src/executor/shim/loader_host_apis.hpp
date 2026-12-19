@@ -9,6 +9,7 @@
 #include "executor/shim/compositor_device.hpp"
 #include "executor/shim/compositor_memory.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/shim/d3d11_host_device.hpp"
 #include "executor/shim/d3d12_host_device.hpp"
 #include "executor/shim/d3d9_host_device.hpp"
@@ -47,18 +48,19 @@ public:
     void     gpu_uuid(uint32_t index, uint8_t *out) override;
     uint32_t sub_apis(uint32_t index) override;
     int32_t  render_minor(uint32_t index) override;
-    const GlDisplay    *gl_display(uint32_t index) override;
-    const OpenClDevice *opencl_device(uint32_t index) override;
-    D3d11HostDevice    *d3d11_device(uint32_t index) override;
-    D3d12HostDevice    *d3d12_device(uint32_t index) override;
-    D3d9HostDevice     *d3d9_device(uint32_t index) override;
-    SharedSurfaces     *surfaces(uint32_t index) override;
-    HostShares         *shares(uint32_t index) override;
-    HostMemorySource   *memory_source(uint32_t index) override;
-    VramLedger         *vram_ledger(uint32_t index) override;
-    ClFreedMemory      *cl_freed(uint32_t index) override;
-    HostRamLedger      *host_ram_ledger() override;
-    HostLifecycleGate  *lifecycle_gate(uint32_t index) override;
+    const GlDisplay        *gl_display(uint32_t index) override;
+    const OpenClDevice     *opencl_device(uint32_t index) override;
+    D3d11HostDevice        *d3d11_device(uint32_t index) override;
+    D3d12HostDevice        *d3d12_device(uint32_t index) override;
+    D3d9HostDevice         *d3d9_device(uint32_t index) override;
+    SharedSurfaces         *surfaces(uint32_t index) override;
+    HostShares             *shares(uint32_t index) override;
+    HostMemorySource       *memory_source(uint32_t index) override;
+    VramLedger             *vram_ledger(uint32_t index) override;
+    const MemoryBudgetRule *memory_rule(uint32_t index) override;
+    ClFreedMemory          *cl_freed(uint32_t index) override;
+    HostRamLedger          *host_ram_ledger() override;
+    HostLifecycleGate      *lifecycle_gate(uint32_t index) override;
     const VramGate     &vram_gate() const;
 
 private:
@@ -83,6 +85,7 @@ private:
     ObjectStorage<SharedSurfaces> surfaces_[HostGpuSet::max_gpus];
     ObjectStorage<HostShares>  shares_[HostGpuSet::max_gpus];
     VramLedger  ledgers_[HostGpuSet::max_gpus];
+    MemoryBudgetRule rules_[HostGpuSet::max_gpus];
     VulkanVramBudget budgets_[HostGpuSet::max_gpus];
     ClFreedMemory cl_freed_[HostGpuSet::max_gpus];
     ProcMemoryGauge gauge_;

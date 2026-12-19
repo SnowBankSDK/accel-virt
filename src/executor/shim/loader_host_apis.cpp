@@ -22,7 +22,7 @@ LoaderHostApis::LoaderHostApis(ExecutorLog &log) : LoaderHostApis(log, EnvSettin
 LoaderHostApis::LoaderHostApis(ExecutorLog &log, const char *pinned_gpu)
     : pin_(pinned_gpu), instance_(nullptr), uuids_{}, sub_apis_{}, opencl_devices_{},
       lifecycles_(), gl_displays_{}, d3d_runtime_(), d3d11_devices_{}, d3d12_devices_{}, d3d9_devices_{}, heap_(), surfaces_{},
-      shares_{}, ledgers_{}, gauge_(), host_ram_(), vram_gate_(*this, heap_, log.sessions()), reopen_lock_(), reopened_{}, count_(0u), opened_(false)
+      shares_{}, ledgers_{}, rules_{}, gauge_(), host_ram_(), vram_gate_(*this, heap_, log.sessions()), reopen_lock_(), reopened_{}, count_(0u), opened_(false)
 {
     AV_SCOPE("LoaderHostApis::LoaderHostApis");
     host_ram_.watch(&gauge_);
@@ -83,11 +83,8 @@ void LoaderHostApis::enumerate()
         sub_apis_[i] = AV_EXECUTOR_SUB_API_VULKAN;
         VkPhysicalDeviceMemoryProperties memory = {};
         vkGetPhysicalDeviceMemoryProperties(devices[at], &memory);
-        uint64_t local = 0u;
-        for (uint32_t heap = 0u; heap < memory.memoryHeapCount; heap++)
-            if ((memory.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
-                local += memory.memoryHeaps[heap].size;
-        ledgers_[i].learn(local);
+        rules_[i].learn(memory);
+        ledgers_[i].learn(rules_[i].video_bytes());
         VkPhysicalDeviceProperties properties = {};
         vkGetPhysicalDeviceProperties(devices[at], &properties);
         // An integrated GPU's device memory and a CPU device's are the host's RAM: what the guest takes there the VM's host
@@ -95,12 +92,12 @@ void LoaderHostApis::enumerate()
         if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
             properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
             ledgers_[i].share_host_ram(&host_ram_);
-        budgets_[i].bind(devices[at]);
+        budgets_[i].bind(devices[at], rules_[i]);
         ledgers_[i].follow(&budgets_[i]);
         if (opencl_devices_[i].find(uuids_[i].raw())) sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENCL;
         HostLifecycleGate *const gate = lifecycles_.add(uuids_[i].raw(), identity.driver());
         if (compositors_[i].open(uuids_[i].raw(), gate))
-            static_cast<void>(sources_[i].construct(exporters_[i].object(), heap_));
+            static_cast<void>(sources_[i].construct(exporters_[i].object(), heap_, rules_[i]));
         if (gate != nullptr && gl_displays_[i].open(uuids_[i].raw(), *gate)) {
             sub_apis_[i] |= AV_EXECUTOR_SUB_API_OPENGL;
             gl_displays_[i].learn_dma_buf_driver(identity.dma_buf_driver());
@@ -174,6 +171,12 @@ VramLedger *LoaderHostApis::vram_ledger(uint32_t index)
 {
     AV_SCOPE("LoaderHostApis::vram_ledger");
     return index < count_ ? &ledgers_[index] : nullptr;
+}
+
+const MemoryBudgetRule *LoaderHostApis::memory_rule(uint32_t index)
+{
+    AV_SCOPE("LoaderHostApis::memory_rule");
+    return index < count_ ? &rules_[index] : nullptr;
 }
 
 ClFreedMemory *LoaderHostApis::cl_freed(uint32_t index)

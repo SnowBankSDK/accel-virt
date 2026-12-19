@@ -2,8 +2,8 @@
 
 namespace av {
 
-MockHostApis::MockHostApis() : gpus_{}, count_(0u), questions_(0u), ledger_questions_(0u), log_(), lines_(log_, "shares: "), d3d11_(lines_), d3d11_index_(max_gpus), gl_(nullptr), heap_(), surfaces_(heap_),
-      shares_(heap_, lines_), exporter_(), source_(exporter_, heap_), ledger_(), host_ram_(), lifecycle_(), given_lifecycle_{},
+MockHostApis::MockHostApis() : gpus_{}, rules_{}, count_(0u), questions_(0u), ledger_questions_(0u), log_(), lines_(log_, "shares: "), d3d11_(lines_), d3d11_index_(max_gpus), gl_(nullptr), heap_(), surfaces_(heap_),
+      shares_(heap_, lines_), exporter_(), source_(exporter_, heap_, rules_[0]), ledger_(), host_ram_(), lifecycle_(), given_lifecycle_{},
       memory_withheld_(false) {}
 
 void MockHostApis::add_gpu(const uint8_t *uuid, uint32_t sub_apis)
@@ -13,6 +13,11 @@ void MockHostApis::add_gpu(const uint8_t *uuid, uint32_t sub_apis)
     for (uint32_t i = 0u; i < uuid_bytes; i++) gpu.uuid[i] = uuid[i];
     gpu.sub_apis = sub_apis;
     count_++;
+}
+
+void MockHostApis::learn_memory(uint32_t index, const VkPhysicalDeviceMemoryProperties &memory)
+{
+    if (index < max_gpus) rules_[index].learn(memory);
 }
 
 uint32_t MockHostApis::questions() const { return __atomic_load_n(&questions_, __ATOMIC_RELAXED); }
@@ -104,6 +109,12 @@ HostShares *MockHostApis::shares(uint32_t index)
 uint32_t MockHostApis::ledger_questions() const
 {
     return __atomic_load_n(&ledger_questions_, __ATOMIC_RELAXED);
+}
+
+const MemoryBudgetRule *MockHostApis::memory_rule(uint32_t index)
+{
+    __atomic_fetch_add(&questions_, 1u, __ATOMIC_RELAXED);
+    return index < count_ ? &rules_[index] : nullptr;
 }
 
 VramLedger *MockHostApis::vram_ledger(uint32_t index)
