@@ -8,6 +8,7 @@
 #include "harness/host/mock_host.hpp"
 #include "proto/context/capset_info.hpp"
 #include "proto/context/gpu_identity.hpp"
+#include "proto/context/host_ram_policy.hpp"
 #include "proto/context/sub_api.hpp"
 #include "proto/context/protocol_version.hpp"
 
@@ -19,6 +20,7 @@ using av::DeviceCapset;
 using av::GpuIdentity;
 using av::HostViolation;
 using av::HostFeasibility;
+using av::HostRamPolicy;
 using av::MockHost;
 using av::Status;
 using av::SubApi;
@@ -56,7 +58,7 @@ TEST(device_capset_describe, offers_vulkan_every_ring_order_and_the_bound_gpu)
   CHECK_EQ(info.gpu().device_id(), 0x744Cu);
   CHECK_EQ(info.gpu().device_type(), GpuIdentity::integrated_gpu);
   CHECK(std::memcmp(info.gpu().uuid(), second, sizeof second) == 0);
-  CHECK_EQ(info.gpu().shared_memory(), 0u);
+  CHECK_EQ(info.gpu().shared_memory(), HostRamPolicy::least_budget);
   CHECK(std::strcmp(info.gpu().name(), "radeon") == 0);
   std::uint8_t bytes[CapsetInfo::encoded_size] = {};
   CHECK_STATUS(info.encode(bytes, sizeof bytes), Status::ok);
@@ -212,19 +214,21 @@ TEST(device_capset_host_ram, an_explicit_reserve_replaces_the_desktop_s_auto_sha
   capset.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(host));
   CHECK_EQ(capset.info().gpu().shared_memory(), 19ull << 30); }
 
-TEST(device_capset_host_ram, a_host_whose_meminfo_cannot_be_read_or_parsed_declares_no_budget)
+TEST(device_capset_host_ram, a_host_whose_meminfo_cannot_be_read_or_parsed_declares_the_least_budget_and_the_least_floor)
 { MockHost without;
   without.add_gpu(first);
   without.set_guest_memory_bytes(9ull << 30);
   DeviceCapset none(without);
   none.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(without));
-  CHECK_EQ(none.info().gpu().shared_memory(), 0u);
+  CHECK_EQ(none.info().gpu().shared_memory(), HostRamPolicy::least_budget);
+  CHECK_EQ(none.info().host_ram_floor(), HostRamPolicy::least_floor);
   MockHost garbled;
   garbled.add_gpu(first);
   meminfo(garbled, "nothing useful\n");
   DeviceCapset broken(garbled);
   broken.describe(0u, static_cast<std::uint32_t>(SubApi::vulkan), decided(garbled));
-  CHECK_EQ(broken.info().gpu().shared_memory(), 0u); }
+  CHECK_EQ(broken.info().gpu().shared_memory(), HostRamPolicy::least_budget);
+  CHECK_EQ(broken.info().host_ram_floor(), HostRamPolicy::least_floor); }
 
 TEST(device_capset_host_ram, an_integrated_gpu_advertises_no_more_local_memory_than_the_host_ram_it_takes)
 { MockHost host;

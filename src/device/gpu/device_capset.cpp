@@ -35,7 +35,7 @@ void DeviceCapset::describe(uint32_t gpu_index, uint32_t sub_apis, uint64_t feat
     // a GPU whose memory is that RAM is a figure Windows is told once: it is sized by what the host has available now.
     const HostRamPolicy policy(host_ram_reserve_mib_);
     const uint64_t      shared = policy.video_told(host_ram, policy.budget_within(host_ram, total, available, guest_ram_owed()));
-    const uint64_t local = type == GpuIdentity::integrated_gpu && host_ram != 0u && shared < vram ? shared : vram;
+    const uint64_t local = type == GpuIdentity::integrated_gpu && shared < vram ? shared : vram;
     info_ = CapsetInfo(ProtocolVersion(ProtocolVersion::current_major, ProtocolVersion::current_minor),
                        sub_apis, DeviceContextTable::max_contexts,
                        RingHeader::lowest_order, RingHeader::highest_order, features,

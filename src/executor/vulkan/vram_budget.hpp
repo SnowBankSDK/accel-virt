@@ -3,6 +3,7 @@
 
 #include "core/support/keyed_slots.hpp"
 #include "core/support/status.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/vram_account.hpp"
 
 #include <stdint.h>
@@ -27,7 +28,6 @@ public:
     void     bind(ByteLedger *vram, ByteLedger *host);
     void     reserve_from(SessionLease *lease);
     void     learn(const VkPhysicalDeviceMemoryProperties &host);
-    void     stage_mapped(bool staged);
     uint32_t pool_of(uint32_t heap, uint32_t host_type) const;
     void     clamp(VkPhysicalDeviceMemoryProperties &answer) const;
     void     clamp(VkPhysicalDeviceProperties2 &answer) const;
@@ -54,10 +54,10 @@ private:
     bool capped(uint32_t heap) const;
 
     VkPhysicalDeviceMemoryProperties host_;
+    MemoryBudgetRule                 rule_;
     VramAccount                      account_;
     VramAccount                      host_account_;
     uint64_t                         used_[VK_MAX_MEMORY_HEAPS];
-    bool                             staged_;
     KeyedSlots<uint64_t, Allocation> allocations_;
 };
 

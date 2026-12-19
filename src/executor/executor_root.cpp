@@ -498,7 +498,6 @@ bool ExecutorRoot::bind(uint32_t slot, uint32_t sub_api, const HostGpu &gpu, con
     }
     default:
         vulkan_[slot].object().use_vram(apis_->vram_ledger(gpu.index()), apis_->host_ram_ledger());
-        vulkan_[slot].object().stage_mapped_memory(apis_->vram_ledger(gpu.index()) != nullptr && apis_->vram_ledger(gpu.index())->shares_host_ram());
         vulkan_[slot].object().gate_lifecycle(apis_->lifecycle_gate(gpu.index()));
         vulkan_[slot].object().load_only(apis_->vulkan_driver(gpu.index()));
         vulkan_[slot].object().initialize(gpu, apis_->memory_source(gpu.index()), sessions_[slot].object().imports());

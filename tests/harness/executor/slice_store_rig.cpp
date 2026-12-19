@@ -10,9 +10,12 @@
 namespace av {
 
 SliceStoreRig::SliceStoreRig()
-    : platform_(), exporter_(), source_(exporter_, platform_), sink_(), lines_(sink_, "avtest: "), held_{}
+    : platform_(), exporter_(), rule_(), source_(exporter_, platform_, rule_), sink_(), lines_(sink_, "avtest: "), held_{}
 {
     exporter_.add_type(MockMemoryExporter::host_visible | MockMemoryExporter::host_coherent, true);
+    VkPhysicalDeviceMemoryProperties table = {};
+    exporter_.memory_properties(table);
+    rule_.learn(table);
 }
 
 SliceStoreRig::~SliceStoreRig()

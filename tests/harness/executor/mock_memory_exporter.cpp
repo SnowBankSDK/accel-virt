@@ -1,5 +1,7 @@
 #include "harness/executor/mock_memory_exporter.hpp"
 
+#include "executor/memory_budget_rule.hpp"
+
 #include "executor/exported_memory.hpp"
 #include "harness/framework/test_registry.hpp"
 
@@ -82,6 +84,12 @@ void MockMemoryExporter::memory_properties(VkPhysicalDeviceMemoryProperties &ans
     answer.memoryHeapCount = heap_count_ != 0u ? heap_count_ : 1u;
     answer.memoryHeaps[0] = VkMemoryHeap{default_heap_bytes, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
     for (std::uint32_t heap = 0u; heap < heap_count_; heap++) answer.memoryHeaps[heap] = heaps_[heap];
+    if (taught_ != nullptr) taught_->learn(answer);
+}
+
+void MockMemoryExporter::teaches(MemoryBudgetRule *rule)
+{
+    taught_ = rule;
 }
 
 bool MockMemoryExporter::exportable(std::uint32_t type)

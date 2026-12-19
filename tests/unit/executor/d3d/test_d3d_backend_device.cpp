@@ -15,6 +15,7 @@
 #include "executor/shim/vulkan_device_table.hpp"
 #include "executor/shim/d3d_runtime.hpp"
 #include "executor/av_lifecycle_gates.h"
+#include "executor/av_vram_gate.h"
 #include "executor/host_lifecycle_gates.hpp"
 #include "executor/shim/d3d_headers.hpp"
 #include "executor/sharing/d3d_shares.hpp"
@@ -23,9 +24,11 @@
 #include "executor/sharing/session_shares.hpp"
 #include "executor/shim/loader_host_apis.hpp"
 #include "harness/executor/d3d_loopback.hpp"
+#include "harness/executor/dxvk_log.hpp"
 #include "harness/executor/lease_rig.hpp"
 #include "harness/executor/memory_squeeze.hpp"
 #include "harness/executor/slice_filler.hpp"
+#include "harness/executor/watched_gate.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/d3d/resource_footprint.hpp"
 #include "executor/shim/host_heap.hpp"
@@ -40,6 +43,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -4515,4 +4519,323 @@ TEST(d3d_backend_device, a_multisampled_target_resolves_to_the_colours_cleared_a
     }
     CHECK_EQ(wire.refused(), 0u);
     held.backend().shut_down();
+}
+namespace {
+
+constexpr std::uint64_t dedicated_bytes = std::uint64_t{96} << 20u;
+constexpr std::uint32_t pooled_bytes = 1u << 20u;
+constexpr D3D11_BUFFER_DESC dedicated_staging = {static_cast<UINT>(dedicated_bytes), D3D11_USAGE_STAGING, 0u,
+                                                 D3D11_CPU_ACCESS_READ, 0u, 0u};
+constexpr D3D11_BUFFER_DESC pooled_staging = {pooled_bytes, D3D11_USAGE_STAGING, 0u, D3D11_CPU_ACCESS_READ, 0u, 0u};
+
+struct WatchedDevice {
+    WatchedDevice(av::LoaderHostApis &apis, std::uint32_t index) : runtime(), adapter(nullptr)
+    {
+        CHECK(runtime.open());
+        std::uint8_t uuid[16] = {};
+        apis.gpu_uuid(index, uuid);
+        adapter = runtime.adapter_for(uuid);
+        CHECK(adapter != nullptr);
+    }
+    ~WatchedDevice()
+    {
+        if (adapter != nullptr) adapter->Release();
+    }
+    ID3D11Device *make(ID3D11DeviceContext *&context) const
+    {
+        ID3D11Device *device = nullptr;
+        std::uint32_t level = 0u;
+        CHECK(adapter != nullptr && SUCCEEDED(runtime.create_device11(adapter, device, context, level)));
+        return device;
+    }
+    av::D3dRuntime runtime;
+    IDXGIAdapter1 *adapter;
+};
+
+}
+
+TEST(d3d_backend_device, memory_is_given_back_to_the_budget_take_as_answered_whatever_the_gate_would_answer_later)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const av::VramGate      &gate = apis.vram_gate();
+    const WatchedDevice      maker(apis, index);
+    const av::LeaseRecord::Kind orders[2][2] = {{av::LeaseRecord::Kind::host, av::LeaseRecord::Kind::device},
+                                                {av::LeaseRecord::Kind::device, av::LeaseRecord::Kind::host}};
+    for (const av::LeaseRecord::Kind *order : orders) {
+        const std::uint64_t leaked_at_start = gate.leaked();
+        const std::uint64_t leaked_host_at_start = gate.leaked_host();
+        const std::uint64_t vram_at_start = vram->used();
+        const std::uint64_t host_at_start = host->used();
+        av::WatchedGate watched(maker.runtime, gate);
+        watched.answer(order[0]);
+        ID3D11DeviceContext *context = nullptr;
+        ID3D11Device *const  device = maker.make(context);
+        if (device == nullptr) continue;
+        ID3D11Buffer *large = nullptr;
+        ID3D11Buffer *small[8] = {};
+        const std::vector<av::WatchedGate::Take> made_with_device = watched.takes();
+        CHECK(SUCCEEDED(device->CreateBuffer(&dedicated_staging, nullptr, &large)));
+        for (ID3D11Buffer *&buffer : small) CHECK(SUCCEEDED(device->CreateBuffer(&pooled_staging, nullptr, &buffer)));
+        const std::vector<av::WatchedGate::Take> takes = watched.takes();
+        std::uint32_t large_takes = 0u, chunk_takes = 0u;
+        for (std::size_t at = made_with_device.size(); at < takes.size(); at++) {
+            const av::WatchedGate::Take &take = takes[at];
+            CHECK(av::WatchedGate::system_pool(take.pool));
+            CHECK(take.taken);
+            CHECK_EQ(take.budget, static_cast<std::uint32_t>(order[0]));
+            if (take.bytes >= dedicated_bytes) large_takes++;
+            else chunk_takes++;
+        }
+        CHECK_EQ(large_takes, 1u);
+        CHECK(chunk_takes >= 1u);
+        watched.answer(order[1]);
+        for (ID3D11Buffer *buffer : small)
+            if (buffer != nullptr) buffer->Release();
+        if (large != nullptr) large->Release();
+        if (context != nullptr) context->Release();
+        device->Release();
+        CHECK(watched.taken(order[0]) >= dedicated_bytes);
+        CHECK_EQ(watched.given(av::LeaseRecord::Kind::device), watched.taken(av::LeaseRecord::Kind::device));
+        CHECK_EQ(watched.given(av::LeaseRecord::Kind::host), watched.taken(av::LeaseRecord::Kind::host));
+        for (const av::WatchedGate::Give &give : watched.gives()) CHECK(give.budget < av::LeaseRecord::kinds);
+        CHECK_EQ(gate.leaked(), leaked_at_start);
+        CHECK_EQ(gate.leaked_host(), leaked_host_at_start);
+        CHECK_EQ(vram->used(), vram_at_start);
+        CHECK_EQ(host->used(), host_at_start);
+    }
+}
+
+TEST(d3d_backend_device, a_device_under_a_gate_table_too_short_for_dxvk_opens_no_account_charges_nothing_and_dxvk_logs_one_error_with_both_sizes)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::DxvkLog log("d3d11");
+    if (!log.kept()) {
+        std::fprintf(stderr, "DXVK_LOG_PATH is none, so DXVK keeps no log: nothing judged\n");
+        return;
+    }
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const av::VramGate      &gate = apis.vram_gate();
+    const WatchedDevice      maker(apis, index);
+    av::WatchedGate          watched(maker.runtime, gate);
+    char                     too_short[256] = {};
+    std::snprintf(too_short, sizeof too_short,
+                  "err:   The embedder's memory gate table is %zu bytes, this DXVK needs %zu: no memory is charged to the "
+                  "guest's video memory cap or the VM's host memory budget",
+                  offsetof(AvVramGate, take_as), offsetof(AvVramGate, page_out));
+    log.mark();
+    const std::uint32_t  live_at_start = gate.live();
+    ID3D11DeviceContext *context = nullptr;
+    ID3D11Device        *device = maker.make(context);
+    CHECK_EQ(gate.live(), live_at_start + 1u);
+    if (context != nullptr) context->Release();
+    if (device != nullptr) device->Release();
+    CHECK_EQ(log.lines_with(too_short), 0u);
+    watched.drop_take_as_and_give_to();
+    const std::size_t   takes_at_start = watched.takes().size();
+    const std::uint64_t charged_at_start = vram->used() + host->used();
+    context = nullptr;
+    device = maker.make(context);
+    if (device != nullptr) {
+        CHECK_EQ(gate.live(), live_at_start);
+        ID3D11Buffer *buffer = nullptr;
+        CHECK(SUCCEEDED(device->CreateBuffer(&dedicated_staging, nullptr, &buffer)));
+        CHECK_EQ(vram->used() + host->used(), charged_at_start);
+        CHECK_EQ(watched.takes().size(), takes_at_start);
+        if (buffer != nullptr) buffer->Release();
+        if (context != nullptr) context->Release();
+        device->Release();
+    }
+    CHECK_EQ(log.lines_with(too_short), 1u);
+    CHECK_EQ(gate.live(), live_at_start);
+}
+
+TEST(d3d_backend_device, a_take_the_gate_refuses_for_naming_no_budget_fails_the_create_charges_nothing_and_dxvk_warns_that_the_gate_names_no_budget)
+{
+    av::ExecutorLogRig rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t index = 0u;
+    if (chosen_device(apis, index) == nullptr) return;
+    av::DxvkLog log("d3d11");
+    if (!log.kept()) {
+        std::fprintf(stderr, "DXVK_LOG_PATH is none, so DXVK keeps no log: nothing judged\n");
+        return;
+    }
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    const av::VramGate      &gate = apis.vram_gate();
+    const WatchedDevice      maker(apis, index);
+    av::WatchedGate          watched(maker.runtime, gate);
+    ID3D11DeviceContext     *context = nullptr;
+    ID3D11Device *const      device = maker.make(context);
+    if (device == nullptr) return;
+    log.mark();
+    const std::size_t   takes_at_start = watched.takes().size();
+    const std::uint64_t charged_at_start = vram->used() + host->used();
+    watched.name_no_budget();
+    ID3D11Buffer *buffer = nullptr;
+    CHECK(FAILED(device->CreateBuffer(&dedicated_staging, nullptr, &buffer)));
+    CHECK(buffer == nullptr);
+    CHECK_EQ(vram->used() + host->used(), charged_at_start);
+    const std::vector<av::WatchedGate::Take> takes = watched.takes();
+    std::uint32_t                            allocations = 0u;
+    for (std::size_t at = takes_at_start; at < takes.size(); at++) {
+        const av::WatchedGate::Take &take = takes[at];
+        if (!av::WatchedGate::system_pool(take.pool)) continue;
+        CHECK(!take.taken);
+        CHECK_EQ(take.budget, av::LeaseRecord::kinds);
+        char warning[256] = {};
+        std::snprintf(warning, sizeof warning,
+                      "warn:  Allocation of %llu KiB from memory type %u refused: the embedder's memory gate names no "
+                      "budget for it",
+                      static_cast<unsigned long long>(take.bytes >> 10u), take.type);
+        CHECK(log.lines_with(warning) >= 1u);
+        bool asked_before = false;
+        for (std::size_t before = takes_at_start; before < at; before++)
+            asked_before = asked_before || (takes[before].type == take.type && takes[before].bytes == take.bytes);
+        if (!asked_before) allocations++;
+    }
+    CHECK(allocations >= 1u);
+    CHECK_EQ(log.lines_with("the embedder's memory gate names no budget for it"), allocations);
+    CHECK_EQ(log.lines_with("refused: over the"), 0u);
+    if (context != nullptr) context->Release();
+    device->Release();
+    CHECK_EQ(watched.given(av::LeaseRecord::Kind::device), watched.taken(av::LeaseRecord::Kind::device));
+    CHECK_EQ(watched.given(av::LeaseRecord::Kind::host), watched.taken(av::LeaseRecord::Kind::host));
+}
+
+namespace {
+
+struct MemoryCounts {
+    MemoryCounts(const av::VramLedger &vram, const av::HostRamLedger &host, av::SessionLease &lease)
+        : video(vram.used()),
+          host_own(host.used() - (vram.shares_host_ram() ? vram.used() : 0u)),
+          video_room(lease.idle(av::LeaseRecord::Kind::device)),
+          host_room(lease.idle(av::LeaseRecord::Kind::host))
+    {
+    }
+    bool operator==(const MemoryCounts &other) const = default;
+    std::uint64_t video;
+    std::uint64_t host_own;
+    std::uint64_t video_room;
+    std::uint64_t host_room;
+};
+
+MemoryCounts relieved_counts(av::D3dLoopback &wire, av::VramLedger &vram, av::HostRamLedger &host,
+                             av::SessionLease &lease, const MemoryCounts *wanted)
+{
+    constexpr int patience = 200;
+    av::VramAccount taker(vram);
+    CHECK(!taker.take(UINT64_MAX / 2u));
+    std::uint32_t removed = 1u;
+    MemoryCounts  counts(vram, host, lease);
+    for (int attempt = 0; attempt < patience; attempt++) {
+        CHECK(av_d3d_Finish11(wire, &removed));
+        const MemoryCounts now(vram, host, lease);
+        if (wanted == nullptr ? now == counts && attempt > 0 : now == *wanted) return now;
+        counts = now;
+    }
+    return counts;
+}
+
+void count_each_byte_once(const char *config)
+{
+    const DxvkConfigScope configured(config);
+    av::ExecutorLogRig    rig;
+    av::LoaderHostApis apis(rig.log);
+    std::uint32_t      index = 0u;
+    av::D3d11HostDevice *const device = chosen_device(apis, index);
+    if (device == nullptr) return;
+    av::VramLedger *const    vram = apis.vram_ledger(index);
+    av::HostRamLedger *const host = apis.host_ram_ledger();
+    HeldBackend       held(first_backend, rig.log);
+    av::D3dBackend   &backend = held.backend();
+    av::SessionShares unshared;
+    CHECK(backend.initialize(unshared, rig.imports, device));
+    av::D3dLoopback wire(backend, rig.imports);
+    std::uint32_t   hresult = 1u, level = 0u, removed = 1u;
+    CHECK(av_d3d_CreateDevice11(wire, 1u, 0u, 0u, &hresult, &level));
+    CHECK(av_d3d_Finish11(wire, &removed));
+
+    constexpr std::uint32_t buffer_bytes = 128u << 20u;
+    constexpr std::uint64_t slack = std::uint64_t{16} << 20u;
+    constexpr std::uint32_t usage_dynamic = 2u;
+    const std::uint64_t     initial[av::LeaseRecord::kinds] = {std::uint64_t{512} << 20u, 0u};
+    av::LeaseRig            lease(vram, host, std::uint64_t{1} << 30u, initial);
+    backend.lease_from(&lease.host());
+    CHECK_EQ(lease.host().idle(av::LeaseRecord::Kind::device), initial[0]);
+    struct Made {
+        const char   *name;
+        ResourceDesc  desc;
+        bool          mapped;
+    };
+    Made made[3] = {{"constant buffer", {}, true}, {"dynamic vertex buffer", {}, true}, {"render target", {}, false}};
+    made[0].desc.dimension = 1u;
+    made[0].desc.width = buffer_bytes;
+    made[0].desc.bind_flags = bind_constant;
+    made[1].desc = made[0].desc;
+    made[1].desc.usage = usage_dynamic;
+    made[1].desc.bind_flags = bind_vertex;
+    made[2].desc.dimension = 3u;
+    made[2].desc.width = 4096u;
+    made[2].desc.height = 8192u;
+    made[2].desc.depth_or_array = 1u;
+    made[2].desc.mip_levels = 1u;
+    made[2].desc.format = format_b8g8r8a8;
+    made[2].desc.sample_count = 1u;
+    made[2].desc.bind_flags = bind_render_target;
+    std::uint32_t id = 100u;
+    for (const Made &one : made) {
+        const std::uint64_t leased = av::ResourceFootprint(one.desc).leased(0u);
+        CHECK_EQ(leased, std::uint64_t{buffer_bytes});
+        const MemoryCounts  before = relieved_counts(wire, *vram, *host, lease.host(), nullptr);
+        CHECK(av_d3d_CreateResource(wire, id, one.desc, 0u, 0u, 0u));
+        CHECK(av_d3d_CreateResource(wire, id + 1u, one.desc, 0u, 0u, 0u));
+        CHECK(av_d3d_Finish11(wire, &removed));
+        CHECK_EQ(removed, 0u);
+        const MemoryCounts  during(*vram, *host, lease.host());
+        const bool          in_host_memory = during.host_own >= before.host_own + 2u * leased;
+        std::fprintf(stderr,
+                     "%s (DXVK_CONFIG \"%s\"): in %s memory; video %llu -> %llu, host %llu -> %llu, "
+                     "video room %llu -> %llu\n",
+                     one.name, config,
+                     in_host_memory ? "host" : "video", static_cast<unsigned long long>(before.video),
+                     static_cast<unsigned long long>(during.video), static_cast<unsigned long long>(before.host_own),
+                     static_cast<unsigned long long>(during.host_own), static_cast<unsigned long long>(before.video_room),
+                     static_cast<unsigned long long>(during.video_room));
+        if (!one.mapped) CHECK(during.host_own <= before.host_own + slack);
+        else if (std::getenv("AV_EXPECT_SINGLE_HEAP_GPU") != nullptr) CHECK(in_host_memory);
+        CHECK_EQ(during.video_room + 2u * leased, before.video_room);
+        CHECK_EQ(during.host_room, before.host_room);
+        const std::uint64_t counted_before = before.video + before.host_own;
+        const std::uint64_t counted_during = during.video + during.host_own;
+        CHECK(counted_during <= counted_before + slack);
+        CHECK(counted_during + slack >= counted_before);
+        CHECK(av_d3d_DestroyObject(wire, id));
+        CHECK(av_d3d_DestroyObject(wire, id + 1u));
+        const MemoryCounts after = relieved_counts(wire, *vram, *host, lease.host(), &before);
+        CHECK_EQ(after.video_room, before.video_room);
+        CHECK_EQ(after.host_room, before.host_room);
+        CHECK_EQ(after.video, before.video);
+        CHECK_EQ(after.host_own, before.host_own);
+        id += 2u;
+    }
+    backend.lease_from(nullptr);
+    held.backend().shut_down();
+}
+
+}
+
+TEST(d3d_backend_device, buffers_and_a_render_target_count_each_byte_once_across_the_reservations_and_both_ledgers_with_or_without_cached_dynamic_resources_and_give_every_count_back)
+{
+    count_each_byte_once("");
+    count_each_byte_once("d3d11.cachedDynamicResources = cv");
 }

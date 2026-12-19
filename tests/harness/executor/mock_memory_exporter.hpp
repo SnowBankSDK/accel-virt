@@ -9,6 +9,8 @@
 
 namespace av {
 
+class MemoryBudgetRule;
+
 class MockMemoryExporter final : public MemoryExporter {
 public:
     static constexpr std::uint32_t max_types = 32u;
@@ -22,6 +24,9 @@ public:
     ~MockMemoryExporter();
 
     std::uint32_t add_type(std::uint32_t flags, bool exportable, std::uint32_t heap = 0u);
+    // The rule learns the table this exporter reports whenever the table is read, as the rule of a real GPU is taught
+    // the table its exporter reports. Null stops it.
+    void          teaches(MemoryBudgetRule *rule);
     std::uint32_t add_heap(VkMemoryHeapFlags flags, VkDeviceSize size);
     void          fail_allocation_at(std::uint32_t nth);
     void          fail_allocations(std::uint32_t count);
@@ -96,6 +101,7 @@ private:
     std::uint64_t rounding_;
     std::uint8_t  fill_;
     std::uint32_t claimed_;
+    MemoryBudgetRule *taught_ = nullptr;
     std::uint32_t attempts_;
     std::uint64_t next_handle_;
     std::uint32_t made_;

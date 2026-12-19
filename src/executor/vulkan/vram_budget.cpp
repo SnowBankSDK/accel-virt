@@ -5,7 +5,8 @@
 
 namespace av {
 
-VramBudget::VramBudget(BlockSource &blocks) : host_(), account_(), host_account_(), used_{}, staged_(false), allocations_(blocks, Pool::paged)
+VramBudget::VramBudget(BlockSource &blocks)
+    : host_(), rule_(), account_(), host_account_(), used_{}, allocations_(blocks, Pool::paged)
 {
     AV_SCOPE("VramBudget::VramBudget");
 }
@@ -28,29 +29,27 @@ void VramBudget::learn(const VkPhysicalDeviceMemoryProperties &host)
 {
     AV_SCOPE("VramBudget::learn");
     host_ = host;
+    rule_.learn(host);
 }
 
-// Where the video memory is the host's RAM a device has one heap, and the memory an application maps there is its
-// staging and readback memory: system memory to it, as on a GPU with memory of its own. Counted as video memory, an
+// The memory an application maps is its staging and readback memory, which is what system memory is for: where every
+// heap is device local the rule charges it to the host's RAM, as on a GPU with a system heap. Counted as video memory, an
 // application that had filled the video memory was refused the buffer it reads it through.
-void VramBudget::stage_mapped(bool staged)
-{
-    AV_SCOPE("VramBudget::stage_mapped");
-    staged_ = staged;
-}
-
 uint32_t VramBudget::pool_of(uint32_t heap, uint32_t host_type) const
 {
     AV_SCOPE("VramBudget::pool_of");
     const bool mapped = host_type < host_.memoryTypeCount &&
                         (host_.memoryTypes[host_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0u;
-    return staged_ && mapped && capped(heap) ? staging_pool : heap;
+    if (!mapped || !capped(heap)) return heap;
+    LeaseRecord::Kind kind = LeaseRecord::Kind::device;
+    return rule_.budget(host_type, MemoryBudgetRule::Pool::system, kind) && kind == LeaseRecord::Kind::host ? staging_pool
+                                                                                                             : heap;
 }
 
 bool VramBudget::capped(uint32_t heap) const
 {
     AV_SCOPE("VramBudget::capped");
-    return heap < host_.memoryHeapCount && (host_.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u;
+    return rule_.video_heap(heap);
 }
 
 bool VramBudget::system(uint32_t heap) const

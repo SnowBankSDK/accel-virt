@@ -149,12 +149,6 @@ void VulkanBackend::use_vram(ByteLedger *vram, ByteLedger *host)
     vram_.bind(vram, host);
 }
 
-void VulkanBackend::stage_mapped_memory(bool staged)
-{
-    AV_SCOPE("VulkanBackend::stage_mapped_memory");
-    vram_.stage_mapped(staged);
-}
-
 void VulkanBackend::gate_lifecycle(HostLifecycleGate *gate)
 {
     AV_SCOPE("VulkanBackend::gate_lifecycle");

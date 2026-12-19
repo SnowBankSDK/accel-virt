@@ -9,6 +9,7 @@
 #include "executor/import_table.hpp"
 #include "executor/imported_blob.hpp"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
 #include "executor/source_memory.hpp"
@@ -207,8 +208,9 @@ constexpr std::uint64_t key = 0x10u;
 
 class Drawing {
 public:
-    Drawing() : exporter_(), heap_(), source_(exporter_, heap_), memory_{-1, 0u, 0u}
+    Drawing() : exporter_(), heap_(), rule_(), source_(exporter_, heap_, rule_), memory_{-1, 0u, 0u}
     {
+        exporter_.teaches(&rule_);
         exporter_.add_type(av::MockMemoryExporter::host_visible | av::MockMemoryExporter::host_coherent, true);
         bound_.session().draw_from(source_, domain);
         static_cast<void>(source_.allocate(domain, key, 4096u, upload(), memory_));
@@ -228,6 +230,7 @@ public:
 private:
     av::MockMemoryExporter exporter_;
     av::HostHeap           heap_;
+    av::MemoryBudgetRule   rule_;
     av::HostMemorySource   source_;
     AvHostMemory           memory_;
     Bound                  bound_;

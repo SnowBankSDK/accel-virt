@@ -7,15 +7,18 @@
 
 namespace av {
 
+class MemoryBudgetRule;
+
 class VulkanVramBudget final : public VramBudgetSource {
 public:
     VulkanVramBudget();
 
-    void bind(VkPhysicalDevice physical);
+    void bind(VkPhysicalDevice physical, const MemoryBudgetRule &rule);
     bool device_local(uint64_t &budget, uint64_t &usage) override;
 
 private:
-    VkPhysicalDevice physical_;
+    VkPhysicalDevice        physical_;
+    const MemoryBudgetRule *rule_;
 };
 
 }

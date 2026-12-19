@@ -12,6 +12,7 @@
 #include "executor/vulkan/guest_memory_types.hpp"
 #include "proto/context/vram_policy.hpp"
 #include "proto/resources/host_memory_request.hpp"
+#include "proto/submission/lease_record.hpp"
 
 #include <stdint.h>
 
@@ -23,13 +24,14 @@ namespace av {
 
 class BlockSource;
 class ByteLedger;
+class MemoryBudgetRule;
 class MemoryExporter;
 class StateWriter;
 struct HostMemorySourceProbe;
 
 class HostMemorySource {
 public:
-    HostMemorySource(MemoryExporter &exporter, BlockSource &blocks);
+    HostMemorySource(MemoryExporter &exporter, BlockSource &blocks, const MemoryBudgetRule &rule);
     ~HostMemorySource();
     HostMemorySource(const HostMemorySource &) = delete;
     HostMemorySource &operator=(const HostMemorySource &) = delete;
@@ -97,6 +99,7 @@ private:
     void          forget_types();
     uint32_t      choices(HostMemoryRequest request, uint32_t (&types)[most_choices]) const;
     bool          system_type(uint32_t type) const;
+    bool          budget_of(HostMemoryRequest request, uint32_t type, LeaseRecord::Kind &kind) const;
     bool          make_snooped(uint32_t host_type, int fd) const;
     bool          snoops(uint32_t type);
     uint32_t      first_type(uint32_t among, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags refused) const;
@@ -118,6 +121,7 @@ private:
     uint64_t                     placed_sequence_;
     mutable PosixLock            lock_;
     VkPhysicalDeviceMemoryProperties host_;
+    const MemoryBudgetRule      &rule_;
     uint32_t                     asked_;
     uint32_t                     mappable_;
     uint32_t                     visible_;

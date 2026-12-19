@@ -3,6 +3,7 @@
 
 #include "device/abi/av_executor.h"
 #include "executor/host_memory_source.hpp"
+#include "executor/memory_budget_rule.hpp"
 #include "executor/shim/host_heap.hpp"
 #include "executor/source_memory.hpp"
 #include "harness/executor/mock_memory_exporter.hpp"
@@ -21,9 +22,12 @@ public:
     static constexpr std::uint64_t pieces = 4u;
     static constexpr std::uint64_t piece_bytes = 0x4000u;
 
-    LentPages() : exporter_(), heap_(), source_(exporter_, heap_), made_(0u)
+    LentPages() : exporter_(), heap_(), rule_(), source_(exporter_, heap_, rule_), made_(0u)
     {
         exporter_.add_type(MockMemoryExporter::host_visible | MockMemoryExporter::host_coherent, true);
+        VkPhysicalDeviceMemoryProperties table = {};
+        exporter_.memory_properties(table);
+        rule_.learn(table);
         const HostMemoryRequest upload(HostMemoryRequest::Kind::upload, 0u);
         for (std::uint64_t key = 1u; key <= pieces; key++) {
             AvHostMemory memory{-1, 0u, 0u};
@@ -40,6 +44,7 @@ public:
 private:
     MockMemoryExporter exporter_;
     HostHeap           heap_;
+    MemoryBudgetRule   rule_;
     HostMemorySource   source_;
     std::uint32_t      made_;
 };

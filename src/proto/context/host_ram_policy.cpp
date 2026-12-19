@@ -33,7 +33,6 @@ uint64_t HostRamPolicy::reserve_for(uint64_t host_total) const
 uint64_t HostRamPolicy::floor_for(uint64_t host_total) const
 {
     AV_SCOPE("HostRamPolicy::floor_for");
-    if (host_total == 0u) return 0u;
     if (reserve_mib_ != 0u) return reserve_for(host_total);
     return host_total / floor_divisor > least_floor ? host_total / floor_divisor : least_floor;
 }
@@ -41,7 +40,6 @@ uint64_t HostRamPolicy::floor_for(uint64_t host_total) const
 uint64_t HostRamPolicy::budget_for(uint64_t host_total, uint64_t guest_ram) const
 {
     AV_SCOPE("HostRamPolicy::budget_for");
-    if (host_total == 0u) return 0u;
     const uint64_t taken = guest_ram > host_total ? host_total : guest_ram;
     const uint64_t reserve = reserve_for(host_total);
     const uint64_t left = host_total - taken;

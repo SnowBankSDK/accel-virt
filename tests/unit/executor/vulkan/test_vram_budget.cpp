@@ -1,6 +1,7 @@
 #include "core/log/driver_log.hpp"
 #include "executor/host_ram_ledger.hpp"
 #include "harness/executor/fake_memory_gauge.hpp"
+#include "harness/executor/gpu_memory_tables.hpp"
 #include "executor/vram_account.hpp"
 #include "executor/vram_ledger.hpp"
 #include "executor/vulkan/vram_budget.hpp"
@@ -811,9 +812,6 @@ TEST(vram_budget, memory_an_application_maps_where_video_memory_is_the_hosts_ram
   budget.bind(&ledger, &host);
   budget.learn(one_heap);
   CHECK_EQ(budget.pool_of(0u, 0u), 0u);
-  CHECK_EQ(budget.pool_of(0u, 1u), 0u);
-  budget.stage_mapped(true);
-  CHECK_EQ(budget.pool_of(0u, 0u), 0u);
   CHECK_EQ(budget.pool_of(0u, 1u), VramBudget::staging_pool);
   CHECK_EQ(budget.pool_of(0u, 7u), 0u);
   CHECK(budget.system(VramBudget::staging_pool));
@@ -836,8 +834,47 @@ TEST(vram_budget, memory_an_application_maps_where_video_memory_is_the_hosts_ram
 
 TEST(vulkan_vram_cap, staging_mapped_memory_leaves_memory_that_is_not_mapped_counted_as_video_memory)
 { Rig rig;
-  rig.backend().stage_mapped_memory(true);
   static_cast<void>(rig.properties());
   VkDeviceMemory made = VK_NULL_HANDLE;
   CHECK_EQ(static_cast<int>(rig.allocate(rig.device_local_type(), gib, made)), static_cast<int>(VK_SUCCESS));
   CHECK_EQ(rig.ledger().used(), gib); }
+
+TEST(vram_budget, memory_an_application_maps_in_a_device_local_heap_of_a_gpu_with_a_system_heap_stays_video_memory)
+{ av::FailingBlocks blocks;
+  VramLedger ledger;
+  HostRamLedger host;
+  ledger.learn(8 * gib);
+  host.budget(10 * gib);
+  VramBudget budget(blocks);
+  budget.bind(&ledger, &host);
+  const VkPhysicalDeviceMemoryProperties table = av::GpuMemoryTables::discrete_resizable_bar();
+  budget.learn(table);
+  std::uint32_t judged = 0u;
+  for (std::uint32_t type = 0u; type < table.memoryTypeCount; type++) {
+      const std::uint32_t heap = table.memoryTypes[type].heapIndex;
+      CHECK_EQ(budget.pool_of(heap, type), heap);
+      const VkMemoryPropertyFlags both = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+      if ((table.memoryTypes[type].propertyFlags & both) == both) judged++;
+  }
+  CHECK(judged != 0u);
+  CHECK_EQ(budget.pool_of(0u, table.memoryTypeCount), 0u);
+  CHECK_EQ(budget.pool_of(VK_MAX_MEMORY_HEAPS - 1u, 0u), VK_MAX_MEMORY_HEAPS - 1u); }
+
+TEST(vram_budget, guest_memory_in_the_only_heap_of_a_gpu_whose_heaps_are_all_device_local_is_video_memory)
+{ av::FailingBlocks blocks;
+  VramLedger ledger;
+  HostRamLedger host;
+  ledger.learn(8 * gib);
+  host.budget(10 * gib);
+  VramBudget budget(blocks);
+  budget.bind(&ledger, &host);
+  budget.learn(av::GpuMemoryTables::lavapipe());
+  CHECK(!budget.system(0u));
+  CHECK(budget.admit(0u, 2 * gib));
+  CHECK(budget.commit(0u, 0x20u, 2 * gib) == av::Status::ok);
+  CHECK_EQ(ledger.used(), 2 * gib);
+  CHECK_EQ(host.used(), std::uint64_t{0});
+  CHECK_EQ(budget.held(), 2 * gib);
+  budget.release(0x20u);
+  CHECK_EQ(ledger.used(), std::uint64_t{0});
+  CHECK(budget.invariants_hold()); }

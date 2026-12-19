@@ -30,9 +30,13 @@ TEST(host_ram_policy, a_host_with_nothing_left_still_gets_the_least_budget_not_z
   CHECK_EQ(policy.budget_for(8 * gib, 100 * gib), HostRamPolicy::least_budget);
   CHECK_EQ(policy.budget_for(2 * gib, 0u), HostRamPolicy::least_budget); }
 
-TEST(host_ram_policy, a_host_whose_memory_is_unknown_has_no_budget)
+TEST(host_ram_policy, a_host_whose_memory_is_unknown_has_the_least_budget_and_the_least_floor)
 { const HostRamPolicy policy;
-  CHECK_EQ(policy.budget_for(0u, 4 * gib), 0u); }
+  CHECK_EQ(policy.budget_for(0u, 4 * gib), HostRamPolicy::least_budget);
+  CHECK_EQ(policy.budget_for(0u, 0u), HostRamPolicy::least_budget);
+  CHECK_EQ(policy.floor_for(0u), HostRamPolicy::least_floor);
+  CHECK_EQ(HostRamPolicy(4096u).budget_for(0u, 4 * gib), HostRamPolicy::least_budget);
+  CHECK_EQ(HostRamPolicy(4096u).floor_for(0u), 4 * gib); }
 
 TEST(host_ram_policy, an_explicit_reserve_replaces_the_auto_one_and_is_never_below_half_a_gibibyte)
 { CHECK_EQ(HostRamPolicy(2048u).reserve_for(30 * gib), 2 * gib);
@@ -49,8 +53,7 @@ TEST(host_ram_policy, the_auto_floor_is_a_sixteenth_of_the_host_and_never_less_t
   CHECK_EQ(policy.floor_for(40 * gib), 2 * gib + gib / 2u);
   CHECK_EQ(policy.floor_for(64 * gib), 4 * gib);
   CHECK_EQ(policy.floor_for(8 * gib), 2 * gib);
-  CHECK_EQ(policy.floor_for(16 * gib), 2 * gib);
-  CHECK_EQ(policy.floor_for(0u), 0u); }
+  CHECK_EQ(policy.floor_for(16 * gib), 2 * gib); }
 
 TEST(host_ram_policy, the_auto_floor_of_a_busy_host_stays_below_what_a_fully_touched_guest_leaves_available)
 { const HostRamPolicy policy;
