@@ -20,6 +20,7 @@
 #include "proto/resources/host_blob_id.hpp"
 #include "harness/context/ring_blob_writer.hpp"
 #include "proto/context/capset_info.hpp"
+#include "proto/context/context_capacity.hpp"
 #include "proto/context/context_setup.hpp"
 #include "proto/context/gpu_identity.hpp"
 #include "proto/context/protocol_version.hpp"
@@ -27,7 +28,16 @@
 
 #include <cstdint>
 #include <cstring>
+#include <sched.h>
 #include <unistd.h>
+
+namespace av {
+
+struct DeviceContextTableProbe {
+    static ExecutorShares &shares(DeviceContextTable &table) { return table.shares_; }
+};
+
+}
 
 using av::BlobTable;
 using av::FenceInterrupts;
@@ -58,8 +68,8 @@ Status bind_unheld(av::ContextPlane &plane, std::uint32_t id, const av::ContextS
 
 class Fixture {
 public:
-    Fixture()
-        : blobs_(host_), maker_(host_, blobs_), owners_(host_), interrupts_(host_), recorder_(host_), ops_(vulkan_only),
+    explicit Fixture(std::uint32_t sub_apis = vulkan_only)
+        : blobs_(host_), maker_(host_, blobs_), owners_(host_), interrupts_(host_), recorder_(host_), ops_(sub_apis),
           plane_(host_, blobs_, owners_, interrupts_, recorder_), host_maker_(host_, owners_)
     {
         host_.set_hostmem_size(0x10000u);
@@ -78,6 +88,14 @@ public:
     LocalContextPlane &plane() { return plane_; }
     MockExecutorOps   &ops() { return ops_; }
     av::HostBlobTable &owners() { return owners_; }
+    void               rings(std::uint32_t first, std::uint32_t count)
+    {
+        for (std::uint32_t id = first; id < first + 2u * count; id += 2u) {
+            static_cast<void>(maker_.create(id, 0x2000u));
+            static_cast<void>(maker_.create(id + 1u, 0x1000u));
+            av::RingBlobWriter(blobs_).write_header(id, 12u);
+        }
+    }
     av::HostBlobMaker &host_maker() { return host_maker_; }
 
 private:
@@ -314,7 +332,7 @@ TEST(local_context_plane, runs_contexts_through_its_table)
   CHECK(LocalContextPlaneProbe::table(fixture.plane()).find(3u)->binding().bound());
   CHECK(fixture.plane().holds_doorbell(5u));
   CHECK_STATUS(create_unheld(fixture.plane(), 6u, "test"), Status::ok);
-  CHECK(!fixture.plane().can_share(6u, 3u));
+  CHECK(!LocalContextPlaneProbe::table(fixture.plane()).can_share(6u, 3u));
   CHECK(fixture.plane().invariants_hold());
   CHECK_STATUS(fixture.plane().destroy(3u), Status::ok);
   CHECK_STATUS(fixture.plane().destroy(3u), Status::not_found);
@@ -322,6 +340,38 @@ TEST(local_context_plane, runs_contexts_through_its_table)
   CHECK_EQ(fixture.plane().live(), 1u);
   CHECK(fixture.host().wait_for_main_loop_work(1u, 5000u));
   CHECK_EQ(fixture.host().run_main_loop(), 1u); }
+
+TEST(local_context_plane, a_direct3d_context_binds_as_a_lane_of_a_bound_direct3d_session_up_to_the_lane_limit)
+{ Fixture fixture(static_cast<std::uint32_t>(av::SubApi::d3d));
+  constexpr std::uint32_t lanes = av::context_capacity::lanes, first_blob = 10u, first_lane = 20u;
+  const av::CapsetInfo d3d(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), static_cast<std::uint32_t>(av::SubApi::d3d), 64u, 12u,
+                           24u, 0u, av::GpuIdentity(0u, 0u, 0u, uuid, 0u, 0u, ""));
+  const auto lane = [](std::uint32_t index, std::uint32_t session) {
+      return av::ContextSetup(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), av::SubApi::d3d, first_blob + 2u * index, 12u,
+                              first_blob + 2u * index + 1u, 6u + index, 0u, av::GlContextOptions().sharing(session));
+  };
+  CHECK_STATUS(fixture.plane().initialize(), Status::ok);
+  CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
+  CHECK_STATUS(fixture.plane().start(uuid, d3d), Status::ok);
+  fixture.rings(first_blob, lanes + 1u);
+  CHECK_STATUS(create_unheld(fixture.plane(), 3u, "session"), Status::ok);
+  for (std::uint32_t index = 0u; index <= lanes; index++)
+      CHECK_STATUS(create_unheld(fixture.plane(), first_lane + index, "lane"), Status::ok);
+  CHECK_STATUS(bind_unheld(fixture.plane(), first_lane, lane(0u, 3u), d3d), Status::invalid_parameter);
+  const av::ContextSetup session(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), av::SubApi::d3d, ring, 12u, fence, 5u, 0u);
+  CHECK_STATUS(bind_unheld(fixture.plane(), 3u, session, d3d), Status::ok);
+  av::ExecutorShares &shares = av::DeviceContextTableProbe::shares(LocalContextPlaneProbe::table(fixture.plane()));
+  for (std::uint32_t spins = 0u; spins < 50000000u && shares.published() == 0u; spins++) sched_yield();
+  CHECK_EQ(shares.published(), 1u);
+  for (std::uint32_t index = 0u; index < lanes; index++) {
+      CHECK_STATUS(bind_unheld(fixture.plane(), first_lane + index, lane(index, 3u), d3d), Status::ok);
+      CHECK_EQ(LocalContextPlaneProbe::table(fixture.plane()).find(first_lane + index)->lane_of(), 3u);
+  }
+  CHECK_STATUS(bind_unheld(fixture.plane(), first_lane + lanes, lane(lanes, 3u), d3d), Status::invalid_parameter);
+  CHECK_STATUS(bind_unheld(fixture.plane(), first_lane + lanes, lane(lanes, first_lane), d3d), Status::invalid_parameter);
+  CHECK(!fixture.plane().holds_doorbell(6u + lanes));
+  CHECK(!LocalContextPlaneProbe::table(fixture.plane()).find(first_lane + lanes)->binding().bound());
+  CHECK(fixture.plane().invariants_hold()); }
 
 TEST(local_context_plane, opens_the_device_s_domain_once_and_closes_it_as_it_goes)
 { MockExecutorOps ops(vulkan_only);

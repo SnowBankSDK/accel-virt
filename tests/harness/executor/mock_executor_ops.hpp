@@ -120,6 +120,11 @@ public:
     std::uint32_t        frame_unmaps() const;
     void                 serve_copy(std::uint64_t source, std::uint64_t destination, bool succeeds);
     std::uint32_t        copies_taken() const;
+    std::uint32_t        exports();
+    void                 hold_awaits();
+    void                 release_awaits();
+    std::uint32_t        awaits_waiting();
+    std::uint32_t        executed_at_last_export();
     std::uint32_t        copy_regions_taken() const;
     std::uint32_t        copy_wait() const;
     void                 serve_texture(std::uint64_t surface, const AvFrameView &view);
@@ -258,12 +263,16 @@ private:
     std::uint64_t              copy_destination_ = 0u;
     bool                       copy_succeeds_ = true;
     std::uint32_t              copies_taken_ = 0u;
+    std::uint32_t              exports_ = 0u;
+    std::uint32_t              executed_at_last_export_ = 0u;
     std::uint32_t              copy_regions_taken_ = 0u;
     std::uint32_t              copy_wait_ = 0u;
     std::uint64_t              texture_surface_ = 0u;
     AvFrameView                texture_ = {};
     std::uint32_t              texture_unmaps_ = 0u;
     std::uint32_t              awaited_batches_ = 0u;
+    bool                       awaits_held_ = false;
+    std::uint32_t              awaits_waiting_ = 0u;
     std::uint64_t              surface_ = 0u;
     AvExportedImage            surface_image_ = {};
     std::uint64_t              surface_writes_ = 0u;

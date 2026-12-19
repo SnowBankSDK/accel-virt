@@ -19,7 +19,7 @@ constexpr uint64_t settling_nanoseconds = 250000000u;
 }
 
 D3dOrdering::D3dOrdering(Host &host) : host_(host), mutex_(nullptr), members_{}, count_(0u), waiters_{}, waiting_(0u), settles_(0u),
-      settles_waited_(0u), settles_given_up_(0u), settling_time_(0u)
+      settles_waited_(0u), settles_given_up_(0u), settling_time_(0u), told_given_up_(false)
 {
     AV_SCOPE("D3dOrdering::D3dOrdering");
 }
@@ -180,7 +180,12 @@ void D3dOrdering::settle()
         withdraw(event);
         __atomic_fetch_add(&settles_waited_, 1u, __ATOMIC_RELAXED);
         __atomic_fetch_add(&settling_time_, host_.monotonic_nanoseconds() - began, __ATOMIC_RELAXED);
-        if (unsettled(rings, ends, count)) __atomic_fetch_add(&settles_given_up_, 1u, __ATOMIC_RELAXED);
+        if (unsettled(rings, ends, count)) {
+            __atomic_fetch_add(&settles_given_up_, 1u, __ATOMIC_RELAXED);
+            if (!__atomic_exchange_n(&told_given_up_, true, __ATOMIC_RELAXED))
+                host_.log("virtio-gpu-av: a display read waited a quarter of a second for a Direct3D ring and read the "
+                          "surface before the ring had run what was published before the read");
+        }
     }
     host_.destroy_event(event);
 }

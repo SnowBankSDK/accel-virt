@@ -57,7 +57,6 @@ public:
     bool          holds_doorbell(std::uint32_t) override { return false; }
     bool          retiring_pins(std::uint32_t) override { return false; }
     bool          awaits_retiring_writer(std::uint32_t) override { return false; }
-    bool          can_share(std::uint32_t, std::uint32_t) override { return false; }
     std::uint32_t live() const override { return 0u; }
     std::uint32_t reaping() const override { return 0u; }
     void          blob_created(std::uint32_t id) override { if (created_count_ < capacity) created_[created_count_++] = id; }

@@ -426,6 +426,8 @@ Status RendererContextPlane::bind(uint32_t id, const ContextSetup &setup, const 
     host_.require_main_loop("RendererContextPlane::bind");
     ObjectStorage<RemoteContext> *const slot = slot_of(id);
     if (slot == nullptr) return Status::invalid_parameter;
+    if (setup.validate_against(capset) == Status::ok && setup.doorbell() >= InterruptLinesMessage::max_lines)
+        return Status::invalid_parameter;
     if (!alive_) return Status::invalid_state;
     Status       outcome = Status::invalid_state;
     const Status sent = slot->object().bind(setup, capset, link_, reply,
@@ -459,14 +461,6 @@ bool RendererContextPlane::holds_doorbell(uint32_t index)
         if (slot.constructed() && !slot.object().retiring() && slot.object().bound() && slot.object().doorbell() == index)
             return true;
     return false;
-}
-
-bool RendererContextPlane::can_share(uint32_t asking, uint32_t share)
-{
-    AV_SCOPE("RendererContextPlane::can_share");
-    const ObjectStorage<RemoteContext> *const shared = asking != share ? slot_of(share) : nullptr;
-    return shared != nullptr && shared->object().bound() && !shared->object().asking() && !shared->object().lost() &&
-           shared->object().sub_api() == SubApi::opengl;
 }
 
 uint32_t RendererContextPlane::live() const

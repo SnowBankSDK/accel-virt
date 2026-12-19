@@ -12,6 +12,7 @@
 namespace av {
 
 static_assert(DevicePulse::capacity >= DeviceContextTable::max_contexts, "the pulse carries every context's page");
+static_assert(D3dOrdering::capacity >= DeviceContextTable::max_contexts, "a display read waits for every Direct3D ring");
 
 DeviceContextTable::DeviceContextTable(Host &host, BlobTable &blobs, HostBlobOwners &owners,
                                        FenceInterrupts &interrupts, const ExecutorLibrary &library,
