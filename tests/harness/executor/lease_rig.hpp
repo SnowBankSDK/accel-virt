@@ -36,6 +36,7 @@ private:
     LeaseHostTransport transport_;
     MemoryLease        guest_;
     VramAccount        filler_;
+    std::uint64_t      held_;
 };
 
 }

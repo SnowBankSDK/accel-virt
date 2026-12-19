@@ -25,6 +25,7 @@ private:
     VramBudgetSource *followed_;
     std::uint64_t     kept_budget_;
     std::uint64_t     squeezed_;
+    std::uint64_t     held_;
     bool              taken_;
 };
 
