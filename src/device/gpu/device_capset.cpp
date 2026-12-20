@@ -53,7 +53,7 @@ uint64_t DeviceCapset::host_ram_budget(uint64_t &total, uint64_t &available)
     size_t length = 0u;
     total = 0u;
     available = 0u;
-    if (host_.read_file("/proc/meminfo", text, sizeof text, length) != Status::ok) return 0u;
+    if (host_.read_file("/proc/meminfo", text, sizeof text, length) != Status::ok) length = 0u;
     const MemInfoText   meminfo(text, length);
     const HostRamPolicy policy(host_ram_reserve_mib_);
     total = meminfo.total_bytes();
