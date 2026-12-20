@@ -25,7 +25,7 @@ using av::glicd::StoreReplacement;
 
 namespace {
 
-constexpr std::uint32_t write = av::glicd::BufferMapping::map_write;
+constexpr std::uint32_t map_write = av::glicd::BufferMapping::map_write;
 constexpr std::uint32_t invalid_operation = 0x0502u, out_of_memory = 0x0505u;
 
 struct Group {
@@ -90,7 +90,7 @@ TEST(store_replacement, a_store_nothing_here_or_in_the_group_depends_on_is_taken
 
 TEST(store_replacement, a_store_storage_flags_depend_on_asks_the_host_and_changes_nothing_it_refuses)
 { Group group;
-  group.owner->mappings().keep_flags(5u, write);
+  group.owner->mappings().keep_flags(5u, map_write);
   std::uint32_t mark = group.commands();
   { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
     store.open();
@@ -111,7 +111,7 @@ TEST(store_replacement, a_store_storage_flags_depend_on_asks_the_host_and_change
 
 TEST(store_replacement, an_unanswered_verdict_takes_nothing_even_once_the_context_is_lost)
 { Group group;
-  group.owner->mappings().keep_flags(5u, write);
+  group.owner->mappings().keep_flags(5u, map_write);
   StoreReplacement store(group.table, *group.owner, 5u, 16, false);
   store.open();
   group.rig.kmt().withhold_answer_at(1u);
@@ -122,7 +122,7 @@ TEST(store_replacement, an_unanswered_verdict_takes_nothing_even_once_the_contex
 
 TEST(store_replacement, what_another_context_of_the_group_holds_is_judged_and_ended_there_only_once_taken)
 { Group group;
-  group.sharer->mappings().keep_flags(5u, write);
+  group.sharer->mappings().keep_flags(5u, map_write);
   std::uint32_t mark = group.commands();
   { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
     store.open();
@@ -167,8 +167,8 @@ TEST(store_replacement, state_kept_for_the_call_needs_the_hosts_verdict_and_data
 
 TEST(store_replacement, a_store_the_host_already_answered_it_took_ends_the_old_one_without_asking)
 { Group group;
-  group.owner->mappings().keep_flags(5u, write);
-  group.sharer->mappings().keep_flags(5u, write);
+  group.owner->mappings().keep_flags(5u, map_write);
+  group.sharer->mappings().keep_flags(5u, map_write);
   const std::uint32_t mark = group.commands();
   StoreReplacement    store(group.table, *group.owner, 5u, 16, false);
   store.took();
@@ -183,7 +183,7 @@ TEST(store_replacement, flags_of_a_store_not_judged_wait_for_the_host_and_those_
   { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
     store.open();
     CHECK(store.taken());
-    store.keep_flags(5u, write); }
+    store.keep_flags(5u, map_write); }
   CHECK_EQ(group.commands(), mark);
   CHECK(group.owner->mappings().holds(5u));
   { StoreReplacement store(group.table, *group.owner, 5u, 16, false);
@@ -191,7 +191,7 @@ TEST(store_replacement, flags_of_a_store_not_judged_wait_for_the_host_and_those_
     group.rig.host().gl_errors_since_mark(invalid_operation);
     CHECK(!store.taken()); }
   CHECK_EQ(group.commands() - mark, 2u);
-  group.rig.host().gl_storage_state(MappedBuffers::immutable_storage, write);
+  group.rig.host().gl_storage_state(MappedBuffers::immutable_storage, map_write);
   CHECK(group.keeps(*group.owner, 5u));
   CHECK_EQ(group.commands() - mark, 3u);
   CHECK_EQ(group.id(mark + 2u), av::glmemproto::kCmd_BufferStorageState);
@@ -200,7 +200,7 @@ TEST(store_replacement, flags_of_a_store_not_judged_wait_for_the_host_and_those_
     store.open();
     group.rig.host().gl_errors_since_mark(0u);
     CHECK(store.taken());
-    store.keep_flags(6u, write); }
+    store.keep_flags(6u, map_write); }
   mark = group.commands();
   CHECK(group.keeps(*group.owner, 6u));
   CHECK_EQ(group.commands(), mark);

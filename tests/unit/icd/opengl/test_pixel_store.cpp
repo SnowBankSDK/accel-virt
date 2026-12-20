@@ -21,7 +21,7 @@ namespace {
 constexpr std::uint32_t rgba = 0x1908u, rgb = 0x1907u, red = 0x1903u, rg = 0x8227u, bgra = 0x80E1u,
                         depth_stencil = 0x84F9u, alpha = 0x1906u, luminance = 0x1909u, luminance_alpha = 0x190Au,
                         color_index = 0x1900u, alpha_integer = 0x8D97u, abgr = 0x8000u;
-constexpr std::uint32_t ubyte = 0x1401u, sbyte = 0x1400u, ushort = 0x1403u, sshort = 0x1402u, uint = 0x1405u,
+constexpr std::uint32_t ubyte = 0x1401u, sbyte = 0x1400u, gl_ushort = 0x1403u, sshort = 0x1402u, gl_uint = 0x1405u,
                         sint = 0x1404u, gl_float = 0x1406u, half = 0x140Bu, gl_double = 0x140Au;
 
 struct Case {
@@ -35,13 +35,13 @@ struct Case {
 TEST(pixel_store, a_pixel_is_its_components_times_its_value_bytes)
 { const PixelStore store;
   const Case cases[] = {
-      {red, ubyte, 1u},  {red, sbyte, 1u},   {rg, ushort, 4u},   {rgb, sshort, 6u},  {rgba, uint, 16u},
+      {red, ubyte, 1u},  {red, sbyte, 1u},   {rg, gl_ushort, 4u},   {rgb, sshort, 6u},  {rgba, gl_uint, 16u},
       {bgra, sint, 16u}, {rgb, gl_float, 12u}, {alpha, half, 2u}, {0x1901u, ubyte, 1u}, {0x1902u, gl_float, 4u},
       {0x8D94u, ubyte, 1u}, {0x8D95u, ubyte, 1u}, {0x8D96u, ubyte, 1u}, {0x8228u, ubyte, 2u},
       {0x8D98u, ubyte, 3u}, {0x8D99u, ubyte, 4u}, {0x8D9Au, ubyte, 3u}, {0x8D9Bu, ubyte, 4u},
       {0x80E0u, ubyte, 3u}, {0x1904u, ubyte, 1u}, {0x1905u, ubyte, 1u},
       {luminance, ubyte, 1u}, {luminance, gl_float, 4u}, {luminance_alpha, ubyte, 2u},
-      {luminance_alpha, half, 4u}, {color_index, ushort, 2u}, {alpha_integer, sint, 4u},
+      {luminance_alpha, half, 4u}, {color_index, gl_ushort, 2u}, {alpha_integer, sint, 4u},
   };
   for (const Case &row : cases) {
       CHECK_EQ(store.span(row.format, row.type, 1, 1, 1), row.pixel);
