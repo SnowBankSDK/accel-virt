@@ -3,6 +3,17 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 JOBS="${AV_GATE_JOBS:-$(nproc)}"
+# ctest skips scope_marks and check_spirv on a host without these tools; the gate runs them.
+if ! python3 -c "import clang.cindex; clang.cindex.Index.create()" 2>/dev/null; then
+    echo "gate: scope_marks needs Python's clang bindings and libclang.so (python3-clang and libclang-dev on Debian and Ubuntu)" >&2
+    exit 1
+fi
+for tool in glslangValidator spirv-as; do
+    if ! command -v "$tool" >/dev/null; then
+        echo "gate: check_spirv needs $tool on PATH" >&2
+        exit 1
+    fi
+done
 CONFIGURATIONS=(
     "default build all"
     "coverage build-coverage all -DAV_COVERAGE=ON"
