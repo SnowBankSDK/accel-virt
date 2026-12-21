@@ -46,6 +46,14 @@ void ExecutorRootProbe::mark_closing(const ContextSession &session, bool closing
     root.lock_.release();
 }
 
+void ExecutorRootProbe::stop_watch()
+{
+    root.stop_watching();
+    root.lock_.acquire();
+    root.stopping_ = false;
+    root.lock_.release();
+}
+
 void ExecutorRootProbe::settle()
 {
     const timespec nap = {0, 1000000};

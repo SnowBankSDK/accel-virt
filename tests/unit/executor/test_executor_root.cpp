@@ -1051,6 +1051,7 @@ TEST(executor_root, a_session_whose_gpu_work_does_not_drain_in_time_keeps_its_sh
   CHECK(reader->live());
   CHECK_EQ(reader_backend.shut_downs(), 0u);
 
+  probe.stop_watch();
   reader_backend.set_drains_in_time(true);
   ContextSession *const later = opened.held().open(AV_EXECUTOR_SUB_API_VULKAN, intel);
   CHECK(later == reader);
@@ -1311,6 +1312,7 @@ TEST(executor_root_concurrency, a_wedged_slot_reaped_by_contexts_opening_at_once
       Opened opened;
       Wedged wedged(opened);
       CHECK_EQ(opened.root().wedged(), wedged_slots);
+      ExecutorRootProbe(opened.root()).stop_watch();
       wedged.finish_in_time();
       OpenAll all = {&opened.root(), opened.held().domain_of(intel), AV_EXECUTOR_SUB_API_VULKAN, {}, {}, nullptr, nullptr};
       Spread(16u, open_vulkan, &all).run();
