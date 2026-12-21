@@ -5,6 +5,7 @@
 #include "executor/host_lifecycle_gate.hpp"
 #include "executor/opengl/gl_context_attributes.hpp"
 #include "executor/shim/egl_extensions.hpp"
+#include "executor/shim/egl_thread_binding.hpp"
 #include "proto/context/device_uuid.hpp"
 
 #include <dlfcn.h>
@@ -52,6 +53,9 @@ bool GlDisplay::open(const uint8_t *uuid, HostLifecycleGate &gate)
     const HostLifecycleHold hold(&gate);
     if (!hold.held()) return false;
     const EglEntry entered;
+    // In-process, this runs on QEMU's main thread during the device's realize, after QEMU's display made its own
+    // context current there: each device's probe context would otherwise leave that thread with none.
+    const EglThreadBinding caller;
     gate_ = &gate;
     setenv("mesa_glthread", "false", 0);
     static_cast<void>(dlopen("libEGL.so.1", RTLD_NOW | RTLD_NOLOAD | RTLD_GLOBAL));
