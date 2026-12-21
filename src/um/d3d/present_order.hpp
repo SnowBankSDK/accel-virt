@@ -7,12 +7,14 @@
 
 namespace av::d3d {
 
+class D3dDeviceChannel;
+
 class PresentOrder {
 public:
     enum class Reuse { immediate, after_context };
 
     PresentOrder(const D3DDDI_DEVICECALLBACKS &kernel, HANDLE device, HANDLE context,
-                 KmtTransport &transport, KeyedLog &lines, const KernelLane &lane);
+                 KmtTransport &transport, KeyedLog &lines, const KernelLane &lane, D3dDeviceChannel &channel);
     ~PresentOrder();
     PresentOrder(const PresentOrder &) = delete;
     PresentOrder &operator=(const PresentOrder &) = delete;
@@ -24,6 +26,7 @@ private:
     HANDLE context_;
     const KernelLane &lane_;
     KmtTransport &transport_;
+    D3dDeviceChannel &channel_;
     BatchFollower follower_;
     KernelContextGate gate_;
 };

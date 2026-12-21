@@ -2,6 +2,7 @@
 #define AV_D3D_ORDERING_HPP
 
 #include "core/support/status.hpp"
+#include "proto/context/context_capacity.hpp"
 
 #include <stdint.h>
 
@@ -15,7 +16,7 @@ class StateWriter;
 
 class D3dOrdering {
 public:
-    static constexpr uint32_t capacity = 64u;
+    static constexpr uint32_t capacity = context_capacity::contexts;
     static constexpr uint32_t waiter_capacity = 32u;
 
     explicit D3dOrdering(Host &host);
@@ -57,6 +58,7 @@ private:
     uint64_t settles_waited_;
     uint64_t settles_given_up_;
     uint64_t settling_time_;
+    bool     told_given_up_;
 };
 
 }

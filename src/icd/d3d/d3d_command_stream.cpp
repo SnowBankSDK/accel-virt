@@ -73,6 +73,12 @@ Status D3dCommandStream::run_held()
     return ran;
 }
 
+void D3dCommandStream::hold(PublishGate &gate)
+{
+    AV_SCOPE("D3dCommandStream::hold");
+    transport_.hold(gate);
+}
+
 void D3dCommandStream::record(CommandRecording &recording)
 {
     AV_SCOPE("D3dCommandStream::record");

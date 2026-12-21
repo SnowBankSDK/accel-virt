@@ -4,6 +4,7 @@
 #include "device/memory/host_blob_errand.hpp"
 #include "device/threading/service_thread.hpp"
 #include "proto/context/capset_info.hpp"
+#include "proto/context/context_setup.hpp"
 #include "proto/resources/host_memory_request.hpp"
 
 #include "core/trace/function_scope.hpp"
@@ -163,7 +164,8 @@ Status LocalContextPlane::bind(uint32_t id, const ContextSetup &setup, const Cap
 {
     AV_SCOPE("LocalContextPlane::bind");
     DeviceContext *const context = contexts_.find(id);
-    if (context == nullptr) return Status::invalid_parameter;
+    const uint32_t share = setup.options().share_context();
+    if (context == nullptr || (share != 0u && !contexts_.can_share(id, share))) return Status::invalid_parameter;
     return context->bind(setup, capset);
 }
 
@@ -183,12 +185,6 @@ bool LocalContextPlane::awaits_retiring_writer(uint32_t resource)
 {
     AV_SCOPE("LocalContextPlane::awaits_retiring_writer");
     return contexts_.awaits_retiring_writer(resource);
-}
-
-bool LocalContextPlane::can_share(uint32_t asking, uint32_t share)
-{
-    AV_SCOPE("LocalContextPlane::can_share");
-    return contexts_.can_share(asking, share);
 }
 
 uint32_t LocalContextPlane::live() const

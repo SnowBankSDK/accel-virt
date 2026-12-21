@@ -214,7 +214,11 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
         return AV_UNKNOWN;
     };
     table_.export_image = [](void *opaque, std::uint32_t domain, std::uint64_t, AvExportedImage *) -> std::uint32_t {
-        mock_of(opaque).last_domain_ = domain;
+        MockExecutorOps &mock = mock_of(opaque);
+        Lock             lock(mock.lock_);
+        mock.last_domain_ = domain;
+        mock.exports_++;
+        mock.executed_at_last_export_ = mock.executed_;
         return AV_UNKNOWN;
     };
     table_.map_frame = [](void *opaque, std::uint32_t domain, std::uint64_t surface, std::uint32_t point,
@@ -270,7 +274,14 @@ MockExecutorOps::MockExecutorOps(std::uint32_t sub_apis)
     };
     table_.unmap_surface = [](void *opaque, std::uint32_t, std::uint64_t) { mock_of(opaque).texture_unmaps_++; };
     table_.end_batch = [](void *, AvExecutor *) {};
-    table_.await_batch = [](void *opaque, AvExecutor *) { mock_of(opaque).awaited_batches_++; };
+    table_.await_batch = [](void *opaque, AvExecutor *) {
+        MockExecutorOps &mock = mock_of(opaque);
+        Lock             lock(mock.lock_);
+        mock.awaits_waiting_++;
+        while (mock.awaits_held_) pthread_cond_wait(&mock.released_, &mock.lock_);
+        mock.awaits_waiting_--;
+        mock.awaited_batches_++;
+    };
     table_.poll = [](void *opaque, AvExecutor *) -> std::uint32_t {
         return mock_of(opaque).host_lost_.load() ? AV_POLL_LOST : AV_POLL_IDLE;
     };
@@ -747,6 +758,17 @@ std::uint32_t MockExecutorOps::texture_unmaps() const { return texture_unmaps_; 
 std::uint32_t MockExecutorOps::awaited_batches() const { return awaited_batches_; }
 
 std::uint32_t MockExecutorOps::copies_taken() const { return copies_taken_; }
+std::uint32_t MockExecutorOps::exports() { Lock lock(lock_); return exports_; }
+void          MockExecutorOps::hold_awaits() { Lock lock(lock_); awaits_held_ = true; }
+std::uint32_t MockExecutorOps::awaits_waiting() { Lock lock(lock_); return awaits_waiting_; }
+
+void MockExecutorOps::release_awaits()
+{
+    Lock lock(lock_);
+    awaits_held_ = false;
+    pthread_cond_broadcast(&released_);
+}
+std::uint32_t MockExecutorOps::executed_at_last_export() { Lock lock(lock_); return executed_at_last_export_; }
 std::uint32_t MockExecutorOps::copy_regions_taken() const { return copy_regions_taken_; }
 std::uint32_t MockExecutorOps::copy_wait() const { return copy_wait_; }
 

@@ -167,6 +167,7 @@ private:
     uint64_t end_pages_read(const ResourceRecord &resource, uint64_t begun);
     void forget_guest_surface(const ResourceRecord &resource);
     bool    flips(const ResourceRecord &source) const;
+    bool    reused_after_context(const ResourceRecord &source) const;
     HRESULT show_flip(const ResourceRecord &source, uint32_t subresource);
     bool    flushed_writing(const ResourceRecord &source);
     HRESULT stage_plane(ResourceRecord &source, uint32_t subresource);

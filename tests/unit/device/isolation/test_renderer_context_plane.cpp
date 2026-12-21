@@ -27,7 +27,10 @@
 #include "harness/host/host_violation.hpp"
 #include "harness/host/scripted_renderer_peer.hpp"
 #include "harness/context/guest_ring.hpp"
+#include "harness/context/local_context_plane_probe.hpp"
 #include "proto/context/capset_info.hpp"
+#include "proto/submission/command_header.hpp"
+#include "proto/context/context_capacity.hpp"
 #include "proto/context/context_setup.hpp"
 #include "proto/context/gpu_identity.hpp"
 #include "proto/context/protocol_version.hpp"
@@ -40,11 +43,13 @@
 #include "proto/resources/surface_point.hpp"
 #include "proto/submission/fence_page.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
 #include <sched.h>
+#include <thread>
 #include <unistd.h>
 
 using av::MockExecutorOps;
@@ -53,6 +58,10 @@ using av::RendererContextPlane;
 using av::Status;
 
 namespace av {
+
+struct DeviceContextTableProbe {
+    static ExecutorShares &shares(DeviceContextTable &table) { return table.shares_; }
+};
 
 struct RendererServiceProbe {
     static BlobTable         &blobs(RendererService &service) { return service.blobs_; }
@@ -151,10 +160,13 @@ constexpr char          renderer_path[] = "/usr/libexec/av-renderer";
 constexpr char          executor_path[] = "/opt/av/libav_executor.so";
 constexpr std::uint8_t  uuid[av::GpuIdentity::uuid_bytes] = {0x42u, 7u};
 constexpr std::uint64_t ram = 0x100000u;
-constexpr std::uint64_t ram_size = 0x10000u;
+constexpr std::uint64_t ram_size = 0x50000u;
 constexpr std::uint32_t ring = 1u, fence = 2u, other_ring = 3u, other_fence = 4u;
 constexpr std::uint64_t fence_offset = 0x2000u, other_ring_offset = 0x4000u, other_fence_offset = 0x6000u;
 constexpr std::uint32_t lines = 64u;
+constexpr std::uint32_t with_d3d = both | AV_EXECUTOR_SUB_API_D3D;
+constexpr std::uint64_t lane_offset = 0x10000u, lane_stride = 0x3000u;
+constexpr std::uint32_t first_lane = 20u, first_lane_blob = 100u, first_lane_doorbell = 10u;
 
 struct Published {
     bool             found;
@@ -256,10 +268,10 @@ int fresh_descriptor()
     return ends[0];
 }
 
-av::CapsetInfo capset()
+av::CapsetInfo capset(std::uint32_t sub_apis = both)
 {
     return av::CapsetInfo(av::ProtocolVersion(av::ProtocolVersion::current_major, av::ProtocolVersion::current_minor),
-                          both, 64u, 12u, 24u, 0u,
+                          sub_apis, 64u, 12u, 24u, 0u,
                           av::GpuIdentity(0x1002u, 0x7550u, av::GpuIdentity::discrete_gpu, uuid, 1u, 1u, "mock gpu"));
 }
 
@@ -273,11 +285,11 @@ constexpr std::uint32_t ok_nodata = 0x1100u, err_out_of_memory = 0x1201u, err_in
 
 class GuestCreates {
 public:
-    GuestCreates(MockHost &qemu, av::ContextPlane &plane)
+    GuestCreates(MockHost &qemu, av::ContextPlane &plane, std::uint32_t sub_apis = both)
         : qemu_(qemu), held_(qemu), capset_(qemu), commands_(qemu, plane, capset_, held_)
     {
         qemu_.add_gpu(uuid);
-        capset_.describe(0u, both, 0u);
+        capset_.describe(0u, sub_apis, 0u);
     }
 
     void create(av::MockRequest &mock)
@@ -320,8 +332,8 @@ constexpr std::uint32_t err_invalid_parameter = 0x1205u;
 
 class Fixture {
 public:
-    explicit Fixture(bool shared_ram = true)
-        : ops_(both), peer_(qemu_, ops_.table()), blobs_(qemu_), interrupts_(qemu_), plane_(qemu_, blobs_, interrupts_),
+    explicit Fixture(bool shared_ram = true, std::uint32_t sub_apis = both)
+        : sub_apis_(sub_apis), ops_(sub_apis), peer_(qemu_, ops_.table()), blobs_(qemu_), interrupts_(qemu_), plane_(qemu_, blobs_, interrupts_),
           replies_(qemu_, plane_)
     {
         qemu_.add_guest_ram(ram, ram_size);
@@ -346,7 +358,7 @@ public:
     av::LocalContextPlane    &renderer_plane() { return RendererServiceProbe::plane(peer_.service()); }
     Replies &replies() { return replies_; }
     Status   create(std::uint32_t id, const char *name) { return replies_.create(id, name); }
-    Status   bind(std::uint32_t id, const av::ContextSetup &with) { return replies_.bind(id, with, capset()); }
+    Status   bind(std::uint32_t id, const av::ContextSetup &with) { return replies_.bind(id, with, capset(sub_apis_)); }
 
     av::RendererHostBlobs    &renderer_owners() { return RendererServiceProbe::owners(peer_.service()); }
 
@@ -356,7 +368,7 @@ public:
         if (configured != Status::ok) return configured;
         const Status initialized = plane_.initialize();
         if (initialized != Status::ok) return initialized;
-        return plane_.start(uuid, capset());
+        return plane_.start(uuid, capset(sub_apis_));
     }
     Status guest_blob(std::uint32_t id, std::uint64_t offset, std::uint64_t size)
     {
@@ -382,6 +394,26 @@ public:
         CHECK_STATUS(guest_blob(other_ring, other_ring_offset, 0x2000u), Status::ok);
         CHECK_STATUS(guest_blob(other_fence, other_fence_offset, 0x1000u), Status::ok);
     }
+    void lane_rings(std::uint32_t count)
+    {
+        for (std::uint32_t lane = 0u; lane < count; lane++) {
+            const std::uint64_t at = lane_offset + lane * lane_stride;
+            av::GuestRing(qemu_.guest_ram(ram + at), 12u);
+            CHECK_STATUS(guest_blob(first_lane_blob + 2u * lane, at, 0x2000u), Status::ok);
+            CHECK_STATUS(guest_blob(first_lane_blob + 2u * lane + 1u, at + 0x2000u, 0x1000u), Status::ok);
+        }
+    }
+    bool session_published()
+    {
+        av::ExecutorShares &shares = av::DeviceContextTableProbe::shares(
+            av::LocalContextPlaneProbe::table(av::RendererServiceProbe::plane(peer_.service())));
+        for (std::uint32_t spins = 0u; spins < 50000000u && shares.published() == 0u; spins++) sched_yield();
+        return shares.published() == 1u;
+    }
+    av::GuestRing lane_ring(std::uint32_t lane)
+    {
+        return av::GuestRing(qemu_.guest_ram(ram + lane_offset + lane * lane_stride), 12u);
+    }
     void connect_interrupts()
     {
         CHECK_STATUS(interrupts_.connect(), Status::ok);
@@ -406,6 +438,7 @@ public:
     }
 
 private:
+    std::uint32_t            sub_apis_;
     MockHost                 qemu_;
     MockExecutorOps          ops_;
     av::LoopbackRendererPeer peer_;
@@ -697,23 +730,277 @@ TEST(renderer_context_plane_destroy, tells_the_renderer_unless_the_context_was_l
   CHECK_EQ(fixture.peer().delivered(), sent);
   CHECK_EQ(fixture.plane().live(), 0u); }
 
-TEST(renderer_context_plane_can_share, only_a_bound_living_opengl_context)
-{ Fixture fixture;
+namespace {
+
+av::ContextSetup lane_setup(std::uint32_t lane, std::uint32_t session)
+{
+    return av::ContextSetup(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), av::SubApi::d3d,
+                            first_lane_blob + 2u * lane, 12u, first_lane_blob + 2u * lane + 1u,
+                            first_lane_doorbell + lane, 0u, av::GlContextOptions().sharing(session));
+}
+
+}
+
+TEST(renderer_context_plane_bind, a_context_shares_only_what_the_renderer_s_table_lets_it_share)
+{ Fixture fixture(true, with_d3d);
   CHECK_STATUS(fixture.start(), Status::ok);
   fixture.rings();
+  fixture.lane_rings(1u);
   CHECK_STATUS(fixture.create(3u, "test"), Status::ok);
   CHECK_STATUS(fixture.create(4u, "test"), Status::ok);
-  CHECK_STATUS(fixture.create(8u, "test"), Status::ok);
-  CHECK(!fixture.plane().can_share(8u, 3u));
+  CHECK_STATUS(fixture.create(first_lane, "test"), Status::ok);
+  const av::ContextSetup gl_lane(av::ProtocolVersion(av::ProtocolVersion::current_major, 0u), av::SubApi::opengl,
+                                 first_lane_blob, 12u, first_lane_blob + 1u, first_lane_doorbell, 0u,
+                                 av::GlContextOptions(3u, 3u, av::GlContextOptions::Profile::core, 0u, 3u));
+  CHECK_STATUS(fixture.bind(first_lane, gl_lane), Status::invalid_parameter);
   CHECK_STATUS(fixture.bind(3u, setup(5u, av::SubApi::opengl)), Status::ok);
   CHECK_STATUS(fixture.bind(4u, setup(6u, av::SubApi::vulkan, other_ring, other_fence)), Status::ok);
-  CHECK(fixture.plane().can_share(8u, 3u));
-  CHECK(!fixture.plane().can_share(3u, 3u));
-  CHECK(!fixture.plane().can_share(8u, 4u));
-  CHECK(!fixture.plane().can_share(8u, 9u));
-  fixture.qemu().renderer_gone();
-  fixture.plane().renderer_lost();
-  CHECK(!fixture.plane().can_share(8u, 3u)); }
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 4u)), Status::invalid_parameter);
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 9u)), Status::invalid_parameter);
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, first_lane)), Status::invalid_parameter);
+  CHECK(!fixture.plane().holds_doorbell(first_lane_doorbell));
+  CHECK(!fixture.renderer_plane().holds_doorbell(first_lane_doorbell));
+  CHECK_STATUS(fixture.bind(first_lane, gl_lane), Status::ok);
+  CHECK(fixture.renderer_plane().holds_doorbell(first_lane_doorbell));
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_bind, a_direct3d_lane_is_bound_in_the_renderer_and_refused_past_the_lane_limit)
+{ Fixture fixture(true, with_d3d);
+  constexpr std::uint32_t lanes = av::context_capacity::lanes;
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.rings();
+  fixture.lane_rings(lanes + 1u);
+  CHECK_STATUS(fixture.create(3u, "session"), Status::ok);
+  for (std::uint32_t lane = 0u; lane <= lanes; lane++) CHECK_STATUS(fixture.create(first_lane + lane, "lane"), Status::ok);
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 3u)), Status::invalid_parameter);
+  CHECK_STATUS(fixture.bind(3u, setup(5u, av::SubApi::d3d)), Status::ok);
+  CHECK(fixture.session_published());
+  for (std::uint32_t lane = 0u; lane < lanes; lane++) {
+      CHECK_STATUS(fixture.bind(first_lane + lane, lane_setup(lane, 3u)), Status::ok);
+      fixture.plane().take_answers();
+      CHECK(fixture.plane().holds_doorbell(first_lane_doorbell + lane));
+      CHECK(fixture.renderer_plane().holds_doorbell(first_lane_doorbell + lane));
+  }
+  CHECK_STATUS(fixture.bind(first_lane + lanes, lane_setup(lanes, 3u)), Status::invalid_parameter);
+  CHECK_STATUS(fixture.bind(first_lane + lanes, lane_setup(lanes, first_lane)), Status::invalid_parameter);
+  CHECK(!fixture.plane().holds_doorbell(first_lane_doorbell + lanes));
+  CHECK(!fixture.renderer_plane().holds_doorbell(first_lane_doorbell + lanes));
+  CHECK_EQ(fixture.qemu().live_doorbells(), lanes + 1u);
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().alive());
+  CHECK(fixture.plane().invariants_hold());
+  for (std::uint32_t lane = 0u; lane <= lanes; lane++) {
+      CHECK_STATUS(fixture.plane().destroy(first_lane + lane), Status::ok);
+      fixture.plane().take_answers();
+  } }
+
+TEST(renderer_context_plane_export, a_display_read_waits_for_the_lane_batch_published_before_it_to_run)
+{ Fixture fixture(true, with_d3d);
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  fixture.lane_rings(1u);
+  CHECK_STATUS(fixture.create(3u, "session"), Status::ok);
+  CHECK_STATUS(fixture.create(first_lane, "lane"), Status::ok);
+  CHECK_STATUS(fixture.bind(3u, setup(5u, av::SubApi::d3d)), Status::ok);
+  CHECK(fixture.session_published());
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 3u)), Status::ok);
+  fixture.ops().hold();
+  std::uint8_t command[av::CommandHeader::encoded_size] = {};
+  static_cast<void>(av::CommandHeader(0x40005u, sizeof command, 0u).encode(command, sizeof command));
+  av::GuestRing lane = fixture.lane_ring(0u);
+  lane.write_batch(1u, command, sizeof command);
+  lane.publish();
+  CHECK(fixture.peer().host().ring_doorbell(first_lane_doorbell));
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.ops().waiting() == 0u; spins++) sched_yield();
+  CHECK_EQ(fixture.ops().waiting(), 1u);
+  std::atomic<bool> asked(false);
+  std::thread       releaser([&fixture, &asked] {
+      while (!asked.load()) sched_yield();
+      for (std::uint32_t spins = 0u; spins < 200000u; spins++) sched_yield();
+      fixture.ops().release();
+  });
+  const std::uint32_t logged = fixture.peer().host().logged();
+  asked.store(true);
+  AvExportedImage image = {};
+  CHECK(!fixture.plane().export_image(uuid, 0x77u, image));
+  const std::uint32_t executed = fixture.ops().executed_at_last_export();
+  releaser.join();
+  CHECK_EQ(fixture.ops().exports(), 1u);
+  CHECK_EQ(executed, 1u);
+  CHECK_EQ(fixture.peer().host().logged(), logged);
+  CHECK(fixture.raised_in_renderer(first_lane_doorbell));
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u); }
+
+TEST(renderer_context_plane_bind, a_guest_s_lane_setup_is_answered_as_the_renderer_s_table_decides)
+{ Fixture fixture(true, with_d3d);
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  fixture.lane_rings(2u);
+  GuestCreates guest(fixture.qemu(), fixture.plane(), with_d3d);
+  const auto   answered = [&fixture, &guest](const av::GpuRequestBuilder &built, bool submit) {
+      av::MockRequest request(built.bytes(), built.size());
+      if (submit) guest.submit(request);
+      else guest.create(request);
+      for (std::uint32_t round = 0u; round < 4u && !request.answered(); round++) fixture.plane().take_answers();
+      return request.answered() ? request.response_type() : 0u;
+  };
+  CHECK_EQ(answered(ctx_create(3u), false), ok_nodata);
+  CHECK_EQ(answered(ctx_submit(3u, setup(5u, av::SubApi::d3d)), true), ok_nodata);
+  CHECK(fixture.session_published());
+  CHECK_EQ(answered(ctx_create(first_lane), false), ok_nodata);
+  CHECK_EQ(answered(ctx_create(first_lane + 1u), false), ok_nodata);
+  CHECK_EQ(answered(ctx_submit(first_lane, lane_setup(0u, 3u)), true), ok_nodata);
+  CHECK(fixture.renderer_plane().holds_doorbell(first_lane_doorbell));
+  CHECK_EQ(answered(ctx_submit(first_lane + 1u, lane_setup(1u, first_lane)), true), err_invalid_parameter);
+  CHECK(!fixture.plane().holds_doorbell(first_lane_doorbell + 1u));
+  CHECK(!fixture.renderer_plane().holds_doorbell(first_lane_doorbell + 1u));
+  CHECK_EQ(guest.held(), 0u);
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_bind, a_context_on_a_doorbell_the_renderer_has_no_interrupt_line_for_is_not_bound)
+{ Fixture fixture(true, with_d3d);
+  const av::CapsetInfo all(av::ProtocolVersion(av::ProtocolVersion::current_major, av::ProtocolVersion::current_minor),
+                           with_d3d, av::context_capacity::contexts, 12u, 24u, 0u,
+                           av::GpuIdentity(0x1002u, 0x7550u, av::GpuIdentity::discrete_gpu, uuid, 1u, 1u, "mock gpu"));
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  CHECK_STATUS(fixture.create(3u, "session"), Status::ok);
+  CHECK_STATUS(fixture.replies().bind(3u, setup(lines, av::SubApi::d3d), all), Status::invalid_parameter);
+  CHECK(!fixture.plane().holds_doorbell(lines));
+  CHECK(!fixture.renderer_plane().holds_doorbell(lines));
+  CHECK_EQ(fixture.qemu().live_doorbells(), 0u);
+  CHECK_STATUS(fixture.replies().bind(3u, setup(lines - 1u, av::SubApi::d3d), all), Status::ok);
+  CHECK(fixture.renderer_plane().holds_doorbell(lines - 1u));
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_lanes, a_lane_batch_completes_only_once_the_executor_has_waited_for_its_gpu_work)
+{ Fixture fixture(true, with_d3d);
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  fixture.lane_rings(1u);
+  CHECK_STATUS(fixture.create(3u, "session"), Status::ok);
+  CHECK_STATUS(fixture.create(first_lane, "lane"), Status::ok);
+  CHECK_STATUS(fixture.bind(3u, setup(5u, av::SubApi::d3d)), Status::ok);
+  CHECK(fixture.session_published());
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 3u)), Status::ok);
+  std::uint8_t command[av::CommandHeader::encoded_size] = {};
+  static_cast<void>(av::CommandHeader(0x40005u, sizeof command, 0u).encode(command, sizeof command));
+  fixture.ops().hold_awaits();
+  av::GuestRing session(fixture.qemu().guest_ram(ram), 12u);
+  session.write_batch(1u, command, sizeof command);
+  session.publish();
+  CHECK(fixture.peer().host().ring_doorbell(5u));
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.page().completed_fence() == 0u; spins++) sched_yield();
+  CHECK_EQ(fixture.page().completed_fence(), 1u);
+  CHECK_EQ(fixture.ops().awaits_waiting(), 0u);
+  av::GuestRing lane = fixture.lane_ring(0u);
+  lane.write_batch(1u, command, sizeof command);
+  lane.publish();
+  CHECK(fixture.peer().host().ring_doorbell(first_lane_doorbell));
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.ops().awaits_waiting() == 0u; spins++) sched_yield();
+  CHECK_EQ(fixture.ops().awaits_waiting(), 1u);
+  CHECK_EQ(fixture.ops().executed(), 2u);
+  for (std::uint32_t spins = 0u; spins < 200000u; spins++) sched_yield();
+  CHECK_EQ(fixture.page(lane_offset + 0x2000u).completed_fence(), 0u);
+  CHECK_EQ(fixture.peer().host().raised(first_lane_doorbell), 0u);
+  fixture.ops().release_awaits();
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.page(lane_offset + 0x2000u).completed_fence() == 0u; spins++)
+      sched_yield();
+  CHECK_EQ(fixture.page(lane_offset + 0x2000u).completed_fence(), 1u);
+  CHECK(fixture.raised_in_renderer(first_lane_doorbell));
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u); }
+
+TEST(renderer_context_plane_export, a_display_read_that_gives_up_on_a_lane_says_so_once)
+{ Fixture fixture(true, with_d3d);
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  fixture.lane_rings(1u);
+  CHECK_STATUS(fixture.create(3u, "session"), Status::ok);
+  CHECK_STATUS(fixture.create(first_lane, "lane"), Status::ok);
+  CHECK_STATUS(fixture.bind(3u, setup(5u, av::SubApi::d3d)), Status::ok);
+  CHECK(fixture.session_published());
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 3u)), Status::ok);
+  fixture.ops().hold();
+  std::uint8_t command[av::CommandHeader::encoded_size] = {};
+  static_cast<void>(av::CommandHeader(0x40005u, sizeof command, 0u).encode(command, sizeof command));
+  av::GuestRing lane = fixture.lane_ring(0u);
+  lane.write_batch(1u, command, sizeof command);
+  lane.publish();
+  CHECK(fixture.peer().host().ring_doorbell(first_lane_doorbell));
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.ops().waiting() == 0u; spins++) sched_yield();
+  CHECK_EQ(fixture.ops().waiting(), 1u);
+  MockHost         &renderer = fixture.peer().host();
+  const std::uint32_t logged = renderer.logged();
+  std::atomic<bool> reading(true);
+  std::thread       clock([&renderer, &reading] {
+      while (reading.load()) {
+          for (std::uint32_t spins = 0u; spins < 20000u; spins++) sched_yield();
+          renderer.set_clock(renderer.peek_clock() + 300000000u);
+      }
+  });
+  AvExportedImage image = {};
+  CHECK(!fixture.plane().export_image(uuid, 0x77u, image));
+  CHECK(!fixture.plane().export_image(uuid, 0x77u, image));
+  reading.store(false);
+  clock.join();
+  CHECK_EQ(fixture.ops().exports(), 2u);
+  CHECK_EQ(fixture.ops().executed_at_last_export(), 0u);
+  CHECK_EQ(renderer.logged(), logged + 1u);
+  CHECK(std::strstr(renderer.last_log(), "read the surface before the ring had run") != nullptr);
+  fixture.ops().release();
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.page(lane_offset + 0x2000u).completed_fence() == 0u; spins++)
+      sched_yield();
+  CHECK_EQ(fixture.page(lane_offset + 0x2000u).completed_fence(), 1u);
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u); }
+
+TEST(renderer_context_plane_lanes, a_lane_batch_runs_only_after_its_session_ran_what_it_follows_and_completes_once_it_ran)
+{ Fixture fixture(true, with_d3d);
+  CHECK_STATUS(fixture.start(), Status::ok);
+  fixture.connect_interrupts();
+  fixture.rings();
+  fixture.lane_rings(1u);
+  CHECK_STATUS(fixture.create(3u, "session"), Status::ok);
+  CHECK_STATUS(fixture.create(first_lane, "lane"), Status::ok);
+  CHECK_STATUS(fixture.bind(3u, setup(5u, av::SubApi::d3d)), Status::ok);
+  CHECK(fixture.session_published());
+  CHECK_STATUS(fixture.bind(first_lane, lane_setup(0u, 3u)), Status::ok);
+  std::uint8_t command[av::CommandHeader::encoded_size] = {};
+  static_cast<void>(av::CommandHeader(0x40005u, sizeof command, 0u).encode(command, sizeof command));
+  av::GuestRing session(fixture.qemu().guest_ram(ram), 12u);
+  av::GuestRing lane = fixture.lane_ring(0u);
+  session.write_batch(1u, command, sizeof command);
+  lane.write_batch(1u, command, sizeof command, session.tail());
+  lane.publish();
+  CHECK(fixture.peer().host().ring_doorbell(first_lane_doorbell));
+  for (std::uint32_t spins = 0u; spins < 200000u; spins++) sched_yield();
+  CHECK_EQ(fixture.ops().executed(), 0u);
+  CHECK_EQ(fixture.page(lane_offset + 0x2000u).completed_fence(), 0u);
+  fixture.ops().hold();
+  session.publish();
+  CHECK(fixture.peer().host().ring_doorbell(5u));
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.ops().waiting() == 0u; spins++) sched_yield();
+  for (std::uint32_t spins = 0u; spins < 200000u; spins++) sched_yield();
+  CHECK_EQ(fixture.ops().waiting(), 1u);
+  CHECK_EQ(fixture.ops().executed(), 0u);
+  CHECK_EQ(fixture.page().completed_fence(), 0u);
+  CHECK_EQ(fixture.page(lane_offset + 0x2000u).completed_fence(), 0u);
+  fixture.ops().release();
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.page(lane_offset + 0x2000u).completed_fence() == 0u; spins++)
+      sched_yield();
+  for (std::uint32_t spins = 0u; spins < 50000000u && fixture.page().completed_fence() == 0u; spins++) sched_yield();
+  CHECK_EQ(fixture.page(lane_offset + 0x2000u).completed_fence(), 1u);
+  CHECK_EQ(fixture.page().completed_fence(), 1u);
+  CHECK_EQ(fixture.ops().executed(), 2u);
+  CHECK(!fixture.page(lane_offset + 0x2000u).faulted());
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u); }
 
 TEST(renderer_context_plane_renderer_lost, reports_every_bound_context_lost_and_replays_everything)
 { Fixture fixture;
@@ -2783,10 +3070,8 @@ TEST(renderer_context_plane_bind, a_context_let_go_while_its_bind_is_asked_is_re
   CHECK_STATUS(fixture.create(8u, "test"), Status::ok);
   CHECK_STATUS(fixture.replies().ask_bind(3u, setup(5u, av::SubApi::opengl), capset()), Status::ok);
   CHECK(fixture.replies().waiting());
-  CHECK(!fixture.plane().can_share(8u, 3u));
   fixture.plane().take_answers();
   CHECK_STATUS(fixture.replies().last(), Status::ok);
-  CHECK(fixture.plane().can_share(8u, 3u));
   CHECK_STATUS(fixture.replies().ask_bind(8u, setup(6u, av::SubApi::vulkan, other_ring, other_fence), capset()),
                Status::ok);
   CHECK_STATUS(fixture.plane().destroy(8u), Status::ok);

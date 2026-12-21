@@ -61,9 +61,14 @@ bool KernelLane::open()
     }
     static_cast<void>(transport_.construct(session_.connection(), memory, SubApi::d3d, ring_order, reply_bytes,
                                            staging_, staging_bytes));
-    if (transport_.object().initialize_lane(session_.transport(), *this) != Status::ok) {
+    const Status laned = transport_.object().initialize_lane(session_.transport(), *this);
+    if (laned != Status::ok) {
         close();
-        lines_.once("a context's work stays on its session's ring: the kernel gave it no lane of its own");
+        if (lines_.first("a context with no lane of its own", static_cast<int64_t>(laned)))
+            LogLine(lines_)
+                .text("a context's work stays on its session's ring: no lane of its own, status ")
+                .number(static_cast<uint32_t>(laned))
+                .write();
         return false;
     }
     KmtBlobArena *const shared = session_.arena();
