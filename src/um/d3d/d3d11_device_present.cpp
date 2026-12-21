@@ -17,6 +17,9 @@
 
 namespace av::d3d11 {
 
+static_assert(d3d::SwapChainBuffer::misc_displayable == D3DWDDM2_0DDI_RESOURCE_MISC_DISPLAYABLE_SURFACE,
+              "the runtime's displayable flag, as the DDI names it");
+
 HRESULT D3d11Device::allocate(ResourceRecord &resource, const D3D11DDIARG_CREATERESOURCE &create,
                               D3D10DDI_HRTRESOURCE runtime)
 {
@@ -114,8 +117,8 @@ HRESULT D3d11Device::show_flip(const ResourceRecord &source, uint32_t subresourc
 bool D3d11Device::flushed_writing(const ResourceRecord &source)
 {
     AV_SCOPE("D3d11Device::flushed_writing");
-    const bool laned = source.present_model == d3d::SwapChainBuffer::Model::scanout && lane_.constructed() &&
-                       lane_.object().opened();
+    const d3d::SwapChainBuffer buffer(source.present_model == d3d::SwapChainBuffer::Model::scanout, source.misc);
+    const bool laned = buffer.declared_written() && lane_.constructed() && lane_.object().opened();
     if (laned) lane_.object().writing(static_cast<D3DKMT_HANDLE>(source.allocation));
     const bool flushed = wire().flush() == Status::ok;
     if (laned) lane_.object().writing(0u);
