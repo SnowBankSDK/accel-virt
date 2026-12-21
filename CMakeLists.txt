@@ -762,6 +762,12 @@ add_test(NAME avd3d12probe_image
                  --allow-import d3d12.dll --allow-import dxgi.dll --allow-import user32.dll
                  --require-import D3D12CreateDevice --require-import CreateDXGIFactory1)
 
+# scope_marks reads the tree through libclang's Python bindings, which a host may not have.
+execute_process(COMMAND python3 -c "import clang.cindex; clang.cindex.Index.create()"
+                RESULT_VARIABLE AV_PYTHON_CLANG_STATUS OUTPUT_QUIET ERROR_QUIET)
+set(AV_PYTHON_CLANG_MISSING
+  "skipped: Python's clang bindings or libclang.so are not installed (python3-clang and libclang-dev on Debian and Ubuntu), then re-run cmake")
+
 if(NOT AV_COVERAGE AND NOT AV_FUZZ)
   set(AV_TOOLS_SHARDED test_run_guest_suite)
   set(AV_TOOLS_SHARDS 24)
@@ -776,6 +782,9 @@ if(NOT AV_COVERAGE AND NOT AV_FUZZ)
                          ${CMAKE_SOURCE_DIR}/tests/tools ${module} ${shard} ${AV_TOOLS_SHARDS})
         set_tests_properties(tools_${module}_${shard} PROPERTIES LABELS tools)
       endforeach()
+    elseif(module STREQUAL test_scope_marks AND NOT AV_PYTHON_CLANG_STATUS EQUAL 0)
+      add_test(NAME tools_${module} COMMAND ${CMAKE_COMMAND} -E echo "${AV_PYTHON_CLANG_MISSING}")
+      set_tests_properties(tools_${module} PROPERTIES LABELS tools SKIP_REGULAR_EXPRESSION "skipped:")
     else()
       add_test(NAME tools_${module}
                COMMAND python3 -B -m unittest ${module}
@@ -794,8 +803,16 @@ if(AV_CLANG_CL AND EXISTS ${AV_WINDOWS_KIT_DIR}/include/um/d3d12umddi.h)
   add_test(NAME generated_d3d9_ddi COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/gen_d3d9_ddi.py --check)
 endif()
 
-add_test(NAME check_spirv
-         COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/gen_spirv.py --check)
+find_program(AV_GLSLANG_VALIDATOR glslangValidator)
+find_program(AV_SPIRV_AS spirv-as)
+if(AV_GLSLANG_VALIDATOR AND AV_SPIRV_AS)
+  add_test(NAME check_spirv
+           COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/gen_spirv.py --check)
+else()
+  add_test(NAME check_spirv COMMAND ${CMAKE_COMMAND} -E echo
+    "skipped: glslangValidator or spirv-as is not installed (glslang-tools and spirv-tools on Debian and Ubuntu), then re-run cmake")
+  set_tests_properties(check_spirv PROPERTIES SKIP_REGULAR_EXPRESSION "skipped:")
+endif()
 
 add_test(NAME shared_headers
          COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/shared_headers.py)
@@ -807,8 +824,13 @@ add_test(NAME design_rules
          COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/check_design.py ${CMAKE_SOURCE_DIR})
 add_test(NAME symbol_tests
          COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/check_symbol_tests.py ${CMAKE_SOURCE_DIR})
-add_test(NAME scope_marks
-         COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/scope_marks.py --check ${CMAKE_SOURCE_DIR})
+if(AV_PYTHON_CLANG_STATUS EQUAL 0)
+  add_test(NAME scope_marks
+           COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tools/scope_marks.py --check ${CMAKE_SOURCE_DIR})
+else()
+  add_test(NAME scope_marks COMMAND ${CMAKE_COMMAND} -E echo "${AV_PYTHON_CLANG_MISSING}")
+  set_tests_properties(scope_marks PROPERTIES SKIP_REGULAR_EXPRESSION "skipped:")
+endif()
 
 add_executable(executor_conformance
   tests/conformance/executor/executor_conformance.cpp

@@ -30,6 +30,12 @@ jobs:
           pacman -Syu --noconfirm --needed base-devel git cmake ninja python clang lld llvm compiler-rt ccache
           curl unzip xz vulkan-headers vulkan-icd-loader spirv-tools ocl-icd opencl-headers libglvnd glslang
 
+      - name: Check that scope_marks and check_spirv will run
+        run: |
+          python3 -c "import clang.cindex; clang.cindex.Index.create()"
+          command -v glslangValidator
+          command -v spirv-as
+
       - uses: actions/checkout@v7
         with:
           submodules: recursive

@@ -5,9 +5,11 @@
 #include "harness/framework/test_registry.hpp"
 #include "harness/icd/recording_log.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
 #include <vulkan/vulkan.h>
 
@@ -59,7 +61,12 @@ bool hardware(const std::uint8_t *uuid)
 // refuses it, and in a process with no X display the refusal leaves the driver's Vulkan unable to allocate
 // device-local host-visible memory, so DXVK's first descriptor heap failed and the GPU lost Direct3D.
 TEST(loader_host_apis_headless_device, an_executor_with_no_host_display_runs_direct3d_on_every_hardware_gpu)
-{ if (std::getenv("AV_D3D_PATH") == nullptr) {
+{ const char *const directory = std::getenv("AV_D3D_PATH");
+  char               runtime[512] = {};
+  const int          written =
+      directory != nullptr ? std::snprintf(runtime, sizeof runtime, "%s/libdxvk_d3d11.so", directory) : 0;
+  // A path too long to check is taken as a runtime, so the checks below still judge it.
+  if (directory == nullptr || (written >= 0 && static_cast<std::size_t>(written) < sizeof runtime && access(runtime, F_OK) != 0)) {
       std::fprintf(stderr, "AV_D3D_PATH names no Direct3D runtime: nothing judged\n");
       return;
   }
