@@ -58,6 +58,7 @@ Status UmdAdapterInfo::decode(const uint8_t *bytes, size_t length)
     if (reader.status() != Status::ok || found_tag != tag) return Status::malformed;
     const uint64_t features = length >= features_size ? reader.read_u64() : 0u;
     const uint64_t packet_node = length >= encoded_size ? reader.read_u64() : 0u;
+    if (packet_node > UINT32_MAX) return Status::malformed;
     luid_ = luid;
     features_ = features;
     packet_node_ = static_cast<uint32_t>(packet_node);

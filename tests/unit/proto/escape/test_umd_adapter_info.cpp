@@ -68,3 +68,21 @@ TEST(umd_adapter_info, another_tag_or_too_few_words_is_malformed_and_changes_not
   CHECK_STATUS(read.decode(nullptr, sizeof bytes), Status::malformed);
   CHECK(read.luid() == 9u);
   CHECK(!read.offers(1u)); }
+
+TEST(umd_adapter_info, a_packet_node_past_32_bits_is_malformed_and_changes_nothing_and_one_that_fills_them_is_read)
+{ std::uint8_t bytes[UmdAdapterInfo::encoded_size] = {};
+  std::size_t  written = 0u;
+  CHECK_STATUS(UmdAdapterInfo(5u, 1u, 6u).encode(bytes, sizeof bytes, written), Status::ok);
+  bytes[28] = 1u;
+  UmdAdapterInfo read(9u, 0u, 3u);
+  CHECK_STATUS(read.decode(bytes, sizeof bytes), Status::malformed);
+  CHECK(read.luid() == 9u);
+  CHECK(!read.offers(1u));
+  CHECK_EQ(read.packet_node(), 3u);
+  bytes[28] = 0u;
+  bytes[27] = 0xFFu;
+  bytes[26] = 0xFFu;
+  bytes[25] = 0xFFu;
+  bytes[24] = 0xFFu;
+  CHECK_STATUS(read.decode(bytes, sizeof bytes), Status::ok);
+  CHECK_EQ(read.packet_node(), UINT32_MAX); }
