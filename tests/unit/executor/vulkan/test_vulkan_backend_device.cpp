@@ -1375,7 +1375,7 @@ TEST(vulkan_backend_device, a_device_destroyed_on_the_backend_lets_the_physical_
       CHECK(!made.backend().knows_handle(first));
       const std::uint64_t second = made.guest().create_device(made.physical());
       CHECK(second != 0u);
-      CHECK(second != made.device());
+      CHECK(made.backend().knows_handle(second));
       CHECK(made.guest().destroy(vkproto::kCmd_vkDestroyDevice, second));
   }
 }
