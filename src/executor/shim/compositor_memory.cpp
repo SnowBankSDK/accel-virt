@@ -112,14 +112,16 @@ Status CompositorMemory::allocate(uint32_t type, uint64_t size, ExportedMemory &
 }
 
 // Mesa maps the memory of an integrated Intel GPU write-combined once it is exported, whatever its type says, and the
-// CPU then reads it some fifty times slower. Its dma-buf maps it cached, as the guest's own view of it is.
+// CPU then reads it some fifty times slower. Its dma-buf maps it cached, as the guest's own view of it is. On a GPU
+// without snooped host memory that holds for every type: HostMemorySource hands none out before it is made snooped.
 bool CompositorMemory::maps_exports_uncached(uint32_t type) const
 {
     AV_SCOPE("CompositorMemory::maps_exports_uncached");
     const VulkanDeviceTable         &table = device_.table();
     VkPhysicalDeviceMemoryProperties memory = {};
     table.memory_properties(memory);
-    return table.integrated() && type < memory.memoryTypeCount &&
+    if (!table.integrated() || type >= memory.memoryTypeCount) return false;
+    return !table.snoops_host_memory() ||
            (memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u;
 }
 

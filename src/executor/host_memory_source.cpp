@@ -91,12 +91,17 @@ bool HostMemorySource::vulkan_types(GuestMemoryTypes &answer)
     return true;
 }
 
+bool HostMemorySource::needs_snooping(uint32_t host_type) const
+{
+    AV_SCOPE("HostMemorySource::needs_snooping");
+    if (unsnooped_ == 0u) return false;
+    return host_type >= host_.memoryTypeCount || !exporter_.maps_coherently(host_type);
+}
+
 bool HostMemorySource::make_snooped(uint32_t host_type, int fd) const
 {
     AV_SCOPE("HostMemorySource::make_snooped");
-    if (unsnooped_ == 0u) return true;
-    if (host_type < host_.memoryTypeCount && exporter_.maps_coherently(host_type)) return true;
-    return exporter_.snoop(fd) == Status::ok;
+    return !needs_snooping(host_type) || exporter_.snoop(fd) == Status::ok;
 }
 
 bool HostMemorySource::snoops(uint32_t type)
@@ -207,14 +212,15 @@ Status HostMemorySource::allocate(uint32_t domain, uint64_t key, uint64_t size, 
         }
     }
     if (type == HostMemoryRequest::memory_types) return Status::no_memory;
-    if (!system_type(type) && reuse_.crosses_domains(type, domain))
+    const bool snooped = make_snooped(type, exported.fd());
+    if (snooped && !system_type(type) && reuse_.crosses_domains(type, domain))
         __builtin_memset(exported.pointer(), 0, static_cast<size_t>(exported.size()));
     OwnedFd       shared;
     SourceMemory *made = nullptr;
-    const uint32_t caching = (host_.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u
-                                 ? AV_MEMORY_WRITE_BACK
-                                 : AV_MEMORY_WRITE_COMBINED;
-    if (!make_snooped(type, exported.fd()) || !shared.hold_copy(exported.fd()) ||
+    const bool     cached = (host_.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u ||
+                        needs_snooping(type);
+    const uint32_t caching = cached ? AV_MEMORY_WRITE_BACK : AV_MEMORY_WRITE_COMBINED;
+    if (!snooped || !shared.hold_copy(exported.fd()) ||
         memories_.create(made, domain, key, type, caching, exported) != Status::ok) {
         exporter_.free(exported);
         if (charged_device) device_ram_.give(charged);
@@ -378,11 +384,12 @@ Status HostMemorySource::keep_placed(uint64_t owner, uint64_t handle, uint32_t t
     if (owner == 0u || handle == 0u || size == 0u || fd < 0) return Status::invalid_parameter;
     const ThreadLockHold held(lock_);
     learn();
-    if (!make_snooped(type == heap_type ? GuestMemoryTypes::no_type : vulkan_.host_type(type), fd))
-        return Status::no_memory;
+    const uint32_t host_type = type == heap_type ? GuestMemoryTypes::no_type : vulkan_.host_type(type);
+    if (!make_snooped(host_type, fd)) return Status::no_memory;
+    const uint32_t mapped = needs_snooping(host_type) ? uint32_t{AV_MEMORY_WRITE_BACK} : caching;
     while (placed_of(owner) >= most_placed_per_owner) drop_oldest_placed(owner);
     Placed *made = nullptr;
-    if (placed_.create(made, owner, handle, type, size, caching, placed_sequence_++) != Status::ok) return Status::no_memory;
+    if (placed_.create(made, owner, handle, type, size, mapped, placed_sequence_++) != Status::ok) return Status::no_memory;
     if (!made->fd_.hold_copy(fd)) {
         static_cast<void>(placed_.destroy(made));
         return Status::no_memory;

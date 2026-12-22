@@ -12,7 +12,7 @@
 namespace av {
 
 MockMemoryExporter::MockMemoryExporter()
-    : types_{}, type_count_(0u), heaps_{}, heap_count_(0u), allocations_{}, fail_allocation_(0u), fail_snoop_(0u), refusing_snoops_(false), snoops_(0u), last_snooped_(-1), failing_(0u), rounding_(0u), fill_(0u), claimed_(0u), attempts_(0u),
+    : types_{}, type_count_(0u), heaps_{}, heap_count_(0u), allocations_{}, fail_allocation_(0u), fail_snoop_(0u), refusing_snoops_(false), snoops_(0u), last_snooped_(-1), first_byte_when_snooped_(-1), failing_(0u), rounding_(0u), fill_(0u), claimed_(0u), attempts_(0u),
       next_handle_(0x1000u), made_(0u), freed_(0u), last_type_(max_types), last_size_(0u), misuses_(0u)
 {
 }
@@ -184,6 +184,8 @@ Status MockMemoryExporter::snoop(int fd)
     if (fires(fail_snoop_) || refusing_snoops_) return Status::not_supported;
     snoops_++;
     last_snooped_ = fd;
+    std::uint8_t byte = 0u;
+    first_byte_when_snooped_ = ::pread(fd, &byte, 1u, 0) == 1 ? int{byte} : -1;
     return Status::ok;
 }
 
@@ -219,5 +221,6 @@ std::uint64_t MockMemoryExporter::last_size() const { return last_size_; }
 std::uint32_t MockMemoryExporter::misuses() const { return misuses_; }
 std::uint32_t MockMemoryExporter::snoops() const { return snoops_; }
 int MockMemoryExporter::last_snooped() const { return last_snooped_; }
+int MockMemoryExporter::first_byte_when_snooped() const { return first_byte_when_snooped_; }
 
 }

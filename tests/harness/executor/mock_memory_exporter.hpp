@@ -61,6 +61,7 @@ public:
     std::uint32_t misuses() const;
     std::uint32_t snoops() const;
     int           last_snooped() const;
+    int           first_byte_when_snooped() const;
 
 private:
     static constexpr std::uint32_t max_heaps = 16u;
@@ -97,6 +98,7 @@ private:
     bool          refusing_snoops_;
     std::uint32_t snoops_;
     int           last_snooped_;
+    int           first_byte_when_snooped_;
     std::uint32_t failing_;
     std::uint64_t rounding_;
     std::uint8_t  fill_;

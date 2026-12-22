@@ -226,29 +226,37 @@ TEST(compositor_memory, memory_is_made_snooped_only_through_the_render_node_of_a
   CHECK_STATUS(memory.snoop(fd), Status::not_supported);
   ::close(fd); }
 
-TEST(compositor_memory, an_integrated_gpu_s_cached_memory_is_mapped_through_its_descriptor)
-{ gpu = without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
-  payload = FakePayload{};
-  av::CompositorDevice device;
-  CHECK(device.open(uuid, nullptr));
-  av::CompositorMemory memory(device);
-  av::ExportedMemory   made;
-  CHECK_STATUS(memory.allocate(1u, 4096u, made), Status::ok);
-  CHECK(made.pointer() != payload.driver_view);
-  CHECK(made.descriptor_mapping() == made.pointer());
-  made.pointer()[100] = 0x5Au;
-  std::uint8_t read = 0u;
-  CHECK_EQ(pread(made.fd(), &read, 1u, 100), 1);
-  CHECK_EQ(read, 0x5Au);
-  memory.free(made);
-  CHECK_EQ(payload.freed, 1u);
-  CHECK_EQ(msync(made.pointer(), 4096u, MS_ASYNC), -1); }
+TEST(compositor_memory, an_integrated_gpu_s_cached_memory_and_every_type_of_one_without_snooped_memory_are_mapped_through_their_descriptor)
+{ const FakeGpu       layouts[3] = {without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
+                                    without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
+                                    with_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)};
+  const std::uint32_t types[3] = {0u, 1u, 2u};
+  for (std::uint32_t i = 0u; i < 3u; i++) {
+      gpu = layouts[i];
+      payload = FakePayload{};
+      av::CompositorDevice device;
+      CHECK(device.open(uuid, nullptr));
+      av::CompositorMemory memory(device);
+      av::ExportedMemory   made;
+      CHECK_STATUS(memory.allocate(types[i], 4096u, made), Status::ok);
+      CHECK(made.pointer() != payload.driver_view);
+      CHECK(made.descriptor_mapping() == made.pointer());
+      made.pointer()[100] = 0x5Au;
+      std::uint8_t read = 0u;
+      CHECK_EQ(pread(made.fd(), &read, 1u, 100), 1);
+      CHECK_EQ(read, 0x5Au);
+      memory.free(made);
+      CHECK_EQ(payload.freed, 1u);
+      CHECK_EQ(msync(made.pointer(), 4096u, MS_ASYNC), -1);
+  } }
 
-TEST(compositor_memory, write_combined_memory_and_a_discrete_gpu_s_memory_keep_the_driver_s_mapping)
-{ const FakeGpu       layouts[2] = {without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
-                                    with_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)};
-  const std::uint32_t types[2] = {0u, 2u};
-  for (std::uint32_t i = 0u; i < 2u; i++) {
+TEST(compositor_memory, uncached_memory_beside_snooped_memory_a_discrete_gpu_s_and_an_unknown_type_keep_the_driver_s_mapping)
+{ const FakeGpu       layouts[4] = {with_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
+                                    with_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU),
+                                    without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU),
+                                    without_snooped_memory(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)};
+  const std::uint32_t types[4] = {1u, 2u, 0u, 4u};
+  for (std::uint32_t i = 0u; i < 4u; i++) {
       gpu = layouts[i];
       payload = FakePayload{};
       av::CompositorDevice device;
