@@ -162,8 +162,8 @@ std::uint32_t hello_body(std::uint8_t *body, std::size_t room, const char *libra
                                 av::GpuIdentity(0x1002u, 0x7550u, av::GpuIdentity::discrete_gpu, uuid, 1u, 1u, "gpu"));
     std::uint8_t capset_bytes[av::CapsetInfo::encoded_size] = {};
     static_cast<void>(capset.encode(capset_bytes, sizeof capset_bytes));
-    const av::HelloMessage hello(1u, 1u, av::DeviceUuid(uuid), library, static_cast<std::uint32_t>(std::strlen(library)), capset_bytes,
-                                 sizeof capset_bytes);
+    const av::HelloMessage hello(av::HelloMessage::protocol_version, 1u, av::DeviceUuid(uuid), library,
+                                 static_cast<std::uint32_t>(std::strlen(library)), capset_bytes, sizeof capset_bytes);
     static_cast<void>(hello.encode(body, room));
     return static_cast<std::uint32_t>(hello.encoded_length());
 }
@@ -183,7 +183,7 @@ TEST(renderer_process, greets_serves_survives_refusals_and_leaves_when_qemu_does
   CHECK_EQ(header.sequence(), 1u);
   av::ReadyMessage ready;
   CHECK_STATUS(ready.decode(answer, length, 0u), Status::ok);
-  CHECK_EQ(ready.version(), 1u);
+  CHECK_EQ(ready.version(), av::HelloMessage::protocol_version);
   CHECK((ready.sub_apis() & AV_EXECUTOR_SUB_API_VULKAN) != 0u);
   CHECK(ready.shares_memory());
 

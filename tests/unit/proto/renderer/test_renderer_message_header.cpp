@@ -58,7 +58,8 @@ TEST(renderer_message_header, kinds_are_numbered_from_one_in_protocol_order)
   CHECK_EQ(static_cast<std::uint32_t>(Kind::exported_image), 14u);
   CHECK_EQ(static_cast<std::uint32_t>(Kind::shared_released), 15u);
   CHECK_EQ(static_cast<std::uint32_t>(Kind::allocated_memory), 16u);
-  CHECK_EQ(static_cast<std::uint32_t>(Kind::free_memory), 17u); }
+  CHECK_EQ(static_cast<std::uint32_t>(Kind::free_memory), 17u);
+  CHECK_EQ(static_cast<std::uint32_t>(Kind::copy_surface), 18u); }
 
 TEST(renderer_message_header, round_trips_a_datagram_with_its_body)
 { std::uint8_t datagram[RendererMessageHeader::encoded_size + 3u] = {};
@@ -83,9 +84,9 @@ TEST(renderer_message_header_encode, refuses_what_decode_would)
 { std::uint8_t bytes[RendererMessageHeader::encoded_size] = {};
   CHECK_STATUS(RendererMessageHeader(static_cast<Kind>(0u), 0u, 1u).encode(bytes, sizeof bytes),
                Status::invalid_parameter);
-  CHECK_STATUS(RendererMessageHeader(static_cast<Kind>(18u), 0u, 1u).encode(bytes, sizeof bytes),
+  CHECK_STATUS(RendererMessageHeader(static_cast<Kind>(19u), 0u, 1u).encode(bytes, sizeof bytes),
                Status::invalid_parameter);
-  CHECK_STATUS(RendererMessageHeader(Kind::free_memory, 0u, 1u).encode(bytes, sizeof bytes), Status::ok);
+  CHECK_STATUS(RendererMessageHeader(Kind::copy_surface, 0u, 1u).encode(bytes, sizeof bytes), Status::ok);
   CHECK_STATUS(RendererMessageHeader(Kind::hello, RendererMessageHeader::max_body_length + 1u, 1u)
                    .encode(bytes, sizeof bytes),
                Status::invalid_parameter);
@@ -100,13 +101,13 @@ TEST(renderer_message_header_encode, a_short_or_missing_destination_is_too_large
   CHECK_STATUS(RendererMessageHeader(Kind::hello, 0u, 1u).encode(nullptr, RendererMessageHeader::encoded_size),
                Status::too_large); }
 
-TEST(renderer_message_header_decode, refuses_kinds_zero_and_past_free_memory_and_stays_unchanged)
+TEST(renderer_message_header_decode, refuses_kinds_zero_and_past_copy_surface_and_stays_unchanged)
 { std::uint8_t last[RendererMessageHeader::encoded_size] = {};
-  CHECK_STATUS(RendererMessageHeader(Kind::free_memory, 0u, 5u).encode(last, sizeof last), Status::ok);
+  CHECK_STATUS(RendererMessageHeader(Kind::copy_surface, 0u, 5u).encode(last, sizeof last), Status::ok);
   RendererMessageHeader known;
   CHECK_STATUS(known.decode(last, sizeof last), Status::ok);
-  CHECK(known.kind() == Kind::free_memory);
-  const std::uint32_t kinds[] = {0u, 18u, 0xFFFFFFFFu};
+  CHECK(known.kind() == Kind::copy_surface);
+  const std::uint32_t kinds[] = {0u, 19u, 0xFFFFFFFFu};
   for (std::uint32_t kind : kinds) {
       std::uint8_t bytes[RendererMessageHeader::encoded_size] = {};
       CHECK_STATUS(RendererMessageHeader(Kind::hello, 0u, 5u).encode(bytes, sizeof bytes), Status::ok);

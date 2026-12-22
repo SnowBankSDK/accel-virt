@@ -27,7 +27,8 @@ public:
         exported_image,
         shared_released,
         allocated_memory,
-        free_memory
+        free_memory,
+        copy_surface
     };
 
     static constexpr size_t   encoded_size = 16u;

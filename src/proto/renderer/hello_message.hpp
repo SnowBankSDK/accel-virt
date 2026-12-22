@@ -16,7 +16,7 @@ public:
     static constexpr uint32_t max_path_length = 4095u;
     static constexpr uint32_t max_capset_length = 4096u;
     static constexpr uint32_t descriptors = 0u;
-    static constexpr uint32_t protocol_version = 1u;
+    static constexpr uint32_t protocol_version = 2u;
 
     HelloMessage();
     HelloMessage(uint32_t version, uint32_t epoch, const DeviceUuid &gpu_uuid,
