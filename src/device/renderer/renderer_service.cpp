@@ -1,5 +1,6 @@
 #include "device/renderer/renderer_service.hpp"
 
+#include "core/support/text_buffer.hpp"
 #include "core/trace/function_scope.hpp"
 #include "device/context/context_reply.hpp"
 #include "device/control/control_request.hpp"
@@ -13,6 +14,7 @@
 #include "proto/renderer/bind_context_message.hpp"
 #include "proto/renderer/blob_retired_message.hpp"
 #include "proto/renderer/context_message.hpp"
+#include "proto/renderer/copy_surface_message.hpp"
 #include "proto/renderer/export_image_message.hpp"
 #include "proto/renderer/hello_message.hpp"
 #include "proto/renderer/allocate_memory_message.hpp"
@@ -37,8 +39,8 @@ RendererService::RendererService(Host &host, RendererResources &resources, Guest
                                  DoorbellOffers &doorbells)
     : host_(host), resources_(resources), memory_(memory), doorbells_(doorbells), recorder_(host), blobs_(host),
       owners_(host), interrupts_(host), plane_(host, blobs_, owners_, interrupts_, recorder_), capset_(),
-      ready_(false), sent_{}, extents_{}, entries_{}, late_{}, frees_(host), export_thread_(host), memory_thread_(host),
-      exports_(host), allocations_(host)
+      ready_(false), told_no_space_(false), sent_{}, extents_{}, entries_{}, late_{}, frees_(host), export_thread_(host),
+      memory_thread_(host), copy_thread_(host), exports_(host), allocations_(host), copies_{}
 {
     AV_SCOPE("RendererService::RendererService");
 }
@@ -90,6 +92,7 @@ Status RendererService::receive(const uint8_t *datagram, size_t length, const in
     case Kind::destroy_context: decoded = context(header.kind(), body, body_length, count, outcome); break;
     case Kind::bind_context: decoded = bind(body, body_length, descriptors, count, outcome); break;
     case Kind::export_image: return export_image(header, body, count);
+    case Kind::copy_surface: return copy_surface(header, body, count);
     default: return Status::malformed;
     }
     if (decoded != Status::ok) return decoded;
@@ -110,7 +113,8 @@ Status RendererService::hello(const RendererMessageHeader &header, const uint8_t
     if (plane_.accept(ops) != Status::ok || ops == nullptr) return Status::not_supported;
     if (blobs_.initialize() == Status::no_memory || owners_.initialize() == Status::no_memory ||
         interrupts_.initialize() == Status::no_memory || plane_.initialize() == Status::no_memory ||
-        export_thread_.start() == Status::no_memory || memory_thread_.start() == Status::no_memory)
+        export_thread_.start() == Status::no_memory || memory_thread_.start() == Status::no_memory ||
+        copy_thread_.start() == Status::no_memory)
         return Status::no_memory;
     static_cast<void>(plane_.start(hello.gpu_uuid(), capset_));
     const uint32_t     sub_apis = plane_.sub_apis() & ((1u << ReadyMessage::lanes) - 1u);
@@ -364,6 +368,47 @@ void RendererService::exported(ImageExport &errand, bool ran)
     static_cast<void>(exports_.destroy(&errand));
 }
 
+Status RendererService::copy_surface(const RendererMessageHeader &header, const uint8_t *body, uint32_t count)
+{
+    AV_SCOPE("RendererService::copy_surface");
+    CopySurfaceMessage request;
+    if (request.decode(body, header.body_length(), count) != Status::ok) return Status::malformed;
+    for (ObjectStorage<SurfaceCopy> &copy : copies_) {
+        if (copy.construct(*this, host_, plane_, capset_.gpu().uuid(), header.sequence(), request) != Status::ok) continue;
+        if (copy_thread_.post(copy.object()) != Status::ok) copy.object().conclude();
+        return Status::ok;
+    }
+    if (!told_no_space_) {
+        told_no_space_ = true;
+        char       bytes[96];
+        TextBuffer message(bytes, sizeof bytes);
+        message.append("surface copy ");
+        message.append_decimal(header.sequence());
+        message.append(" is not made: the two before it have not ended");
+        host_.log(message.text());
+    }
+    answer_copy(header.sequence(), Status::no_space);
+    return Status::ok;
+}
+
+void RendererService::copied(SurfaceCopy &errand)
+{
+    AV_SCOPE("RendererService::copied");
+    host_.require_main_loop("RendererService::copied");
+    answer_copy(errand.sequence(), errand.status());
+    for (ObjectStorage<SurfaceCopy> &copy : copies_)
+        if (copy.address() == &errand) copy.destroy();
+}
+
+void RendererService::answer_copy(uint64_t sequence, Status outcome)
+{
+    AV_SCOPE("RendererService::answer_copy");
+    const ReplyMessage reply(sequence, outcome, nullptr, 0u);
+    static_cast<void>(reply.encode(late_ + RendererMessageHeader::encoded_size,
+                                   sizeof late_ - RendererMessageHeader::encoded_size));
+    send_late(RendererMessageHeader::Kind::reply, sequence, static_cast<uint32_t>(reply.encoded_length()), -1);
+}
+
 void RendererService::send_late(RendererMessageHeader::Kind kind, uint64_t sequence, uint32_t length, int descriptor)
 {
     AV_SCOPE("RendererService::send_late");
@@ -384,6 +429,7 @@ void RendererService::shut_down()
     AV_SCOPE("RendererService::shut_down");
     export_thread_.stop();
     memory_thread_.stop();
+    copy_thread_.stop();
     plane_.destroy_all();
     interrupts_.disconnect();
     resources_.drop_interrupt_lines();
@@ -402,7 +448,7 @@ bool RendererService::ready() const
 uint32_t RendererService::outstanding() const
 {
     AV_SCOPE("RendererService::outstanding");
-    return export_thread_.outstanding() + memory_thread_.outstanding();
+    return export_thread_.outstanding() + memory_thread_.outstanding() + copy_thread_.outstanding();
 }
 
 bool RendererService::invariants_hold() const

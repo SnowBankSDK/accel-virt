@@ -13,6 +13,7 @@
 #include "device/renderer/memory_allocation.hpp"
 #include "device/renderer/renderer_host_blobs.hpp"
 #include "device/renderer/renderer_service.hpp"
+#include "device/renderer/surface_copy.hpp"
 #include "harness/executor/mock_executor_ops.hpp"
 #include "harness/framework/test_registry.hpp"
 #include "harness/host/mock_host.hpp"
@@ -23,13 +24,16 @@
 #include "proto/context/device_uuid.hpp"
 #include "proto/context/gpu_identity.hpp"
 #include "proto/context/protocol_version.hpp"
+#include "proto/dma/present_region.hpp"
 #include "proto/resources/host_blob_id.hpp"
+#include "proto/resources/surface_pair.hpp"
 #include "proto/renderer/bind_context_message.hpp"
 #include "proto/renderer/allocate_memory_message.hpp"
 #include "proto/renderer/allocated_memory_message.hpp"
 #include "proto/renderer/blob_retired_message.hpp"
 #include "proto/renderer/free_memory_message.hpp"
 #include "proto/renderer/context_message.hpp"
+#include "proto/renderer/copy_surface_message.hpp"
 #include "proto/renderer/export_image_message.hpp"
 #include "proto/renderer/exported_image_message.hpp"
 #include "proto/renderer/guest_blob_message.hpp"
@@ -144,6 +148,10 @@ bool is_open(int descriptor) { return ::fcntl(descriptor, F_GETFD) != -1; }
 
 bool export_waits = false;
 bool allocation_waits = false;
+bool copy_waits = false;
+bool copy_entered = false;
+std::uint32_t (*copy_unheld)(void *, std::uint32_t, std::uint64_t, std::uint64_t, const AvCopyRegion *, std::uint32_t,
+                             std::uint32_t) = nullptr;
 std::uint32_t (*allocate_unheld)(void *, std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t,
                                  AvHostMemory *) = nullptr;
 
@@ -165,6 +173,22 @@ std::uint32_t allocate_held(void *opaque, std::uint32_t domain, std::uint64_t ke
 {
     wait_at(allocation_waits);
     return allocate_unheld(opaque, domain, key, size, request, memory);
+}
+
+std::uint32_t copy_held(void *opaque, std::uint32_t domain, std::uint64_t source, std::uint64_t destination,
+                        const AvCopyRegion *regions, std::uint32_t count, std::uint32_t wait_ms)
+{
+    __atomic_store_n(&copy_entered, true, __ATOMIC_RELEASE);
+    wait_at(copy_waits);
+    return copy_unheld(opaque, domain, source, destination, regions, count, wait_ms);
+}
+
+av::CopySurfaceMessage copy_request(std::uint64_t source, std::uint64_t destination)
+{
+    av::CopySurfaceMessage message(av::SurfacePair(source, destination));
+    static_cast<void>(message.append(av::PresentRegion(1u, 2u, 3u, 4u, 5u, 6u)));
+    static_cast<void>(message.append(av::PresentRegion(0u, 0u, 0u, 0u, 7u, 8u)));
+    return message;
 }
 
 std::uint32_t frees_asked = 0u;
@@ -246,6 +270,22 @@ public:
         std::uint8_t body[av::ExportImageMessage::encoded_size] = {};
         static_cast<void>(av::ExportImageMessage(key).encode(body, sizeof body));
         return send(Kind::export_image, sequence, body, sizeof body);
+    }
+    Status copy(std::uint64_t source, std::uint64_t destination, std::uint64_t sequence)
+    {
+        const av::CopySurfaceMessage message = copy_request(source, destination);
+        std::uint8_t                 body[capacity] = {};
+        static_cast<void>(message.encode(body, sizeof body));
+        return send(Kind::copy_surface, sequence, body, static_cast<std::uint32_t>(message.encoded_length()));
+    }
+    Status copy_answer(std::uint64_t sequence)
+    {
+        std::uint64_t          answered = 0u;
+        const av::ReplyMessage message = reply(answered);
+        CHECK_EQ(answered, sequence);
+        CHECK_EQ(message.sequence(), sequence);
+        CHECK_EQ(answer_descriptor_, -1);
+        return message.status();
     }
     av::ExportedImageMessage exported(std::uint64_t sequence)
     {
@@ -540,7 +580,7 @@ TEST(renderer_service_receive, descriptors_on_a_kind_that_takes_none_are_closed)
   std::uint8_t body[av::ContextMessage::encoded_size] = {};
   CHECK_STATUS(av::ContextMessage(context_id).encode(body, sizeof body), Status::ok);
   const Kind kinds[] = {Kind::create_context, Kind::destroy_context, Kind::blob_retired, Kind::guest_blob,
-                        Kind::export_image, Kind::shared_released};
+                        Kind::export_image, Kind::shared_released, Kind::copy_surface};
   for (const Kind kind : kinds) {
       const int carried[2] = {fresh_descriptor(), fresh_descriptor()};
       CHECK_STATUS(rig.send(kind, 4u, body, sizeof body, carried, 2u), Status::malformed);
@@ -1265,7 +1305,7 @@ TEST(renderer_service_receive, an_answer_that_cannot_be_sent_is_logged_and_one_w
   CHECK_EQ(rig.service().outstanding(), 0u); }
 
 TEST(renderer_service_hello, a_service_thread_that_cannot_start_is_out_of_memory)
-{ for (std::uint32_t nth = 1u; nth <= 2u; nth++) {
+{ for (std::uint32_t nth = 1u; nth <= 3u; nth++) {
       Rig rig;
       rig.host().fail_thread_start_at(nth);
       CHECK_STATUS(rig.hello(), Status::no_memory);
@@ -1460,3 +1500,119 @@ TEST(renderer_service_receive, an_errand_with_no_room_to_wait_is_answered_as_non
   CHECK_EQ(rig.answer_descriptor(), -1);
   CHECK_EQ(rig.ops().memory_allocations(), 0u);
   CHECK_EQ(rig.service().outstanding(), 0u); }
+
+TEST(renderer_service_copy_surface, copies_every_region_in_the_library_and_answers_whether_it_did)
+{ Rig rig;
+  CHECK_STATUS(rig.hello(), Status::ok);
+  rig.ops().serve_copy(0x55u, 0x66u, true);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 70u), Status::ok);
+  CHECK_STATUS(rig.copy_answer(70u), Status::ok);
+  CHECK_EQ(rig.ops().copies_taken(), 1u);
+  CHECK_EQ(rig.ops().copy_regions_taken(), 2u);
+  CHECK_EQ(rig.ops().copy_wait(), av::PresentFrames::copy_wait_ms);
+  CHECK_STATUS(rig.copy(0x55u, 0x67u, 71u), Status::ok);
+  CHECK_STATUS(rig.copy_answer(71u), Status::not_found);
+  CHECK_EQ(rig.ops().copies_taken(), 2u);
+  CHECK_EQ(rig.resources().answers(), 0u);
+  CHECK(rig.service().invariants_hold()); }
+
+TEST(renderer_service_copy_surface, a_request_that_does_not_decode_is_refused_and_copies_nothing)
+{ Rig rig;
+  CHECK_STATUS(rig.hello(), Status::ok);
+  std::uint8_t body[av::CopySurfaceMessage::fixed_size] = {};
+  CHECK_STATUS(rig.send(Kind::copy_surface, 70u, body, sizeof body), Status::malformed);
+  CHECK_EQ(rig.answer_length(), 0u);
+  CHECK_EQ(rig.ops().copies_taken(), 0u);
+  CHECK_EQ(rig.service().outstanding(), 0u); }
+
+TEST(renderer_service_copy_surface, waits_off_the_control_thread_and_one_past_the_most_is_refused_at_once)
+{ Rig rig;
+  copy_unheld = rig.ops().editable().copy_surface;
+  rig.ops().editable().copy_surface = &copy_held;
+  rig.ops().serve_copy(0x55u, 0x66u, true);
+  CHECK_STATUS(rig.hello(), Status::ok);
+  hold(copy_waits);
+  rig.settle_answers(false);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 70u), Status::ok);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 71u), Status::ok);
+  CHECK_EQ(rig.answer_length(), 0u);
+  CHECK_EQ(rig.resources().answers(), 0u);
+  CHECK_EQ(rig.service().outstanding(), RendererService::max_copies);
+  CHECK_STATUS(rig.context(Kind::create_context, context_id, 72u), Status::ok);
+  std::uint64_t sequence = 0u;
+  CHECK_STATUS(rig.reply(sequence).status(), Status::ok);
+  CHECK_EQ(sequence, 72u);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 73u), Status::ok);
+  CHECK_EQ(rig.resources().answers(), 1u);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(73u), Status::no_space);
+  CHECK(std::strstr(rig.host().last_log(), "surface copy 73 is not made") != nullptr);
+  const std::uint32_t logged = rig.host().logged();
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 75u), Status::ok);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(75u), Status::no_space);
+  CHECK_EQ(rig.host().logged(), logged);
+  let_go(copy_waits);
+  rig.idle();
+  CHECK_EQ(rig.service().outstanding(), 0u);
+  CHECK_EQ(rig.resources().answers(), 2u);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(70u), Status::ok);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(71u), Status::ok);
+  CHECK_EQ(rig.ops().copies_taken(), 2u);
+  rig.settle_answers(true);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 74u), Status::ok);
+  CHECK_STATUS(rig.copy_answer(74u), Status::ok); }
+
+TEST(renderer_service_copy_surface, one_that_waited_for_the_thread_past_its_limit_is_not_made)
+{ Rig rig;
+  copy_unheld = rig.ops().editable().copy_surface;
+  rig.ops().editable().copy_surface = &copy_held;
+  rig.ops().serve_copy(0x55u, 0x66u, true);
+  CHECK_STATUS(rig.hello(), Status::ok);
+  rig.host().set_clock(1000u);
+  let_go(copy_entered);
+  hold(copy_waits);
+  rig.settle_answers(false);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 70u), Status::ok);
+  while (!__atomic_load_n(&copy_entered, __ATOMIC_ACQUIRE)) sched_yield();
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 71u), Status::ok);
+  rig.host().set_clock(1000u + std::uint64_t{av::PresentFrames::copy_wait_ms} * 1000000u);
+  let_go(copy_waits);
+  rig.idle();
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(70u), Status::ok);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(71u), Status::invalid_state);
+  CHECK_EQ(rig.ops().copies_taken(), 1u); }
+
+TEST(renderer_service_shut_down, answers_a_copy_still_out_and_after_it_refuses_at_once)
+{ Rig rig;
+  rig.ops().serve_copy(0x55u, 0x66u, true);
+  CHECK_STATUS(rig.hello(), Status::ok);
+  rig.settle_answers(false);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 70u), Status::ok);
+  rig.service().shut_down();
+  CHECK_EQ(rig.service().outstanding(), 0u);
+  CHECK_EQ(rig.host().live_threads(), 0u);
+  CHECK_EQ(rig.resources().answers(), 1u);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(70u), Status::ok);
+  CHECK_STATUS(rig.copy(0x55u, 0x66u, 71u), Status::ok);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(71u), Status::invalid_state);
+  CHECK_EQ(rig.ops().copies_taken(), 1u); }
+
+TEST(surface_copy, holds_its_sequence_and_has_copied_nothing_before_it_runs)
+{ Rig rig;
+  CHECK_STATUS(rig.hello(), Status::ok);
+  av::SurfaceCopy errand(rig.service(), rig.host(), RendererServiceProbe::plane(rig.service()), uuid, 43u,
+                         copy_request(0x55u, 0x66u));
+  CHECK_EQ(errand.sequence(), 43u);
+  CHECK_STATUS(errand.status(), Status::invalid_state);
+  rig.ops().serve_copy(0x55u, 0x66u, true);
+  errand.run_here();
+  CHECK_STATUS(errand.status(), Status::ok);
+  rig.collect();
+  CHECK_STATUS(rig.copy_answer(43u), Status::ok); }
