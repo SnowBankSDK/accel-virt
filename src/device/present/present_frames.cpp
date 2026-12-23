@@ -47,16 +47,22 @@ bool PresentFrames::copies() const
     return plane_ != nullptr && plane_->copies_surfaces();
 }
 
+bool PresentFrames::reads_surfaces() const
+{
+    AV_SCOPE("PresentFrames::reads_surfaces");
+    return plane_ != nullptr && plane_->reads_surfaces();
+}
+
 bool PresentFrames::map_surface(uint64_t surface, AvFrameView &view) const
 {
     AV_SCOPE("PresentFrames::map_surface");
-    return copies() && plane_->map_surface(gpu_uuid_.raw(), surface, surface_wait_ms, view);
+    return reads_surfaces() && plane_->map_surface(gpu_uuid_.raw(), surface, surface_wait_ms, view);
 }
 
 void PresentFrames::unmap_surface(uint64_t surface) const
 {
     AV_SCOPE("PresentFrames::unmap_surface");
-    if (copies()) plane_->unmap_surface(gpu_uuid_.raw(), surface);
+    if (reads_surfaces()) plane_->unmap_surface(gpu_uuid_.raw(), surface);
 }
 
 bool PresentFrames::copy(const SurfacePair &surfaces, const PresentRegion *regions, uint32_t count) const

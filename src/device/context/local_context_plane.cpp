@@ -282,6 +282,12 @@ bool LocalContextPlane::copy_surface(const uint8_t *, const SurfacePair &surface
     return library_.copy_surface(surfaces, regions, count, wait_ms);
 }
 
+bool LocalContextPlane::reads_surfaces() const
+{
+    AV_SCOPE("LocalContextPlane::reads_surfaces");
+    return library_.available();
+}
+
 bool LocalContextPlane::map_surface(const uint8_t *, uint64_t surface, uint32_t wait_ms, AvFrameView &view)
 {
     AV_SCOPE("LocalContextPlane::map_surface");

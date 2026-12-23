@@ -27,9 +27,8 @@ Status QueuedPresent::accept(ControlRequest &request, const QueuedPresentRequest
     AV_SCOPE("QueuedPresent::accept");
     const QueuedPresentRequest::Source from = present.source();
     if (from == QueuedPresentRequest::Source::image && !snapshots.readable()) return Status::not_supported;
-    if ((from == QueuedPresentRequest::Source::surfaces || from == QueuedPresentRequest::Source::texture) &&
-        !snapshots.copies())
-        return Status::not_supported;
+    if (from == QueuedPresentRequest::Source::surfaces && !snapshots.copies()) return Status::not_supported;
+    if (from == QueuedPresentRequest::Source::texture && !snapshots.reads_surfaces()) return Status::not_supported;
     present_ = present;
     Status status = from == QueuedPresentRequest::Source::surfaces ? Status::ok : map(request);
     if (status == Status::ok) status = read_regions(request);

@@ -440,13 +440,18 @@ TEST(present_engine, a_texture_source_completes_after_the_host_texture_was_read_
 TEST(present_frames, reads_a_texture_only_through_a_plane_that_has_one)
 { av::PresentFrames none;
   AvFrameView       view = {};
+  CHECK(!none.reads_surfaces());
   CHECK(!none.map_surface(7u, view));
   none.unmap_surface(7u);
   av::RecordingContextPlane plane;
   const av::PresentFrames   blind(plane, gpu);
+  CHECK(!blind.reads_surfaces());
   CHECK(!blind.map_surface(7u, view));
+  plane.copy_through(false);
+  CHECK(!blind.reads_surfaces());
   plane.serve_texture(7u, AvFrameView{nullptr, 4u, 1u, 1u, 0u});
   const av::PresentFrames sighted(plane, gpu);
+  CHECK(sighted.reads_surfaces());
   CHECK(sighted.map_surface(7u, view));
   CHECK(!sighted.map_surface(8u, view));
   sighted.unmap_surface(7u);

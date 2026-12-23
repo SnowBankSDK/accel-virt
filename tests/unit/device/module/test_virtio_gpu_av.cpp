@@ -18,6 +18,7 @@
 #include "device/recording/record_kinds.hpp"
 #include "core/support/text_buffer.hpp"
 #include "harness/context/local_context_plane_probe.hpp"
+#include "harness/executor/driver_patience.hpp"
 #include "harness/executor/mock_executor_ops.hpp"
 #include "harness/export/fake_export_consumer.hpp"
 #include "harness/display/display_heads_probe.hpp"
@@ -38,9 +39,17 @@
 #include "proto/export/export_answer.hpp"
 #include "proto/export/export_request.hpp"
 #include "proto/pages/vblank_record.hpp"
+#include "proto/dma/present_operation.hpp"
+#include "proto/dma/present_region.hpp"
+#include "proto/resources/surface_pair.hpp"
+#include "proto/virtio_gpu/present_copy_request.hpp"
+#include "proto/virtio_gpu/queued_present_request.hpp"
+#include "proto/wire/wire_writer.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <time.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -95,14 +104,38 @@ struct ExportServiceProbe {
 
 struct PresentEngineProbe {
     static void set_first(PresentEngine &engine, std::uint32_t first) { engine.first_ = first; }
+    static void *thread(PresentEngine &engine) { return engine.thread_; }
+    static void *exited(PresentEngine &engine) { return engine.exited_; }
+    static void  release_handles(PresentEngine &engine, av::Host &host)
+    {
+        host.destroy_event(engine.wake_);
+        host.destroy_event(engine.exited_);
+        host.destroy_mutex(engine.lock_);
+        engine.wake_ = nullptr;
+        engine.exited_ = nullptr;
+        engine.lock_ = nullptr;
+    }
+};
+
+struct RemoteCopyProbe {
+    static bool abandoned(const RemoteCopy &copy) { return copy.abandoned_; }
+};
+
+struct RendererContextPlaneProbe {
+    static bool copies_abandoned(const RendererContextPlane &plane) { return RemoteCopyProbe::abandoned(plane.copy_); }
 };
 
 struct VirtioGpuAvProbe {
+    static bool copies_abandoned(const VirtioGpuAv &device)
+    {
+        return RendererContextPlaneProbe::copies_abandoned(device.remote_);
+    }
     static void place_host_blob(VirtioGpuAv &device, std::uint32_t id)
     {
         HostBlobTableProbe(device.host_blobs_).place(id, 4096u, 0u);
         HostBlobTableProbe(device.host_blobs_).misplace(0u, 8192u);
     }
+    static PresentEngine &presents(VirtioGpuAv &device) { return device.presents_; }
     static void break_presents(VirtioGpuAv &device, std::uint32_t first) { PresentEngineProbe::set_first(device.presents_, first); }
     static void describe_export(VirtioGpuAv &device, int descriptor)
     {
@@ -1045,7 +1078,8 @@ TEST(virtio_gpu_av_realize, with_a_renderer_the_capset_is_what_the_renderer_offe
   CHECK((features_of(importing.device()) & av::CapsetInfo::feature_host_visible_memory) != 0u);
   CHECK_EQ(features_of(importing.device()) & (2u | 4u), 0u);
   CHECK_EQ(features_of(importing.device()) & av::CapsetInfo::feature_present_from_image, 0u);
-  CHECK_EQ(features_of(importing.device()) & av::CapsetInfo::feature_present_between_surfaces, 0u);
+  CHECK((features_of(importing.device()) & av::CapsetInfo::feature_present_between_surfaces) != 0u);
+  CHECK_EQ(features_of(importing.device()) & av::CapsetInfo::feature_present_from_surface, 0u);
   CHECK((features_of(importing.device()) & av::CapsetInfo::feature_present_engine) != 0u);
   CHECK_EQ(importing.peer().resources().interrupt_lines(), 64u);
   const std::uint32_t waits = importing.host().renderer_waits();
@@ -1361,6 +1395,7 @@ TEST(virtio_gpu_av_present_engine, the_engine_is_offered_takes_presents_and_stop
   CHECK((features_of(rig.device) & av::CapsetInfo::feature_present_engine) != 0u);
   CHECK((features_of(rig.device) & av::CapsetInfo::feature_present_from_image) != 0u);
   CHECK((features_of(rig.device) & av::CapsetInfo::feature_present_between_surfaces) != 0u);
+  CHECK((features_of(rig.device) & av::CapsetInfo::feature_present_from_surface) != 0u);
   GpuRequestBuilder page(0x02F6u);
   page.u64(0x402000u);
   MockRequest registered(page.bytes(), page.size());
@@ -1883,3 +1918,112 @@ TEST(virtio_gpu_av_display_clock, a_display_thread_exports_each_frame_asked_once
   CHECK_EQ(rig.host.images_shown(0u), 1u);
   CHECK_EQ(rig.host.images_shown(1u), 0u);
   CHECK(rig.device.invariants_hold()); }
+
+namespace {
+
+constexpr std::uint64_t engine_page = 0x180000u;
+
+void attach_engine(VirtioGpuAv &device, MockHost &host, std::uint64_t address)
+{
+    GpuRequestBuilder page(0x02F6u);
+    page.u64(address);
+    MockRequest registered(page.bytes(), page.size());
+    CHECK(device.control(&registered, 0x02F6u));
+    CHECK(av::pump_main_loop(host, [&registered] { return registered.answered(); }));
+    CHECK_EQ(registered.response_type(), 0x1100u);
+}
+
+void queue_surfaces(VirtioGpuAv &device, std::uint64_t ticket, std::uint64_t source, std::uint64_t destination)
+{
+    using Request = av::QueuedPresentRequest;
+    const av::PresentCopyRequest copy(av::PresentOperation::blt, 0u, 0u, 1u, 0u, 0u, 0u, 0u);
+    std::uint8_t                 bytes[Request::encoded_size + av::PresentRegion::encoded_size] = {};
+    av::WireWriter               writer(bytes, sizeof bytes);
+    Request(ticket, av::SurfacePair(source, destination), copy).write(writer);
+    av::PresentRegion(0u, 0u, 0u, 0u, 16u, 2u).write(writer);
+    MockRequest queued(bytes, sizeof bytes);
+    CHECK(device.control(&queued, Request::type));
+    CHECK_EQ(queued.response_type(), 0x1100u);
+}
+
+std::uint64_t progress_at(RendererDevice &rig, std::uint32_t offset)
+{
+    std::uint64_t value = 0u;
+    __atomic_load(reinterpret_cast<std::uint64_t *>(rig.host().guest_ram(engine_page + offset)), &value,
+                  __ATOMIC_ACQUIRE);
+    return value;
+}
+
+}
+
+TEST(virtio_gpu_av_present_engine, with_a_renderer_a_present_between_surfaces_is_copied_there)
+{ RendererDevice rig;
+  rig.executor().serve_copy(9u, 10u, true);
+  CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
+  attach_engine(rig.device(), rig.host(), engine_page);
+  const auto completes = [&rig](std::uint64_t ticket) {
+      return av::pump_main_loop(rig.host(), [&rig, ticket] {
+          rig.peer().settle();
+          rig.device().renderer_due();
+          return progress_at(rig, 8u) == ticket;
+      });
+  };
+  queue_surfaces(rig.device(), 1u, 9u, 10u);
+  CHECK(completes(1u));
+  CHECK_EQ(rig.executor().copies_taken(), 1u);
+  CHECK_EQ(progress_at(rig, 16u), 0u);
+  queue_surfaces(rig.device(), 2u, 9u, 11u);
+  CHECK(completes(2u));
+  CHECK_EQ(progress_at(rig, 16u), 1u);
+  CHECK_EQ(rig.host().renderer_kills(), 0u);
+  CHECK(rig.device().invariants_hold()); }
+
+TEST(virtio_gpu_av_quiesce, a_copy_the_renderer_has_not_answered_does_not_keep_the_present_engines_thread)
+{ RendererDevice rig;
+  CHECK_STATUS(rig.realize("/usr/libexec/av-renderer", "/opt/av/libav_executor.so"), Status::ok);
+  attach_engine(rig.device(), rig.host(), engine_page);
+  queue_surfaces(rig.device(), 1u, 9u, 10u);
+  CHECK(rig.host().wait_for_main_loop_work(1u, 5000u));
+  const std::uint32_t threads = rig.host().live_threads();
+  CHECK(rig.device().quiesce());
+  CHECK_EQ(rig.host().live_threads(), threads - 1u);
+  CHECK_EQ(rig.executor().copies_taken(), 0u); }
+
+namespace {
+
+std::atomic<bool> copy_entered{false};
+std::atomic<bool> copy_released{false};
+
+std::uint32_t copy_in_the_host_driver(void *, std::uint32_t, std::uint64_t, std::uint64_t, const AvCopyRegion *,
+                                      std::uint32_t, std::uint32_t)
+{
+    const timespec pause = {0, 100000};
+    copy_entered = true;
+    while (!copy_released) nanosleep(&pause, nullptr);
+    return AV_UNKNOWN;
+}
+
+}
+
+TEST(virtio_gpu_av_quiesce, a_present_thread_left_in_the_host_driver_answers_false_and_keeps_its_locks)
+{ ClockedDevice rig;
+  copy_entered = false;
+  copy_released = false;
+  rig.executor.editable().copy_surface = copy_in_the_host_driver;
+  attach_engine(rig.device, rig.host, 0x402000u);
+  queue_surfaces(rig.device, 1u, 9u, 10u);
+  CHECK(av::DriverPatience().waited([] { return copy_entered.load(); }));
+  PresentEngine &engine = av::VirtioGpuAvProbe::presents(rig.device);
+  void *const    thread = av::PresentEngineProbe::thread(engine);
+  std::thread    pusher([&rig, exited = av::PresentEngineProbe::exited(engine)] {
+      std::uint64_t deadline = 0u;
+      CHECK(av::DriverPatience().waited([&] { return rig.host.deadline_of(exited, deadline); }));
+      rig.host.set_clock(deadline);
+  });
+  CHECK(!rig.device.quiesce());
+  CHECK(av::VirtioGpuAvProbe::copies_abandoned(rig.device));
+  pusher.join();
+  copy_released = true;
+  rig.host.join_thread(thread);
+  av::PresentEngineProbe::release_handles(engine, rig.host);
+  CHECK_EQ(rig.host.unclaimed_violations(), 0u); }

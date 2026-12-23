@@ -22,6 +22,7 @@
 #include "proto/resources/surface_pair.hpp"
 #include "harness/host/gpu_request_builder.hpp"
 #include "harness/host/loopback_renderer_peer.hpp"
+#include "harness/host/main_loop_pump.hpp"
 #include "harness/host/mock_host.hpp"
 #include "harness/host/mock_request.hpp"
 #include "harness/host/host_violation.hpp"
@@ -35,6 +36,7 @@
 #include "proto/context/gpu_identity.hpp"
 #include "proto/context/protocol_version.hpp"
 #include "proto/renderer/allocated_memory_message.hpp"
+#include "proto/renderer/copy_surface_message.hpp"
 #include "proto/renderer/export_image_message.hpp"
 #include "proto/resources/host_memory_request.hpp"
 #include "proto/renderer/exported_image_message.hpp"
@@ -80,7 +82,25 @@ struct RemoteContextProbe {
     static void set_retiring(RemoteContext &context) { context.retiring_ = true; }
 };
 
+struct RemoteCopyProbe {
+    static void number(RemoteCopy &copy, std::uint64_t sequence) { copy.sequence_ = sequence; }
+    static void release_handles(RemoteCopy &copy)
+    {
+        copy.send_call_.close();
+        copy.host_.destroy_event(copy.concluded_);
+        copy.host_.destroy_mutex(copy.lock_);
+        copy.concluded_ = nullptr;
+        copy.lock_ = nullptr;
+    }
+};
+
 struct RendererContextPlaneProbe {
+    static void watch_copy(RendererContextPlane &plane, std::uint64_t sequence) { plane.sent_copies_[0].sequence_ = sequence; }
+    static void number_copy(RendererContextPlane &plane, std::uint64_t sequence)
+    {
+        RemoteCopyProbe::number(plane.copy_, sequence);
+    }
+    static void release_copy_handles(RendererContextPlane &plane) { RemoteCopyProbe::release_handles(plane.copy_); }
     static void count_losses(RendererContextPlane &plane, std::uint32_t count) { plane.loss_count_ = count; }
     static void unconfigure(RendererContextPlane &plane) { plane.configured_ = false; }
     static void corrupt_mirrored(RendererContextPlane &plane, std::uint32_t capacity)
@@ -166,6 +186,7 @@ constexpr std::uint64_t fence_offset = 0x2000u, other_ring_offset = 0x4000u, oth
 constexpr std::uint32_t lines = 64u;
 constexpr std::uint32_t with_d3d = both | AV_EXECUTOR_SUB_API_D3D;
 constexpr std::uint64_t lane_offset = 0x10000u, lane_stride = 0x3000u;
+constexpr std::uint32_t copy_wait_ms = 2000u;
 constexpr std::uint32_t first_lane = 20u, first_lane_blob = 100u, first_lane_doorbell = 10u;
 
 struct Published {
@@ -1634,17 +1655,40 @@ TEST(renderer_context_plane_start, a_region_the_host_cannot_hand_over_or_the_ren
     CHECK_EQ(dying.qemu().renderer_kills(), 1u);
     CHECK_EQ(dying.qemu().live_descriptors(), 0u); } }
 
-TEST(renderer_context_plane, copies_no_surface)
+TEST(renderer_context_plane_copy_surface, the_renderer_copies_between_the_surfaces_or_the_copy_is_refused)
 { Fixture fixture;
+  fixture.ops().serve_copy(9u, 10u, true);
   CHECK_STATUS(fixture.start(), Status::ok);
-  CHECK(!fixture.plane().copies_surfaces());
-  const AvCopyRegion regions[1] = {{0u, 0u, 0u, 0u, 4u, 4u}};
-  CHECK(!fixture.plane().copy_surface(uuid, av::SurfacePair(9u, 10u), regions, 1u, 50u)); }
+  CHECK(fixture.plane().copies_surfaces());
+  const AvCopyRegion regions[2] = {{0u, 0u, 0u, 0u, 4u, 4u}, {4u, 0u, 4u, 0u, 4u, 4u}};
+  const auto         copied = [&fixture, &regions](std::uint64_t destination) {
+      std::atomic<bool> done{false};
+      bool              copies = false;
+      std::thread       present([&] {
+          copies = fixture.plane().copy_surface(uuid, av::SurfacePair(9u, destination), regions, 2u, copy_wait_ms);
+          done = true;
+      });
+      CHECK(av::pump_main_loop(fixture.qemu(), [&fixture, &done] {
+          fixture.peer().settle();
+          fixture.plane().take_answers();
+          return done.load();
+      }));
+      present.join();
+      return copies;
+  };
+  CHECK(copied(10u));
+  CHECK_EQ(fixture.ops().copies_taken(), 1u);
+  CHECK_EQ(fixture.ops().copy_regions_taken(), 2u);
+  CHECK(!copied(11u));
+  CHECK_EQ(fixture.ops().copies_taken(), 2u);
+  CHECK_EQ(fixture.qemu().renderer_kills(), 0u);
+  CHECK(fixture.plane().invariants_hold()); }
 
 TEST(renderer_context_plane, reads_no_surface_texture)
 { Fixture fixture;
   CHECK_STATUS(fixture.start(), Status::ok);
   AvFrameView view = {};
+  CHECK(!fixture.plane().reads_surfaces());
   CHECK(!fixture.plane().map_surface(uuid, 9u, 50u, view));
   fixture.plane().unmap_surface(uuid, 9u); }
 
@@ -3116,3 +3160,285 @@ TEST(renderer_context_plane_invariants, a_create_asked_of_no_renderer_is_seen)
   RendererContextPlaneProbe::corrupt_asked_creates(fixture.plane(), 7u);
   CHECK(!fixture.plane().invariants_hold());
   RendererContextPlaneProbe::corrupt_asked_creates(fixture.plane(), 0u); }
+
+namespace {
+
+constexpr std::uint64_t copy_deadline = started_at + std::uint64_t{copy_wait_ms} * 1000000u;
+
+class CopyingPlane {
+public:
+    CopyingPlane() : copied_(false), present_()
+    {
+        CHECK_STATUS(rig_.plane().configure(renderer_path, executor_path), Status::ok);
+        CHECK_STATUS(rig_.plane().initialize(), Status::ok);
+        CHECK_STATUS(rig_.start(), Status::ok);
+        rig_.peer().fall_silent();
+        sent_ = rig_.peer().delivered();
+    }
+    ~CopyingPlane() { static_cast<void>(copied()); }
+
+    PostingPlane         &rig() { return rig_; }
+    MockHost             &qemu() { return rig_.qemu(); }
+    RendererContextPlane &plane() { return rig_.plane(); }
+    std::uint32_t         requests() const { return rig_.peer().delivered() - sent_; }
+    std::uint64_t         sequence() const { return rig_.peer().sequence_at(rig_.peer().delivered() - 1u); }
+
+    void post()
+    {
+        present_ = std::thread([this] {
+            const AvCopyRegion region = {1u, 2u, 3u, 4u, 5u, 6u};
+            copied_ = plane().copy_surface(uuid, av::SurfacePair(9u, 10u), &region, 1u, copy_wait_ms);
+        });
+        CHECK(qemu().wait_for_main_loop_work(1u, 5000u));
+    }
+    void send()
+    {
+        post();
+        CHECK_EQ(qemu().run_main_loop(), 1u);
+    }
+    bool copied()
+    {
+        if (present_.joinable()) present_.join();
+        return copied_;
+    }
+
+private:
+    mutable PostingPlane rig_;
+    std::uint32_t        sent_ = 0u;
+    bool                 copied_;
+    std::thread          present_;
+};
+
+}
+
+TEST(renderer_context_plane_copy_surface, is_sent_from_the_main_loop_and_waits_for_the_reply_to_its_sequence)
+{ CopyingPlane copying;
+  copying.post();
+  CHECK_EQ(copying.requests(), 0u);
+  CHECK_EQ(copying.qemu().run_main_loop(), 1u);
+  CHECK_EQ(copying.requests(), 1u);
+  av::ScriptedRendererPeer &peer = copying.rig().peer();
+  const std::uint32_t       last = peer.delivered() - 1u;
+  CHECK(peer.kind_at(last) == av::RendererMessageHeader::Kind::copy_surface);
+  av::CopySurfaceMessage message;
+  CHECK_STATUS(message.decode(peer.body_at(last), peer.body_length_at(last), peer.descriptors_at(last)), Status::ok);
+  CHECK(message.surfaces() == av::SurfacePair(9u, 10u));
+  CHECK_EQ(message.count(), 1u);
+  CHECK_EQ(message.regions()[0].height(), 6u);
+  peer.queue_reply(copying.sequence(), Status::ok, 0u);
+  copying.plane().take_answers();
+  CHECK(copying.copied());
+  copying.send();
+  peer.queue_reply(copying.sequence(), Status::not_found, 0u);
+  copying.plane().take_answers();
+  CHECK(!copying.copied());
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_copy_surface, one_unanswered_in_time_is_refused_and_its_late_answer_changes_nothing)
+{ CopyingPlane copying;
+  copying.send();
+  const std::uint64_t late = copying.sequence();
+  copying.qemu().set_clock(copy_deadline);
+  CHECK(!copying.copied());
+  copying.plane().take_answers();
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  copying.send();
+  copying.rig().peer().queue_reply(late, Status::ok, 0u);
+  copying.plane().take_answers();
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  CHECK(copying.plane().alive());
+  copying.rig().peer().queue_reply(copying.sequence(), Status::not_found, 0u);
+  copying.plane().take_answers();
+  CHECK(!copying.copied());
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_copy_surface, one_withdrawn_before_the_main_loop_ran_is_never_sent)
+{ CopyingPlane copying;
+  copying.post();
+  copying.qemu().set_clock(copy_deadline);
+  CHECK(!copying.copied());
+  CHECK_EQ(copying.qemu().run_main_loop(), 1u);
+  CHECK_EQ(copying.requests(), 0u); }
+
+TEST(renderer_context_plane_copy_surface, copies_again_once_a_lost_renderer_is_back)
+{ CopyingPlane copying;
+  copying.send();
+  copying.rig().peer().speak_again();
+  copying.qemu().renderer_gone();
+  copying.plane().renderer_lost();
+  CHECK(!copying.copied());
+  copying.plane().take_answers();
+  CHECK(copying.plane().alive());
+  CHECK_EQ(copying.plane().epoch(), 2u);
+  copying.send();
+  copying.rig().peer().queue_reply(copying.sequence(), Status::ok, 0u);
+  copying.plane().take_answers();
+  CHECK(copying.copied());
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_copy_surface, one_unanswered_long_after_its_wait_ended_ends_the_renderer)
+{ CopyingPlane copying;
+  copying.send();
+  constexpr std::uint64_t overdue = started_at + RendererContextPlane::copy_patience_ns;
+  CHECK_EQ(copying.qemu().armed_renderer_deadline(), overdue);
+  copying.qemu().set_clock(copy_deadline);
+  CHECK(!copying.copied());
+  copying.send();
+  copying.rig().peer().queue_reply(copying.sequence(), Status::no_space, 0u);
+  copying.plane().take_answers();
+  CHECK(!copying.copied());
+  CHECK_EQ(copying.qemu().armed_renderer_deadline(), overdue);
+  copying.qemu().set_clock(overdue - 1u);
+  copying.plane().take_answers();
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  copying.qemu().set_clock(overdue);
+  copying.plane().take_answers();
+  CHECK_EQ(copying.qemu().renderer_kills(), 1u);
+  CHECK_EQ(copying.qemu().renderer_starts(), 2u);
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_copy_surface, one_stuck_behind_an_answered_copy_ends_the_renderer_although_later_ones_find_no_space)
+{ CopyingPlane            copying;
+  constexpr std::uint64_t wait = std::uint64_t{copy_wait_ms} * 1000000u;
+  std::uint64_t           sent[4] = {};
+  for (std::uint32_t round = 0u; round < 4u; round++) {
+      copying.send();
+      sent[round] = copying.sequence();
+      if (round == 2u) copying.rig().peer().queue_reply(sent[0], Status::ok, 0u);
+      if (round == 3u) copying.rig().peer().queue_reply(sent[3], Status::no_space, 0u);
+      copying.plane().take_answers();
+      copying.qemu().set_clock(started_at + (round + 1u) * wait);
+      CHECK(!copying.copied());
+  }
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  CHECK_EQ(copying.qemu().armed_renderer_deadline(), started_at + wait + RendererContextPlane::copy_patience_ns);
+  copying.plane().take_answers();
+  CHECK_EQ(copying.qemu().renderer_kills(), 1u); }
+
+TEST(renderer_context_plane_copy_surface, one_sent_with_four_unanswered_is_still_answered_before_they_end_the_renderer)
+{ CopyingPlane copying;
+  for (std::uint32_t round = 0u; round < 4u; round++) {
+      copying.send();
+      copying.qemu().set_clock(started_at + (round + 1u) * std::uint64_t{copy_wait_ms} * 1000000u);
+      CHECK(!copying.copied());
+  }
+  copying.send();
+  CHECK_EQ(copying.qemu().armed_renderer_deadline(), started_at + RendererContextPlane::copy_patience_ns);
+  copying.rig().peer().queue_reply(copying.sequence(), Status::ok, 0u);
+  copying.plane().take_answers();
+  CHECK(copying.copied());
+  CHECK_EQ(copying.qemu().renderer_kills(), 1u); }
+
+TEST(renderer_context_plane_copy_surface, slow_copies_answered_after_their_waits_never_end_the_renderer)
+{ CopyingPlane  copying;
+  std::uint64_t now = started_at;
+  std::uint64_t late = 0u;
+  for (std::uint32_t round = 0u; round < 6u; round++) {
+      copying.send();
+      const std::uint64_t sent = copying.sequence();
+      now += std::uint64_t{copy_wait_ms} * 1000000u;
+      copying.qemu().set_clock(now);
+      CHECK(!copying.copied());
+      if (late != 0u) copying.rig().peer().queue_reply(late, Status::ok, 0u);
+      copying.plane().take_answers();
+      late = sent;
+  }
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  CHECK(copying.plane().alive()); }
+
+TEST(renderer_context_plane_send_copy, with_no_copy_asked_sends_nothing_and_sends_one_only_once)
+{ CopyingPlane copying;
+  copying.plane().send_copy();
+  CHECK_EQ(copying.requests(), 0u);
+  copying.send();
+  copying.plane().send_copy();
+  CHECK_EQ(copying.requests(), 1u);
+  copying.rig().peer().queue_reply(copying.sequence(), Status::ok, 0u);
+  copying.plane().take_answers();
+  CHECK(copying.copied()); }
+
+TEST(renderer_context_plane_refuse_copies, ends_the_copy_out_and_the_renderer_goes_on)
+{ CopyingPlane copying;
+  copying.send();
+  copying.plane().refuse_copies();
+  CHECK(!copying.copied());
+  copying.rig().peer().queue_reply(copying.sequence(), Status::ok, 0u);
+  copying.plane().take_answers();
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  CHECK(copying.plane().alive());
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_abandon_copies, ends_the_copy_out_and_refuses_the_next_at_once)
+{ CopyingPlane copying;
+  copying.send();
+  copying.plane().abandon_copies();
+  CHECK(!copying.copied());
+  const AvCopyRegion region = {0u, 0u, 0u, 0u, 16u, 2u};
+  CHECK(!copying.plane().copy_surface(nullptr, av::SurfacePair(9u, 10u), &region, 1u, 2000u));
+  CHECK_EQ(copying.requests(), 1u);
+  CHECK_EQ(copying.qemu().renderer_kills(), 0u);
+  CHECK(copying.plane().invariants_hold());
+  RendererContextPlaneProbe::release_copy_handles(copying.plane()); }
+
+TEST(renderer_context_plane_copy_surface, a_renderer_that_dies_refuses_the_copy_at_once_and_the_next_until_it_is_back)
+{ CopyingPlane copying;
+  copying.send();
+  copying.qemu().renderer_gone();
+  copying.plane().renderer_lost();
+  CHECK(!copying.copied());
+  CHECK(!copying.plane().alive());
+  const std::uint32_t requests = copying.requests();
+  copying.send();
+  CHECK(!copying.copied());
+  CHECK_EQ(copying.requests(), requests);
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_copy_surface, a_send_that_fails_or_a_garbled_reply_ends_the_renderer_and_refuses_the_copy)
+{ { CopyingPlane copying;
+    copying.post();
+    copying.qemu().fail_renderer_send_at(1u);
+    CHECK_EQ(copying.qemu().run_main_loop(), 1u);
+    CHECK(!copying.copied());
+    CHECK_EQ(copying.qemu().renderer_kills(), 1u); }
+  CopyingPlane copying;
+  copying.send();
+  copying.rig().peer().queue_reply(copying.sequence(), copying.sequence() + 1u, Status::ok);
+  copying.plane().take_answers();
+  CHECK(!copying.copied());
+  CHECK_EQ(copying.qemu().renderer_kills(), 1u);
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_copy_surface, a_stop_ends_the_copy_out_and_later_ones_are_refused_without_the_main_loop)
+{ CopyingPlane copying;
+  copying.send();
+  copying.plane().stop();
+  CHECK(!copying.copied());
+  const AvCopyRegion region = {0u, 0u, 0u, 0u, 4u, 4u};
+  CHECK(!copying.plane().copy_surface(uuid, av::SurfacePair(9u, 10u), &region, 1u, copy_wait_ms));
+  CHECK_EQ(copying.qemu().run_main_loop(), 0u); }
+
+TEST(renderer_context_plane_invariants, a_copy_numbered_with_none_sent_breaks_them)
+{ CopyingPlane copying;
+  CHECK(copying.plane().invariants_hold());
+  RendererContextPlaneProbe::number_copy(copying.plane(), 5u);
+  CHECK(!copying.plane().invariants_hold());
+  RendererContextPlaneProbe::number_copy(copying.plane(), 0u);
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_invariants, a_copy_watched_with_no_renderer_breaks_them)
+{ CopyingPlane copying;
+  copying.plane().stop();
+  CHECK(copying.plane().invariants_hold());
+  RendererContextPlaneProbe::watch_copy(copying.plane(), 5u);
+  CHECK(!copying.plane().invariants_hold());
+  RendererContextPlaneProbe::watch_copy(copying.plane(), 0u);
+  CHECK(copying.plane().invariants_hold()); }
+
+TEST(renderer_context_plane_initialize, without_a_lock_for_the_copies_is_out_of_memory)
+{ PostingPlane rig;
+  CHECK_STATUS(rig.plane().initialize(), Status::invalid_state);
+  CHECK_STATUS(rig.plane().configure(renderer_path, executor_path), Status::ok);
+  rig.qemu().fail_mutex_at(1u);
+  CHECK_STATUS(rig.plane().initialize(), Status::no_memory);
+  CHECK_STATUS(rig.plane().initialize(), Status::ok); }

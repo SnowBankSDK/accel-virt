@@ -74,6 +74,7 @@ public:
     bool copies_surfaces() const override;
     bool copy_surface(const uint8_t *gpu_uuid, const SurfacePair &surfaces, const AvCopyRegion *regions,
                       uint32_t count, uint32_t wait_ms) override;
+    bool reads_surfaces() const override;
     bool map_surface(const uint8_t *gpu_uuid, uint64_t surface, uint32_t wait_ms, AvFrameView &view) override;
     void unmap_surface(const uint8_t *gpu_uuid, uint64_t surface) override;
     bool exports_surfaces() const override;

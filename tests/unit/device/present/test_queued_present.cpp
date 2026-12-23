@@ -246,6 +246,7 @@ TEST(queued_present, a_texture_source_maps_its_destination_and_moves_out_of_the_
   QueuedPresent blind(host);
   av::RecordingContextPlane none_plane;
   const av::PresentFrames   none_snapshots(none_plane, gpu);
+  none_plane.copy_through(false);
   CHECK_STATUS(accept(host, blind, scene.texture(3u, 0x81u), none_snapshots), Status::not_supported);
   QueuedPresent present(host);
   CHECK_STATUS(accept(host, present, scene.texture(4u, 0x81u), snapshots), Status::ok);

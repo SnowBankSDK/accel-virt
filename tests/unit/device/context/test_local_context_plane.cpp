@@ -539,7 +539,9 @@ TEST(local_context_plane, reads_a_surface_texture_through_its_library_once_it_ha
   fixture.ops().serve_texture(5u, AvFrameView{reinterpret_cast<const std::uint8_t *>(pixels), 16u, 4u, 1u, 0u});
   AvFrameView view = {};
   CHECK(!fixture.plane().map_surface(uuid, 5u, 50u, view));
+  CHECK(!fixture.plane().reads_surfaces());
   CHECK_STATUS(fixture.plane().accept(&fixture.ops().table()), Status::ok);
+  CHECK(fixture.plane().reads_surfaces());
   CHECK(!fixture.plane().map_surface(uuid, 5u, 50u, view));
   CHECK_STATUS(fixture.plane().start(uuid, capset()), Status::ok);
   CHECK(fixture.plane().map_surface(uuid, 5u, 50u, view));

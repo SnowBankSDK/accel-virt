@@ -5,6 +5,7 @@
 #include "device/display/display_show.hpp"
 #include "device/fence/device_pulse.hpp"
 #include "device/export/export_connection.hpp"
+#include "device/isolation/renderer_context_plane.hpp"
 #include "device/present/present_engine.hpp"
 #include "device/shim/implicit_layer_gate.hpp"
 #include "device/module/device_module.hpp"
@@ -153,6 +154,9 @@ void AvServiceThreadRun(void *service)
 
 void AvServiceThreadConclude(void *service)
 { static_cast<av::ServiceThread *>(service)->conclude_done(); }
+
+void AvRendererCopySend(void *plane)
+{ static_cast<av::RendererContextPlane *>(plane)->send_copy(); }
 
 void AvErrandPerform(void *errand)
 { static_cast<av::Errand *>(errand)->perform(); }

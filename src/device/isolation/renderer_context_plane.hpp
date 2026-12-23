@@ -7,10 +7,12 @@
 #include "device/context/context_plane.hpp"
 #include "device/context/context_reply.hpp"
 #include "device/isolation/late_answers.hpp"
+#include "device/isolation/remote_copy.hpp"
 #include "device/isolation/remote_context.hpp"
 #include "proto/context/context_capacity.hpp"
 #include "device/isolation/renderer_link.hpp"
 #include "device/memory/blob_table.hpp"
+#include "device/present/present_frames.hpp"
 #include "proto/context/device_uuid.hpp"
 #include "proto/renderer/exported_image_message.hpp"
 #include "proto/renderer/guest_blob_message.hpp"
@@ -42,6 +44,11 @@ public:
     static constexpr uint64_t answer_patience_ns = uint64_t{GpuResponse::patience_ms} * 1000000u;
     static constexpr uint64_t greeting_patience_ns = uint64_t{RendererLink::hello_timeout_ms} * 1000000u;
     static constexpr uint64_t request_patience_ns = uint64_t{RendererLink::request_timeout_ms} * 1000000u;
+    // The renderer starts a copy within one limit or skips it, and waits for the GPU for one more; the third covers
+    // what those two leave out.
+    static constexpr uint64_t copy_patience_ns = 3u * uint64_t{PresentFrames::copy_wait_ms} * 1000000u;
+    // A present sends its copy once the wait for the one before ran out: at 0, 1, 2 and 3 waits.
+    static constexpr uint32_t max_sent_copies = 4u;
     static constexpr uint64_t unwatched = UINT64_MAX;
 
     RendererContextPlane(Host &host, BlobTable &blobs, FenceInterrupts &interrupts);
@@ -96,6 +103,7 @@ public:
     bool map_frame(const uint8_t *gpu_uuid, const SurfacePoint &frame, uint32_t wait_ms, AvFrameView &view) override;
     void unmap_frame(const uint8_t *gpu_uuid, const SurfacePoint &frame) override;
     bool copies_surfaces() const override;
+    bool reads_surfaces() const override;
     bool copy_surface(const uint8_t *gpu_uuid, const SurfacePair &surfaces, const AvCopyRegion *regions,
                       uint32_t count, uint32_t wait_ms) override;
     bool map_surface(const uint8_t *gpu_uuid, uint64_t surface, uint32_t wait_ms, AvFrameView &view) override;
@@ -103,6 +111,10 @@ public:
     bool exports_surfaces() const override;
     bool export_surface(const uint8_t *gpu_uuid, uint64_t surface, uint32_t flags, AvExportedImage &image) override;
     bool sync_surface(const uint8_t *gpu_uuid, uint64_t surface, uint32_t flags, uint64_t &writes, int &fd) override;
+
+    void send_copy();
+    void refuse_copies();
+    void abandon_copies();
 
     bool alive() const;
     uint32_t epoch() const;
@@ -199,11 +211,19 @@ private:
         uint64_t        sequence_;
         uint64_t        deadline_;
     };
+    struct SentCopy {
+        uint64_t sequence_;
+        uint64_t deadline_;
+    };
+    void               watch_copy(uint64_t sequence);
+    [[nodiscard]] bool end_copy(uint64_t sequence);
+    void               forget_copies();
 
     Host            &host_;
     BlobTable       &blobs_;
     FenceInterrupts &interrupts_;
     RendererLink     link_;
+    RemoteCopy       copy_;
     char             renderer_[max_path + 2u];
     char             executor_[max_path + 2u];
     uint32_t         executor_length_;
@@ -221,6 +241,7 @@ private:
     uint32_t         epoch_;
     uint64_t         greeting_;
     uint64_t         greeting_deadline_;
+    SentCopy         sent_copies_[max_sent_copies];
     uint64_t         losses_[max_losses];
     uint32_t         loss_count_;
     int              images_[ExportedImageMessage::slots];

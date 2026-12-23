@@ -5,6 +5,7 @@
 #include "core/support/text_buffer.hpp"
 #include "core/trace/function_scope.hpp"
 #include "core/trace/state_writer.hpp"
+#include "device/abi/entry_points.hpp"
 #include "device/fence/fence_interrupts.hpp"
 #include "device/host/host.hpp"
 #include "device/isolation/renderer_answer.hpp"
@@ -28,12 +29,12 @@
 namespace av {
 
 RendererContextPlane::RendererContextPlane(Host &host, BlobTable &blobs, FenceInterrupts &interrupts)
-    : host_(host), blobs_(blobs), interrupts_(interrupts), link_(host, *this), renderer_{}, executor_{},
+    : host_(host), blobs_(blobs), interrupts_(interrupts), link_(host, *this), copy_(host), renderer_{}, executor_{},
       executor_length_(0u), gpu_uuid_(), capset_{}, capset_length_(0u), ready_(), configured_(false), alive_(false),
       interrupts_on_(false), taking_(false), draining_(false), doomed_(false), wake_at_(unwatched), epoch_(0u),
-      greeting_(0u), greeting_deadline_(0u), losses_{}, loss_count_(0u), images_{}, posted_{}, asked_(host, Pool::paged),
-      held_creates_(host, Pool::paged), asked_creates_(host, Pool::paged), mirrored_(host, Pool::paged), slots_{},
-      extents_{}, body_{}
+      greeting_(0u), greeting_deadline_(0u), sent_copies_{}, losses_{}, loss_count_(0u), images_{}, posted_{},
+      asked_(host, Pool::paged), held_creates_(host, Pool::paged), asked_creates_(host, Pool::paged),
+      mirrored_(host, Pool::paged), slots_{}, extents_{}, body_{}
 {
     AV_SCOPE("RendererContextPlane::RendererContextPlane");
     for (int &image : images_) image = -1;
@@ -69,7 +70,8 @@ Status RendererContextPlane::accept(const AvExecutorOps *executor)
 Status RendererContextPlane::initialize()
 {
     AV_SCOPE("RendererContextPlane::initialize");
-    return configured_ ? Status::ok : Status::invalid_state;
+    if (!configured_) return Status::invalid_state;
+    return copy_.initialize(&AvRendererCopySend, this);
 }
 
 Status RendererContextPlane::start(const uint8_t *gpu_uuid, const CapsetInfo &capset)
@@ -80,7 +82,9 @@ Status RendererContextPlane::start(const uint8_t *gpu_uuid, const CapsetInfo &ca
     gpu_uuid_ = DeviceUuid(gpu_uuid);
     static_cast<void>(capset.encode(capset_, sizeof capset_));
     capset_length_ = static_cast<uint32_t>(CapsetInfo::encoded_size);
-    return launch();
+    const Status launched = launch();
+    if (launched == Status::ok) copy_.admit();
+    return launched;
 }
 
 Status RendererContextPlane::launch()
@@ -103,8 +107,10 @@ void RendererContextPlane::stop()
 {
     AV_SCOPE("RendererContextPlane::stop");
     host_.require_main_loop("RendererContextPlane::stop");
+    refuse_copies();
     if (!alive_) return;
     alive_ = false;
+    forget_copies();
     host_.kill_renderer();
     fail_asked_creates();
     for (ObjectStorage<RemoteContext> &slot : slots_) {
@@ -617,6 +623,7 @@ void RendererContextPlane::renderer_lost()
         host_.log("virtio-gpu-av: the renderer could not be started again");
     } else if (alive_) {
         alive_ = false;
+        forget_copies();
         drop_images();
         for (ObjectStorage<RemoteContext> &slot : slots_) {
             if (!slot.constructed()) continue;
@@ -625,6 +632,7 @@ void RendererContextPlane::renderer_lost()
         }
         fail_asked_memory();
         fail_asked_creates();
+        copy_.fail();
         if (may_restart()) relaunch();
         else host_.log("virtio-gpu-av: the renderer keeps dying; it is not started again");
     }
@@ -745,12 +753,16 @@ Status RendererContextPlane::take_reply(const RendererAnswer &answer)
             awaiting = &slot;
     uint32_t index = 0u;
     while (index < asked_creates_.size() && !asked_creates_.at(index).awaits(sequence)) index++;
-    if (awaiting == nullptr && index == asked_creates_.size()) return Status::not_found;
     ReplyMessage reply;
-    if (answer.decode(reply) != Status::ok || reply.sequence() != sequence) {
+    const bool   garbled = answer.decode(reply) != Status::ok || reply.sequence() != sequence;
+    const bool   waited = copy_.answer(sequence, !garbled && reply.status() == Status::ok);
+    const bool   copying = end_copy(sequence) || waited;
+    if (!copying && awaiting == nullptr && index == asked_creates_.size()) return Status::not_found;
+    if (garbled) {
         answer.close();
         return Status::malformed;
     }
+    if (copying) return Status::ok;
     if (awaiting == nullptr) take_created(index, reply.status());
     else if (awaiting->object().retiring()) awaiting->destroy();
     else awaiting->object().answer_bind(reply.status());
@@ -825,6 +837,8 @@ uint64_t RendererContextPlane::earliest_deadline() const
     AV_SCOPE("RendererContextPlane::earliest_deadline");
     if (greeting_ != 0u) return greeting_deadline_;
     uint64_t deadline = unwatched;
+    for (const SentCopy &sent : sent_copies_)
+        if (sent.sequence_ != 0u && sent.deadline_ < deadline) deadline = sent.deadline_;
     for (const PostedExport &posted : posted_) posted.earlier(deadline);
     for (const AskedMemory &asked : asked_) asked.earlier(deadline);
     for (const HeldCreate &asked : asked_creates_) asked.earlier(deadline);
@@ -1061,13 +1075,80 @@ void RendererContextPlane::unmap_frame(const uint8_t *, const SurfacePoint &)
 bool RendererContextPlane::copies_surfaces() const
 {
     AV_SCOPE("RendererContextPlane::copies_surfaces");
+    return true;
+}
+
+bool RendererContextPlane::reads_surfaces() const
+{
+    AV_SCOPE("RendererContextPlane::reads_surfaces");
     return false;
 }
 
-bool RendererContextPlane::copy_surface(const uint8_t *, const SurfacePair &, const AvCopyRegion *, uint32_t, uint32_t)
+bool RendererContextPlane::copy_surface(const uint8_t *, const SurfacePair &surfaces, const AvCopyRegion *regions,
+                                        uint32_t count, uint32_t wait_ms)
 {
     AV_SCOPE("RendererContextPlane::copy_surface");
+    return copy_.copy(surfaces, regions, count, wait_ms);
+}
+
+void RendererContextPlane::send_copy()
+{
+    AV_SCOPE("RendererContextPlane::send_copy");
+    host_.require_main_loop("RendererContextPlane::send_copy");
+    uint32_t length = 0u;
+    if (!copy_.take(body_, sizeof body_, length)) return;
+    if (!alive_) {
+        copy_.fail();
+        return;
+    }
+    uint64_t sequence = 0u;
+    if (link_.ask(RendererMessageHeader::Kind::copy_surface, body_, length, nullptr, 0u, sequence) != Status::ok) {
+        give_up();
+        return;
+    }
+    copy_.sent(sequence);
+    watch_copy(sequence);
+    watch();
+}
+
+void RendererContextPlane::watch_copy(uint64_t sequence)
+{
+    AV_SCOPE("RendererContextPlane::watch_copy");
+    // With every entry taken the oldest copy has waited its whole patience, so the renderer is about to be given up.
+    for (SentCopy &sent : sent_copies_) {
+        if (sent.sequence_ != 0u) continue;
+        sent = SentCopy{sequence, host_.monotonic_nanoseconds() + copy_patience_ns};
+        return;
+    }
+}
+
+bool RendererContextPlane::end_copy(uint64_t sequence)
+{
+    AV_SCOPE("RendererContextPlane::end_copy");
+    for (SentCopy &sent : sent_copies_) {
+        if (sent.sequence_ == 0u || sent.sequence_ != sequence) continue;
+        sent = SentCopy{};
+        return true;
+    }
     return false;
+}
+
+void RendererContextPlane::forget_copies()
+{
+    AV_SCOPE("RendererContextPlane::forget_copies");
+    for (SentCopy &sent : sent_copies_) sent = SentCopy{};
+}
+
+void RendererContextPlane::refuse_copies()
+{
+    AV_SCOPE("RendererContextPlane::refuse_copies");
+    copy_.refuse();
+}
+
+void RendererContextPlane::abandon_copies()
+{
+    AV_SCOPE("RendererContextPlane::abandon_copies");
+    copy_.abandon();
 }
 
 bool RendererContextPlane::map_surface(const uint8_t *, uint64_t, uint32_t, AvFrameView &)
@@ -1137,6 +1218,9 @@ void RendererContextPlane::report(StateWriter &writer)
 bool RendererContextPlane::invariants_hold() const
 {
     AV_SCOPE("RendererContextPlane::invariants_hold");
+    if (!copy_.invariants_hold()) return false;
+    for (const SentCopy &sent : sent_copies_)
+        if (!alive_ && sent.sequence_ != 0u) return false;
     if (!mirrored_.invariants_hold() || loss_count_ > max_losses || (alive_ && !configured_)) return false;
     if (!asked_.invariants_hold() || (!alive_ && asked_.size() != 0u) || (alive_ && greeting_ != 0u)) return false;
     if (!held_creates_.invariants_hold() || (!alive_ && greeting_ == 0u && held_creates_.size() != 0u)) return false;

@@ -160,10 +160,11 @@ public:
     std::uint32_t copied_regions() const { return copied_regions_; }
     std::uint32_t copy_wait_ms() const { return copy_wait_ms_; }
     AvCopyRegion  copy_first() const { return copy_first_; }
+    bool reads_surfaces() const override { return reads_surfaces_; }
     bool map_surface(const std::uint8_t *, std::uint64_t surface, std::uint32_t, AvFrameView &view) override
     {
         textures_asked_++;
-        if (!copies_ || surface == 0u || surface != texture_surface_ || texture_mapped_) return false;
+        if (!reads_surfaces_ || surface == 0u || surface != texture_surface_ || texture_mapped_) return false;
         texture_mapped_ = true;
         view = texture_;
         return true;
@@ -177,7 +178,7 @@ public:
     {
         texture_surface_ = surface;
         texture_ = view;
-        copies_ = true;
+        reads_surfaces_ = true;
     }
     std::uint32_t textures_asked() const { return textures_asked_; }
     std::uint32_t texture_unmaps() const { return texture_unmaps_; }
@@ -289,6 +290,7 @@ private:
     std::uint32_t   held_context_ = 0u;
     bool            served_ = false;
     bool            copies_ = false;
+    bool            reads_surfaces_ = false;
     std::uint64_t   texture_surface_ = 0u;
     AvFrameView     texture_ = {};
     bool            texture_mapped_ = false;

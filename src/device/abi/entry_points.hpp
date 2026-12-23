@@ -29,6 +29,7 @@ void AvPresentEngineReleased(void *engine);
 void AvExportConnectionServe(void *connection);
 void AvServiceThreadRun(void *service);
 void AvServiceThreadConclude(void *service);
+void AvRendererCopySend(void *plane);
 void AvErrandPerform(void *errand);
 void AvErrandConclude(void *errand);
 

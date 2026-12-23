@@ -6,6 +6,9 @@
 #include "proto/context/gpu_identity.hpp"
 #include "proto/context/protocol_version.hpp"
 #include "proto/renderer/context_message.hpp"
+#include "proto/renderer/copy_surface_message.hpp"
+#include "proto/dma/present_region.hpp"
+#include "proto/resources/surface_pair.hpp"
 #include "proto/renderer/export_image_message.hpp"
 #include "proto/renderer/exported_image_message.hpp"
 #include "proto/renderer/hello_message.hpp"
@@ -214,8 +217,14 @@ TEST(renderer_process, greets_serves_survives_refusals_and_leaves_when_qemu_does
   CHECK_STATUS(exported.decode(answer, length, 0u), Status::ok);
   CHECK(!exported.found());
 
-  CHECK(renderer.send(Kind::destroy_context, 6u, context, sizeof context));
-  CHECK_STATUS(renderer.reply(6u), Status::ok);
+  av::CopySurfaceMessage copy(av::SurfacePair(9u, 10u));
+  CHECK_STATUS(copy.append(av::PresentRegion(0u, 0u, 0u, 0u, 4u, 4u)), Status::ok);
+  CHECK_STATUS(copy.encode(body, sizeof body), Status::ok);
+  CHECK(renderer.send(Kind::copy_surface, 6u, body, static_cast<std::uint32_t>(copy.encoded_length())));
+  CHECK_STATUS(renderer.reply(6u), Status::not_found);
+
+  CHECK(renderer.send(Kind::destroy_context, 7u, context, sizeof context));
+  CHECK_STATUS(renderer.reply(7u), Status::ok);
   CHECK_EQ(renderer.leave(), 0);
   CHECK(std::strstr(renderer.log(), "av-renderer: a message from QEMU was refused") != nullptr); }
 

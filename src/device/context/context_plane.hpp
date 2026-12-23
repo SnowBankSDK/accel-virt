@@ -72,6 +72,7 @@ public:
     virtual bool copies_surfaces() const = 0;
     virtual bool copy_surface(const uint8_t *gpu_uuid, const SurfacePair &surfaces, const AvCopyRegion *regions,
                               uint32_t count, uint32_t wait_ms) = 0;
+    virtual bool reads_surfaces() const = 0;
     virtual bool map_surface(const uint8_t *gpu_uuid, uint64_t surface, uint32_t wait_ms, AvFrameView &view) = 0;
     virtual void unmap_surface(const uint8_t *gpu_uuid, uint64_t surface) = 0;
     virtual bool exports_surfaces() const = 0;

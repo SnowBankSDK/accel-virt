@@ -30,6 +30,7 @@ public:
     [[nodiscard]] bool map(const SurfacePoint &frame, AvFrameView &view) const;
     void               unmap(const SurfacePoint &frame) const;
     bool               copies() const;
+    bool               reads_surfaces() const;
     [[nodiscard]] bool map_surface(uint64_t surface, AvFrameView &view) const;
     void               unmap_surface(uint64_t surface) const;
     [[nodiscard]] bool copy(const SurfacePair &surfaces, const PresentRegion *regions, uint32_t count) const;
