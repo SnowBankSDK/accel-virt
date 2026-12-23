@@ -484,6 +484,38 @@ class GuestSuiteRun(unittest.TestCase):
         self.assertNotIn("guest: monitortimeout", result.stdout)
         self.assertNotIn("guest: sleepstates", result.stdout)
 
+    def test_a_qmp_socket_that_is_bound_before_it_listens_is_waited_for(self):
+        self.script(qmp_listen_delay=0.5)
+        result = self.run_suite("--quick")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("guest: qmp ok", result.stdout)
+        self.assert_clean()
+
+    def test_qemu_that_exits_after_binding_its_qmp_socket_ends_the_wait_at_once(self):
+        self.script(qmp_listen_delay=0.5, exit_before_listen=True)
+        started = time.monotonic()
+        result = self.run_suite("--quick", "--agent-timeout", "20")
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("guest: boot failed: QEMU exited 1 before QMP listened", result.stdout)
+        self.assert_clean()
+
+    def test_a_qmp_socket_that_never_listens_fails_the_boot_at_the_agent_timeout(self):
+        self.script(qmp_listen_delay=20)
+        started = time.monotonic()
+        result = self.run_suite("--quick")
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("guest: boot failed: QMP did not listen within 2 s", result.stdout)
+        self.assert_clean()
+
+    def test_a_qmp_greeting_that_is_not_one_is_not_tried_again(self):
+        self.script(qmp_greeting={"hello": 1})
+        result = self.run_suite("--quick")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("guest: qmp failed: not a QMP greeting", result.stdout)
+        self.assert_clean()
+
     def test_an_av_run_whose_no_op_is_past_the_threshold_fails(self):
         report = "ok transport.nop\nok transport.latency 60000\navtest: 2 passed, 0 failed\n"
         self.script(outputs={"check": ONE_MONITOR + "device: PCI\\VEN_1AF4 status=OK problem=0 service=avgpu\n",

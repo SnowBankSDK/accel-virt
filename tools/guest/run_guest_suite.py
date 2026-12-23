@@ -46,7 +46,7 @@ from frame_reference import FrameReference  # noqa: E402
 from fetch_vulkan_runtime import Refused, pins_from, problems_on_disk  # noqa: E402
 from fetch_opencl_loader import Refused as ClRefused, pins_from as cl_pins_from  # noqa: E402
 from fetch_opencl_loader import problems_on_disk as cl_problems_on_disk  # noqa: E402
-from guest_agent import AgentError, AgentRelay, Qmp, wait_for_agent  # noqa: E402
+from guest_agent import AgentError, AgentRelay, NotListening, Qmp, wait_for_agent  # noqa: E402
 from cache_domains import CacheDomains  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "host"))
 import list_gpus  # noqa: E402
@@ -757,14 +757,23 @@ class GuestRun:
         self.qemu = subprocess.Popen(qemu_command(self.args, self.work, self.disk, rescue, self.host_gpus),
                                      stdout=output, stderr=subprocess.STDOUT, env=environment)
         output.close()
-        deadline = time.monotonic() + self.args.agent_timeout
-        while not (self.work / "qmp.sock").exists():
-            if self.qemu.poll() is not None or time.monotonic() > deadline:
-                raise StepFailed(f"{prefix}boot", f"QEMU exited {self.qemu.poll()} before QMP listened; see qemu.log")
-            time.sleep(0.1)
-        self.qmp = self.step(f"{prefix}qmp", lambda: Qmp(str(self.work / "qmp.sock"), self.args.agent_timeout))
+        self.qmp = self.step(f"{prefix}qmp", lambda: self.connect_qmp(prefix))
         self.confine_vcpus()
         self.connect_agent(f"{prefix}boot")
+
+    def connect_qmp(self, prefix):
+        deadline = time.monotonic() + self.args.agent_timeout
+        while True:
+            try:
+                return Qmp(str(self.work / "qmp.sock"), self.args.agent_timeout)
+            except NotListening as error:
+                if self.qemu.poll() is not None:
+                    raise StepFailed(f"{prefix}boot", f"QEMU exited {self.qemu.poll()} before QMP listened; "
+                                                      f"see qemu.log") from error
+                if time.monotonic() > deadline:
+                    raise StepFailed(f"{prefix}boot", f"QMP did not listen within {self.args.agent_timeout:g} s; "
+                                                      f"see qemu.log") from error
+            time.sleep(0.1)
 
     def confine_vcpus(self):
         threads = [cpu["thread-id"] for cpu in self.qmp.execute("query-cpus-fast")]

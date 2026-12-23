@@ -21,6 +21,10 @@ class AgentTimeout(AgentError):
     pass
 
 
+class NotListening(AgentError):
+    pass
+
+
 class Channel:
     def __init__(self, path, timeout):
         self.timeout = timeout
@@ -31,7 +35,8 @@ class Channel:
             self.socket.connect(path)
         except OSError as error:
             self.socket.close()
-            raise AgentError(f"cannot connect to {path}: {error}") from error
+            absent = isinstance(error, (FileNotFoundError, ConnectionRefusedError))
+            raise (NotListening if absent else AgentError)(f"cannot connect to {path}: {error}") from error
 
     def close(self):
         self.socket.close()

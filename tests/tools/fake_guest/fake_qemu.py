@@ -390,9 +390,13 @@ class Guest:
     def serve_qmp(self, path):
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(path)
+        time.sleep(self.script.get("qmp_listen_delay", 0))
+        if self.script.get("exit_before_listen"):
+            os._exit(1)
         server.listen(1)
         connection, _ = server.accept()
-        connection.sendall(json.dumps({"QMP": {"version": {}, "capabilities": []}}).encode() + b"\n")
+        greeting = self.script.get("qmp_greeting", {"QMP": {"version": {}, "capabilities": []}})
+        connection.sendall(json.dumps(greeting).encode() + b"\n")
         buffer = b""
         while True:
             try:
